@@ -1438,7 +1438,7 @@ export interface OwnedTypedInput {
  */
 export type PtyHostTerminalStatusFields = Pick<
   PtyHostTerminalInfo,
-  "id" | "projectId" | "lastOutputChangeAt" | "lastTypedInputAt" | "submission"
+  "id" | "projectId" | "lastOutputChangeAt" | "lastTypedInputAt" | "usageLimitObservedAt" | "submission"
 >;
 
 /** Terminal info sent from Host → Main for getTerminal queries */
@@ -1473,6 +1473,11 @@ export interface PtyHostTerminalInfo {
   /** Which selector an `approval` wait shows, when the screen named it (#18170). */
   approvalKind?: ApprovalKind;
   lastStateChange?: number;
+  /**
+   * When the pane last showed an agent's usage-limit banner, held until its
+   * agent works again (#16136). Printed text, not an account fact (#18511).
+   */
+  usageLimitObservedAt?: number;
   /** Its agent run hasn't been observed waiting at its prompt or a question yet (#18014). */
   promptUnseen?: true;
   /** Working, with a menu over its turn that would take a typed line (#18167). */

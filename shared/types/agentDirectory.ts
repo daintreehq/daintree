@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MAX_ASSISTANT_SLOTS } from "../config/assistantSlots.js";
 import { TERMINAL_NOTIFY_DELIVERY_STATUSES } from "./terminalNotify.js";
 import { HANDBACK_REPORTS } from "./handback.js";
+import { USAGE_LIMIT_OBSERVED_AT_DESCRIPTION } from "./terminalStatus.js";
 
 /**
  * The agent directory (#14160): one typed, passive list of a host's workers and
@@ -122,6 +123,16 @@ export const AgentDirectoryLiveEntrySchema = z.object({
   approvalKind: z.literal("trust").optional().catch(undefined),
   /** Epoch ms of the last observed state change. */
   since: z.number().nullable(),
+  /**
+   * When its pane last showed a usage-limit banner, held until it works again
+   * (#18511): printed text, not an account fact. Absent when not observed, and
+   * from a host that doesn't report it.
+   */
+  usageLimitObservedAt: z
+    .number()
+    .optional()
+    .catch(undefined)
+    .describe(USAGE_LIMIT_OBSERVED_AT_DESCRIPTION),
   /** The pane's own title, cut to a short label; null when it has none. */
   label: z.string().nullable(),
   /** An assistant shown in a window here; false while it runs with no view; null for a worker. */

@@ -13,6 +13,7 @@ import {
   LAST_OUTPUT_CHANGE_AT_DESCRIPTION,
   LAST_TYPED_INPUT_AT_DESCRIPTION,
   UPDATE_INSTALLED_DESCRIPTION,
+  USAGE_LIMIT_OBSERVED_AT_DESCRIPTION,
 } from "./terminalStatus.js";
 
 /**
@@ -126,6 +127,7 @@ export const TerminalStatusEntrySchema = z.object({
   // A kind a later host adds is read as absent, so its row still reads (#18170).
   approvalKind: z.literal("trust").optional().catch(undefined).describe(APPROVAL_KIND_DESCRIPTION),
   updateInstalled: UpdateInstalledObservationSchema.optional(),
+  usageLimitObservedAt: z.number().optional().describe(USAGE_LIMIT_OBSERVED_AT_DESCRIPTION),
   lastTransitionAt: z.number().optional(),
   lastOutputChangeAt: z.number().optional().describe(LAST_OUTPUT_CHANGE_AT_DESCRIPTION),
   lastTypedInputAt: z.number().optional().describe(LAST_TYPED_INPUT_AT_DESCRIPTION),

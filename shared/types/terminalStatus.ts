@@ -85,6 +85,10 @@ export const INPUT_LINE_TRUNCATED_DESCRIPTION = "`text` was cut to its first 200
 export const UPDATE_INSTALLED_DESCRIPTION =
   'Claude Code showed "Update installed" this run: when, and if its text named /restart.';
 
+/** Model-facing description of `usageLimitObservedAt` (#18511), wherever an agent's state is read. */
+export const USAGE_LIMIT_OBSERVED_AT_DESCRIPTION =
+  "Epoch ms its pane last showed a usage-limit banner; cleared once it works again.";
+
 /** Model-facing description of `approvalKind` (#18170), wherever an approval wait is reported. */
 export const APPROVAL_KIND_DESCRIPTION = "The CLI showed its own folder-trust prompt.";
 
@@ -163,6 +167,13 @@ export interface TerminalStatusEntry {
    * working. Read on both surfaces, from the panel and from the pty-host record.
    */
   updateInstalled?: UpdateInstalledObservation;
+  /**
+   * When the pane last showed an agent's usage-limit banner, held until its
+   * agent works again or a new session starts (#16136, #18511). An
+   * observation of printed text, not an account fact, and never a reason to
+   * act on its own. Read off the pty-host record on both surfaces.
+   */
+  usageLimitObservedAt?: number;
   recentOutput?: string | null;
   /**
    * The input box as `recentOutput`'s screen showed it (#16189). Read off the
@@ -236,7 +247,13 @@ export const HEARD_BY_GLOBAL = "global";
  * changed.
  */
 export type TerminalOutputActivityLookup =
-  | { status: "read"; lastOutputChangeAt?: number; lastTypedInputAt?: number }
+  | {
+      status: "read";
+      lastOutputChangeAt?: number;
+      lastTypedInputAt?: number;
+      /** The pane's usage-limit sighting (#18511), read on every status call. */
+      usageLimitObservedAt?: number;
+    }
   | { status: "unreadable" };
 
 export interface TerminalStatusResult {

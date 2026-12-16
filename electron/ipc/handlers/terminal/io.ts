@@ -693,10 +693,10 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
   };
 
   /**
-   * Read `lastOutputChangeAt` and `lastTypedInputAt` for a set of terminals
-   * (#12495, #12718), for a `terminal.getStatus` call that asked for output.
-   * Both live on the pty-host record, so this is the hop the default poll never
-   * makes.
+   * Read `lastOutputChangeAt` and `lastTypedInputAt` (#12495, #12718), and
+   * the usage-limit sighting (#18511), for a set of terminals, for the
+   * renderer's `terminal.getStatus`. All live on the pty-host record, which
+   * this reads without touching any pty grid (#17809).
    *
    * Same gate and reply shape as submission lookup: every requested id gets an
    * entry, and anything not read — foreign, unknown, or a failed RPC — is
@@ -722,6 +722,9 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
         lookup.lastOutputChangeAt = info.lastOutputChangeAt;
       }
       if (info.lastTypedInputAt !== undefined) lookup.lastTypedInputAt = info.lastTypedInputAt;
+      if (info.usageLimitObservedAt !== undefined) {
+        lookup.usageLimitObservedAt = info.usageLimitObservedAt;
+      }
       out[id] = lookup;
     }
     return out;

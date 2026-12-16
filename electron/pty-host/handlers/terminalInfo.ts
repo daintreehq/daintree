@@ -81,6 +81,7 @@ export function mapTerminalInfo(
     waitingReason: t.waitingReason,
     approvalKind: t.approvalKind,
     lastStateChange: t.lastStateChange,
+    usageLimitObservedAt: t.usageLimitObservedAt,
     promptUnseen: t.promptUnseen,
     workingDialogVisible: t.workingDialogVisible,
     lastOutputChangeAt: t.lastOutputChangeAt,
@@ -158,6 +159,7 @@ export function mapTerminalStatusFields(
     lastOutputChangeAt: t.lastOutputChangeAt,
     lastTypedInputAt: t.lastTypedInputAt,
   };
+  if (t.usageLimitObservedAt !== undefined) fields.usageLimitObservedAt = t.usageLimitObservedAt;
   if (submissionToken !== undefined) {
     fields.submission = ctx.ptyManager.getSubmission(t.id, submissionToken);
   }
