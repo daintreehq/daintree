@@ -344,6 +344,8 @@ export class ActivityMonitor {
   private choiceClockRows: string[] | undefined;
   private choiceClockTick = false;
   private choiceClockTickAt = 0;
+  // The last read found the text exactly as the one before it.
+  private choiceClockSameText = false;
   // When the screen last changed by more than the clock, and the last byte a
   // tick was confirmed to account for: the idle reread's quiet runs from the
   // first while nothing came after the second.
@@ -1411,7 +1413,10 @@ export class ActivityMonitor {
       // Every byte so far moved only the clock, or nothing: none of it is work.
       this.choiceClockDataAt = this.lastDataTimestamp;
       this.simpleOutputVolumeDetector?.reset();
-      // Unless the bytes behind a held fire have yet to reach the screen.
+    }
+    if (fresh && (unchanged || this.choiceClockSameText)) {
+      // A read that shows a held fire's bytes moved no more than the clock,
+      // live or not, ends it, unless those bytes have yet to reach the screen.
       if (this.hasParsedThrough(this.heldVolumeFireChunk)) this.forgetHeldVolumeFire();
     } else if (fresh && !this.choiceClockTick) {
       // The bytes behind a held fire changed more than the clock.
@@ -1452,6 +1457,7 @@ export class ActivityMonitor {
     const previous = this.choiceClockRows;
     this.choiceClockRows = rows;
     const changedRow = previous === undefined ? -2 : onlyChangedRow(previous, rows);
+    this.choiceClockSameText = changedRow === -1;
     if (changedRow === -1) return this.isChoiceClockTicking(now);
     const before = previous?.[changedRow];
     const after = rows[changedRow];
@@ -1472,6 +1478,7 @@ export class ActivityMonitor {
     this.choiceClockRows = undefined;
     this.choiceClockTick = false;
     this.choiceClockTickAt = 0;
+    this.choiceClockSameText = false;
     this.choiceClockSince = 0;
     this.choiceClockDataAt = 0;
     this.forgetHeldVolumeFire();
