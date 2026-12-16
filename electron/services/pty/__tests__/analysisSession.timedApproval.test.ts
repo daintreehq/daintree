@@ -12,8 +12,6 @@ const RULE = "─".repeat(COLS);
 const HISTORY = ["● The parser now handles empty input, and its tests pass.", ""];
 const COMMAND = "preview the sample document";
 
-
-
 /** Claude Code's live area at its input row. */
 function promptArea(draft = ""): string[] {
   return [RULE, `❯ ${draft}`, RULE, "  ? for shortcuts"];

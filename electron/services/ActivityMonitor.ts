@@ -1396,9 +1396,7 @@ export class ActivityMonitor {
     const previous = this.choiceClockKey;
     this.choiceClockKey = key;
     this.choiceClockTick =
-      key === previous &&
-      raw !== this.choiceClockRaw &&
-      endsOnDrawnSelector(lines, this.agentId);
+      key === previous && raw !== this.choiceClockRaw && endsOnDrawnSelector(lines, this.agentId);
     this.choiceClockRaw = raw;
     return this.choiceClockTick;
   }
