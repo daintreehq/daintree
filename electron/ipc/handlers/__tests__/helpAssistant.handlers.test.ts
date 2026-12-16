@@ -91,6 +91,7 @@ describe("registerHelpAssistantHandlers", () => {
       daintreeConfirmations: "inherit",
       daintreeConfirmationsExcept: [],
       acceptRemoteControl: true,
+      coordinatorUsageLimit: "ask",
     });
   });
 
@@ -118,6 +119,7 @@ describe("registerHelpAssistantHandlers", () => {
       daintreeConfirmations: "inherit",
       daintreeConfirmationsExcept: [],
       acceptRemoteControl: true,
+      coordinatorUsageLimit: "ask",
     });
   });
 
@@ -269,6 +271,27 @@ describe("registerHelpAssistantHandlers", () => {
     } finally {
       off();
     }
+  });
+
+  it("reads a saved coordinatorUsageLimit, ignores an unknown one, and refuses an unknown write (#18510)", async () => {
+    storeMock.get.mockReturnValue({ coordinatorUsageLimit: "hand-over" });
+    registerHelpAssistantHandlers();
+    const get = ipcMainMock._handlers.get(GET_CHANNEL)!;
+    const set = ipcMainMock._handlers.get(SET_CHANNEL)!;
+    expect(await get(null)).toMatchObject({ coordinatorUsageLimit: "hand-over" });
+
+    storeMock.get.mockReturnValue({ coordinatorUsageLimit: "steal" });
+    expect(await get(null)).toMatchObject({ coordinatorUsageLimit: "ask" });
+
+    storeMock.get.mockReturnValue({});
+    await set(null, { coordinatorUsageLimit: "hand-over" });
+    expect(storeMock.set).toHaveBeenCalledWith(
+      "helpAssistant",
+      expect.objectContaining({ coordinatorUsageLimit: "hand-over" })
+    );
+    storeMock.set.mockClear();
+    await set(null, { coordinatorUsageLimit: "always" as unknown as "ask" });
+    expect(storeMock.set).not.toHaveBeenCalled();
   });
 
   it("neither reads nor writes the retired acceptRemoteMessages (#13496)", async () => {
@@ -592,6 +615,7 @@ describe("registerHelpAssistantHandlers", () => {
       daintreeConfirmations: "inherit",
       daintreeConfirmationsExcept: [],
       acceptRemoteControl: true,
+      coordinatorUsageLimit: "ask",
     });
   });
 

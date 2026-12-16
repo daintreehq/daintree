@@ -306,6 +306,16 @@ function startUsageLimitWatch(): void {
         },
         onRateLimitObserved: (listener) =>
           events.on("agent:rate-limit-observed", ({ terminalId }) => listener(terminalId)),
+        onIncarnationLost: (listener) => {
+          const onLost = (fact: { terminalId: string }) => listener(fact.terminalId);
+          const pty = import("../window/serviceRefs.js").then(({ getPtyClient }) => {
+            const client = getPtyClient();
+            client?.on("incarnation-lost", onLost);
+            return client;
+          });
+          return () => void pty.then((client) => client?.off("incarnation-lost", onLost));
+        },
+        now: Date.now,
         onStateChanged: (listener) =>
           events.on("agent:state-changed", (change) => {
             if (!change.terminalId) return;
@@ -313,7 +323,9 @@ function startUsageLimitWatch(): void {
               terminalId: change.terminalId,
               state: change.state,
               trigger: change.trigger,
-              ...(change.waitingReason !== undefined ? { waitingReason: change.waitingReason } : {}),
+              ...(change.waitingReason !== undefined
+                ? { waitingReason: change.waitingReason }
+                : {}),
               ...(change.terminalClosing === true ? { terminalClosing: true as const } : {}),
             });
           }),

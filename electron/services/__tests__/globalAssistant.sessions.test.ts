@@ -119,7 +119,12 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
 }));
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
 vi.mock("../../window/serviceRefs.js", () => ({
-  getPtyClient: () => ({ on: () => {}, kill: () => {}, cancelPendingInput: () => {} }),
+  getPtyClient: () => ({
+    on: () => {},
+    off: () => {},
+    kill: () => {},
+    cancelPendingInput: () => {},
+  }),
 }));
 vi.mock("../../window/windowRef.js", () => ({ getWindowRegistry: () => null }));
 
@@ -580,6 +585,99 @@ describe("global assistant sessions (#18142)", () => {
         await registry.joinNewGlobalAssistantLaunch(2, third.getState().generation);
         return [first, second, third] as const;
       }
+
+      describe("a coordinator stopped on a usage limit (#18510)", () => {
+        it("hands coordination and its work to the next running session, keeping the limited run open", async () => {
+          const [first, second] = await threeRunning();
+          const outgoing = first.getRunningSession()!.sessionId;
+
+          const to = await registry.handOverLimitedGlobalAssistantCoordination(
+            0,
+            outgoing,
+            () => true,
+            () => true
+          );
+
+          expect(to).toBe(1);
+          expect(coordinating()).toEqual([false, true, false]);
+          expect(work.moved).toEqual([{ from: outgoing, to: second.getRunningSession() }]);
+          expect(first.getState().phase).toBe("running");
+          expect(help.revoked).toEqual([]);
+          expect(help.discards).toEqual([]);
+        });
+
+        it("skips a successor stopped on its own limit", async () => {
+          const [first, second] = await threeRunning();
+          const limited = second.getRunningSession()!.terminalId;
+
+          const to = await registry.handOverLimitedGlobalAssistantCoordination(
+            0,
+            first.getRunningSession()!.sessionId,
+            () => true,
+            (run) => run.terminalId !== limited
+          );
+
+          expect(to).toBe(2);
+          expect(coordinating()).toEqual([false, false, true]);
+        });
+
+        it("moves nothing once the person has changed the coordinator, or the stop no longer holds", async () => {
+          const [first] = await threeRunning();
+          const sessionId = first.getRunningSession()!.sessionId;
+
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              sessionId,
+              () => false,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([true, false, false]);
+
+          await registry.handGlobalAssistantCoordination(2);
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              sessionId,
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([false, false, true]);
+          expect(help.pointer.filter((entry) => entry.startsWith("handover"))).toEqual([
+            "handover-0-2",
+          ]);
+        });
+
+        it("moves nothing for a run that has since been replaced, or when no other session runs", async () => {
+          const first = registry.getGlobalAssistantService(0);
+          await first.ensureSession();
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              first.getRunningSession()!.sessionId,
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+
+          await registry
+            .startNewGlobalAssistantSession("codex", usable)
+            .then((second) =>
+              registry.joinNewGlobalAssistantLaunch(1, second.getState().generation)
+            );
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              "an-earlier-run",
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([true, false, false]);
+        });
+      });
 
       it("keeps the first coordinating as two more start, and hands it to any of them", async () => {
         const [, , third] = await threeRunning();

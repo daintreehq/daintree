@@ -242,6 +242,37 @@ describe("useMainProcessToastListener", () => {
     warn.mockRestore();
   });
 
+  it("hands coordination to the session a usage-limit toast names, and ignores a bad slot (#18510)", async () => {
+    const setCoordinator = vi.fn<(slot: number) => Promise<unknown[]>>(() => Promise.resolve([]));
+    (window.electron as unknown as { help: unknown }).help = {
+      setGlobalAssistantCoordinator: setCoordinator,
+    };
+    renderHook(() => useMainProcessToastListener());
+    const fire = (data?: string) =>
+      act(() => {
+        capturedCallback!({
+          type: "warning",
+          title: "Session 1 hit a usage limit",
+          message: "It still coordinates the workers.",
+          action: {
+            label: "Hand to Session 2",
+            ipcChannel: "help:global-assistant-set-coordinator",
+            data,
+          },
+        });
+      });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fire("1");
+    await act(async () => notifyMock.mock.calls.at(-1)![0].action!.onClick!());
+    expect(setCoordinator).toHaveBeenCalledWith(1);
+    for (const bad of [undefined, "7", "one"]) {
+      fire(bad);
+      await act(async () => notifyMock.mock.calls.at(-1)![0].action!.onClick!());
+    }
+    expect(setCoordinator).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it("hands a failed host restore to the shared host-switch presenter", async () => {
     renderHook(() => useMainProcessToastListener());
     notifyHostSwitchFailureMock.mockClear();

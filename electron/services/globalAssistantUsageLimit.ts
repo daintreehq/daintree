@@ -11,6 +11,14 @@ export const HAND_COORDINATION_TOAST_CHANNEL = "help:global-assistant-set-coordi
 
 type RunRef = { sessionId: string; terminalId: string };
 
+/**
+ * How long a pane holds back a second `agent:rate-limit-observed` after one
+ * (`RATE_LIMIT_OBSERVATION_COOLDOWN_MS` in `TerminalProcess`): a banner seen
+ * again sooner goes unreported, so a sighting this fresh still stands for a
+ * new turn that hits the same limit.
+ */
+export const LIMIT_BANNER_REPORT_GAP_MS = 60_000;
+
 export interface GlobalAssistantStateChange {
   terminalId: string;
   state: AgentState;
@@ -37,11 +45,14 @@ export interface GlobalAssistantUsageLimitDeps {
   notify(toast: MainProcessToastPayload): void;
   onRateLimitObserved(listener: (terminalId: string) => void): () => void;
   onStateChanged(listener: (change: GlobalAssistantStateChange) => void): () => void;
+  /** A PTY the pty host lost: one started again under its id is a new run of the agent. */
+  onIncarnationLost(listener: (terminalId: string) => void): () => void;
+  now(): number;
 }
 
 interface Sighting {
-  /** A depletion banner was seen since the run last took a new turn. */
-  banner: boolean;
+  /** When a depletion banner was last reported, while it still counts. */
+  bannerAt: number | null;
   state?: AgentState;
   waitingReason?: WaitingReason;
 }
@@ -53,16 +64,18 @@ const sessionName = (slot: GlobalAssistantSlot) => `Session ${globalAssistantSes
  * when the one that coordinates is seen stopped, do what the person chose
  * once in Settings: hand coordination on, or offer to. A stop is a limit
  * banner sighted on the pane together with its agent settled waiting on an
- * error, observed in either order; it lasts until the run takes a new turn
- * from input, so a repaint or a flap of the agent's state is never a second
- * stop. Each stop is acted on once, when it begins. Answers the unsubscribe.
+ * error, observed in either order. The banner counts until the run takes a
+ * new turn from input, unless it was reported too recently for a sighting of
+ * it again to be reported, so a repaint is never a second stop and a retry
+ * that hits the same limit is. Each stop is acted on once, when it begins.
+ * Answers the unsubscribe.
  */
 export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitDeps): () => void {
   const sightings = new Map<string, Sighting>();
 
   const limited = (terminalId: string): boolean => {
     const seen = sightings.get(terminalId);
-    return seen?.banner === true && seen.state === "waiting" && seen.waitingReason === "error";
+    return seen?.bannerAt != null && seen.state === "waiting" && seen.waitingReason === "error";
   };
   const usable = (run: RunRef) => !limited(run.terminalId);
 
@@ -77,7 +90,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       return;
     }
     const was = limited(terminalId);
-    const seen = sightings.get(terminalId) ?? { banner: false };
+    const seen = sightings.get(terminalId) ?? { bannerAt: null };
     sightings.set(terminalId, seen);
     change(seen);
     if (!was && limited(terminalId)) void stopped(terminalId, session.slot, session.sessionId);
@@ -129,7 +142,7 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
 
   const offBanner = deps.onRateLimitObserved((terminalId) =>
     update(terminalId, (seen) => {
-      seen.banner = true;
+      seen.bannerAt = deps.now();
     })
   );
   const offState = deps.onStateChanged((change) => {
@@ -138,14 +151,23 @@ export function watchGlobalAssistantUsageLimits(deps: GlobalAssistantUsageLimitD
       return;
     }
     update(change.terminalId, (seen) => {
-      if (change.state === "working" && change.trigger === "input") seen.banner = false;
+      if (
+        change.state === "working" &&
+        change.trigger === "input" &&
+        seen.bannerAt !== null &&
+        deps.now() - seen.bannerAt >= LIMIT_BANNER_REPORT_GAP_MS
+      ) {
+        seen.bannerAt = null;
+      }
       seen.state = change.state;
       seen.waitingReason = change.waitingReason;
     });
   });
+  const offLost = deps.onIncarnationLost((terminalId) => sightings.delete(terminalId));
   return () => {
     offBanner();
     offState();
+    offLost();
     sightings.clear();
   };
 }

@@ -115,9 +115,7 @@ function isValidIdleHibernateMinutes(value: unknown): value is HelpAssistantIdle
   );
 }
 
-function isValidCoordinatorUsageLimit(
-  value: unknown
-): value is HelpAssistantCoordinatorUsageLimit {
+function isValidCoordinatorUsageLimit(value: unknown): value is HelpAssistantCoordinatorUsageLimit {
   return value === "ask" || value === "hand-over";
 }
 

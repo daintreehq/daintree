@@ -3247,6 +3247,7 @@ describe("DaintreeAssistantSettingsTab letting other machines' assistants work h
     loadGlobalHooksAndServers: false,
     daintreeConfirmations: "inherit" as const,
     acceptRemoteControl,
+    coordinatorUsageLimit: "ask" as const,
   });
 
   beforeEach(() => {
