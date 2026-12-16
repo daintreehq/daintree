@@ -473,25 +473,48 @@ function globalTargetRefusal(
 
 /**
  * What a send between the two global sessions refuses (#18280): anything but
- * the message itself. A notice or a reply wait would quote the other's
- * screen, the person's own conversation, and a handback has no status read
- * on a global session's surface to collect it with.
+ * the message itself, held for the other's next prompt when it is mid-turn
+ * (#18509). A notice or a reply wait would quote the other's screen, the
+ * person's own conversation, and a handback has no status read on a global
+ * session's surface to collect it with.
  */
 function globalPeerSendRefusal(
   args: Record<string, unknown>
 ): { code: string; message: string } | null {
-  if (
-    args.notify !== true &&
-    args.waitForReply !== true &&
-    args.handback !== true &&
-    args.whenBusy === undefined
-  ) {
+  if (args.notify !== true && args.waitForReply !== true && args.handback !== true) {
     return null;
   }
   return {
     code: ASSISTANT_TARGET_REFUSALS.globalSendOnly,
     message:
-      "A send to another global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
+      "A send to another global session takes no `notify`, `waitForReply` or `handback`: it answers with a send of its own. Nothing was sent.",
+  };
+}
+
+/**
+ * A global session's status read (#18509): what became of a send it held for
+ * another global session, by that send's `queuedSendToken` and nothing else,
+ * so it never names a terminal or quotes a screen. The refusal, or the token.
+ */
+function globalPeerStatusArgs(
+  args: unknown
+): { ok: true; token: string } | { ok: false; message: string } {
+  const record =
+    typeof args === "object" && args !== null && !Array.isArray(args)
+      ? (args as Record<string, unknown>)
+      : {};
+  const token = record.queuedSendToken;
+  if (
+    typeof token === "string" &&
+    token.length > 0 &&
+    Object.keys(record).every((key) => key === "queuedSendToken")
+  ) {
+    return { ok: true, token };
+  }
+  return {
+    ok: false,
+    message:
+      "A global session reads only what became of a message it held for another global session: pass that send's `queuedSendToken` and nothing else. Nothing was read.",
   };
 }
 
@@ -1172,33 +1195,44 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           typeof record.generation === "number" && Number.isInteger(record.generation)
             ? record.generation
             : undefined;
-        // Only the owned send takes `whenBusy` (#16620), as it does for a worker.
+        // Only the owned send takes `whenBusy` (#16620), as it does for a
+        // worker, save the send between global sessions, which has no other (#18509).
+        const peer = target.scope === "global-peer";
         const ttlSeconds =
-          actionId === "terminal.sendCommandOwned" ? readQueueTtlSeconds(record) : undefined;
+          actionId === "terminal.sendCommandOwned" || peer
+            ? readQueueTtlSeconds(record)
+            : undefined;
         return control.submit(caller, target, {
           command,
           generation,
           handback: record.handback === true,
-          ...(ttlSeconds !== undefined && record.whenBusy === "queue"
+          ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
             ? {
-                whenBusy: {
-                  queue: { ttlSeconds },
-                  // The notice armed for this call follows the held send.
-                  takeNotice: () => {
-                    const notice = pendingNotify;
-                    pendingNotify = undefined;
-                    return notice;
-                  },
-                  onWritten: () => {
-                    const pane = tier === "external" ? null : ownPane();
-                    if (pane !== null) terminalNotify?.supersede(pane, target.terminalId);
-                  },
-                  // A held send answers to the session that queued it through
-                  // its principal, whose end drops it, not this MCP session.
-                  authorize: () => assistantWriteRefusal(driveProjectId),
-                },
+                // No notice: it would quote the peer's screen. A peer changes
+                // no project, so no drive rule holds it; the control still
+                // drops it once either session is gone.
+                whenBusy: { queue: { ttlSeconds }, authorize: () => null },
               }
-            : {}),
+            : ttlSeconds !== undefined && record.whenBusy === "queue"
+              ? {
+                  whenBusy: {
+                    queue: { ttlSeconds },
+                    // The notice armed for this call follows the held send.
+                    takeNotice: () => {
+                      const notice = pendingNotify;
+                      pendingNotify = undefined;
+                      return notice;
+                    },
+                    onWritten: () => {
+                      const pane = tier === "external" ? null : ownPane();
+                      if (pane !== null) terminalNotify?.supersede(pane, target.terminalId);
+                    },
+                    // A held send answers to the session that queued it through
+                    // its principal, whose end drops it, not this MCP session.
+                    authorize: () => assistantWriteRefusal(driveProjectId),
+                  },
+                }
+              : {}),
         });
       }
       if (ASSISTANT_KEYS_TOOLS.has(actionId)) {
@@ -2335,6 +2369,24 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // hook that fires before any other awaiter sees the resolved result.
     const dispatchPromise: Promise<CallToolResultLike> = (async () => {
       try {
+        // A global session's status read is a held peer send's outcome by its
+        // token alone (#18509), answered before any terminal is named or read.
+        if (isGlobalSession() && actionId === TERMINAL_GET_STATUS_TOOL) {
+          emitToolCallStarted(false, false);
+          const read = globalPeerStatusArgs(args);
+          if (!read.ok) {
+            const error = { code: "VALIDATION_ERROR", message: read.message };
+            outcome = { kind: "result", value: { ok: false, error } };
+            return buildToolError(error);
+          }
+          const result = {
+            queuedSend: workerSteerQueue?.status(ownershipOwner, read.token) ?? null,
+          };
+          outcome = { kind: "result", value: { ok: true, result } };
+          return buildToolCallResult(result, {
+            structuredContent: result as unknown as Record<string, unknown>,
+          });
+        }
         // An assistant named by agent messaging (#13496), resolved for the
         // assistant this call came from: in its own project, never itself. No
         // other caller may name one at all, so its refusal reads the same as

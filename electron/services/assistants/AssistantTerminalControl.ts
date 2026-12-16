@@ -413,7 +413,7 @@ const GLOBAL_SEND_ONLY_MESSAGE =
   "The global Assistant is the person's own conversation, so a project's assistant may only send to it and read its status. Nothing was done.";
 
 const GLOBAL_PEER_SEND_ONLY_MESSAGE =
-  "Another global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
+  "Another global session takes a plain send from this one, held for its next prompt when it is mid-turn, nothing else: no keys, interrupt, close, read or handback. Nothing was done.";
 
 const OWN_KEYS_HELD_MESSAGE =
   "The only input at the assistant's prompt since it settled is keys you sent, which can leave text there. Nothing was sent; send once it has settled again.";
@@ -920,7 +920,9 @@ export class AssistantTerminalControl {
       whenBusy?: AssistantWhenBusy;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
-    if (target.scope === "global-peer" && (request.handback || request.whenBusy)) {
+    // A held plain send is typed only at the peer's own settled prompt (#18509),
+    // so it never meets the person's draft or turn; a handback still would.
+    if (target.scope === "global-peer" && request.handback) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.globalSendOnly,
         GLOBAL_PEER_SEND_ONLY_MESSAGE

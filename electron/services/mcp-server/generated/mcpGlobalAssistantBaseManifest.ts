@@ -3098,7 +3098,193 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "terminal",
     danger: "safe",
     description:
-      "Send text as one submission to a terminal: a shell runs it, an agent panel takes it as its next prompt. Returns once accepted, not delivered or run; pass the returned `submissionToken` to a status read to check. Runs with the terminal's privileges.",
+      'Withdraw text held for a busy agent with `whenBusy: "queue"` before it is typed. Text already going in stays; the answer says which.',
+    enabled: true,
+    id: "terminal.cancelQueuedSend",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        terminalId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 512,
+          description: "The terminal it was held for.",
+        },
+        queuedSendToken: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "A held send's `queuedSendToken`.",
+        },
+      },
+      required: ["terminalId", "queuedSendToken"],
+    },
+    keywords: ["cancel", "queued", "held", "send", "withdraw"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: false,
+    },
+    name: "terminal.cancelQueuedSend",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        cancelled: {
+          type: "boolean",
+          description: "False once it ended or went to the terminal.",
+        },
+        queuedSend: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["queued", "delivered", "superseded", "dropped", "cancelled", "unconfirmed"],
+              description:
+                "`delivered` was written, not acted on; `unconfirmed` may have been, and is never resent.",
+            },
+            queuedAt: {
+              type: "number",
+            },
+            expiresAt: {
+              type: "number",
+            },
+            waitingOn: {
+              type: "string",
+            },
+            submissionToken: {
+              type: "string",
+            },
+            supersededBy: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+              enum: [
+                "typed",
+                "restarted",
+                "target-gone",
+                "session-gone",
+                "not-allowed",
+                "expired",
+                "stopped",
+              ],
+            },
+            endedAt: {
+              type: "number",
+            },
+          },
+          required: ["status", "queuedAt", "expiresAt"],
+          additionalProperties: false,
+        },
+      },
+      required: ["cancelled", "queuedSend"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Cancel held terminal message",
+  },
+  {
+    band: "reversible",
+    category: "terminal",
+    danger: "safe",
+    description:
+      "What became of a message you held for another global session: queued, delivered (written, not acted on), superseded, dropped and why, cancelled. Takes its `queuedSendToken` alone; nothing of that session's screen.",
+    enabled: true,
+    id: "terminal.getStatus",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        queuedSendToken: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "A held send's `queuedSendToken`.",
+        },
+      },
+      required: ["queuedSendToken"],
+    },
+    keywords: ["queued", "held", "send", "delivered"],
+    kind: "query",
+    name: "terminal.getStatus",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        queuedSend: {
+          anyOf: [
+            {
+              type: "object",
+              properties: {
+                status: {
+                  type: "string",
+                  enum: [
+                    "queued",
+                    "delivered",
+                    "superseded",
+                    "dropped",
+                    "cancelled",
+                    "unconfirmed",
+                  ],
+                  description:
+                    "`delivered` was written, not acted on; `unconfirmed` may have been, and is never resent.",
+                },
+                queuedAt: {
+                  type: "number",
+                },
+                expiresAt: {
+                  type: "number",
+                },
+                waitingOn: {
+                  type: "string",
+                },
+                submissionToken: {
+                  type: "string",
+                },
+                supersededBy: {
+                  type: "string",
+                },
+                reason: {
+                  type: "string",
+                  enum: [
+                    "typed",
+                    "restarted",
+                    "target-gone",
+                    "session-gone",
+                    "not-allowed",
+                    "expired",
+                    "stopped",
+                  ],
+                },
+                endedAt: {
+                  type: "number",
+                },
+              },
+              required: ["status", "queuedAt", "expiresAt"],
+              additionalProperties: false,
+            },
+            {
+              type: "null",
+            },
+          ],
+          description: "Null for a token you didn't hold, or one this host forgot on restart.",
+        },
+      },
+      required: ["queuedSend"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Get terminal status",
+  },
+  {
+    band: "reversible",
+    category: "terminal",
+    danger: "safe",
+    description:
+      'Send a message to another global session in `assistant.list`\'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or with `whenBusy: "queue"` held for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.',
     enabled: true,
     id: "terminal.sendCommand",
     inputSchema: {
@@ -3150,6 +3336,18 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           minimum: 1,
           maximum: 1800,
         },
+        whenBusy: {
+          description:
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed.",
+          type: "string",
+          enum: ["refuse", "queue"],
+        },
+        queueTtlSeconds: {
+          description: "Seconds held text waits before it is dropped (60-3600, default 1800).",
+          type: "integer",
+          minimum: 60,
+          maximum: 3600,
+        },
       },
       required: ["terminalId", "command"],
     },
@@ -3171,9 +3369,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           description: "The submitted text, cut past 1024 characters: an echo, not a receipt.",
         },
         submissionToken: {
-          type: "string",
           description:
-            "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart.",
+            "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart. Absent when held.",
+          type: "string",
         },
         message: {
           type: "string",
@@ -3219,8 +3417,22 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           required: ["terminalId", "outcome"],
           additionalProperties: false,
         },
+        queued: {
+          type: "boolean",
+        },
+        queuedSendToken: {
+          description: "Set when held: read it by this.",
+          type: "string",
+        },
+        expiresAt: {
+          type: "number",
+        },
+        supersededToken: {
+          description: "Your held text this replaces, now unsent.",
+          type: "string",
+        },
       },
-      required: ["sent", "terminalId", "command", "submissionToken", "message"],
+      required: ["sent", "terminalId", "command", "message"],
       additionalProperties: false,
     },
     requiresArgs: true,
