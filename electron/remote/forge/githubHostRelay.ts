@@ -63,14 +63,16 @@ export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProvider
 
   async function shellFor(repo: unknown, write = false): Promise<ClientEndpoint | null> {
     const asking = caller();
-    if (isRemoteView(asking)) return asking;
-    // A change asked for from a window that has since closed is never made
-    // with another machine's account instead.
-    if (write && asking?.kind === "remote-view") {
-      throw new AppError({
-        code: "HOST_DISCONNECTED",
-        message: "The window that asked for this GitHub change has closed",
-      });
+    if (asking !== null && asking.kind === "remote-view") {
+      if (!asking.isClosed()) return asking;
+      // A change asked for from a window that has since closed is never made
+      // with another machine's account instead.
+      if (write) {
+        throw new AppError({
+          code: "HOST_DISCONNECTED",
+          message: "The window that asked for this GitHub change has closed",
+        });
+      }
     }
     const projectPath = (repo as Partial<RepoRef> | null | undefined)?.projectPath;
     if (typeof projectPath !== "string" || projectPath.length === 0) return null;

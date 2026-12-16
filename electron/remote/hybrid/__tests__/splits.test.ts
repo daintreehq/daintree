@@ -1473,6 +1473,7 @@ describe("forge credentials from a remote window (#18513)", () => {
         local,
         remote,
       });
+      await new Promise((resolve) => setTimeout(resolve, 0));
       const setHost = remote.mock.calls.filter(([, r]) => r?.[1] === "enterprise.setHost");
       return { answer, setHost };
     };
@@ -1486,8 +1487,35 @@ describe("forge credentials from a remote window (#18513)", () => {
       ],
     ]);
     expect((await run("ghe.acme.test", "ghe.acme.test")).setHost).toEqual([]);
+    // A host with another server is given this computer's.
+    expect((await run("ghe.acme.test", "ghe.other.test")).setHost).toHaveLength(1);
     // The host keeps a server of its own while this computer has none.
     expect((await run(null, "ghe.other.test")).setHost).toEqual([]);
+  });
+
+  it("answers the status without waiting on the host, and never undoes a server change", async () => {
+    const split = HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit;
+    let answerHost!: (status: unknown) => void;
+    const remote = vi.fn((_channel?: string, replacement?: unknown[]) =>
+      replacement?.[1] === "enterprise.status"
+        ? new Promise((resolve) => (answerHost = resolve))
+        : Promise.resolve({ ok: true, host: "ghe.new.test" })
+    );
+    const call = (args: unknown[], local: () => Promise<unknown>) =>
+      split({ hostId: "studio", webContentsId: REMOTE_SENDER, args, local, remote });
+
+    await expect(
+      call(["daintree.github", "enterprise.status", {}], async () => ({ host: "ghe.old.test" }))
+    ).resolves.toEqual({ host: "ghe.old.test" });
+    await call(["daintree.github", "enterprise.setHost", { host: "ghe.new.test" }], async () => ({
+      ok: true,
+      host: "ghe.new.test",
+    }));
+    answerHost({ host: null });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The explicit change reached the host; the older read's sync didn't follow it.
+    expect(remote.mock.calls.filter(([, r]) => r === undefined)).toHaveLength(1);
+    expect(remote.mock.calls.filter(([, r]) => r?.[1] === "enterprise.setHost")).toEqual([]);
   });
 
   it("sets the Enterprise server on both machines, answering with this one's result", async () => {

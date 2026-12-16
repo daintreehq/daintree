@@ -592,25 +592,27 @@ function enterpriseServer(status: unknown): string | null | undefined {
   return typeof host === "string" || host === null ? host : undefined;
 }
 
+/** Bumped by every explicit server change, so an older status read never undoes one. */
+let enterpriseServerChanges = 0;
+
 /**
  * The host recognises an Enterprise Server's remotes only by the server's
  * name, so a host that doesn't have this computer's is given it when the
- * account is shown. A host left with a server of its own while this computer
- * has none keeps it, for when no computer is connected.
+ * account is shown. In the background: the status answer never waits on the
+ * host. A host left with a server of its own while this computer has none
+ * keeps it, for when no computer is connected.
  */
-async function syncEnterpriseServer(
-  status: unknown,
-  remote: Parameters<HybridSplit>[0]["remote"]
-): Promise<void> {
+function syncEnterpriseServer(status: unknown, remote: Parameters<HybridSplit>[0]["remote"]): void {
   const server = enterpriseServer(status);
   if (typeof server !== "string") return;
-  try {
+  const generation = enterpriseServerChanges;
+  void (async () => {
     const hosts = await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_STATUS, {}]);
-    if (enterpriseServer(hosts) === server) return;
+    if (enterpriseServer(hosts) === server || generation !== enterpriseServerChanges) return;
     await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
-  } catch {
-    // This computer's status stands; the host catches up the next time it's shown.
-  }
+  })().catch(() => {
+    // The host catches up the next time the account is shown.
+  });
 }
 
 /**
@@ -625,11 +627,12 @@ const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
   if (pluginId !== GITHUB_PLUGIN_ID || typeof channel !== "string") return remote();
   if (channel === ENTERPRISE_STATUS) {
     const status = await local();
-    await syncEnterpriseServer(status, remote);
+    syncEnterpriseServer(status, remote);
     return status;
   }
   if (ENTERPRISE_CREDENTIAL_CHANNELS.has(channel)) return local();
   if (channel !== ENTERPRISE_SET_HOST) return remote();
+  enterpriseServerChanges++;
   const result = await local();
   await remote();
   return result;
