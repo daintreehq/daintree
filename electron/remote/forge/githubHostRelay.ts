@@ -61,9 +61,17 @@ export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProvider
   const routed = new WeakMap<object, AnyForgeProviderImpl>();
   const caller = deps.caller ?? currentLinkCaller;
 
-  async function shellFor(repo: unknown): Promise<ClientEndpoint | null> {
+  async function shellFor(repo: unknown, write = false): Promise<ClientEndpoint | null> {
     const asking = caller();
     if (isRemoteView(asking)) return asking;
+    // A change asked for from a window that has since closed is never made
+    // with another machine's account instead.
+    if (write && asking?.kind === "remote-view") {
+      throw new AppError({
+        code: "HOST_DISCONNECTED",
+        message: "The window that asked for this GitHub change has closed",
+      });
+    }
     const projectPath = (repo as Partial<RepoRef> | null | undefined)?.projectPath;
     if (typeof projectPath !== "string" || projectPath.length === 0) return null;
     const driver = await deps.remoteDriverFor(projectPath);
@@ -76,7 +84,7 @@ export function createGitHubHostRouter(deps: GitHubHostRelayDeps): ForgeProvider
     const repo = named === undefined && repoIsOptional(path) ? undefined : relayRepoRef(named);
     // A repository this can't describe safely stays with the host's provider.
     if (repo === null) return local();
-    const shell = await shellFor(named);
+    const shell = await shellFor(named, GITHUB_RELAY_OPERATIONS[path] === "write");
     if (!shell) return local();
     const sent = args.map((arg, i) => (i === index ? repo : arg));
     let answer: unknown;

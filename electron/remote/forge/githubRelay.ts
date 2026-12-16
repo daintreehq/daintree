@@ -144,9 +144,12 @@ export function relayRepoRef(value: unknown): RepoRef | null {
   return { host, owner, repo, rawData: null };
 }
 
-/** What the host tells the person when the Shell driving its work has no GitHub credential. */
+/**
+ * What the host tells the person when the Shell their window is on has no
+ * GitHub credential. Worded as the provider's own "token not configured" so
+ * the renderer offers to configure one.
+ */
 export function noShellCredentialMessage(host: string): string {
-  return host.toLowerCase() === "github.com"
-    ? "GitHub isn't signed in on the computer you're working from. Add a token under Settings, Code forge."
-    : `GitHub isn't signed in for ${host} on the computer you're working from. Add a token under Settings, Code forge.`;
+  const server = host.toLowerCase() === "github.com" ? "" : ` for ${host}`;
+  return `GitHub token not configured${server} on the computer you're working from. Add one under Settings, Code forge.`;
 }

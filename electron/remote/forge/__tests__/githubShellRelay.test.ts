@@ -145,7 +145,7 @@ describe("answerGitHubRelay", () => {
     });
     expect(impl.mergePR).not.toHaveBeenCalled();
 
-    const release = expectForgeWrite(HOST);
+    const release = expectForgeWrite(HOST, VIEW);
     await expect(ask({ path: "mergePR", args: [REPO, 7] }, impl)).resolves.toEqual({
       ok: true,
       value: { merged: true },
@@ -157,9 +157,19 @@ describe("answerGitHubRelay", () => {
     });
   });
 
+  it("doesn't let one view's write in flight open writes through another view", async () => {
+    showHostProject(VIEW);
+    showHostProject(VIEW + 1);
+    const release = expectForgeWrite(HOST, VIEW);
+    await expect(
+      ask({ path: "mergePR", args: [REPO, 7] }, fakeImpl(true), { webContentsId: VIEW + 1 })
+    ).rejects.toMatchObject({ code: "PERMISSION" });
+    release();
+  });
+
   it("doesn't let one host's write in flight open writes for another host", async () => {
     showHostProject(VIEW, "other-host");
-    const release = expectForgeWrite(HOST);
+    const release = expectForgeWrite(HOST, VIEW);
     await expect(
       ask({ path: "mergePR", args: [REPO, 7] }, fakeImpl(true), {
         hostId: "other-host",

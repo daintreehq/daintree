@@ -1440,7 +1440,7 @@ describe("forge credentials from a remote window (#18513)", () => {
     expect(getChannelLocality(CHANNELS.PLUGIN_INVOKE)).toBe("hybrid");
     expect(HYBRID_HOST_LEGS).toContain(CHANNELS.PLUGIN_INVOKE);
     for (const channel of [
-      "enterprise.status",
+      "enterprise.testToken",
       "enterprise.saveToken",
       "enterprise.commitImport",
     ]) {
@@ -1457,6 +1457,37 @@ describe("forge credentials from a remote window (#18513)", () => {
       await expect(answer).resolves.toBe("host");
       expect(local).not.toHaveBeenCalled();
     }
+  });
+
+  it("gives the host this computer's Enterprise server when the account is shown", async () => {
+    const status = (host: string | null) => ({ host, hasToken: false, staleTokenHost: null });
+    const run = async (here: string | null, there: string | null) => {
+      const local = vi.fn(async () => status(here));
+      const remote = vi.fn(async (_channel?: string, replacement?: unknown[]) =>
+        replacement?.[1] === "enterprise.status" ? status(there) : { ok: true, host: here }
+      );
+      const answer = await (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+        hostId: "studio",
+        webContentsId: REMOTE_SENDER,
+        args: ["daintree.github", "enterprise.status", {}],
+        local,
+        remote,
+      });
+      const setHost = remote.mock.calls.filter(([, r]) => r?.[1] === "enterprise.setHost");
+      return { answer, setHost };
+    };
+
+    const unsynced = await run("ghe.acme.test", null);
+    expect(unsynced.answer).toEqual(status("ghe.acme.test"));
+    expect(unsynced.setHost).toEqual([
+      [
+        CHANNELS.PLUGIN_INVOKE,
+        ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
+      ],
+    ]);
+    expect((await run("ghe.acme.test", "ghe.acme.test")).setHost).toEqual([]);
+    // The host keeps a server of its own while this computer has none.
+    expect((await run(null, "ghe.other.test")).setHost).toEqual([]);
   });
 
   it("sets the Enterprise server on both machines, answering with this one's result", async () => {

@@ -147,7 +147,7 @@ describe("GitHub host router", () => {
     const { routed } = route(impl, endpoint);
     await expect(routed.getPR(REPO, 7)).rejects.toMatchObject({
       code: "PERMISSION",
-      message: expect.stringContaining("Settings, Code forge"),
+      message: expect.stringContaining("token not configured"),
     });
     await expect(routed.getPR({ ...REPO, host: "ghe.acme.test" }, 7)).rejects.toThrow(
       "ghe.acme.test"
@@ -172,6 +172,21 @@ describe("GitHub host router", () => {
     asking.close();
     const { routed } = route(impl, driving.endpoint, asking.endpoint);
     await expect(routed.getPR(REPO, 7)).resolves.toBe("driving");
+  });
+
+  it("makes no change asked for from a window that has since closed", async () => {
+    const impl = fakeImpl();
+    const asking = driver(async () => ({ ok: true, value: "asking" }));
+    const driving = driver(async () => ({ ok: true, value: "driving" }));
+    asking.close();
+    await expect(
+      route(impl, driving.endpoint, asking.endpoint).routed.mergePR(REPO, 7)
+    ).rejects.toMatchObject({ code: "HOST_DISCONNECTED" });
+    await expect(route(impl, null, asking.endpoint).routed.mergePR(REPO, 7)).rejects.toMatchObject({
+      code: "HOST_DISCONNECTED",
+    });
+    expect(driving.request).not.toHaveBeenCalled();
+    expect(impl.mergePR).not.toHaveBeenCalled();
   });
 
   it("relays the account's rate limit for a remote call, and keeps it here otherwise", async () => {

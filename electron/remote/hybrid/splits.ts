@@ -577,13 +577,41 @@ const githubCredentialHere: HybridSplit = ({ args, local, remote }) =>
 const GITHUB_PLUGIN_ID = "daintree.github";
 const ENTERPRISE_SET_HOST = "enterprise.setHost";
 const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
-  "enterprise.status",
   "enterprise.testToken",
   "enterprise.saveToken",
   "enterprise.clearToken",
   "enterprise.previewImport",
   "enterprise.commitImport",
 ]);
+
+const ENTERPRISE_STATUS = "enterprise.status";
+
+function enterpriseServer(status: unknown): string | null | undefined {
+  if (!status || typeof status !== "object") return undefined;
+  const host = (status as { host?: unknown }).host;
+  return typeof host === "string" || host === null ? host : undefined;
+}
+
+/**
+ * The host recognises an Enterprise Server's remotes only by the server's
+ * name, so a host that doesn't have this computer's is given it when the
+ * account is shown. A host left with a server of its own while this computer
+ * has none keeps it, for when no computer is connected.
+ */
+async function syncEnterpriseServer(
+  status: unknown,
+  remote: Parameters<HybridSplit>[0]["remote"]
+): Promise<void> {
+  const server = enterpriseServer(status);
+  if (typeof server !== "string") return;
+  try {
+    const hosts = await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_STATUS, {}]);
+    if (enterpriseServer(hosts) === server) return;
+    await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
+  } catch {
+    // This computer's status stands; the host catches up the next time it's shown.
+  }
+}
 
 /**
  * A plugin call runs on the host, except the GitHub Enterprise Server account:
@@ -595,6 +623,11 @@ const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
 const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
   const [pluginId, channel] = args;
   if (pluginId !== GITHUB_PLUGIN_ID || typeof channel !== "string") return remote();
+  if (channel === ENTERPRISE_STATUS) {
+    const status = await local();
+    await syncEnterpriseServer(status, remote);
+    return status;
+  }
   if (ENTERPRISE_CREDENTIAL_CHANNELS.has(channel)) return local();
   if (channel !== ENTERPRISE_SET_HOST) return remote();
   const result = await local();

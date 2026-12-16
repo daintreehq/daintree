@@ -52,22 +52,27 @@ export const FORGE_WRITE_CHANNELS: ReadonlySet<string> = new Set([
   CHANNELS.FORGE_REQUEST_REVIEWERS,
 ]);
 
-/** Forge writes this machine's views have in flight, per host. */
-const writesInFlight = new Map<HostId, number>();
+/** Forge writes this machine's views have in flight, per view and the host it sent them to. */
+const writesInFlight = new Map<string, number>();
+
+function writeKey(hostId: HostId, webContentsId: number): string {
+  return `${hostId}\0${webContentsId}`;
+}
 
 /**
- * Note a forge write a view here sent `hostId`, for as long as it is in
- * flight. Returns its release, which is safe to call more than once.
+ * Note a forge write the view `webContentsId` here sent `hostId`, for as long
+ * as it is in flight. Returns its release, which is safe to call more than once.
  */
-export function expectForgeWrite(hostId: HostId): () => void {
-  writesInFlight.set(hostId, (writesInFlight.get(hostId) ?? 0) + 1);
+export function expectForgeWrite(hostId: HostId, webContentsId: number): () => void {
+  const key = writeKey(hostId, webContentsId);
+  writesInFlight.set(key, (writesInFlight.get(key) ?? 0) + 1);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    const left = (writesInFlight.get(hostId) ?? 1) - 1;
-    if (left > 0) writesInFlight.set(hostId, left);
-    else writesInFlight.delete(hostId);
+    const left = (writesInFlight.get(key) ?? 1) - 1;
+    if (left > 0) writesInFlight.set(key, left);
+    else writesInFlight.delete(key);
   };
 }
 
@@ -118,8 +123,8 @@ function operation(
 /**
  * Answer one GitHub operation a host asked for, with this machine's
  * credential. Reads are answered for any view here bound to that host; a
- * write only while a view here is sending that host a forge write, so a host
- * can't change anything on GitHub that nobody here asked for.
+ * write only through a view that is sending that host a forge write, so a
+ * host can't change anything on GitHub that nobody here asked for.
  */
 export async function answerGitHubRelay(
   request: ViewReverseRequest,
@@ -129,7 +134,10 @@ export async function answerGitHubRelay(
   if (!parsed.success) throw refuse("Malformed GitHub request");
   const { path, args } = parsed.data;
   requireHostView(request);
-  if (GITHUB_RELAY_OPERATIONS[path] === "write" && !writesInFlight.has(request.hostId)) {
+  if (
+    GITHUB_RELAY_OPERATIONS[path] === "write" &&
+    !writesInFlight.has(writeKey(request.hostId, request.webContentsId))
+  ) {
     throw refuse(
       "GitHub changes for a host's project are made only when a window on this computer asks for them",
       "PERMISSION"
@@ -174,8 +182,8 @@ export function installGitHubShellRelay(
     registerReverseRequestMethod(GITHUB_RELAY_METHOD, (request) =>
       answerGitHubRelay(request, deps)
     ),
-    interceptForwardedInvokes(({ hostId, channel }) =>
-      FORGE_WRITE_CHANNELS.has(channel) ? expectForgeWrite(hostId) : undefined
+    interceptForwardedInvokes(({ hostId, webContentsId, channel }) =>
+      FORGE_WRITE_CHANNELS.has(channel) ? expectForgeWrite(hostId, webContentsId) : undefined
     ),
   ];
   return () => {
