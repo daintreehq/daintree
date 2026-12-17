@@ -2357,7 +2357,10 @@ export class TerminalProcess {
         { read: () => rawHandbackText(t.semanticBuffer), rendered: false },
       ],
       delivered,
-      now
+      now,
+      // An ellipsis in place of the summary is the reply still being written
+      // (#18508): reporting it would end a wait on it. A settle still takes it.
+      { skipProvisional: t.agentState === "working" }
     );
     if (hit === undefined) return;
     const changed = tracker.noteReported(

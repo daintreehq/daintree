@@ -556,6 +556,54 @@ describe("TerminalProcess handback requests (#12488)", () => {
     terminal.dispose();
   });
 
+  it("holds back an ellipsis-only marker while working and takes the real summary after it (#18508)", async () => {
+    vi.useFakeTimers();
+    ptyOnDataCallback = null;
+    const seen: Array<string | null> = [];
+    const off = events.on("agent:handback-observed", (payload) =>
+      seen.push(payload.handback.message)
+    );
+    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    terminal.getInfo().agentState = "working";
+
+    ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: ... END-k7f3qa\r\n");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(seen).toEqual([]);
+    expect(terminal.getInfo().lastHandback).toBeUndefined();
+    expect(terminal.getInfo().handbackTracker?.deliveredRequests()).toHaveLength(1);
+
+    ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: wrote the migration END-k7f3qa\r\n");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seen).toEqual(["wrote the migration"]);
+    off();
+    vi.useRealTimers();
+    terminal.dispose();
+  });
+
+  it("reports an ellipsis-only marker once the agent has stopped (#18508)", async () => {
+    vi.useFakeTimers();
+    ptyOnDataCallback = null;
+    const seen: Array<string | null> = [];
+    const off = events.on("agent:handback-observed", (payload) =>
+      seen.push(payload.handback.message)
+    );
+    const terminal = createTerminal({ launchAgentId: "claude", handbackCode: "k7f3qa" });
+    terminal.getInfo().agentState = "working";
+
+    ptyOnDataCallback!("DAINTREE-DONE-k7f3qa: \u2026 END-k7f3qa\r\n");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seen).toEqual([]);
+
+    terminal.getInfo().agentState = "waiting";
+    ptyOnDataCallback!("\r\n");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(seen).toEqual(["\u2026"]);
+    expect(terminal.getInfo().handbackTracker?.deliveredRequests()).toEqual([]);
+    off();
+    vi.useRealTimers();
+    terminal.dispose();
+  });
+
   it("reports a scheduled run's launch marker only once it retires the code (#15982)", async () => {
     vi.useFakeTimers();
     ptyOnDataCallback = null;

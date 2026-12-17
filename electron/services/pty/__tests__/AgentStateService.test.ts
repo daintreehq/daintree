@@ -1882,6 +1882,20 @@ describe("AgentStateService handback detection (#12488)", () => {
     expect(terminal.lastHandback).toEqual(expected);
   });
 
+  it("publishes an ellipsis-only marker as the agent settles: a stopped agent may mean it (#18508)", () => {
+    const service = new AgentStateService();
+    const terminal = askedTerminal([
+      "\u23fa Done.",
+      `  DAINTREE-DONE-${CODE}: ... END-${CODE}`,
+      "> ",
+    ]);
+    const payloads = capturePayloads();
+
+    service.updateAgentState(terminal, { type: "prompt" }, "activity", 1.0, "prompt");
+
+    expect(payloads[0]?.lastHandback).toMatchObject({ message: "...", report: "done" });
+  });
+
   it("publishes a needs-you marker on an ordinary request, with no report to the runs (#16190)", () => {
     const service = new AgentStateService();
     const terminal = askedTerminal([

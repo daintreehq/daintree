@@ -127,6 +127,19 @@ function capMessage(message: string): HandbackMatch {
 }
 
 /**
+ * A summary that is only an ellipsis: what a TUI paints in the marker while
+ * the reply is still being written (#18508), so it is no answer while the
+ * agent works. A settled agent may still mean it. Exactly the ellipsis, once
+ * the spaces a wrapped row leaves in it are gone: any other run of dots could
+ * be an answer.
+ */
+export function isProvisionalHandbackMessage(message: string | null): boolean {
+  if (message === null) return false;
+  const compact = message.replace(/\s+/g, "");
+  return compact === "..." || compact === "\u2026";
+}
+
+/**
  * The most recent complete, non-echo marker pair for `code` in `text`, which
  * must already be plain text (no ANSI) with rows separated by `\n`.
  *
@@ -135,7 +148,7 @@ function capMessage(message: string): HandbackMatch {
  * raw stream a newline can sit between fragments painted anywhere.
  */
 export function detectHandback(input: string, code: string, rendered = true): HandbackMatch | null {
-  return scanHandback(input, code, rendered).match;
+  return scanHandback(input, code, rendered, false).match;
 }
 
 interface Opening {
@@ -175,14 +188,22 @@ function openingsOf(text: string, code: string): Opening[] {
 function scanHandback(
   input: string,
   code: string,
-  rendered: boolean
-): { match: HandbackMatch | null; report: HandbackReport; statusLine: boolean } {
-  if (!input) return { match: null, report: "done", statusLine: false };
+  rendered: boolean,
+  skipProvisional: boolean
+): {
+  match: HandbackMatch | null;
+  report: HandbackReport;
+  statusLine: boolean;
+  /** A capture was passed over as provisional. */
+  provisional: boolean;
+} {
+  if (!input) return { match: null, report: "done", statusLine: false, provisional: false };
   const text = rendered ? rejoinHyphenRowBreaks(input) : input;
   const end = handbackEndMarker(code);
   const openings = openingsOf(text, code);
 
   let statusLine = false;
+  let provisional = false;
   const captures: Array<{ body: string; report: HandbackReport }> = [];
   let index = 0;
   while (index < openings.length) {
@@ -212,9 +233,15 @@ function scanHandback(
     // `>` gutter, while the raw capture keeps a `>` that closes the placeholder
     // at the start of a continuation row, which gutter stripping removes.
     if (isEchoedInstruction(capture) || isEchoedInstruction(message)) continue;
-    return { match: capMessage(message), report, statusLine };
+    // Passed over rather than ending the scan, so an earlier real summary
+    // still answers.
+    if (skipProvisional && isProvisionalHandbackMessage(message)) {
+      provisional = true;
+      continue;
+    }
+    return { match: capMessage(message), report, statusLine, provisional };
   }
-  return { match: null, report: "done", statusLine };
+  return { match: null, report: "done", statusLine, provisional };
 }
 
 // Cursor movement: up/down/forward/back, next/previous line, column, row and
@@ -292,7 +319,8 @@ export function keepFirstObservation(
  * shows, so a TUI that paints by cursor addressing or cell diffs still reads
  * as text. The raw semantic buffer follows as the fallback for a screen that
  * has not caught up with the last chunk. Neither can manufacture a false hit —
- * the code is fresh — so reading both only adds recall.
+ * the code is fresh — so reading both only adds recall. `skipProvisional`
+ * passes over ellipsis-only summaries, for a sample taken while the agent works.
  */
 export interface HandbackTextSource {
   read: () => string;
@@ -303,23 +331,31 @@ export interface HandbackTextSource {
 export function findHandback(
   sources: readonly HandbackTextSource[],
   requests: readonly HandbackRequest[],
-  observedAt: number
+  observedAt: number,
+  options: { skipProvisional?: boolean } = {}
 ): HandbackHit | undefined {
   if (requests.length === 0) return undefined;
   // Codes the rendered screen shows only on a status line. The raw stream is
   // not asked to overrule that: it turns the carriage return a spinner repaints
   // with into a row break, so the spinner glyph falls off the marker's row.
-  const statusLineOnly = new Set<string>();
+  // Likewise for one it shows only with an ellipsis for a summary: raw bytes
+  // the screen has since painted over could read as a summary.
+  const screenOnly = new Set<string>();
   for (const source of sources) {
     const text = source.read();
     if (!text) continue;
     // Latest request first: it is the one the agent is answering.
     for (const request of [...requests].reverse()) {
-      if (!source.rendered && statusLineOnly.has(request.code)) continue;
+      if (!source.rendered && screenOnly.has(request.code)) continue;
       const run = request.instruction === "run";
-      const { match, report, statusLine } = scanHandback(text, request.code, source.rendered);
+      const { match, report, statusLine, provisional } = scanHandback(
+        text,
+        request.code,
+        source.rendered,
+        options.skipProvisional === true
+      );
       if (!match) {
-        if (source.rendered && statusLine) statusLineOnly.add(request.code);
+        if (source.rendered && (statusLine || provisional)) screenOnly.add(request.code);
         continue;
       }
       return {
