@@ -727,8 +727,13 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
     // (#8865) and on recent user input (#10925), but this direct promotion is
     // a parallel path into agentStateService; gate it on both windows so
     // neither a focus-triggered TUI repaint nor a mouse-report-driven redraw
-    // from scrolling a mouse-reporting TUI can flip a settled agent to busy.
-    if (this.activityMonitor?.isFocusSuppressed() || this.activityMonitor?.isRecentUserInput()) {
+    // from scrolling a mouse-reporting TUI can flip a settled agent to busy;
+    // nor can a selector's countdown the monitor read as a clock tick (#18515).
+    if (
+      this.activityMonitor?.isFocusSuppressed() ||
+      this.activityMonitor?.isRecentUserInput() ||
+      this.activityMonitor?.isChoiceClockTicking()
+    ) {
       return;
     }
     if (result.stateHint === "busy" && this.terminalInfo.agentState === state) {
