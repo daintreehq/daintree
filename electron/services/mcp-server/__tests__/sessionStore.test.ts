@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MCP_GRANT_MAX_LIFETIME_MS,
   MCP_GRANT_TTL_MS,
-  MCP_PANE_SESSION_CAP,
+  MCP_PRINCIPAL_SESSION_CAP,
   MCP_SSE_IDLE_TIMEOUT_MS,
   MCP_TIER_ELEVATION_TTL_MS,
   type HelpAssistantTier,
@@ -1685,7 +1685,7 @@ describe("SessionStore pane-bearer sessions never idle out (#13635)", () => {
   });
 
   it("retires a pane's least recently used session at the cap, and leaves other panes alone", () => {
-    const ids = Array.from({ length: MCP_PANE_SESSION_CAP }, (_, i) => `a-${i}`);
+    const ids = Array.from({ length: MCP_PRINCIPAL_SESSION_CAP }, (_, i) => `a-${i}`);
     const sessions = ids.map((id) => filePaneHttp(id, "principal-a"));
     filePaneHttp("b-0", "principal-b");
     // A request on the oldest makes the second-oldest the one to go.
@@ -1700,6 +1700,26 @@ describe("SessionStore pane-bearer sessions never idle out (#13635)", () => {
     }
   });
 
+  it("retires a Streamable session before an older SSE stream at the cap, and an SSE stream only when no other is left (#18517)", () => {
+    const fileSse = (id: string) => {
+      const session: McpSseSession = { ...fakeSseSession(), idleTimer: undefined };
+      session.idleTimer = store.armIdleTimer(id, "sse", "principal-a");
+      store.sessions.set(id, session);
+    };
+    fileSse("agent-stream");
+    for (let i = 1; i < MCP_PRINCIPAL_SESSION_CAP; i++) filePaneHttp(`call-${i}`, "principal-a");
+
+    filePaneHttp("call-new", "principal-a");
+    expect(store.sessions.has("agent-stream")).toBe(true);
+    expect(store.httpSessions.has("call-1")).toBe(false);
+
+    for (let i = 1; i < MCP_PRINCIPAL_SESSION_CAP; i++) fileSse(`stream-${i}`);
+    expect(store.httpSessions.size).toBe(0);
+    fileSse("stream-new");
+    expect(store.sessions.has("agent-stream")).toBe(false);
+    expect(store.sessions.size).toBe(MCP_PRINCIPAL_SESSION_CAP);
+  });
+
   it("still finds a pane session filed after a drain cleared its ownership binding", () => {
     // An /mcp initialize binds its principal before awaiting the body; a stop()
     // in between drains the ledger, and the handshake then files the session.
@@ -1707,9 +1727,9 @@ describe("SessionStore pane-bearer sessions never idle out (#13635)", () => {
     store.drain();
     filePaneHttp("late", "principal-a");
 
-    expect(store.paneSessionsOf("principal-a")).toEqual(["late"]);
+    expect(store.principalSessionsOf("principal-a")).toEqual(["late"]);
     store.revokeSession("late");
-    expect(store.paneSessionsOf("principal-a")).toEqual([]);
+    expect(store.principalSessionsOf("principal-a")).toEqual([]);
   });
 
   it("forgets a pane session on teardown, so a reused id is idle-reaped again", () => {

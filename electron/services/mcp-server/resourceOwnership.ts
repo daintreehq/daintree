@@ -38,8 +38,8 @@ import type { ActionDispatchResult } from "../../../shared/types/actions.js";
  *    `SessionStore.clearSessionBinding` and `drain`. A session authenticated
  *    by a per-pane bearer (#12487) or a help-session bearer (#12993) is bound
  *    at handshake to that bearer's principal, and its records are held by the
- *    principal instead: a reconnect, an idle reap or a server restart replaces
- *    the session but not the bearer, so the pane or help session keeps
+ *    principal instead: a reconnect or a server restart replaces the session
+ *    but not the bearer, so the pane or help session keeps
  *    authority over what it launched. The principal's
  *    records go when the bearer is revoked ({@link revokePrincipal}), never
  *    before. An Assistant's creations are the exception (#17919): main binds

@@ -771,10 +771,11 @@ export class HelpSessionService {
   /**
    * Wire the eager MCP-session teardown invoked on revoke (#9151). Given the
    * revoked help session's raw bearer token and its session id, the callback
-   * drops the live MCP session(s) it owns so tier/grants/pin don't linger until
-   * the idle reaper, and revokes the ownership principal its records are held
-   * under (#12993). Invoked in the same synchronous step that removes the token
-   * from `sessionsByToken`. Idempotent — re-set on every `ensureMcpServerReady`.
+   * drops the live MCP session(s) it owns, which never idle out (#18517), so
+   * tier/grants/pin don't linger, and revokes the ownership principal its
+   * records are held under (#12993). Invoked in the same synchronous step that
+   * removes the token from `sessionsByToken`. Idempotent — re-set on every
+   * `ensureMcpServerReady`.
    */
   setOnMcpSessionRevoked(cb: ((token: string, sessionId: string) => void) | null): void {
     this.onMcpSessionRevokedFn = cb;
@@ -2058,11 +2059,10 @@ export class HelpSessionService {
 
     // Eagerly tear down the live MCP session(s) bound to this bearer (#9151).
     // Without this the MCP session keeps its tier, grants, and renderer pin
-    // until the abuse policy trips on accumulated 401s or the 30-minute idle
-    // reaper collects it — up to a full 30 minutes of stale state for a
-    // session that goes idle right after revoke. Fires unconditionally (the
-    // MCP session is live regardless of whether we captured a hibernation
-    // resume ID); a no-op when the agent never reached the MCP server.
+    // until the client closes it: an Assistant's session has no idle reaper
+    // (#18517). Fires unconditionally (the MCP session is live regardless of
+    // whether we captured a hibernation resume ID); a no-op when the agent
+    // never reached the MCP server.
     try {
       this.onMcpSessionRevokedFn?.(record.token, record.sessionId);
     } catch (err) {
@@ -3552,8 +3552,8 @@ export class HelpSessionService {
       }
       // Tear down the displaced session's live MCP transport too (#9151).
       // Displacement is just a same-lane re-provision flavour of revoke —
-      // without this the old bearer keeps its tier/grants/pin until the
-      // 30-minute idle reaper, exactly the stale state this issue closes on
+      // without this the old bearer keeps its tier/grants/pin with no idle
+      // reaper to end it (#18517), exactly the stale state this issue closes on
       // the `revokeSession` path.
       try {
         this.onMcpSessionRevokedFn?.(prior.token, prior.sessionId);
