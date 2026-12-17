@@ -7,6 +7,7 @@ import {
   WaitSecondsSchema,
 } from "../../../shared/types/replyWait.js";
 import { SYSTEM_PROMPT_MAX_LENGTH } from "../../../shared/utils/agentSystemPrompt.js";
+import { launchConversationSelectorRefusal } from "../../../shared/utils/agentLaunchValidation.js";
 import { ForgeListViewSchema } from "../../../shared/utils/forgeListProjection.js";
 import {
   LAUNCH_SETUP_WAIT_MAX_MS,
@@ -169,6 +170,10 @@ export const AgentLaunchInNewWorktreeArgsSchema = AgentLaunchArgsSchema.omit({ w
   .refine((args) => args.handback !== true || (args.prompt ?? "").trim() !== "", {
     message: "handback marks the end of the reply to `prompt`, so it needs a non-empty `prompt`",
     path: ["handback"],
+  })
+  .superRefine((args, ctx) => {
+    const message = launchConversationSelectorRefusal(args.agentId, args);
+    if (message) ctx.addIssue({ code: "custom", message, path: ["agentLaunchFlags"] });
   });
 
 /** `slashCommands.list`'s arguments: a project selector, as a view takes it, and a built-in agent. */

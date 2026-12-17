@@ -32,6 +32,7 @@ import {
   listAgentAccountIdentities,
 } from "../../../shared/utils/agentAccounts.js";
 import {
+  launchConversationSelectorRefusal,
   launchModelRefusal,
   launchPromptFormRefusal,
   resolveAgentLaunchKind,
@@ -303,6 +304,10 @@ export async function runAgentLaunch(
     agentLaunchFlags: args.agentLaunchFlags,
   });
   if (promptFormRefusal) return failure("VALIDATION_ERROR", promptFormRefusal);
+  const selectorRefusal = launchConversationSelectorRefusal(agentId, {
+    agentLaunchFlags: args.agentLaunchFlags,
+  });
+  if (selectorRefusal) return failure("VALIDATION_ERROR", selectorRefusal);
   if (args.handback === true && (args.prompt === undefined || args.prompt.trim() === "")) {
     return failure(
       "VALIDATION_ERROR",

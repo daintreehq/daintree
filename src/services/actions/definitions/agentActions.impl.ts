@@ -40,6 +40,7 @@ import {
   type AvailableAgentRecheck,
 } from "@shared/utils/agentListing";
 import {
+  launchConversationSelectorRefusal,
   launchModelRefusal,
   launchPromptFormRefusal,
   unknownAgentIdMessage,
@@ -509,6 +510,8 @@ export const agentActionRuns = {
       agentLaunchFlags,
     });
     if (promptFormRefusal) throw new UnactionableTargetError(promptFormRefusal);
+    const selectorRefusal = launchConversationSelectorRefusal(agentId, { agentLaunchFlags });
+    if (selectorRefusal) throw new UnactionableTargetError(selectorRefusal);
     // The handback instruction rides the prompt, so there is nothing to attach
     // it to without one — and a blank prompt is dropped by the launcher
     // (#12488).
