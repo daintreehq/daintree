@@ -1715,8 +1715,11 @@ describe("SessionStore pane-bearer sessions never idle out (#13635)", () => {
 
     for (let i = 1; i < MCP_PRINCIPAL_SESSION_CAP; i++) fileSse(`stream-${i}`);
     expect(store.httpSessions.size).toBe(0);
+    // A request on the oldest stream makes the second-oldest the one to go.
+    store.resetIdleTimer("agent-stream");
     fileSse("stream-new");
-    expect(store.sessions.has("agent-stream")).toBe(false);
+    expect(store.sessions.has("agent-stream")).toBe(true);
+    expect(store.sessions.has("stream-1")).toBe(false);
     expect(store.sessions.size).toBe(MCP_PRINCIPAL_SESSION_CAP);
   });
 

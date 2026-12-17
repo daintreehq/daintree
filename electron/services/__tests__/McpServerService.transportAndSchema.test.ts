@@ -1347,9 +1347,6 @@ describe("McpServerService", () => {
     httpTransports.push(http.transport);
     const opened = [...store.sessions.keys(), ...store.httpSessions.keys()];
     expect(opened).toHaveLength(2);
-    for (const session of [...store.sessions.values(), ...store.httpSessions.values()]) {
-      expect(session.idleTimer).toBeUndefined();
-    }
     store.resourceOwnership.record(store.resourceOwnership.ownerOf(opened[0]!), [
       { kind: "terminal", id: "terminal-worker" },
     ]);
@@ -1370,6 +1367,9 @@ describe("McpServerService", () => {
     }
     // The sessions it opened, not ones a client quietly replaced them with.
     expect([...store.sessions.keys(), ...store.httpSessions.keys()]).toEqual(opened);
+    for (const session of [...store.sessions.values(), ...store.httpSessions.values()]) {
+      expect(session.idleTimer).toBeUndefined();
+    }
 
     // With no reaper, the help session's end is what closes them.
     live.delete("help-token");
@@ -1378,51 +1378,112 @@ describe("McpServerService", () => {
     expect(store.httpSessions.size).toBe(0);
   });
 
-  it("closes every transport of a taken-over Assistant, however its header was spelled (#18517)", async () => {
+  /** Assistants named by token, each its own help session, as main resolves them. */
+  function useAssistants(webContentsId: number, tokens: string[]): Set<string> {
+    const live = new Set(tokens);
+    service.setHelpTokenValidator((token) => (live.has(token) ? "core" : false));
+    service.setHelpSessionWebContentsResolver((token) => (live.has(token) ? webContentsId : null));
+    service.setHelpSessionIdResolver((token) => (live.has(token) ? `session-${token}` : null));
+    return live;
+  }
+
+  it("closes every transport of a taken-over Assistant, however its header was spelled, and no one else's (#18517)", async () => {
     const { window, webContents } = createMockWindow();
     await service.start(window);
-    service.setHelpTokenValidator((token) => (token === "help-token" ? "core" : false));
-    service.setHelpSessionWebContentsResolver((token) =>
-      token === "help-token" ? webContents.id : null
-    );
-    service.setHelpSessionIdResolver((token) => (token === "help-token" ? "help-1" : null));
-    for (const Authorization of ["Bearer help-token", "bearer help-token"]) {
-      const { transport } = await connectHttpClient(service.currentPort!, { Authorization });
-      httpTransports.push(transport);
-    }
-    const { httpSessions } = service._sessionStore;
-    expect(httpSessions.size).toBe(2);
+    useAssistants(webContents.id, ["help-token", "other-help"]);
+    const port = service.currentPort!;
+    const { sessions, httpSessions } = service._sessionStore;
+
+    const http = await connectHttpClient(port, { Authorization: "Bearer help-token" });
+    httpTransports.push(http.transport);
+    const sse = await connectClient(port, { Authorization: "bearer help-token" });
+    transports.push(sse.transport);
+    const otherHttp = await connectHttpClient(port, { Authorization: "Bearer other-help" });
+    httpTransports.push(otherHttp.transport);
+    const sseBefore = new Set(sessions.keys());
+    const otherSse = await connectClient(port, { Authorization: "Bearer other-help" });
+    transports.push(otherSse.transport);
+    const otherSseId = [...sessions.keys()].find((id) => !sseBefore.has(id));
 
     service.resetHelpTransports("help-token");
 
-    expect(httpSessions.size).toBe(0);
+    expect([...httpSessions.keys()]).toEqual([otherHttp.transport.sessionId]);
+    expect([...sessions.keys()]).toEqual([otherSseId]);
   });
 
-  it("leaves a help session filed after its bearer was revoked to the idle reaper (#18517)", async () => {
+  it("holds an Assistant to eight sessions across both endpoints, sparing its SSE stream (#18517)", async () => {
     const { window, webContents } = createMockWindow();
     await service.start(window);
-    service.setHelpTokenValidator((token) => (token === "help-token" ? "core" : false));
-    service.setHelpSessionWebContentsResolver((token) =>
-      token === "help-token" ? webContents.id : null
-    );
-    // Revoked between the handshake's first reads and the session being filed.
+    useAssistants(webContents.id, ["help-token", "other-help"]);
+    const port = service.currentPort!;
+    const { sessions, httpSessions } = service._sessionStore;
+    const open = async (Authorization: string): Promise<string> => {
+      const { transport } = await connectHttpClient(port, { Authorization });
+      httpTransports.push(transport);
+      return transport.sessionId!;
+    };
+
+    const sse = await connectClient(port, { Authorization: "Bearer help-token" });
+    transports.push(sse.transport);
+    const other = await open("Bearer other-help");
+    const calls: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      calls.push(await open(i % 2 === 0 ? "Bearer help-token" : "bearer help-token"));
+    }
+    expect([...httpSessions.keys()]).toEqual([other, ...calls]);
+
+    calls.push(await open("Bearer help-token"));
+
+    expect([...httpSessions.keys()]).toEqual([other, ...calls.slice(1)]);
+    expect(sessions.size).toBe(1);
+  });
+
+  it("keeps nothing for an Assistant revoked while its /mcp handshake was out (#18517)", async () => {
+    const { window, webContents } = createMockWindow();
+    await service.start(window);
+    const live = useAssistants(webContents.id, ["help-token"]);
     const store = service._sessionStore;
     const bind = vi.spyOn(store, "bindSessionCredential");
-    let live = true;
-    service.setHelpSessionIdResolver((token) => (live && token === "help-token" ? "help-1" : null));
     bind.mockImplementationOnce((sessionId, digest) => {
+      live.delete("help-token");
+      service.disconnectHelpBearer("help-token", "session-help-token");
       store.bindSessionCredential(sessionId, digest);
-      live = false;
     });
-    const { transport } = await connectHttpClient(service.currentPort!, {
-      Authorization: "Bearer help-token",
+    try {
+      await connectHttpClient(service.currentPort!, { Authorization: "Bearer help-token" }).then(
+        ({ transport }) => httpTransports.push(transport),
+        // Retired straight after initializing, the client's follow-up is refused.
+        () => undefined
+      );
+      expect(bind).toHaveBeenCalled();
+      expect(store.httpSessions.size).toBe(0);
+      expect(store.sessionCredentialMap.size).toBe(0);
+    } finally {
+      bind.mockRestore();
+    }
+  });
+
+  it("arms the idle reaper for a session filed once its help session no longer resolves (#18517)", async () => {
+    const { window, webContents } = createMockWindow();
+    await service.start(window);
+    useAssistants(webContents.id, ["help-token"]);
+    const store = service._sessionStore;
+    const bind = vi.spyOn(store, "bindSessionCredential");
+    // Only the id goes, between the handshake's first reads and the filing, so
+    // the pin check after the handshake has nothing to retire it on.
+    bind.mockImplementationOnce((sessionId, digest) => {
+      service.setHelpSessionIdResolver(() => null);
+      store.bindSessionCredential(sessionId, digest);
     });
-    httpTransports.push(transport);
-    expect(store.httpSessions.size).toBe(1);
-
-    store.recomputeIdleTimers();
-
-    expect(store.httpSessions.size).toBe(0);
+    try {
+      const { transport } = await connectHttpClient(service.currentPort!, {
+        Authorization: "Bearer help-token",
+      });
+      httpTransports.push(transport);
+      expect(store.httpSessions.get(transport.sessionId!)?.idleTimer).toBeDefined();
+    } finally {
+      bind.mockRestore();
+    }
   });
 
   it("keeps the SSE transport functional after Streamable HTTP is in use", async () => {

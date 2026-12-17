@@ -48,8 +48,8 @@ export interface SseProbeOptions extends ProbeOptions {
  *
  * On success the probe immediately tears down its own session via DELETE
  * so the probe doesn't linger as a zombie session. DELETE failures are logged
- * but non-fatal — an Assistant's session never idles out (#18517), so the probe
- * stays until the per-bearer cap retires it or the help session ends.
+ * but non-fatal — an Assistant's session never idles out (#18517), so
+ * `HelpSessionService` closes whatever a probe on its bearer leaves behind.
  *
  * Throws if every attempt fails within the hard timeout.
  */
@@ -271,7 +271,8 @@ function sendDelete(
         (res) => {
           const status = res.statusCode ?? 0;
           res.resume();
-          if (status === 405) {
+          // 404: provisioning closed the probe's session first (#18517).
+          if (status === 405 || status === 404) {
             settle(() => resolve());
             return;
           }

@@ -7089,6 +7089,18 @@ describe("HelpSessionService", () => {
       expect(mockProbeMcpSseServer).not.toHaveBeenCalled();
     });
 
+    it("closes what the readiness probe left on the bearer, once it has passed (#18517)", async () => {
+      const result = await service.provisionSession(codexInput());
+      if (!result) throw new Error("expected result");
+
+      const reset = mockMcpServerService.resetHelpTransports;
+      expect(reset.mock.calls).toEqual([[result.token]]);
+      expect(reset.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockProbeMcpServer.mock.invocationCallOrder.at(-1)!
+      );
+      expect(mockMcpServerService.disconnectHelpBearer).not.toHaveBeenCalled();
+    });
+
     it("getCodexLaunchArgs trusts the session folder, then adds the daintree, docs and runbook servers", async () => {
       const result = await service.provisionSession(codexInput());
       if (!result) throw new Error("expected result");

@@ -1663,6 +1663,15 @@ export class HelpSessionService {
           // substitution in its `.mcp.json`, and Antigravity from the literal
           // bearer in its lane's `.agents/mcp_config.json`.
           await probeMcpServer(port, token);
+          // The CLI hasn't started, so every transport on this bearer is a
+          // probe's. One whose own cleanup failed would never idle out
+          // (#18517) and, being the oldest, would be taken for the Assistant's
+          // when a grant is issued or its status read.
+          try {
+            this.onMcpSessionRepinnedFn?.(token);
+          } catch (err) {
+            console.warn("[HelpSessionService] Closing the readiness probe's MCP failed:", err);
+          }
         }
       } catch (err) {
         record.revoked = true;
