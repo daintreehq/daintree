@@ -13,6 +13,7 @@ import { useIsDockPopoverChild } from "@/components/ui/DockPopoverChildContext";
 import { useSidebarWorktreeOrder } from "@/hooks/useSidebarWorktreeOrder";
 import { useTruncationDetection } from "@/hooks/useTruncationDetection";
 import { useWorktreeColorMap } from "@/hooks/useWorktreeColorMap";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 import { matchesWorktreeQuery, sortWorktreesByRelevance } from "@/lib/worktreeFilters";
 import {
   getWorktreeBranchLabel,
@@ -155,14 +156,17 @@ interface OrderPrefs {
   pinnedWorktrees: string[];
   manualOrder: string[];
   customTitles: Readonly<Record<string, string>>;
+  /** Main is named and found by the view's project, as on its card (#18533). */
+  mainProjectName: string | undefined;
 }
 
 function toRow(
   worktree: WorktreeState,
   currentWorktreeId: string | undefined,
-  customTitle: string | undefined
+  customTitle: string | undefined,
+  mainProjectName: string | undefined
 ): PickerRow {
-  const headline = getWorktreeHeadline(worktree, customTitle);
+  const headline = getWorktreeHeadline(worktree, customTitle, mainProjectName);
   // A custom title (#13409) is a title like an issue's, whatever it displaced,
   // so the branch goes underneath it.
   const detail =
@@ -171,7 +175,8 @@ function toRow(
       : headline.kind === "pr" || headline.kind === "issue"
         ? getWorktreeBranchLabel(worktree)
         : headline.kind === "main"
-          ? (worktree.branch ?? null)
+          ? // A detached main's snapshot keeps a branch it no longer has out.
+            ((!worktree.isDetached && worktree.branch) || null)
           : null;
   const isBranchTitled =
     headline.customTitle === undefined &&
@@ -199,7 +204,7 @@ function orderForQuery(
 ): readonly WorktreeState[] {
   if (!query) return ordered;
   const matches = ordered.filter((worktree) =>
-    matchesWorktreeQuery(worktree, query, prefs.customTitles[worktree.id])
+    matchesWorktreeQuery(worktree, query, prefs.customTitles[worktree.id], prefs.mainProjectName)
   );
   const main = matches.filter((worktree) => worktree.isMainWorktree);
   const rest = matches.filter((worktree) => !worktree.isMainWorktree);
@@ -240,13 +245,18 @@ function MoveToWorktreePickerBody({
 
   const ordered = useSidebarWorktreeOrder();
   const colorMap = useWorktreeColorMap();
-  const prefs = useWorktreeFilterStore(
-    useShallow((state): OrderPrefs => ({
+  const filterPrefs = useWorktreeFilterStore(
+    useShallow((state) => ({
       orderBy: state.orderBy,
       pinnedWorktrees: state.pinnedWorktrees,
       manualOrder: state.manualOrder,
       customTitles: state.worktreeCustomTitles,
     }))
+  );
+  const mainProjectName = useViewProjectName();
+  const prefs = useMemo<OrderPrefs>(
+    () => ({ ...filterPrefs, mainProjectName }),
+    [filterPrefs, mainProjectName]
   );
 
   // Whitespace alone is no query here. The sidebar's box treats it as one that
@@ -256,7 +266,7 @@ function MoveToWorktreePickerBody({
   const rows = useMemo(
     () =>
       orderForQuery(ordered, deferredQuery, prefs).map((worktree) =>
-        toRow(worktree, currentWorktreeId, prefs.customTitles[worktree.id])
+        toRow(worktree, currentWorktreeId, prefs.customTitles[worktree.id], prefs.mainProjectName)
       ),
     [ordered, deferredQuery, prefs, currentWorktreeId]
   );

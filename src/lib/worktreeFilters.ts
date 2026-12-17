@@ -116,12 +116,16 @@ function scoreField(field: string, query: string, startsWith: number, contains: 
 
 /**
  * `customTitle` is the worktree's title from the filter store (#13409), scored
- * at headline weight. Passed in rather than read here so this stays pure.
+ * at headline weight. `projectName` is the view's project name, which names
+ * main on its card (#18533): scored for main alone, at its folder's weight, so
+ * main is found by either. Both passed in rather than read here so this stays
+ * pure.
  */
 export function scoreWorktree(
   worktree: Worktree | WorktreeState,
   query: string,
-  customTitle?: string
+  customTitle?: string,
+  projectName?: string
 ): number {
   const q = query.toLowerCase().trim();
   if (!q) return 0;
@@ -130,9 +134,11 @@ export function scoreWorktree(
   const branch = (worktree.branch ?? "").toLowerCase();
   const issueTitle = (worktree.issueTitle ?? "").toLowerCase();
   const prTitle = (worktree.linked?.pr?.title ?? "").toLowerCase();
+  const project = worktree.isMainWorktree ? (projectName ?? "").toLowerCase() : "";
 
   return Math.max(
     scoreField((customTitle ?? "").toLowerCase(), q, 4, 3),
+    scoreField(project, q, 4, 3),
     scoreField(issueTitle, q, 4, 3),
     scoreField(name, q, 4, 3),
     scoreField(branch, q, 2, 1),
@@ -151,14 +157,15 @@ export function scoreWorktree(
 export function matchesWorktreeQuery(
   worktree: Worktree | WorktreeState,
   query: string,
-  customTitle?: string
+  customTitle?: string,
+  projectName?: string
 ): boolean {
   if (query.trim().length === 0) return true;
   const exactNum = parseExactNumber(query);
   if (exactNum !== null) {
     return worktree.issueNumber === exactNum || worktree.linked?.pr?.ref.number === exactNum;
   }
-  return scoreWorktree(worktree, query, customTitle) > 0;
+  return scoreWorktree(worktree, query, customTitle, projectName) > 0;
 }
 
 export function computeStatus(
@@ -193,6 +200,8 @@ export interface FilterState {
   devServerFilters: Set<DevServerFilter>;
   /** Worktree id → custom title, so the query matches titles too (#13409). */
   customTitles?: Readonly<Record<string, string>>;
+  /** The view's project name, so the query finds main by it too (#18533). */
+  mainProjectName?: string;
 }
 
 export function matchesFilters(
@@ -203,7 +212,14 @@ export function matchesFilters(
   sessionsByWorktreeId?: Record<string, DevPreviewSessionState>,
   now: number = Date.now()
 ): boolean {
-  if (!matchesWorktreeQuery(worktree, filters.query, filters.customTitles?.[worktree.id])) {
+  if (
+    !matchesWorktreeQuery(
+      worktree,
+      filters.query,
+      filters.customTitles?.[worktree.id],
+      filters.mainProjectName
+    )
+  ) {
     return false;
   }
 
@@ -605,7 +621,12 @@ export function computeChipCounts(
     if (hasQuery) {
       const matchesQuery =
         exactQuery === null
-          ? scoreWorktree(worktree, filters.query, filters.customTitles?.[worktree.id]) > 0
+          ? scoreWorktree(
+              worktree,
+              filters.query,
+              filters.customTitles?.[worktree.id],
+              filters.mainProjectName
+            ) > 0
           : worktree.issueNumber === exactQuery || worktree.linked?.pr?.ref.number === exactQuery;
       if (!matchesQuery) continue;
     }

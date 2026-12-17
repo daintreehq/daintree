@@ -58,6 +58,7 @@ import { useWorktreeDiskUsage } from "@/hooks/useWorktreeDiskUsage";
 import { orderWorktreesBySize } from "@/lib/worktreeSizeOrder";
 import { pluralize } from "@/lib/pluralize";
 import { LazyOtherHostsWorktrees } from "@/components/Hosts/Overview/LazyHostOverviewParts";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 
 const LIST_ID = "worktree-overview-list";
 
@@ -150,6 +151,8 @@ export function WorktreeOverviewModal({
     }))
   );
   const devServerSessions = useWorktreeDevServerStore((s) => s.sessionsByWorktreeId);
+  // Main's row is named for the project, so the search finds it by that too (#18533).
+  const mainProjectName = useViewProjectName();
   const clearAllFilters = useWorktreeFilterStore((state) => state.clearAll);
   const hasFacetFilters = useWorktreeFilterStore((state) => state.hasFacetFilters);
   const hasFacetFiltersActive = hasFacetFilters();
@@ -229,6 +232,7 @@ export function WorktreeOverviewModal({
       activityFilters,
       devServerFilters,
       customTitles,
+      mainProjectName,
     }),
     [
       liveQuery,
@@ -240,6 +244,7 @@ export function WorktreeOverviewModal({
       activityFilters,
       devServerFilters,
       customTitles,
+      mainProjectName,
     ]
   );
 

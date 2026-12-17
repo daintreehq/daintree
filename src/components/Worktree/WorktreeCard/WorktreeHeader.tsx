@@ -27,7 +27,8 @@ import {
 import { SEVERITY_GLYPH } from "@/lib/statusSeverity";
 import { worktreeRowDescriptionId } from "./rowDescriptions";
 import { isExternalWorktree, isLiveDevServerStatus } from "@/lib/worktreeFilters";
-import { getWorktreeHeadline } from "@/lib/worktreeHeadline";
+import { getWorktreeHeadline, isMainWorktreeWithoutBranch } from "@/lib/worktreeHeadline";
+import type { ViewProjectIdentity } from "@/hooks/useViewProjectIdentity";
 import type { DevPreviewSessionState } from "@shared/types/ipc/devPreview";
 import { WorktreeActionsToolbar } from "./WorktreeActionsToolbar";
 import { SECTION_TEXT_COLUMN } from "./sectionChrome";
@@ -55,6 +56,12 @@ export interface WorktreeHeaderProps {
   isProjectNotificationsMuted?: boolean;
   isMainWorktree: boolean;
   isMainOnStandardBranch?: boolean;
+  /**
+   * The view's own project, for main's card only (#18533): its emoji takes the
+   * sprout's place, and its name every headline that would name the folder.
+   * Absent until the project is known, when the card keeps the sprout and folder.
+   */
+  project?: ViewProjectIdentity;
   isPinned: boolean;
   isCollapsed?: boolean;
   /** The card's select button has `:focus-visible`; opens the collapsed alarm's tooltip. */
@@ -121,6 +128,7 @@ export function WorktreeHeader({
   isProjectNotificationsMuted,
   isMainWorktree,
   isMainOnStandardBranch,
+  project,
   isPinned,
   isCollapsed,
   isKeyboardFocused,
@@ -167,7 +175,8 @@ export function WorktreeHeader({
   // A custom title (#13409) replaces only the label, so the kind below is still
   // the computed one. Provenance reads `sourcePrNumber` regardless, so it can
   // never follow whatever the headline slot happens to show.
-  const headline = getWorktreeHeadline(worktree, customTitle);
+  const mainProject = isMainWorktree ? project : undefined;
+  const headline = getWorktreeHeadline(worktree, customTitle, mainProject?.name);
   const hasCustomTitle = headline.customTitle !== undefined;
   const isPrOriginated = Boolean(worktree.sourcePrNumber);
   const hasDisplayTitle = headline.kind === "pr" || headline.kind === "issue";
@@ -232,6 +241,12 @@ export function WorktreeHeader({
   // derives that rule from the worktree alone, which is what a standalone
   // consumer needs and what this component must not assume.
   const isMainStandardLayout = !!(isMainOnStandardBranch && !hasDisplayTitle);
+  const mainName = mainProject?.name ?? worktree.name;
+  // Main with no branch to show is headlined by its folder as a branch would
+  // be; once its project is known it is named instead, set as the standard
+  // layout sets main's name, since a project name is not a branch.
+  const isMainNamedWithoutBranch =
+    !!mainProject && !hasDisplayTitle && isMainWorktreeWithoutBranch(worktree);
   const isExternal = isExternalWorktree(worktree);
   // On the sidebar the title outranks infrastructure: a port or attachment
   // name took 60% of the active card's title row at the default width and the
@@ -350,11 +365,23 @@ export function WorktreeHeader({
             variant === "sidebar" ? "min-w-12" : "min-w-0"
           )}
         >
-          {isMainWorktree && (
-            <Sprout
-              className="w-3.5 h-3.5 text-text-secondary shrink-0 pointer-events-none"
+          {mainProject ? (
+            // About the sprout's box, with no tile: the row's min height holds
+            // the card's height whatever the emoji's own line box is.
+            <span
+              className="flex size-3.5 shrink-0 items-center justify-center text-sm leading-none select-none pointer-events-none"
               aria-hidden="true"
-            />
+              data-testid="main-worktree-project-emoji"
+            >
+              {mainProject.emoji}
+            </span>
+          ) : (
+            isMainWorktree && (
+              <Sprout
+                className="w-3.5 h-3.5 text-text-secondary shrink-0 pointer-events-none"
+                aria-hidden="true"
+              />
+            )
           )}
           {hasCustomTitle ? (
             <CustomTitleHeadline
@@ -367,7 +394,7 @@ export function WorktreeHeader({
                         (line, i, lines) => line && lines.indexOf(line) === i
                       )
                     : isMainStandardLayout
-                      ? [worktree.name]
+                      ? [mainName]
                       : []
               }
               isMuted={isMuted}
@@ -393,13 +420,9 @@ export function WorktreeHeader({
               testId="worktree-headline-title"
             />
           ) : isMainStandardLayout && quietGit ? (
-            <CustomTitleHeadline
-              title={worktree.name}
-              displaced={[branchLabel]}
-              isMuted={isMuted}
-            />
-          ) : isMainStandardLayout ? (
-            <TruncatedTooltip content={worktree.name}>
+            <CustomTitleHeadline title={mainName} displaced={[branchLabel]} isMuted={isMuted} />
+          ) : isMainStandardLayout || isMainNamedWithoutBranch ? (
+            <TruncatedTooltip content={mainName}>
               <span
                 className={cn(
                   "truncate text-sm leading-[inherit] transition-colors duration-150",
@@ -419,7 +442,7 @@ export function WorktreeHeader({
                 )}
                 data-testid="primary-worktree-project-name"
               >
-                {worktree.name}
+                {mainName}
               </span>
             </TruncatedTooltip>
           ) : (
