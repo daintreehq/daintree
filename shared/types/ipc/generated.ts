@@ -602,7 +602,7 @@ export interface GeneratedIpcInvokeMap {
     result: void;
   };
   "canopy:terminal-input": {
-    args: [watchId: number, data: string];
+    args: [watchId: number, data: string, typed?: boolean | undefined];
     result: void;
   };
   "canopy:terminal-resize": {
@@ -5290,6 +5290,7 @@ export interface GeneratedIpcInvokeMap {
       handbackCode?: string | undefined,
       imagePaths?: string[] | undefined,
       guard?: "no-choice-dialog" | undefined,
+      writer?: import("../terminalInputWriter.js").TerminalInputWriter | undefined,
     ];
     result: void;
   };

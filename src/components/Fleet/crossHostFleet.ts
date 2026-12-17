@@ -2,6 +2,7 @@ import type { HostId } from "@shared/types/remoteHosts";
 import { useFleetArmingStore, type CrossHostFleetTarget } from "@/store/fleetArmingStore";
 import { isClientAppError } from "@/utils/clientAppError";
 import { FLEET_SAFE_RETRY_MS } from "@shared/config/fleetSubmitRetention";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
 
 export type { CrossHostFleetTarget };
 
@@ -142,7 +143,7 @@ export function confirmCrossHostResend(keys: Iterable<string>): void {
 export async function submitCrossHostTarget(
   key: string,
   text: string,
-  options: { retry?: boolean } = {}
+  options: { retry?: boolean; writer?: TerminalInputWriter } = {}
 ): Promise<void> {
   const target = getCrossHostTarget(key);
   if (!target) throw new Error(`EBADF: fleet target ${key} is no longer armed`);
@@ -163,6 +164,7 @@ export async function submitCrossHostTarget(
       terminalId: target.terminalId,
       text,
       opId,
+      ...(options.writer !== undefined ? { writer: options.writer } : {}),
     });
     forgetOwnRecord(key, opId);
   } catch (error) {

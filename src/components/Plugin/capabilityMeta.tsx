@@ -85,6 +85,12 @@ export const CAPABILITY_META = {
       "Read what your terminals show, which can include passwords, tokens, and other secrets",
     severity: "warning",
   },
+  "terminal:input-provenance": {
+    label: "See who sends terminal input",
+    description:
+      "See when input reaches your terminals and whether you, an assistant, or a plugin sent it, never what it says",
+    severity: "neutral",
+  },
   "git:read": {
     label: "Read git status",
     description: "View branch and change information",

@@ -36,6 +36,7 @@ import type { FleetSavedScope, ProjectSettings } from "@shared/types";
 import { isPtyPanel, type PtyPanelData } from "@shared/types/panel";
 import { idArgSchema, saveNamedFleetSchema, type SaveNamedFleetArgs } from "./fleetActionArgs";
 import { resolveSavedScopeIds } from "./fleetSavedScope";
+import { asBroadcast } from "@/services/terminal/dispatchInputWriter";
 
 const FLEET_USAGE_HISTORY_CAP = 20;
 
@@ -124,7 +125,7 @@ function clearPendingIf(kind: FleetPendingActionKind): void {
 }
 
 export const fleetActionRuns = {
-  "fleet.accept": async (_args: unknown, _ctx: ActionContext) => {
+  "fleet.accept": async (_args: unknown, ctx: ActionContext) => {
     const snap = snapshotArmed();
     if (snap.waitingAgentTargets.length === 0) return;
     await Promise.allSettled(
@@ -132,7 +133,7 @@ export const fleetActionRuns = {
         try {
           // Write literal "y\r" so CLI prompts like "Continue? [y/N]"
           // receive an explicit affirmative rather than the default.
-          terminalClient.write(t.id, "y\r");
+          terminalClient.write(t.id, "y\r", asBroadcast(ctx?.inputWriter));
           return Promise.resolve();
         } catch (error) {
           return Promise.reject(error);
@@ -140,7 +141,7 @@ export const fleetActionRuns = {
       })
     );
   },
-  "fleet.reject": async (args: unknown, _ctx: ActionContext) => {
+  "fleet.reject": async (args: unknown, ctx: ActionContext) => {
     const snap = snapshotArmed();
     if (snap.waitingAgentTargets.length === 0) return;
     const confirmed = parseConfirmed(args);
@@ -156,7 +157,7 @@ export const fleetActionRuns = {
     await Promise.allSettled(
       snap.waitingAgentTargets.map((t) => {
         try {
-          terminalClient.write(t.id, "n\r");
+          terminalClient.write(t.id, "n\r", asBroadcast(ctx?.inputWriter));
           return Promise.resolve();
         } catch (error) {
           return Promise.reject(error);
@@ -164,7 +165,7 @@ export const fleetActionRuns = {
       })
     );
   },
-  "fleet.interrupt": async (args: unknown, _ctx: ActionContext) => {
+  "fleet.interrupt": async (args: unknown, ctx: ActionContext) => {
     const snap = snapshotArmed();
     // Double-Escape is only meaningful for agents that are actually
     // mid-work — completed/exited/idle get filtered out at dispatch.
@@ -180,7 +181,10 @@ export const fleetActionRuns = {
       return;
     }
     clearPendingIf("interrupt");
-    terminalClient.batchDoubleEscape(targets.map((t) => t.id));
+    terminalClient.batchDoubleEscape(
+      targets.map((t) => t.id),
+      asBroadcast(ctx?.inputWriter)
+    );
   },
   "fleet.restart": async (args: unknown, _ctx: ActionContext) => {
     const snap = snapshotArmed();
@@ -246,7 +250,7 @@ export const fleetActionRuns = {
     if (token === null) return;
     useWorktreeSelectionStore.getState().exitFleetScope(token);
   },
-  "fleet.retryFailures": async (_args: unknown, _ctx: ActionContext) => {
+  "fleet.retryFailures": async (_args: unknown, ctx: ActionContext) => {
     // Re-entrancy guard: a fast double-click on "Retry failed" would
     // otherwise dispatch two concurrent broadcasts against the same
     // target set before either's dismissId loop runs — for command-
@@ -294,7 +298,12 @@ export const fleetActionRuns = {
         payload,
         eligibleTargets,
         Object.keys(retryOverrides).length > 0 ? retryOverrides : undefined,
-        { isRetry: true, imagePaths, ...(onSent && { onSent }) }
+        {
+          isRetry: true,
+          imagePaths,
+          ...(onSent && { onSent }),
+          writer: asBroadcast(ctx?.inputWriter),
+        }
       );
       // Permanent failures (dead PTYs) auto-disarm so a future retry doesn't
       // keep firing into the same dead pipes. The retry chip clears for them

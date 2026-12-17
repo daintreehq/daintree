@@ -714,7 +714,10 @@ describe("terminal.interrupt with no frontend", () => {
       ok: true,
       result: { terminalId: "t-1", agentId: "claude", agentStateAtDispatch: "working" },
     });
-    expect(send).toHaveBeenCalledWith(PROJECT.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [["t-1"]]);
+    expect(send).toHaveBeenCalledWith(PROJECT.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [
+      ["t-1"],
+      undefined,
+    ]);
   });
 
   it.each([
@@ -752,8 +755,8 @@ describe("terminal.sendKeys with no frontend", () => {
     );
 
     expect(send.mock.calls).toEqual([
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B"]],
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r"]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B", undefined]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r", undefined]],
     ]);
     expect(result).toMatchObject({
       ok: true,

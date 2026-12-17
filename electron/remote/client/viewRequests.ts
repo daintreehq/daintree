@@ -71,6 +71,9 @@ const McpDispatchPayloadSchema = z.object({
   // Believed as `authorization` is, and only for that move: this view still
   // settles whether the pane meets it.
   confirmationCondition: z.string().max(64).optional(),
+  // The host's opaque name for the session that asked (#18528). It goes back to
+  // that host with the terminal input it names, and grants nothing.
+  inputPrincipal: z.string().min(1).max(256).optional(),
   // This Shell's own assistant asked, through `host.call` (#13493). Display
   // only, and believed only while this Shell has a call out to that host: it
   // names who asked in the dialog and grants nothing.
@@ -383,7 +386,11 @@ async function dispatchAction(
     };
   }
   if (cancelledHere(hostId, request)) return CANCELLED_HERE;
-  const deadline = hostDeadline(request.holdBudgetMs, receivedAt);
+  // What every form of this dispatch carries, however it is confirmed.
+  const carried = {
+    ...hostDeadline(request.holdBudgetMs, receivedAt),
+    ...(request.inputPrincipal !== undefined ? { inputPrincipal: request.inputPrincipal } : {}),
+  };
   // Otherwise never pre-confirmed: a confirm-gated action raises this Shell's
   // own dialog, naming the host that asked, exactly as a local MCP client's
   // would. The origin stays `external` either way: the skip rides on
@@ -412,22 +419,22 @@ async function dispatchAction(
     // The host times this call, so this view never holds it open past the
     // host's own deadline, which is the one its agent is told about (#14989).
     skipPreference
-      ? { authorization: "skip-preference", ...deadline }
+      ? { authorization: "skip-preference", ...carried }
       : request.approvalOnly
         ? {
             approvalOnly: true,
             ...(request.approvalReason ? { approvalReason: request.approvalReason } : {}),
-            ...deadline,
+            ...carried,
           }
         : delegation !== null
           ? {
-              ...deadline,
+              ...carried,
               delegationOffer: delegation.offer,
               onDelegationApproved: delegation.approved,
             }
           : nextFallback
-            ? { confirmationCondition: "next-own-fallback", ...deadline }
-            : deadline,
+            ? { confirmationCondition: "next-own-fallback", ...carried }
+            : carried,
     describeHost(
       hostId,
       request.relayed === true &&

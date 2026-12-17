@@ -19,6 +19,8 @@ import {
 } from "./fleetExecution";
 import type { FleetFailureReplay } from "@/store/fleetFailureStore";
 import { pluralize } from "@/lib/pluralize";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { PERSON_BROADCAST_WRITER } from "@shared/utils/terminalInputWriter";
 
 /** Why a fleet send carrying context to another host's agent didn't go. */
 export const CROSS_HOST_CONTEXT_REFUSAL =
@@ -87,7 +89,13 @@ export async function runManagedFleetBroadcast(
   draft: string,
   targetIds: string[],
   perTargetOverrides?: Record<string, string>,
-  opts?: { isRetry?: boolean; imagePaths?: readonly string[]; onSent?: FleetSentListener }
+  opts?: {
+    isRetry?: boolean;
+    imagePaths?: readonly string[];
+    onSent?: FleetSentListener;
+    /** Who sent it (#18528). Absent, as from a retry nobody is named for, it names no one. */
+    writer?: TerminalInputWriter;
+  }
 ): Promise<FleetExecutionResult> {
   // A newer broadcast pre-empts the in-flight one — leaving a stale controller
   // would race two runs against the shared progress store. Abort then take over.
@@ -110,7 +118,12 @@ export async function runManagedFleetBroadcast(
       targetIds,
       perTargetOverrides,
       controller.signal,
-      { retry: opts?.isRetry === true, imagePaths: opts?.imagePaths, onSent: opts?.onSent }
+      {
+        retry: opts?.isRetry === true,
+        imagePaths: opts?.imagePaths,
+        onSent: opts?.onSent,
+        writer: opts?.writer,
+      }
     );
     if (runId !== null) {
       useFleetRunStore.getState().applySubmissionResult(runId, result);
@@ -321,7 +334,9 @@ export async function sendDraftToFleet(text: string): Promise<boolean> {
   // the only way to reach it from here. A pane here has its own composer.
   const minimum = targets.every(isHostQualifiedTargetId) ? 1 : 2;
   if (text.trim().length === 0 || targets.length < minimum) return false;
-  const result = await runManagedFleetBroadcast(text, targets);
+  const result = await runManagedFleetBroadcast(text, targets, undefined, {
+    writer: PERSON_BROADCAST_WRITER,
+  });
   applyFleetBroadcastOutcome(text, result);
   return result.successCount > 0;
 }
@@ -469,6 +484,7 @@ export function tryFleetBroadcastFromEditor(
       const result = await runManagedFleetBroadcast(text, eligibleTargets, overridesArg, {
         imagePaths: images,
         onSent,
+        writer: PERSON_BROADCAST_WRITER,
       });
       // A cancel can't take back writes that already landed, so a cancelled
       // run that reached anyone still counts as sent.

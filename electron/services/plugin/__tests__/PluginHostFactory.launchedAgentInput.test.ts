@@ -277,7 +277,10 @@ describe("host.agents input on agents the plugin launched (#14018)", () => {
 
     const result = await hostFor(h).agents.interrupt("t-1");
     expect(result.status).toBe("sent");
-    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-1"]);
+    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-1"], undefined, {
+      source: "plugin",
+      principal: "acme.orchestrator",
+    });
     expect(consentMock.ensureAllowed).toHaveBeenCalledTimes(1);
     expect(consentMock.ensureAllowed.mock.calls[0]?.[2]).toBe("agent:input");
     expect(leaseMock.assertPluginCallerDrives).toHaveBeenCalledWith(PLUGIN_ID, "agents.interrupt", {
@@ -650,7 +653,18 @@ describe("host.agents input on agents the plugin launched (#14018)", () => {
       await expect(hostFor(h).agents.submit("t-1", "/compact")).resolves.toEqual({
         status: "sent",
       });
-      expect(pty.submit).toHaveBeenCalledWith("t-1", "/compact");
+      expect(pty.submit).toHaveBeenCalledWith(
+        "t-1",
+        "/compact",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { source: "plugin", principal: "acme.orchestrator" }
+      );
     });
 
     it.each([
@@ -716,7 +730,10 @@ describe("host.agents input after Daintree restarts (#16240)", () => {
 
     admitRestoredPluginLaunches([{ id: "t-1", launchedByPluginId: PLUGIN_ID }]);
     expect((await hostFor(h).agents.interrupt("t-1")).status).toBe("sent");
-    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-1"]);
+    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-1"], undefined, {
+      source: "plugin",
+      principal: "acme.orchestrator",
+    });
     await expect(hostFor(h).agents.sendKeys("t-1", { keys: ["Enter"] })).resolves.toEqual({
       status: "sent",
       keys: ["Enter"],
@@ -724,7 +741,18 @@ describe("host.agents input after Daintree restarts (#16240)", () => {
     await expect(hostFor(h).agents.submit("t-1", "continue")).resolves.toEqual({
       status: "sent",
     });
-    expect(pty.submit).toHaveBeenCalledWith("t-1", "continue");
+    expect(pty.submit).toHaveBeenCalledWith(
+      "t-1",
+      "continue",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme.orchestrator" }
+    );
   });
 
   it("stays not-found for a pane the plugin launched under its own requestedId", async () => {

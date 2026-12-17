@@ -135,6 +135,11 @@ import { ReplyOwnership } from "./ReplyOwnership.js";
 import { isTerminalAgentLive } from "./agentLiveness.js";
 import { readScheduledRunRef } from "../../../shared/utils/scheduledRunProvenance.js";
 import { stampPromptInput } from "../../../shared/utils/terminalInputProvenance.js";
+import type {
+  TerminalInputWriter,
+  TerminalInputWritten,
+} from "../../../shared/types/terminalInputWriter.js";
+import { DAINTREE_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 import {
   createVisibleContentSnapshot,
   type VisibleContentSnapshot,
@@ -261,6 +266,9 @@ export interface TerminalProcessCallbacks {
    * and nowhere else.
    */
   onFirstPromptWritten?: (id: string, firstPrompt: TerminalFirstPrompt) => void;
+  /** Whether to report input through {@link onInputWritten} (#18528), asked at each write. */
+  isInputObserved?: () => boolean;
+  onInputWritten?: (id: string, input: TerminalInputWritten) => void;
   /**
    * The agent's run took a new title, observed here from its output (#18369),
    * normalized and already on the record.
@@ -785,6 +793,8 @@ export class TerminalProcess {
       serializeScreen: () => self.analysis.serializeScreen(),
       outputMark: () => self.emittedBytes + self.receivedChunks,
       noteInput: (data, owner) => self.noteLimitStopInput(data, owner),
+      isInputObserved: () => self.callbacks.isInputObserved?.() === true,
+      onInputWritten: (input) => self.callbacks.onInputWritten?.(self.id, input),
     });
     this.ptyDataPipeline = new PtyDataPipeline({
       get terminalInfo() {
@@ -1474,12 +1484,16 @@ export class TerminalProcess {
    * through `logWriteError` rather than returning them; broadcast keystrokes
    * are always well under that, so the distinction never bites in practice.
    */
-  tryWrite(data: string, traceId?: string): { ok: boolean; error?: NodeJS.ErrnoException } {
-    return this.inputController.tryWrite(data, traceId);
+  tryWrite(
+    data: string,
+    traceId?: string,
+    writer?: TerminalInputWriter
+  ): { ok: boolean; error?: NodeJS.ErrnoException } {
+    return this.inputController.tryWrite(data, traceId, writer);
   }
 
-  write(data: string, traceId?: string, inputOwner?: string): void {
-    this.inputController.write(data, traceId, inputOwner);
+  write(data: string, traceId?: string, inputOwner?: string, writer?: TerminalInputWriter): void {
+    this.inputController.write(data, traceId, inputOwner, writer);
   }
 
   /**
@@ -1508,7 +1522,8 @@ export class TerminalProcess {
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
     promptOwner?: string,
-    readsPaused?: () => boolean
+    readsPaused?: () => boolean,
+    writer?: TerminalInputWriter
   ): void {
     const tracker =
       handbackCode !== undefined ? this.ensureHandbackTracker() : this.terminalInfo.handbackTracker;
@@ -1532,7 +1547,7 @@ export class TerminalProcess {
         });
       }
     };
-    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused);
+    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused, writer);
   }
 
   private startSubmissionCapture(token: string, text: string): void {
@@ -1597,8 +1612,8 @@ export class TerminalProcess {
    * waits its turn in the submit lane, behind every submission already
    * accepted (#15554).
    */
-  stage(text: string): void {
-    this.inputController.stage(text);
+  stage(text: string, writer?: TerminalInputWriter): void {
+    this.inputController.stage(text, writer);
   }
 
   private async performSubmit(text: string, ctx: SubmitExecutionContext): Promise<void> {
@@ -3232,7 +3247,9 @@ export class TerminalProcess {
         admit,
         undefined,
         undefined,
-        held.holdsAtEnter
+        held.holdsAtEnter,
+        undefined,
+        DAINTREE_WRITER
       );
       // Runs once the lane is past the line, however it ended: refused,
       // abandoned before its Enter, or written (already settled).

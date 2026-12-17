@@ -33,6 +33,7 @@ import type { SerializedTerminalSnapshot } from "./terminal.js";
 import type { TerminalSubmissionRecord } from "./terminalSubmission.js";
 import type { CodexLimitAnswer, CodexLimitQuery } from "./codexLimitReset.js";
 import type { TerminalHandback } from "./handback.js";
+import type { TerminalInputWriter, TerminalInputWritten } from "./terminalInputWriter.js";
 import type {
   ClosedProcessKillResult,
   ClosedProcessKillTarget,
@@ -313,7 +314,15 @@ export type PtyHostRequest =
    * `inputOwner` names the assistant these bytes were written for (#16094);
    * only main's own channel carries it, so a renderer's keys are never owned.
    */
-  | { type: "write"; id: string; data: string; traceId?: string; inputOwner?: string }
+  | {
+      type: "write";
+      id: string;
+      data: string;
+      traceId?: string;
+      inputOwner?: string;
+      /** Who sent it (#18528); absent, nobody is named. Never read for steering. */
+      writer?: TerminalInputWriter;
+    }
   | {
       type: "broadcast-write";
       ids: string[];
@@ -323,6 +332,7 @@ export type PtyHostRequest =
        * be reported for it to clear. Without it the host reports failures only.
        */
       reportSuccess?: boolean;
+      writer?: TerminalInputWriter;
     }
   | {
       type: "submit";
@@ -352,8 +362,9 @@ export type PtyHostRequest =
        * guarded line is nobody's prompt.
        */
       promptOwner?: string;
+      writer?: TerminalInputWriter;
     }
-  | { type: "stage"; id: string; text: string }
+  | { type: "stage"; id: string; text: string; writer?: TerminalInputWriter }
   /** Take back a guarded submission before its Enter (#12491). Ordinary ones are unaffected. */
   | { type: "withdraw-submission"; id: string; submissionToken: string }
   /** Drop input queued for the PTY but not yet written; input stays open. */
@@ -376,7 +387,17 @@ export type PtyHostRequest =
       requestId: string;
       stop: import("./codexLimitContinuation.js").CodexLimitStopRef;
     }
-  | { type: "batch-double-escape"; ids: string[]; inputOwner?: string }
+  | {
+      type: "batch-double-escape";
+      ids: string[];
+      inputOwner?: string;
+      writer?: TerminalInputWriter;
+    }
+  /**
+   * Whether anyone observes who writes input (#18528). Off, and never sent,
+   * while no plugin asks: the host then reports nothing.
+   */
+  | { type: "set-input-observed"; observed: boolean }
   | { type: "kill"; id: string; reason?: string; escalationDelayMs?: number }
   | { type: "trash"; id: string }
   | { type: "restore"; id: string }
@@ -886,6 +907,9 @@ export type PtyHostEvent =
       launchGeneration?: number;
       firstPrompt: TerminalFirstPrompt;
     }
+  // One write the pty took (#18528), reported only while input is observed.
+  // Metadata alone: never the bytes, nor how many.
+  | { type: "input-written"; id: string; input: TerminalInputWritten }
   | { type: "spawn-result"; id: string; result: SpawnResult }
   | { type: "resize-result"; id: string; result: TerminalResizeResult }
   | { type: "kill-by-project-result"; requestId: string; killed: number }
@@ -2043,7 +2067,14 @@ export interface TerminalReliabilityMetricPayload {
  * These bypass the Main process for low-latency terminal input.
  */
 export type RendererToPtyHostMessage =
-  | { type: "write"; id: string; data: string; traceId?: string }
+  | {
+      type: "write";
+      id: string;
+      data: string;
+      traceId?: string;
+      /** Who sent it (#18528); absent when nothing named the sender. */
+      writer?: TerminalInputWriter;
+    }
   | { type: "resize"; id: string; cols: number; rows: number }
   | {
       type: "ack";

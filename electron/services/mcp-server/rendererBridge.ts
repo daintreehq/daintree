@@ -435,6 +435,7 @@ function buildDispatchPayload(
     | "authorization"
     | "hostPreview"
     | "confirmationCondition"
+    | "inputPrincipal"
   >
 ) {
   return {
@@ -475,6 +476,9 @@ function buildDispatchPayload(
     ...(offersConfirmationCondition(confirmed, approval)
       ? { confirmationCondition: approval!.confirmationCondition }
       : {}),
+    // The session's opaque name, for who a terminal's input is reported as
+    // (#18528). Attribution only: it grants nothing.
+    ...(approval?.inputPrincipal !== undefined ? { inputPrincipal: approval.inputPrincipal } : {}),
   };
 }
 
@@ -1029,6 +1033,7 @@ export function createRendererBridge(
       | "onDelegationApproved"
       | "actionsListWalk"
       | "confirmationCondition"
+      | "inputPrincipal"
       | "callerOrigin"
       | "approvalCheck"
     >
@@ -1079,6 +1084,7 @@ export function createRendererBridge(
       | "onDelegationApproved"
       | "actionsListWalk"
       | "confirmationCondition"
+      | "inputPrincipal"
       | "callerOrigin"
       | "approvalCheck"
     >
@@ -1337,7 +1343,7 @@ export function createRendererBridge(
     callerInfo?: McpBearerIdentity,
     sessionOrigin: McpSessionOrigin = "external",
     authorization?: McpDispatchAuthorization,
-    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk">
+    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk" | "inputPrincipal">
   ): Promise<DispatchEnvelope> {
     return sendDispatchRequest(
       () => getActiveProjectWebContents(),
@@ -1454,6 +1460,7 @@ export function createRendererBridge(
       | "onDelegationApproved"
       | "actionsListWalk"
       | "confirmationCondition"
+      | "inputPrincipal"
     >,
     callerInfo?: McpBearerIdentity
   ): Promise<DispatchEnvelope> {
@@ -1822,6 +1829,10 @@ export function createRendererBridge(
       sessionOrigin,
       ...(options.contextOverride ? { context: options.contextOverride } : {}),
       ...(confirmed && options.authorization ? { authorization: options.authorization } : {}),
+      inputWriter: {
+        source: "assistant",
+        ...(options.inputPrincipal !== undefined ? { principal: options.inputPrincipal } : {}),
+      },
       // A relayed change runs here only while nobody else drives the project
       // (#13501), asked again right before each change, whatever the tool
       // advertised. Its confirmation is the requesting Shell's to ask for.

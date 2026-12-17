@@ -33,6 +33,7 @@ import {
   type WhenDoneLaunch,
   type WhenDoneOutcome,
 } from "./TerminalWhenDone.js";
+import { DAINTREE_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 
 /** A view that hasn't answered by then is treated as someone using the pane. */
 export const IN_USE_ANSWER_TIMEOUT_MS = 2_000;
@@ -212,7 +213,18 @@ export function getTerminalWhenDone(): TerminalWhenDone {
     readIncarnation,
     currentGeneration: (terminalId) => getLifecycleLedger().currentGeneration(terminalId),
     submitInstruction: (terminalId, text, code) =>
-      getPtyClient()?.submit(terminalId, text, undefined, code, undefined, undefined, null, "run"),
+      getPtyClient()?.submit(
+        terminalId,
+        text,
+        undefined,
+        code,
+        undefined,
+        undefined,
+        null,
+        "run",
+        undefined,
+        DAINTREE_WRITER
+      ),
     notify: (projectId, change) =>
       broadcastToProjectRenderers(projectId, CHANNELS.TERMINAL_WHEN_DONE_CHANGED, change),
     apply: applyWhenDone,

@@ -57,6 +57,7 @@ import { noteOsc52Gesture } from "@/services/terminal/osc52";
 import type { TerminalFocusTarget } from "./terminalFocus";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
 import { resolveInteractiveActionId } from "@/services/actions/resolveInteractiveActionId";
+import { writerOfEvent } from "@/services/terminal/typedInputWriter";
 
 export interface XtermAdapterProps {
   terminalId: string;
@@ -436,7 +437,7 @@ export function XtermAdapter({
           event.preventDefault();
           event.stopPropagation();
           if (!managed.isInputLocked) {
-            writeTerminalInputOrFleet(terminalId, sequence);
+            writeTerminalInputOrFleet(terminalId, sequence, writerOfEvent(event));
             // `return false` bypasses xterm's onData, so the listener-installed
             // input tracking is replicated here (#8255). The payload stays empty
             // on purpose: a cursor jump composes no text, and a non-empty one
@@ -608,7 +609,7 @@ export function XtermAdapter({
                   imagePasteInFlight = false;
                   if (outcome !== "empty" || managed.isInputLocked) return;
                   const literalNext = "\x16";
-                  writeTerminalInputOrFleet(terminalId, literalNext);
+                  writeTerminalInputOrFleet(terminalId, literalNext, writerOfEvent(event));
                   service.notifyUserInput(terminalId);
                   stableOnInput(literalNext);
                 });
@@ -636,7 +637,7 @@ export function XtermAdapter({
                     return;
                   }
                   const literalNext = "\x16";
-                  writeTerminalInputOrFleet(terminalId, literalNext);
+                  writeTerminalInputOrFleet(terminalId, literalNext, writerOfEvent(event));
                   service.notifyUserInput(terminalId);
                   stableOnInput(literalNext);
                 });
@@ -762,7 +763,7 @@ export function XtermAdapter({
               const softNewline = getSoftNewlineSequence(
                 detectedAgentIdRef.current ?? launchAgentIdRef.current
               );
-              writeTerminalInputOrFleet(terminalId, softNewline);
+              writeTerminalInputOrFleet(terminalId, softNewline, writerOfEvent(event));
               service.notifyUserInput(terminalId);
               stableOnInput(softNewline);
             }
@@ -780,7 +781,7 @@ export function XtermAdapter({
             event.stopPropagation();
             if (event.type === "keydown" && !managed.isInputLocked) {
               const submit = "\r";
-              writeTerminalInputOrFleet(terminalId, submit);
+              writeTerminalInputOrFleet(terminalId, submit, writerOfEvent(event));
               service.notifyUserInput(terminalId);
               // Typed here by the user: what it sets going is their own doing.
               reportCanopySent(terminalId);

@@ -2670,7 +2670,7 @@ describe("canopy IPC", () => {
       await invoke(CANOPY_METHOD_CHANNELS.terminalSendKey, sender, watchId, "escape");
       await invoke(CANOPY_METHOD_CHANNELS.terminalSubmit, sender, watchId, "navy");
       expect(state.writes).toEqual(["y"]);
-      expect(ptyClient.sendKey).toHaveBeenCalledWith("run-1", "escape");
+      expect(ptyClient.sendKey).toHaveBeenCalledWith("run-1", "escape", { source: "person" });
       expect(state.submits).toEqual(["navy"]);
     });
 
@@ -2751,7 +2751,18 @@ describe("canopy IPC", () => {
       await invoke(CANOPY_METHOD_CHANNELS.watchTerminal, sender, "run-2", { spawnedAt: 100 });
 
       expect((await reply("navy", undefined, sender)).ok).toBe(true);
-      expect(ptyClient.submit).toHaveBeenCalledWith("run-1", "navy");
+      expect(ptyClient.submit).toHaveBeenCalledWith(
+        "run-1",
+        "navy",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { source: "person" }
+      );
     });
 
     it("goes with Canopy's reading off, as the pane's own replies do", async () => {
@@ -2768,7 +2779,11 @@ describe("canopy IPC", () => {
         undefined,
         undefined,
         undefined,
-        ["/tmp/shot.png"]
+        ["/tmp/shot.png"],
+        undefined,
+        undefined,
+        undefined,
+        { source: "person" }
       );
     });
 
@@ -2879,7 +2894,7 @@ describe("canopy IPC", () => {
       await invoke(CANOPY_METHOD_CHANNELS.terminalSendKey, sender, watchId, "enter");
       await invoke(CANOPY_METHOD_CHANNELS.terminalSubmit, sender, watchId, "carry on");
       expect(state.writes).toEqual(["y"]);
-      expect(ptyClient.sendKey).toHaveBeenCalledWith("assistant-1", "enter");
+      expect(ptyClient.sendKey).toHaveBeenCalledWith("assistant-1", "enter", { source: "person" });
       expect(state.submits).toEqual(["carry on"]);
       // Nothing about viewing an assistant reaches the Canopy reader.
       expect(fetch).not.toHaveBeenCalled();

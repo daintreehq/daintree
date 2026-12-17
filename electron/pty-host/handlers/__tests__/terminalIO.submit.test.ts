@@ -32,6 +32,7 @@ describe("submit (#15521)", () => {
       { text: "Fix the login bug", truncated: true },
       undefined,
       undefined,
+      undefined,
       undefined
     );
   });

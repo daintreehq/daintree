@@ -223,6 +223,7 @@ export type PluginWorkerSubscriptionKind =
   | "account"
   | "agent-state"
   | "terminal-lifecycle"
+  | "terminal-input"
   | "all-agents"
   | "focused-panel"
   | "project-presence"

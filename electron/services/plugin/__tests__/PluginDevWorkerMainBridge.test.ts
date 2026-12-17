@@ -82,6 +82,7 @@ function makeHost() {
     onDidChangeWorktrees: vi.fn((_cb: any) => vi.fn()),
     onDidWake: vi.fn((_cb: any) => vi.fn()),
     onDidChangeTerminalLifecycle: vi.fn((_cb: any) => vi.fn()),
+    onDidReceiveTerminalInput: vi.fn((_cb: any) => vi.fn()),
     registerForgeProvider: vi.fn(() => vi.fn()),
     registerFileDecorationProvider: vi.fn(() => vi.fn()),
     registerWorktreeSetupStep: vi.fn((_stepId: string, _handler: any) => vi.fn()),
@@ -1122,6 +1123,26 @@ describe("PluginDevWorkerMainBridge", () => {
     expect(evt).toMatchObject({
       subscriptionId: "s-wake",
       payload: { sleepDuration: 42_000, timestamp: 1234 },
+    });
+  });
+
+  it("routes a terminal-input subscription to host.onDidReceiveTerminalInput (#18528)", async () => {
+    const { host, workerHost } = makeBridge();
+    let emitInput: ((e: unknown) => void) | undefined;
+    host.onDidReceiveTerminalInput.mockImplementation((cb: any) => {
+      emitInput = cb;
+      return vi.fn();
+    });
+    workerHost.emit("worker-message", {
+      type: "subscribe",
+      subscriptionId: "s-input",
+      kind: "terminal-input",
+    });
+    const payload = { terminalId: "t1", kind: "submit", source: "person", timestamp: 1 };
+    emitInput?.(payload);
+    expect(workerHost.sent.find((m) => m.type === "subscription-event")).toMatchObject({
+      subscriptionId: "s-input",
+      payload,
     });
   });
 

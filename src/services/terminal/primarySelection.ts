@@ -1,4 +1,6 @@
 import { formatForTerminalPaste } from "@shared/utils/terminalInputProtocol";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { writerOfEvent } from "./typedInputWriter";
 
 export interface PrimarySelectionDeps {
   hostElement: HTMLElement;
@@ -7,7 +9,7 @@ export interface PrimarySelectionDeps {
   getBracketedPasteMode: () => boolean;
   isDisposed: () => boolean;
   isInputLocked: () => boolean;
-  writeToPty: (id: string, data: string) => void;
+  writeToPty: (id: string, data: string, writer?: TerminalInputWriter) => void;
   notifyUserInput: (id: string) => void;
   writeSelection: (text: string) => Promise<void>;
   readSelection: () => Promise<{ text: string }>;
@@ -60,6 +62,7 @@ export function installLinuxPrimarySelectionListeners(deps: PrimarySelectionDeps
     if (isInputLocked()) return;
     event.preventDefault();
     event.stopPropagation();
+    const writer = writerOfEvent(event);
     try {
       const { text } = await readSelection();
       if (!text) return;
@@ -71,7 +74,7 @@ export function installLinuxPrimarySelectionListeners(deps: PrimarySelectionDeps
       const payload = formatForTerminalPaste(text, {
         bracketedPasteMode: getBracketedPasteMode(),
       });
-      writeToPty(terminalId, payload);
+      writeToPty(terminalId, payload, writer);
       notifyUserInput(terminalId);
     } catch {
       // UNSUPPORTED on non-Linux, IPC failure during shutdown, etc.

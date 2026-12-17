@@ -27,6 +27,7 @@ import { suppressPaletteFocusRestore } from "@/components/ui/paletteFocusRestore
 import { useWorktreeStoreOptional } from "./useWorktreeStore";
 import { withDisplayEmoji } from "@shared/utils/displayIdentity";
 import type { WorktreeSnapshot } from "@shared/types";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 /**
  * How a row takes the text: an agent with a composer gets it drafted there,
@@ -180,11 +181,16 @@ function pasteToTarget(targetId: string, text: string): void {
       targetId,
       formatForTerminalPaste(text, {
         bracketedPasteMode: managed.terminal.modes.bracketedPasteMode,
-      })
+      }),
+      PERSON_WRITER
     );
     service?.notifyUserInput(targetId);
   } else {
-    terminalClient.write(targetId, formatForTerminalPaste(text, { bracketedPasteMode: true }));
+    terminalClient.write(
+      targetId,
+      formatForTerminalPaste(text, { bracketedPasteMode: true }),
+      PERSON_WRITER
+    );
   }
 }
 

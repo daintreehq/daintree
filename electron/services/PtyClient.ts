@@ -93,6 +93,13 @@ import { HostSignalAggregator, type HostMemoryWarningPayload } from "./pty/HostS
 import { HostMemoryPauseTracker } from "./pty/HostMemoryPauseTracker.js";
 import { ShardPlacementRouter } from "./pty/ShardPlacementRouter.js";
 import { ShardRecoveryCoordinator } from "./pty/ShardRecoveryCoordinator.js";
+import {
+  isTerminalInputObserved,
+  onTerminalInputDemand,
+  ownedInputWriter,
+  publishTerminalInput,
+} from "./pty/terminalInputFeed.js";
+import type { TerminalInputWriter } from "../../shared/types/terminalInputWriter.js";
 import { PtyShard } from "./pty/PtyShard.js";
 import {
   DEFAULT_SHARD_KEY,
@@ -467,6 +474,7 @@ export class PtyClient extends EventEmitter {
   private readonly placementRouter: ShardPlacementRouter;
   /** Ready/restart replay, crash cleanup and crash-budget migration over the maps below. */
   private readonly recovery: ShardRecoveryCoordinator;
+  private readonly stopInputDemand: () => void;
   /** Per-shard router deps, built once per shard (broker + emitter proxy are shard-scoped). */
   private readonly shardRouterDeps = new WeakMap<PtyShard, PtyEventRouterDeps>();
   private shardCallbacksCache: ConstructorParameters<typeof PtyShard>[1] | null = null;
@@ -666,6 +674,7 @@ export class PtyClient extends EventEmitter {
       ensureShard: (key) => this.ensureShard(key),
       logWarn,
     });
+    this.stopInputDemand = onTerminalInputDemand(() => this.syncInputObserved());
     this.recovery = new ShardRecoveryCoordinator({
       fabricEnabled: this.fabricEnabled,
       shards: this.shards,
@@ -1033,6 +1042,12 @@ export class PtyClient extends EventEmitter {
         },
         onFirstPromptWritten: (id, launchGeneration, firstPrompt) =>
           this.acceptFirstPrompt(id, launchGeneration, firstPrompt),
+        onInputWritten: (id, input) =>
+          publishTerminalInput({
+            terminalId: id,
+            projectId: this.getTerminalProjectId(id),
+            input,
+          }),
       },
       logWarn: (message) => console.warn(message),
     };
@@ -1411,6 +1426,19 @@ export class PtyClient extends EventEmitter {
     }
   }
 
+  /**
+   * Have the ready shards report input, or stop (#18528), as the feed gains its
+   * first listener or loses its last. One that isn't ready reads it then.
+   */
+  private syncInputObserved(): void {
+    const observed = isTerminalInputObserved();
+    for (const shard of this.shards.values()) {
+      if (shard.lifecycle.isInitialized && shard.lifecycle.child) {
+        shard.send({ type: "set-input-observed", observed });
+      }
+    }
+  }
+
   private flushPendingMessagePortsForShard(shard: PtyShard): void {
     if (!shard.lifecycle.child || shard.pendingMessagePorts.size === 0) {
       return;
@@ -1778,14 +1806,26 @@ export class PtyClient extends EventEmitter {
     this.defaultShard.send({ type: "plugin-pty-kill", id, generation, signal });
   }
 
-  /** `inputOwner` marks the bytes as an assistant's (#16094), for that assistant's next check. */
-  write(id: string, data: string, traceId?: string, inputOwner?: string): void {
+  /**
+   * `inputOwner` marks the bytes as an assistant's (#16094), for that
+   * assistant's next check. `writer` names who sent them to anyone observing
+   * input (#18528): by default the assistant they are owned by, and nobody when
+   * no one owns them.
+   */
+  write(
+    id: string,
+    data: string,
+    traceId?: string,
+    inputOwner?: string,
+    writer: TerminalInputWriter | undefined = ownedInputWriter(inputOwner)
+  ): void {
     this.shardForTerminal(id).send({
       type: "write",
       id,
       data,
       traceId,
       ...(inputOwner !== undefined ? { inputOwner } : {}),
+      ...(writer !== undefined ? { writer } : {}),
     });
     const answer = terminalAnswerOf(data);
     if (answer !== null) this.emit("terminal-input", id, { answer } satisfies TerminalInputNotice);
@@ -1811,6 +1851,8 @@ export class PtyClient extends EventEmitter {
    *
    * `promptOwner` names the assistant whose prompt a guarded line carries
    * (#16187); the host files it as that assistant's prompt input once written.
+   *
+   * `writer` is as in {@link write}.
    */
   submit(
     id: string,
@@ -1821,7 +1863,8 @@ export class PtyClient extends EventEmitter {
     imagePaths?: readonly string[],
     promptAsWritten?: string | null,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    writer: TerminalInputWriter | undefined = ownedInputWriter(promptOwner)
   ): void {
     if (handbackInstruction === undefined && this.submitDecorator !== null) {
       const armed = this.submitDecorator(id, text, handbackCode);
@@ -1851,6 +1894,7 @@ export class PtyClient extends EventEmitter {
       ...(imagePaths !== undefined && imagePaths.length > 0 ? { imagePaths: [...imagePaths] } : {}),
       ...(firstPrompt !== undefined ? { firstPrompt } : {}),
       ...(promptOwner !== undefined ? { promptOwner } : {}),
+      ...(writer !== undefined ? { writer } : {}),
     });
     // A guarded submission is Daintree waking an idle agent, not anyone
     // answering it, and the host may yet refuse it. A line guarded only
@@ -1920,17 +1964,22 @@ export class PtyClient extends EventEmitter {
    * Stage text into a terminal's input without submitting it (no Enter). The
    * no-execute counterpart to {@link submit}; see {@link TerminalProcess.stage}.
    */
-  stage(id: string, text: string): void {
-    this.shardForTerminal(id).send({ type: "stage", id, text });
+  stage(id: string, text: string, writer?: TerminalInputWriter): void {
+    this.shardForTerminal(id).send({
+      type: "stage",
+      id,
+      text,
+      ...(writer !== undefined ? { writer } : {}),
+    });
   }
 
-  sendKey(id: string, key: string): void {
+  sendKey(id: string, key: string, writer?: TerminalInputWriter): void {
     const sequence = this.resolveKeySequence(key);
     if (!sequence) {
       console.warn(`[PtyClient] Ignoring unknown key sequence: ${key}`);
       return;
     }
-    this.write(id, sequence);
+    this.write(id, sequence, undefined, undefined, writer);
   }
 
   /**
@@ -1939,7 +1988,11 @@ export class PtyClient extends EventEmitter {
    * gap survives main-process IPC jitter (which can otherwise collapse two
    * sub-10ms writes into a single Meta-Escape).
    */
-  batchDoubleEscape(ids: string[], inputOwner?: string): void {
+  batchDoubleEscape(
+    ids: string[],
+    inputOwner?: string,
+    writer: TerminalInputWriter | undefined = ownedInputWriter(inputOwner)
+  ): void {
     if (!Array.isArray(ids) || ids.length === 0) return;
     const validIds = ids.filter((id) => typeof id === "string" && id.length > 0);
     if (validIds.length === 0) return;
@@ -1948,6 +2001,7 @@ export class PtyClient extends EventEmitter {
         type: "batch-double-escape",
         ids: shardIds,
         ...(inputOwner !== undefined ? { inputOwner } : {}),
+        ...(writer !== undefined ? { writer } : {}),
       });
     }
     // Escape declines an approval, as a single one sent by name does.
@@ -1962,13 +2016,24 @@ export class PtyClient extends EventEmitter {
    * shard instead of N renderer→main IPC hops, cutting fan-out latency on
    * large fleets.
    */
-  broadcastWrite(ids: string[], data: string, reportSuccess = false): void {
+  broadcastWrite(
+    ids: string[],
+    data: string,
+    reportSuccess = false,
+    writer?: TerminalInputWriter
+  ): void {
     if (!Array.isArray(ids) || ids.length === 0 || typeof data !== "string" || data.length === 0)
       return;
     const validIds = ids.filter((id) => typeof id === "string" && id.length > 0);
     if (validIds.length === 0) return;
     for (const [shard, shardIds] of this.groupByOwnerShard(validIds)) {
-      shard.send({ type: "broadcast-write", ids: shardIds, data, reportSuccess });
+      shard.send({
+        type: "broadcast-write",
+        ids: shardIds,
+        data,
+        reportSuccess,
+        ...(writer !== undefined ? { writer } : {}),
+      });
     }
     const answer = terminalAnswerOf(data);
     if (answer === null) return;
@@ -3604,6 +3669,7 @@ export class PtyClient extends EventEmitter {
   dispose(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.stopInputDemand();
 
     getTrashedPidTracker().clearAll();
     this.recentExits.clear();

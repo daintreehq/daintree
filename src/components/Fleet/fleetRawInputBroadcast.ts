@@ -13,6 +13,8 @@ import { getNarrowPanel } from "@/store/slices/panelRegistry/selectors";
 import { logWarn } from "@/utils/logger";
 import type { BroadcastWriteResultPayload } from "@shared/types";
 import { PERMANENT_FAILURE_CODES } from "./fleetBroadcast";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { asBroadcast } from "@/services/terminal/dispatchInputWriter";
 
 function resolveLiveFleetTargetIds(): string[] {
   const { armOrder, armedIds } = useFleetArmingStore.getState();
@@ -27,7 +29,11 @@ function resolveLiveFleetTargetIds(): string[] {
   return targets;
 }
 
-export function broadcastFleetRawInput(originId: string, data: string): boolean {
+export function broadcastFleetRawInput(
+  originId: string,
+  data: string,
+  writer?: TerminalInputWriter
+): boolean {
   if (data.length === 0) return false;
 
   const armedIds = useFleetArmingStore.getState().armedIds;
@@ -42,7 +48,7 @@ export function broadcastFleetRawInput(originId: string, data: string): boolean 
   const reportSuccess =
     useFleetFailureStore.getState().failedIds.size > 0 ||
     useFleetBroadcastProgressStore.getState().isActive;
-  terminalClient.broadcast(targets, data, reportSuccess);
+  terminalClient.broadcast(targets, data, reportSuccess, asBroadcast(writer));
   // Mirror the origin's xterm onData → onUserInput path on every non-origin
   // target so the `directing` indicator fires fleet-wide. Pass the raw
   // payload (not "") so Phase 2 escalation still kicks in for large pastes —

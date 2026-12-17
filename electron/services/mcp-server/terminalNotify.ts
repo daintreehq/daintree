@@ -66,6 +66,9 @@ export {
   type NoticeReply,
   type ObservedMarker,
 } from "./noticeReply.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
+import { DAINTREE_WRITER, PERSON_WRITER } from "../../../shared/utils/terminalInputWriter.js";
+import { assistantInputWriter } from "../pty/terminalInputFeed.js";
 
 // Ids, states and counts only: never a quote, a summary or a note.
 const logger = createLogger("main:TerminalNotify");
@@ -191,7 +194,8 @@ export interface TerminalNotifyPtyClient {
     imagePaths?: readonly string[],
     promptAsWritten?: string | null,
     handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    writer?: TerminalInputWriter
   ): void;
   /** Take back a line that has not reached its Enter; see `WriteQueue.withdrawGuardedSubmission`. */
   withdrawGuardedSubmission(id: string, submissionToken: string): void;
@@ -2808,7 +2812,16 @@ export class TerminalNotifyService {
         composerSend?.imagePaths,
         composerSend?.text ?? steer?.promptAsWritten ?? null,
         undefined,
-        composerSend !== undefined ? COMPOSER_PROMPT_OWNER : steer?.principal
+        composerSend !== undefined ? COMPOSER_PROMPT_OWNER : steer?.principal,
+        // Whoever wrote the whole line: one that also carries a notice is
+        // Daintree's, so a notice is never reported as a person's (#18528).
+        lines.length !== 1
+          ? DAINTREE_WRITER
+          : composerSend !== undefined
+            ? PERSON_WRITER
+            : steer !== undefined
+              ? assistantInputWriter(steer.principal)
+              : DAINTREE_WRITER
       );
     } catch (err) {
       // Whether any of it reached the host is unknown, so this is a failed

@@ -1161,6 +1161,13 @@ ptyManager.on(
 );
 
 ptyManager.on(
+  "input-written",
+  (id: string, input: import("../shared/types/terminalInputWriter.js").TerminalInputWritten) => {
+    sendEvent({ type: "input-written", id, input });
+  }
+);
+
+ptyManager.on(
   "resize-result",
   (id: string, result: import("../shared/types/pty-host.js").TerminalResizeResult) => {
     sendEvent({ type: "resize-result", id, result });

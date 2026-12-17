@@ -3,6 +3,7 @@ import type { IdArrayFieldEdit } from "../../utils/layoutMerge.js";
 import type { GitStatus, RepoOperationPin, StagingStatus } from "../git.js";
 import type { AgentId } from "../agent.js";
 import type { TabGroup, PanelTitleMode } from "../panel.js";
+import type { TerminalInputWriter } from "../terminalInputWriter.js";
 import type { WorktreeState } from "../worktree.js";
 import type { TerminalSubmissionLookup } from "../terminalSubmission.js";
 import type { TerminalOutputActivityLookup } from "../terminalStatus.js";
@@ -366,7 +367,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   };
   terminal: {
     spawn(options: TerminalSpawnOptions): Promise<string>;
-    write(id: string, data: string): void;
+    /** `writer` names who sent it (#18528); without one nobody is named, never a person. */
+    write(id: string, data: string, writer?: TerminalInputWriter): void;
     /**
      * Submit text as one submission. `submissionToken` is the caller's own
      * correlator (#12337): pass it here and read the outcome back through
@@ -385,7 +387,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
       submissionToken?: string,
       handbackCode?: string,
       imagePaths?: string[],
-      guard?: "no-choice-dialog"
+      guard?: "no-choice-dialog",
+      writer?: TerminalInputWriter
     ): Promise<void>;
     /**
      * Resolve one submission token across several terminals (#12337). Answers
@@ -512,9 +515,14 @@ export interface ElectronAPI extends GeneratedElectronAPI {
       }) => void
     ): () => void;
     onBackendReady(callback: () => void): () => void;
-    sendKey(id: string, key: string): void;
-    batchDoubleEscape(ids: string[]): void;
-    broadcastWrite(ids: string[], data: string, reportSuccess?: boolean): void;
+    sendKey(id: string, key: string, writer?: TerminalInputWriter): void;
+    batchDoubleEscape(ids: string[], writer?: TerminalInputWriter): void;
+    broadcastWrite(
+      ids: string[],
+      data: string,
+      reportSuccess?: boolean,
+      writer?: TerminalInputWriter
+    ): void;
     onBroadcastWriteResult(callback: (data: BroadcastWriteResultPayload) => void): () => void;
     updateTitle(id: string, title: string, titleMode: PanelTitleMode): void;
     updateWorktreeId(id: string, worktreeId: string | null): void;
@@ -2791,6 +2799,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
          * action's handler is told so; it grants nothing.
          */
         callerOrigin?: "global-assistant";
+        /** The calling session's opaque name (#18528), for who terminal input is reported as; set only by main. */
+        inputPrincipal?: string;
       }) => void
     ): () => void;
     /** Send action dispatch result to main process */

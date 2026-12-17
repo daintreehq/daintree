@@ -915,6 +915,7 @@ describe("viewless actions", () => {
         undefined,
         undefined,
         "no-choice-dialog",
+        undefined,
       ]);
     });
 

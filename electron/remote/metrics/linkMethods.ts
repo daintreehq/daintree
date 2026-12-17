@@ -2,6 +2,7 @@ import { z } from "zod";
 import { FLEET_BANDS } from "../../../shared/utils/fleetBands.js";
 import { BUILT_IN_AGENT_IDS } from "../../../shared/config/agentIds.js";
 import { DriverObservationSchema } from "../link/schemas.js";
+import { TerminalInputWriterFieldSchema } from "../../schemas/terminalInputWriter.js";
 
 /** Bounds on what one host answers, so a busy host can't flood a Shell. */
 export const MAX_FLEET_TARGETS = 500;
@@ -196,6 +197,7 @@ export const SubmitFleetPayloadSchema = z.object({
   text: z.string().min(1).max(MAX_FLEET_SUBMIT_CHARS),
   /** The Shell's id for this one submit: a resend with it never types the prompt twice. */
   opId: z.string().regex(FLEET_OP_ID_PATTERN).nullish(),
+  writer: TerminalInputWriterFieldSchema,
 });
 
 const agentState = z.enum(["idle", "working", "waiting", "directing", "completed", "exited"]);

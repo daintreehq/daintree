@@ -39,6 +39,7 @@ import {
 } from "./actions/effectiveDanger";
 import { hostApprovalCoversPresetLaunch } from "@shared/utils/agentPresetLaunchConsent";
 import { ASSISTANT_PRESET_MOVE_DELEGATE } from "@shared/config/assistantConfirmationDelegation";
+import { dispatchInputWriter } from "@/services/terminal/dispatchInputWriter";
 
 /**
  * Fields that should be redacted from event payloads to prevent secret leakage.
@@ -802,6 +803,9 @@ export class ActionService {
         // And the preset half (#16047): the change a human was shown, so an
         // injected `contextOverride` cannot claim an approval for another.
         hostApprovedPresetWrite: options?.hostApprovedPresetWrite,
+        // Same unconditional stamp (#18528): the sender is the dispatch's own,
+        // never one a `contextOverride` claims.
+        inputWriter: dispatchInputWriter(options),
         // Same unconditional stamp, so a `contextOverride` can't turn a
         // confirmed restart into a hop or claim the offer main never made.
         hostOwnFallbackStep: ownFallbackStep ? true : undefined,

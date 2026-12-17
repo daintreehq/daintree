@@ -574,7 +574,7 @@ export const terminalQueryActionRuns = {
       MCP_RESPONSE_TEXT_MAX_BYTES
     );
   },
-  "terminal.sendCommand": async (args: unknown) => {
+  "terminal.sendCommand": async (args: unknown, ctx: ActionContext) => {
     const { terminalId, command, handback } = args as {
       terminalId: string;
       command: string;
@@ -634,7 +634,8 @@ export const terminalQueryActionRuns = {
         appendHandbackInstruction(command, handbackCode, "run"),
         submissionToken,
         handbackCode,
-        "no-choice-dialog"
+        "no-choice-dialog",
+        ctx?.inputWriter
       );
     } else {
       await terminalClient.submit(
@@ -642,7 +643,8 @@ export const terminalQueryActionRuns = {
         command,
         submissionToken,
         undefined,
-        "no-choice-dialog"
+        "no-choice-dialog",
+        ctx?.inputWriter
       );
     }
 

@@ -1328,6 +1328,46 @@ describe("PluginDevWorkerHostProxy system wake (#12175)", () => {
   });
 });
 
+describe("PluginDevWorkerHostProxy terminal input (#18528)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("subscribes, re-applies the allowlist the port hop strips, and unsubscribes", async () => {
+    const { proxy, sent } = makeProxy();
+    const received: any[] = [];
+    const dispose = await proxy.host.onDidReceiveTerminalInput((event) => received.push(event));
+    const sub = sent.find((m) => m.type === "subscribe" && m.kind === "terminal-input");
+    const deliver = (payload: unknown) =>
+      proxy.handleMessage({
+        type: "subscription-event",
+        subscriptionId: sub.subscriptionId,
+        payload,
+      } as any);
+
+    deliver({ terminalId: "t1", kind: "submit", source: "person", timestamp: 7, text: "secret" });
+    deliver({ terminalId: "t1", kind: "submit", source: "human", timestamp: 8 });
+    deliver({ kind: "submit", source: "person", timestamp: 9 });
+
+    expect(received).toEqual([
+      { terminalId: "t1", kind: "submit", source: "person", timestamp: 7 },
+      { terminalId: "t1", kind: "submit", source: "unknown", timestamp: 8 },
+    ]);
+    expect(received.every((event) => Object.isFrozen(event))).toBe(true);
+
+    dispose();
+    expect(
+      sent.find((m) => m.type === "unsubscribe" && m.subscriptionId === sub.subscriptionId)
+    ).toBeDefined();
+  });
+
+  it("rejects a subscription opened after the activation window closes", () => {
+    const { proxy } = makeProxy();
+    proxy.revoke();
+    expect(() => proxy.host.onDidReceiveTerminalInput(vi.fn())).toThrow(
+      /onDidReceiveTerminalInput/
+    );
+  });
+});
+
 describe("PluginDevWorkerHostProxy terminal lifecycle (#13814)", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.restoreAllMocks());

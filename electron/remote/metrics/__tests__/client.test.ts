@@ -1215,7 +1215,13 @@ describe("HostMetricsClient", () => {
       payload: { terminalId: "t1", text: "hello", opId: null },
     });
     await h.client.submitFleet({ hostId: "local", terminalId: "t9", text: "here", opId: "op-9" });
-    expect(h.local.submitFleet).toHaveBeenCalledWith("t9", "here", { kind: "local" }, "op-9");
+    expect(h.local.submitFleet).toHaveBeenCalledWith(
+      "t9",
+      "here",
+      { kind: "local" },
+      "op-9",
+      undefined
+    );
     await expect(
       h.client.submitFleet({ hostId: "nowhere", terminalId: "t1", text: "x" })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });

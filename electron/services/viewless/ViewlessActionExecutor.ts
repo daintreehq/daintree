@@ -89,6 +89,7 @@ import {
   runActionsSearch,
 } from "./viewlessIntrospection.js";
 import { refuseRecipeWithNoView, runWorktreeCreateWithRecipe } from "./viewlessWorktreeCreation.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 
 const TERMINAL_SEND_COMMAND_ACTION_ID = "terminal.sendCommand";
 const WORKTREE_CREATE_ACTION_ID = "worktree.create";
@@ -263,6 +264,8 @@ export interface ViewlessActionRequest {
    * dispatch's tiers, has no approval to run under, and is never asked about.
    */
   source?: "agent" | "plugin";
+  /** Who a write to a terminal is reported as (#18528); absent, nobody. */
+  inputWriter?: TerminalInputWriter;
   /** An agent pane's launch-time context, which names its own worktree. */
   context?: ActionContext;
   /** How the dispatching MCP session authenticated; decides the spawn's provenance. */
@@ -501,6 +504,7 @@ async function runTerminalSendCommand(
         handbackCode,
         undefined,
         "no-choice-dialog",
+        request.inputWriter,
       ]);
     } else {
       await deps.invoke<void>(project.id, CHANNELS.TERMINAL_SUBMIT, [
@@ -510,6 +514,7 @@ async function runTerminalSendCommand(
         undefined,
         undefined,
         "no-choice-dialog",
+        request.inputWriter,
       ]);
     }
   } catch (err) {

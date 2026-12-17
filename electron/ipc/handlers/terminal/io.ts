@@ -35,6 +35,8 @@ import {
   isImageAttachmentPath,
   MAX_SUBMIT_IMAGE_PATHS,
 } from "../../../../shared/utils/imageAttachmentInput.js";
+import type { TerminalInputWriter } from "../../../../shared/types/terminalInputWriter.js";
+import { terminalInputWriterOf } from "../../../../shared/utils/terminalInputWriter.js";
 import { AppError } from "../../../utils/errorTypes.js";
 import type { TerminalSubmissionLookup } from "../../../../shared/types/terminalSubmission.js";
 import type { TerminalOutputActivityLookup } from "../../../../shared/types/terminalStatus.js";
@@ -99,35 +101,35 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
     return true;
   };
 
-  const handleTerminalInput = (ctx: IpcContext, id: string, data: string) => {
+  const handleTerminalInput = (ctx: IpcContext, id: string, data: string, writer?: unknown) => {
     try {
       if (typeof id !== "string" || typeof data !== "string") {
         console.error("Invalid terminal input parameters");
         return;
       }
       if (isRefusedForRemoteCaller(ctx, id) || isDrivenElsewhere(ctx, id, "input")) return;
-      ptyClient.write(id, data);
+      ptyClient.write(id, data, undefined, undefined, terminalInputWriterOf(writer));
     } catch (error) {
       console.error("Error writing to terminal:", error);
     }
   };
   handlers.push(onWithContext(CHANNELS.TERMINAL_INPUT, handleTerminalInput));
 
-  const handleTerminalSendKey = (ctx: IpcContext, id: string, key: string) => {
+  const handleTerminalSendKey = (ctx: IpcContext, id: string, key: string, writer?: unknown) => {
     try {
       if (typeof id !== "string" || typeof key !== "string") {
         console.error("Invalid terminal sendKey parameters");
         return;
       }
       if (isRefusedForRemoteCaller(ctx, id) || isDrivenElsewhere(ctx, id, "sendKey")) return;
-      ptyClient.sendKey(id, key);
+      ptyClient.sendKey(id, key, terminalInputWriterOf(writer));
     } catch (error) {
       console.error("Error sending key to terminal:", error);
     }
   };
   handlers.push(onWithContext(CHANNELS.TERMINAL_SEND_KEY, handleTerminalSendKey));
 
-  const handleTerminalBatchDoubleEscape = (ctx: IpcContext, ids: unknown) => {
+  const handleTerminalBatchDoubleEscape = (ctx: IpcContext, ids: unknown, writer?: unknown) => {
     try {
       if (!Array.isArray(ids)) {
         console.error("Invalid terminal batchDoubleEscape parameters: expected string[]");
@@ -141,7 +143,7 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
           !isDrivenElsewhere(ctx, id, "batchDoubleEscape")
       );
       if (validIds.length === 0) return;
-      ptyClient.batchDoubleEscape(validIds);
+      ptyClient.batchDoubleEscape(validIds, undefined, terminalInputWriterOf(writer));
     } catch (error) {
       console.error("Error sending batch double escape to terminals:", error);
     }
@@ -154,7 +156,8 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
     ctx: IpcContext,
     ids: unknown,
     data: unknown,
-    reportSuccess?: unknown
+    reportSuccess?: unknown,
+    writer?: unknown
   ) => {
     try {
       if (!Array.isArray(ids) || typeof data !== "string") {
@@ -169,7 +172,12 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
           !isDrivenElsewhere(ctx, id, "broadcastWrite")
       );
       if (validIds.length === 0 || data.length === 0) return;
-      ptyClient.broadcastWrite(validIds, data, reportSuccess === true);
+      ptyClient.broadcastWrite(
+        validIds,
+        data,
+        reportSuccess === true,
+        terminalInputWriterOf(writer)
+      );
     } catch (error) {
       console.error("Error broadcasting write to terminals:", error);
     }
@@ -183,7 +191,8 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
     submissionToken?: string,
     handbackCode?: string,
     imagePaths?: string[],
-    guard?: "no-choice-dialog"
+    guard?: "no-choice-dialog",
+    writer?: TerminalInputWriter
   ): Promise<void> => {
     try {
       if (typeof id !== "string" || typeof text !== "string") {
@@ -290,8 +299,23 @@ export function registerTerminalIOHandlers(deps: HandlerDependencies): () => voi
           context: { terminalId: id },
         });
       }
-      if (imagePaths !== undefined && imagePaths.length > 0) {
-        ptyClient.submit(id, text, submissionToken, handbackCode, guard, imagePaths);
+      const sentBy = terminalInputWriterOf(writer);
+      const images = imagePaths !== undefined && imagePaths.length > 0 ? imagePaths : undefined;
+      if (sentBy !== undefined) {
+        ptyClient.submit(
+          id,
+          text,
+          submissionToken,
+          handbackCode,
+          guard,
+          images,
+          undefined,
+          undefined,
+          undefined,
+          sentBy
+        );
+      } else if (images !== undefined) {
+        ptyClient.submit(id, text, submissionToken, handbackCode, guard, images);
       } else if (guard !== undefined) {
         ptyClient.submit(id, text, submissionToken, handbackCode, guard);
       } else {

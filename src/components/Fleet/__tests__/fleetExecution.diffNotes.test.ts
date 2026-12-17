@@ -118,7 +118,7 @@ describe("executeFleetBroadcast with @notes", () => {
     const b = sentTo("b")!;
     expect(b[1]).toContain('"For two"');
     expect(b[1]).not.toContain("For one");
-    expect(sentTo("c")).toEqual(["c", "Fix [No pending diff notes]"]);
+    expect(sentTo("c")?.slice(0, 3)).toEqual(["c", "Fix [No pending diff notes]", undefined]);
 
     expect(a[2]).toEqual(expect.any(String));
     expect(a[2]).not.toBe(b[2]);
@@ -164,7 +164,11 @@ describe("executeFleetBroadcast with @notes", () => {
 
     await executeFleetBroadcast("Fix @notes", ["agent", "shell"]);
 
-    expect(sentTo("shell")).toEqual(["shell", "Fix [Diff notes aren't available here]"]);
+    expect(sentTo("shell")?.slice(0, 3)).toEqual([
+      "shell",
+      "Fix [Diff notes aren't available here]",
+      undefined,
+    ]);
     expect(clearDiffNotesOnceWritten).toHaveBeenCalledTimes(1);
     expect(clearDiffNotesOnceWritten).toHaveBeenCalledWith("agent", sentTo("agent")![2], [note]);
   });
@@ -221,7 +225,14 @@ describe("executeFleetBroadcast with @notes", () => {
   it("gives a send without notes no token", async () => {
     seedFleet([agent("a", "wt-1")]);
     await executeFleetBroadcast("hello", ["a"]);
-    expect(submitMock).toHaveBeenCalledWith("a", "hello");
+    expect(submitMock).toHaveBeenCalledWith(
+      "a",
+      "hello",
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    );
     expect(clearDiffNotesOnceWritten).not.toHaveBeenCalled();
   });
 

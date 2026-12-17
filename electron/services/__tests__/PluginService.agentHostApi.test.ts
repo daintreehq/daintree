@@ -605,7 +605,10 @@ describe("Plugin agent-input host API (#10558)", () => {
     ]);
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("draft prompt");
-    expect(fake.stage).toHaveBeenCalledWith("t1", "draft prompt");
+    expect(fake.stage).toHaveBeenCalledWith("t1", "draft prompt", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
     expect(fake.submit).not.toHaveBeenCalled();
   });
 
@@ -615,7 +618,18 @@ describe("Plugin agent-input host API (#10558)", () => {
     ]);
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("run it", { submit: true });
-    expect(fake.submit).toHaveBeenCalledWith("t1", "run it");
+    expect(fake.submit).toHaveBeenCalledWith(
+      "t1",
+      "run it",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme.agent-input" }
+    );
     expect(fake.stage).not.toHaveBeenCalled();
   });
 
@@ -671,8 +685,22 @@ describe("Plugin agent-input host API (#10558)", () => {
 
     await host.sendToActiveAgent("a", { submit: true });
     await host.sendToActiveAgent("b");
-    expect(fake.submit).toHaveBeenCalledWith("t1", "a");
-    expect(fake.stage).toHaveBeenCalledWith("t1", "b");
+    expect(fake.submit).toHaveBeenCalledWith(
+      "t1",
+      "a",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme.agent-input" }
+    );
+    expect(fake.stage).toHaveBeenCalledWith("t1", "b", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
     expect(ptyWrites).toEqual(["a"]);
 
     await vi.advanceTimersByTimeAsync(3_000);
@@ -704,7 +732,10 @@ describe("Plugin agent-input host API (#10558)", () => {
     ]);
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("x");
-    expect(fake.stage).toHaveBeenCalledWith("focused", "x");
+    expect(fake.stage).toHaveBeenCalledWith("focused", "x", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
   });
 
   it("falls back to most-recently-active agent when none are focused/waiting", async () => {
@@ -726,7 +757,10 @@ describe("Plugin agent-input host API (#10558)", () => {
     ]);
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("x");
-    expect(fake.stage).toHaveBeenCalledWith("new", "x");
+    expect(fake.stage).toHaveBeenCalledWith("new", "x", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
   });
 
   it("scopes selection to the active project when one is set", async () => {
@@ -745,7 +779,10 @@ describe("Plugin agent-input host API (#10558)", () => {
     );
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("x");
-    expect(fake.stage).toHaveBeenCalledWith("mine", "x");
+    expect(fake.stage).toHaveBeenCalledWith("mine", "x", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
   });
 
   it("never crosses into another project's terminals (#10558)", async () => {
@@ -782,7 +819,10 @@ describe("Plugin agent-input host API (#10558)", () => {
     ]);
     const { host } = await setupInputHost(["agent:input"]);
     await host.sendToActiveAgent("x");
-    expect(fake.stage).toHaveBeenCalledWith("live", "x");
+    expect(fake.stage).toHaveBeenCalledWith("live", "x", {
+      source: "plugin",
+      principal: "acme.agent-input",
+    });
   });
 
   it("throws NO_ACTIVE_AGENT when no eligible agent terminal exists", async () => {

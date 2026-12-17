@@ -241,7 +241,10 @@ describe("a Shell plugin's call over a real link (#16767)", () => {
     });
 
     expect((await client.agentInput(target, "t-9", { op: "interrupt" })).status).toBe("sent");
-    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-9"]);
+    expect(pty.batchDoubleEscape).toHaveBeenCalledWith(["t-9"], undefined, {
+      source: "plugin",
+      principal: "acme.beads",
+    });
     expect(await client.agentInput(target, "t-9", { op: "sendKeys", keys: ["Escape"] })).toEqual({
       status: "sent",
       keys: ["Escape"],
@@ -255,7 +258,18 @@ describe("a Shell plugin's call over a real link (#16767)", () => {
     expect(await client.agentInput(target, "t-9", { op: "submit", text: "continue" })).toEqual({
       status: "sent",
     });
-    expect(pty.submit).toHaveBeenCalledWith("t-9", "continue");
+    expect(pty.submit).toHaveBeenCalledWith(
+      "t-9",
+      "continue",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme.beads" }
+    );
     expect(
       await client.agentInput({ ...target, pluginId: "acme.other" }, "t-9", { op: "interrupt" })
     ).toEqual({ status: "not-found" });

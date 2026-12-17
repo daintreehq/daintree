@@ -336,6 +336,9 @@ export type { PluginAgentSnapshot } from "./plugin.js";
 export type { AgentState, WaitingReason } from "./agent.js";
 export type {
   PluginTerminalKind,
+  PluginTerminalInputEvent,
+  PluginTerminalInputKind,
+  PluginTerminalInputSource,
   PluginTerminalLifecycleEvent,
   PluginTerminalLifecycleEventBase,
   PluginTerminalLifecycleEventType,

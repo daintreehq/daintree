@@ -15,6 +15,7 @@ import {
   type SessionServerDepsSource,
 } from "../sessionServerDeps.js";
 import { setMcpDriveTargetResolver, type McpDriveTarget } from "../driveTarget.js";
+import { assistantInputPrincipal } from "../../pty/terminalInputFeed.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import { SessionBindingError } from "../rendererBridge.js";
 import { helpNotifyKey } from "../terminalNotify.js";
@@ -1025,6 +1026,27 @@ describe("createSessionServerDeps", () => {
       state.bearer,
       "external"
     );
+  });
+
+  // #18528: a terminal write names the session that asked, by the name its
+  // owned writes in main go by.
+  it("names the session on a dispatch that writes to a terminal, and on no other", async () => {
+    const deps = fakeSource();
+    (deps.sessionStore as { resourceOwnership?: unknown }).resourceOwnership = {
+      ownerOf: (sessionId: string) => `owner:${sessionId}`,
+    };
+    const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
+      sessionId: "x",
+      role: ROLE,
+    });
+    const args = { terminalId: "t1", command: "go" };
+
+    await sessionDeps.dispatchAction("terminal.sendCommand", args, false);
+    await sessionDeps.dispatchAction("terminal.list", {}, false);
+
+    const calls = vi.mocked(deps.dispatchAction).mock.calls as unknown[][];
+    expect(calls[0]?.[6]).toEqual({ inputPrincipal: assistantInputPrincipal("owner:x") });
+    expect(calls[1]).toHaveLength(5);
   });
 
   // #17036: main's own actions.list walk asks a local view for one large page,

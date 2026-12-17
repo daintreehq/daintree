@@ -27,6 +27,7 @@ import type {
   TerminalResizeResult,
 } from "@shared/types/pty-host";
 import type { PanelTitleMode } from "@shared/types/panel";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
 import type { TerminalSubmissionLookup } from "@shared/types/terminalSubmission";
 import type { TerminalOutputActivityLookup } from "@shared/types/terminalStatus";
 import {
@@ -534,20 +535,27 @@ if (typeof window !== "undefined") {
   }
 }
 
-function sendInput(id: string, data: string): void {
+function sendInput(id: string, data: string, writer?: TerminalInputWriter): void {
   if (messagePort) {
     maybeStartEchoProbe(id);
     try {
-      messagePort.postMessage({ type: "write", id, data });
+      messagePort.postMessage(
+        writer === undefined ? { type: "write", id, data } : { type: "write", id, data, writer }
+      );
     } catch (error) {
       logWarn("[TerminalClient] MessagePort write failed, clearing port", { error });
       messagePort = null;
 
-      window.electron.terminal.write(id, data);
+      sendInputOverIpc(id, data, writer);
     }
   } else {
-    window.electron.terminal.write(id, data);
+    sendInputOverIpc(id, data, writer);
   }
+}
+
+function sendInputOverIpc(id: string, data: string, writer?: TerminalInputWriter): void {
+  if (writer === undefined) window.electron.terminal.write(id, data);
+  else window.electron.terminal.write(id, data, writer);
 }
 
 export const terminalClient = {
@@ -556,7 +564,11 @@ export const terminalClient = {
     return window.electron.terminal.spawn(options);
   },
 
-  write: (id: string, data: string): void => {
+  /**
+   * `writer` names who sent the input (#18528), for a plugin observing it. Pass
+   * one only where that is known: input without one is reported as nobody's.
+   */
+  write: (id: string, data: string, writer?: TerminalInputWriter): void => {
     // Typed input is dropped, not queued, while the host is out of reach or
     // another frontend drives: replaying it later would land keystrokes the
     // user can no longer see the context for. The pane it was meant for says
@@ -565,7 +577,7 @@ export const terminalClient = {
       noteRefusedInput(id);
       return;
     }
-    sendInput(id, data);
+    sendInput(id, data, writer);
   },
 
   /**
@@ -595,18 +607,32 @@ export const terminalClient = {
    *
    * `guard: "no-choice-dialog"` refuses the text while the agent is observed
    * waiting on a choice dialog (#16209), which would take it.
+   *
+   * `writer` is as in `write`.
    */
   submit: (
     id: string,
     text: string,
     submissionToken?: string,
     handbackCode?: string,
-    guard?: "no-choice-dialog"
+    guard?: "no-choice-dialog",
+    writer?: TerminalInputWriter
   ): Promise<void> => {
     const blocked = getTerminalInputBlock();
     if (blocked) {
       noteRefusedInput(id);
       return Promise.reject(terminalInputBlockedError(blocked));
+    }
+    if (writer !== undefined) {
+      return window.electron.terminal.submit(
+        id,
+        text,
+        submissionToken,
+        handbackCode,
+        undefined,
+        guard,
+        writer
+      );
     }
     if (guard !== undefined) {
       return window.electron.terminal.submit(
@@ -633,7 +659,8 @@ export const terminalClient = {
     id: string,
     text: string,
     imagePaths: string[],
-    submissionToken?: string
+    submissionToken?: string,
+    writer?: TerminalInputWriter
   ): Promise<void> => {
     // Main refuses the whole submission over one path it cannot attach, so a
     // chip that could never be an attachment (a UNC share, say) is dropped
@@ -644,6 +671,17 @@ export const terminalClient = {
       return Promise.reject(terminalInputBlockedError(blocked));
     }
     const attachable = imagePaths.filter(isImageAttachmentPath).slice(0, MAX_SUBMIT_IMAGE_PATHS);
+    if (writer !== undefined) {
+      return window.electron.terminal.submit(
+        id,
+        text,
+        submissionToken,
+        undefined,
+        attachable.length > 0 ? attachable : undefined,
+        undefined,
+        writer
+      );
+    }
     if (attachable.length > 0) {
       return window.electron.terminal.submit(id, text, submissionToken, undefined, attachable);
     }
@@ -678,9 +716,10 @@ export const terminalClient = {
   /**
    * Send a single key chord to the terminal (e.g. "escape", "ctrl+c").
    */
-  sendKey: (id: string, key: string): void => {
+  sendKey: (id: string, key: string, writer?: TerminalInputWriter): void => {
     if (isTerminalInputBlocked()) return;
-    window.electron.terminal.sendKey(id, key);
+    if (writer === undefined) window.electron.terminal.sendKey(id, key);
+    else window.electron.terminal.sendKey(id, key, writer);
   },
 
   /**
@@ -703,9 +742,10 @@ export const terminalClient = {
    * drop each armed agent out of sub-menus/dialogs without the sub-10ms
    * timing collapse that renderer-side setTimeout exhibits under IPC jitter.
    */
-  batchDoubleEscape: (ids: string[]): void => {
+  batchDoubleEscape: (ids: string[], writer?: TerminalInputWriter): void => {
     if (ids.length === 0 || isTerminalInputBlocked()) return;
-    window.electron.terminal.batchDoubleEscape(ids);
+    if (writer === undefined) window.electron.terminal.batchDoubleEscape(ids);
+    else window.electron.terminal.batchDoubleEscape(ids, writer);
   },
 
   /**
@@ -714,9 +754,18 @@ export const terminalClient = {
    * message, the host writes to each PTY in a tight loop. Keeps renderer
    * latency bounded regardless of fleet size.
    */
-  broadcast: (ids: string[], data: string, reportSuccess = false): void => {
+  broadcast: (
+    ids: string[],
+    data: string,
+    reportSuccess = false,
+    writer?: TerminalInputWriter
+  ): void => {
     if (ids.length === 0 || data.length === 0 || isTerminalInputBlocked()) return;
-    window.electron.terminal.broadcastWrite(ids, data, reportSuccess);
+    if (writer === undefined) {
+      window.electron.terminal.broadcastWrite(ids, data, reportSuccess);
+    } else {
+      window.electron.terminal.broadcastWrite(ids, data, reportSuccess, writer);
+    }
   },
 
   /**

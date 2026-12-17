@@ -30,6 +30,8 @@ import type {
   WorkerRestartResult,
   PluginSystemWakeEvent,
   PluginTerminalKind,
+  PluginTerminalInputEvent,
+  PluginTerminalInputSource,
   PluginTerminalLifecycleEvent,
   PluginTerminalLifecycleEventType,
   PluginProjectPresence,
@@ -759,6 +761,15 @@ describe("plugin-sdk boundary", () => {
       const activation = {} as PluginActivationApi;
       expectTypeOf(activation.onDidWake).toBeFunction();
       expectTypeOf(activation.onDidWake).returns.toEqualTypeOf<Promise<() => void>>();
+    });
+
+    it("exposes who sent terminal input, and nothing of what it said (#18528)", () => {
+      expectTypeOf<keyof PluginTerminalInputEvent>().toEqualTypeOf<
+        "terminalId" | "workspaceId" | "kind" | "source" | "principal" | "broadcast" | "timestamp"
+      >();
+      expectTypeOf<PluginTerminalInputSource>().toEqualTypeOf<
+        "person" | "assistant" | "plugin" | "daintree" | "unknown"
+      >();
     });
 
     it("exposes terminal lifecycle as a named, narrowable SDK union (#13814)", () => {

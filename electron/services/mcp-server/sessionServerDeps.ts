@@ -73,6 +73,8 @@ import {
 import { createLogger } from "../../utils/logger.js";
 import { isPluginAssistantReachAction } from "../plugin/pluginAssistantReach.js";
 import type { McpToolNameStyle } from "./toolNameAliases.js";
+import { assistantInputPrincipal } from "../pty/terminalInputFeed.js";
+import type { BuiltInActionId } from "../../../shared/types/actions.js";
 
 const pinnedViewLogger = createLogger("main:McpPinnedView");
 
@@ -149,6 +151,18 @@ function summarizeAuditOutcome(
   return null;
 }
 
+/** The actions that write to a terminal, whose dispatch names the session asking (#18528). */
+const TERMINAL_INPUT_ACTION_IDS: ReadonlySet<string> = new Set([
+  "terminal.sendCommand",
+  "terminal.sendKeys",
+  "terminal.paste",
+  "terminal.interrupt",
+  "fleet.accept",
+  "fleet.reject",
+  "fleet.interrupt",
+  "fleet.retryFailures",
+] satisfies BuiltInActionId[]);
+
 /**
  * What a session's deps are built from: the routes, executors and services
  * HttpLifecycle is constructed with, as {@link createSessionServerDeps} reads them.
@@ -166,7 +180,7 @@ export interface SessionServerDepsSource {
     callerInfo?: McpBearerIdentity,
     sessionOrigin?: McpSessionOrigin,
     authorization?: McpDispatchAuthorization,
-    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk">
+    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk" | "inputPrincipal">
   ) => Promise<import("./shared.js").DispatchEnvelope>;
   // Pinned variants used for help-session bearers — route to the renderer
   // WebContents that minted the bearer at provision time (#7002). Optional
@@ -192,6 +206,7 @@ export interface SessionServerDepsSource {
       | "onDelegationApproved"
       | "actionsListWalk"
       | "confirmationCondition"
+      | "inputPrincipal"
     >
   ) => Promise<import("./shared.js").DispatchEnvelope>;
   // Workspace-bound variants used for external sessions that named a workspace
@@ -941,6 +956,10 @@ export function createSessionServerDeps(
     // Settled by the view that holds the pane (#17917); a view-less host has
     // none, so that route asks as it always did.
     const confirmationCondition = callOptions?.confirmationCondition;
+    // Named as the writes main makes for this session are (#18528).
+    const inputPrincipal = TERMINAL_INPUT_ACTION_IDS.has(actionId)
+      ? assistantInputPrincipal(deps.sessionStore.resourceOwnership.ownerOf(sessionId))
+      : undefined;
     if (boundWorkspaceId !== null) {
       // A bound external session records no context: unlike a help session,
       // which replays the ActionContext snapshot taken when the user launched
@@ -1069,9 +1088,13 @@ export function createSessionServerDeps(
             args,
             confirmed,
             sessionOrigin,
-            authorization !== undefined || actionsListWalk || confirmationCondition !== undefined
+            authorization !== undefined ||
+              actionsListWalk ||
+              confirmationCondition !== undefined ||
+              inputPrincipal !== undefined
               ? {
                   ...options,
+                  ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
                   ...(authorization !== undefined ? { authorization } : {}),
                   ...(actionsListWalk ? { actionsListWalk: true } : {}),
                   ...(confirmationCondition !== undefined ? { confirmationCondition } : {}),
@@ -1089,6 +1112,7 @@ export function createSessionServerDeps(
       return viewlessDispatch(viewlessProjectId, actionId, args, confirmed, sessionOrigin, {
         ...(boundContext ? { contextOverride: boundContext } : {}),
         ...(authorization !== undefined ? { authorization } : {}),
+        ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
       });
     }
     const id = deps.sessionStore.sessionWebContentsMap.get(sessionId);
@@ -1106,7 +1130,8 @@ export function createSessionServerDeps(
         assistantRequester !== undefined ||
         actionsListWalk ||
         offer !== undefined ||
-        confirmationCondition !== undefined
+        confirmationCondition !== undefined ||
+        inputPrincipal !== undefined
         ? pinnedDispatch(id, actionId, args, confirmed, boundContext, sessionOrigin, {
             ...(authorization !== undefined ? { authorization } : {}),
             ...(assistantRequester !== undefined ? { requester: assistantRequester } : {}),
@@ -1116,6 +1141,7 @@ export function createSessionServerDeps(
               ? { onDelegationApproved }
               : {}),
             ...(confirmationCondition !== undefined ? { confirmationCondition } : {}),
+            ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
           })
         : pinnedDispatch(id, actionId, args, confirmed, boundContext, sessionOrigin);
     }
@@ -1126,7 +1152,7 @@ export function createSessionServerDeps(
     // null (→ undefined) for help-session bearers, so callerInfo never
     // reaches the renderer for the assistant's own dispatches.
     const callerInfo = host.getBearerInfoForSession(sessionId) ?? undefined;
-    if (actionsListWalk) {
+    if (actionsListWalk || inputPrincipal !== undefined) {
       return deps.dispatchAction(
         actionId,
         args,
@@ -1135,7 +1161,8 @@ export function createSessionServerDeps(
         sessionOrigin,
         authorization,
         {
-          actionsListWalk: true,
+          ...(actionsListWalk ? { actionsListWalk: true } : {}),
+          ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
         }
       );
     }

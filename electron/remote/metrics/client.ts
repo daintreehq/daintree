@@ -54,6 +54,8 @@ import { admitHostNotice } from "../hybrid/hostNoticeBudget.js";
 import { displaySafeText } from "../../../shared/utils/displaySafeText.js";
 import { createLogger } from "../../utils/logger.js";
 import { createKeyedLogLimiter } from "../../utils/keyedLogLimiter.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
+import { terminalInputWriterOf } from "../../../shared/utils/terminalInputWriter.js";
 
 const logger = createLogger("main:client");
 const logLimiter = createKeyedLogLimiter();
@@ -128,7 +130,8 @@ export interface HostMetricsClientOptions {
       terminalId: string,
       text: string,
       caller: FleetCaller,
-      opId: string | null
+      opId: string | null,
+      writer?: TerminalInputWriter
     ): Promise<void>;
     listWorktrees(): Promise<HostWorktreeReport>;
     /** This machine's processes, as its own Processes view lists them. */
@@ -520,15 +523,21 @@ export class HostMetricsClient {
    */
   async submitFleet(payload: unknown): Promise<void> {
     const hostId = this.hostIdOf(payload);
-    const { terminalId, text, opId } = (payload ?? {}) as Partial<HostFleetSubmitPayload>;
+    const { terminalId, text, opId, writer } = (payload ?? {}) as Partial<HostFleetSubmitPayload>;
     const id = requireString(terminalId, "terminalId", 256);
     const body = requireString(text, "text", 1024 * 1024);
     const op = normalizeFleetOpId(opId);
+    const sentBy = terminalInputWriterOf(writer);
     if (isLocalHostId(hostId)) {
-      await this.options.local.submitFleet(id, body, { kind: "local" }, op);
+      await this.options.local.submitFleet(id, body, { kind: "local" }, op, sentBy);
       return;
     }
-    const request = { terminalId: id, text: body, opId: op };
+    const request = {
+      terminalId: id,
+      text: body,
+      opId: op,
+      ...(sentBy !== undefined ? { writer: sentBy } : {}),
+    };
     // No link at all means nothing was sent: that is a plain failure, not an unknown outcome.
     const first = this.connection(hostId);
     try {

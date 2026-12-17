@@ -1908,6 +1908,8 @@ export interface IpcEventMap {
     confirmationCondition?: import("./mcpServer.js").McpConfirmationCondition;
     /** This machine's global Assistant made the call through `host.call` (#18153); set only by main. */
     callerOrigin?: "global-assistant";
+    /** The calling session's opaque name (#18528), for who terminal input is reported as; set only by main. */
+    inputPrincipal?: string;
   };
 
   /**

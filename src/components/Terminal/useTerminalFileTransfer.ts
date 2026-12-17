@@ -52,6 +52,7 @@ import {
 } from "./uploads/paneDropRouting";
 import type { TerminalFocusTarget } from "./terminalFocus";
 import { registerClipboardImagePaster } from "./uploads/ctrlVImagePaste";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 export { IMAGE_EXTENSIONS };
 
@@ -447,7 +448,7 @@ export function useTerminalFileTransfer(
         ? formatWithBracketedPaste(text)
         : neutralizeControlCharacters(text);
 
-      terminalClient.write(terminalId, payload);
+      terminalClient.write(terminalId, payload, PERSON_WRITER);
       withTerminalService(
         (service) => service.notifyUserInput(terminalId, "", { automatic }),
         terminalId
@@ -576,7 +577,7 @@ export function useTerminalFileTransfer(
             }
             const segment = segments[index]!;
             const text = segment.kind === "image" ? segment.path : segment.text;
-            terminalClient.write(terminalId, formatWithBracketedPaste(text));
+            terminalClient.write(terminalId, formatWithBracketedPaste(text), PERSON_WRITER);
             withTerminalService(
               (service) => service.notifyUserInput(terminalId, "", { automatic }),
               terminalId

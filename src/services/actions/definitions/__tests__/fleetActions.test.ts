@@ -195,7 +195,7 @@ describe("fleet actions — threshold confirmation", () => {
     useFleetArmingStore.getState().armIds(["a", "b"]);
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b"], undefined);
     expect(useFleetPendingActionStore.getState().pending).toBeNull();
   });
 
@@ -218,7 +218,7 @@ describe("fleet actions — threshold confirmation", () => {
     });
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt", { confirmed: true });
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"], undefined);
     expect(useFleetPendingActionStore.getState().pending).toBeNull();
   });
 
@@ -325,7 +325,7 @@ describe("fleet actions — threshold confirmation", () => {
     useFleetArmingStore.getState().armIds(["a", "locked"]);
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"], undefined);
   });
 
   it("fleet.accept drops terminals that are no longer eligible at dispatch time", async () => {
@@ -404,7 +404,7 @@ describe("fleet actions — threshold confirmation", () => {
     expect(pending?.targetCount).toBe(3);
     // Confirm and verify only the right subset is interrupted
     await run(registry, "fleet.interrupt", { confirmed: true });
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"], undefined);
   });
 
   it("fleet.interrupt skips working observational shells", async () => {
@@ -419,7 +419,7 @@ describe("fleet actions — threshold confirmation", () => {
     useFleetArmingStore.getState().armIds(["full", "observed"]);
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["full"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["full"], undefined);
   });
 });
 
@@ -514,7 +514,10 @@ describe("fleet actions never arm action.repeatLast (#17205)", () => {
   it("fleet.accept isn't replayed into whichever agents are waiting later", async () => {
     armAgents("a", 1, "waiting");
     await actionService.dispatch("fleet.accept" as ActionId, undefined, { source: "keybinding" });
-    expect(terminalClient.write).toHaveBeenCalledWith("a0", "y\r");
+    expect(terminalClient.write).toHaveBeenCalledWith("a0", "y\r", {
+      source: "person",
+      broadcast: true,
+    });
 
     armAgents("b", 2, "waiting");
     vi.clearAllMocks();

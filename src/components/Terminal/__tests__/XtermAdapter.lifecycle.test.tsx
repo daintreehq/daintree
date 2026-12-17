@@ -430,7 +430,7 @@ describe("XtermAdapter lifecycle", () => {
       })
     );
 
-    expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\r");
+    expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\r", undefined);
     expect(firstOnInput).not.toHaveBeenCalled();
     expect(secondOnInput).toHaveBeenCalledWith("\r");
     // Plain Enter must close the synthetic `directing` state explicitly —
@@ -856,7 +856,7 @@ describe("XtermAdapter lifecycle", () => {
       expect(keyHandler(event)).toBe(false);
       expect(preventDefaultSpy).toHaveBeenCalled();
       expect(stopPropagationSpy).toHaveBeenCalled();
-      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", sequence);
+      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", sequence, undefined);
       // `return false` bypasses xterm's onData, so input tracking is replicated here.
       expect(mocks.terminalInstanceService.notifyUserInput).toHaveBeenCalledWith("term-1");
       expect(onInput).toHaveBeenCalledWith(sequence);
@@ -879,7 +879,7 @@ describe("XtermAdapter lifecycle", () => {
       // The shared `event.repeat` early return would otherwise hand repeats back
       // to xterm, so a held Option+Left would jump one word and then stall.
       expect(keyHandler(optionArrow("ArrowLeft", { repeat: true }))).toBe(false);
-      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb");
+      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb", undefined);
     });
 
     it("keeps a held Option+Arrow out of the chord state machine", async () => {
@@ -894,7 +894,7 @@ describe("XtermAdapter lifecycle", () => {
 
       expect(keybindingService.getPendingChord).not.toHaveBeenCalled();
       expect(keybindingService.resolveKeybinding).not.toHaveBeenCalled();
-      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb");
+      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb", undefined);
     });
 
     it("leaves Option+Arrow to a full-screen TUI on the alt buffer", async () => {
@@ -915,7 +915,7 @@ describe("XtermAdapter lifecycle", () => {
       // ...and word jump resumes when the TUI exits back to the shell.
       mocks.terminalInstanceService.getAltBufferState.mockReturnValue(false);
       expect(keyHandler(optionArrow("ArrowLeft"))).toBe(false);
-      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb");
+      expect(mocks.writeTerminalInputOrFleet).toHaveBeenCalledWith("term-1", "\x1bb", undefined);
     });
 
     it("leaves Option+Arrow to xterm's composition handling during IME input", async () => {

@@ -34,13 +34,13 @@ describe("batch-double-escape", () => {
   it("writes the second Escape to the spawn the first went to, after the gap", () => {
     const { ptyManager, escape } = setup();
     escape();
-    expect(ptyManager.write.mock.calls).toEqual([["t1", "\x1b", undefined, undefined]]);
+    expect(ptyManager.write.mock.calls).toEqual([["t1", "\x1b", undefined, undefined, undefined]]);
     vi.advanceTimersByTime(49);
     expect(ptyManager.write).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(ptyManager.write.mock.calls).toEqual([
-      ["t1", "\x1b", undefined, undefined],
-      ["t1", "\x1b", undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
     ]);
   });
 
@@ -54,12 +54,12 @@ describe("batch-double-escape", () => {
     escape(7);
     vi.advanceTimersByTime(50);
     expect(ptyManager.write.mock.calls).toEqual([
-      ["t1", "\x1b", undefined, "principal-a"],
-      ["t1", "\x1b", undefined, "principal-a"],
-      ["t1", "\x1b", undefined, "principal-b"],
-      ["t1", "\x1b", undefined, "principal-b"],
-      ["t1", "\x1b", undefined, undefined],
-      ["t1", "\x1b", undefined, undefined],
+      ["t1", "\x1b", undefined, "principal-a", undefined],
+      ["t1", "\x1b", undefined, "principal-a", undefined],
+      ["t1", "\x1b", undefined, "principal-b", undefined],
+      ["t1", "\x1b", undefined, "principal-b", undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
     ]);
   });
 

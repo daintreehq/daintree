@@ -31,6 +31,7 @@ import type {
   TerminalStatusPayload,
 } from "../../../shared/types/pty-host.js";
 import type { TerminalFirstPrompt } from "../../../shared/types/panel.js";
+import type { TerminalInputWritten } from "../../../shared/types/terminalInputWriter.js";
 import type { TerminalSnapshot } from "../PtyManager.js";
 import { bridgePtyEvent } from "./PtyEventsBridge.js";
 
@@ -125,6 +126,8 @@ export interface PtyEventRouterCallbacks {
     launchGeneration: number | undefined,
     firstPrompt: TerminalFirstPrompt
   ) => void;
+  /** Optional. The pty took a write while input is observed (#18528). */
+  onInputWritten?: (id: string, input: TerminalInputWritten) => void;
 }
 
 export interface PtyEventRouterDeps {
@@ -302,6 +305,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
 
     case "first-prompt-written":
       callbacks.onFirstPromptWritten?.(event.id, event.launchGeneration, event.firstPrompt);
+      return true;
+
+    case "input-written":
+      callbacks.onInputWritten?.(event.id, event.input);
       return true;
 
     case "snapshot":

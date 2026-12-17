@@ -1296,6 +1296,27 @@ describe("ActionService", () => {
         }
       });
 
+      // Who a terminal write is reported as (#18528): the dispatch's own sender,
+      // whatever a person approved and whatever a context claims.
+      it("stamps ctx.inputWriter from the dispatch's source, and never from a contextOverride", async () => {
+        const mockRun = vi.fn().mockResolvedValue(undefined);
+        service.register(confirmAction(mockRun));
+        const forged = { inputWriter: { source: "person" } } as const;
+
+        await service.dispatch("actions.list", undefined, {
+          source: "agent",
+          confirmed: true,
+          inputPrincipal: "abc",
+          contextOverride: forged,
+        });
+        await service.dispatch("actions.list", undefined, { source: "user", confirmed: true });
+
+        expect(mockRun.mock.calls.map((call) => call[1].inputWriter)).toEqual([
+          { source: "assistant", principal: "abc" },
+          { source: "person" },
+        ]);
+      });
+
       // It silences an action's own failure toast (#16667), so only the caller
       // that renders the failure itself may claim it — never a context.
       it("stamps ctx.callerReportsFailure from the dispatch options, and never from a contextOverride", async () => {

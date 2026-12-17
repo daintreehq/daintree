@@ -1025,6 +1025,55 @@ describe("createMockHost", () => {
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
+  describe("onDidReceiveTerminalInput (#18528)", () => {
+    const capabilities = ["terminal:input-provenance" as const];
+    const typed = {
+      terminalId: "term-1",
+      workspaceId: "proj-a",
+      kind: "submit" as const,
+      source: "person" as const,
+      timestamp: 3,
+    };
+
+    it("delivers frozen events through the production allowlist and stops on dispose", async () => {
+      const host = createMockHost({ capabilities });
+      const cb = vi.fn();
+      const dispose = await host.onDidReceiveTerminalInput(cb);
+
+      host.simulateTerminalInput({ ...typed, ...({ text: "secret" } as object) });
+      expect(cb.mock.calls).toEqual([[typed]]);
+      expect(Object.isFrozen(cb.mock.calls[0]?.[0])).toBe(true);
+
+      dispose();
+      dispose(); // no-op
+      host.simulateTerminalInput(typed);
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+
+    it("needs its own capability", () => {
+      const host = createMockHost({ capabilities: ["agent:read", "terminal:read"] });
+      expect(() => host.onDidReceiveTerminalInput(vi.fn())).toThrow(/PERMISSION_REQUIRED/);
+    });
+
+    it("scopes a project plugin to its own project", async () => {
+      const host = createMockHost({ pluginId: "project__proj-a__acme.timer", capabilities });
+      const cb = vi.fn();
+      await host.onDidReceiveTerminalInput(cb);
+
+      host.simulateTerminalInput({ ...typed, workspaceId: "proj-b" });
+      host.simulateTerminalInput(typed);
+
+      expect(cb.mock.calls).toEqual([[typed]]);
+    });
+
+    it("throws on a malformed event instead of delivering it", () => {
+      const host = createMockHost({ capabilities });
+      expect(() => host.simulateTerminalInput({ ...typed, kind: "typed" } as never)).toThrow(
+        /well-formed/
+      );
+    });
+  });
+
   describe("onDidChangeTerminalLifecycle (#13814)", () => {
     const spawned = {
       type: "spawned" as const,

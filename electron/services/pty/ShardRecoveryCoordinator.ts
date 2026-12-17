@@ -40,6 +40,7 @@ import type {
 import type { ResourceProfile } from "../../../shared/types/resourceProfile.js";
 import { deriveAgentObservationLevel } from "../../../shared/types/powerPolicy.js";
 import { getPowerPolicy } from "../../window/powerPolicy.js";
+import { isTerminalInputObserved } from "./terminalInputFeed.js";
 import { isHostThrowawayTerminalId } from "../../../shared/config/hostThrowaway.js";
 import {
   isDecisionsRelayTerminalId,
@@ -168,6 +169,9 @@ export class ShardRecoveryCoordinator {
       type: "set-plugin-process-tool-registry",
       registry: getPluginProcessToolRegistry(),
     });
+    // Before any spawn or port can carry input (#18528). Read live, and a host
+    // boots reporting nothing, so only a listener's being there needs sending.
+    if (isTerminalInputObserved()) shard.send({ type: "set-input-observed", observed: true });
     // Power policy on every ready — the default host's first one included,
     // which gets no config replay, and a host whose client was created after
     // the policy moved. Read live: main's policy is authoritative and a host

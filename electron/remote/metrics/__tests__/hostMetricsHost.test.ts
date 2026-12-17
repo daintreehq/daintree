@@ -573,7 +573,8 @@ describe("installHostMetricsHostWith", () => {
       "t1",
       "go",
       { kind: "remote", sessionId: "sess-abc" },
-      null
+      null,
+      undefined
     );
     await p.client.call(MetricsLinkMethod.SUBMIT_FLEET, {
       terminalId: "t1",
@@ -584,7 +585,8 @@ describe("installHostMetricsHostWith", () => {
       "t1",
       "go",
       { kind: "remote", sessionId: "sess-abc" },
-      "op-1"
+      "op-1",
+      undefined
     );
     await expect(
       p.client.call(MetricsLinkMethod.SUBMIT_FLEET, { terminalId: "t1", text: "go", opId: "a b" })

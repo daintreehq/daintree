@@ -1025,7 +1025,13 @@ describe("resize transport attribution (#12442)", () => {
     remote.emit("message", { data: { type: "write", id: "term-1", data: "x", leaseId: 4 } });
     expect(ctx.ptyManager.mayDriveFrom).toHaveBeenCalledWith("term-1", -3, 4);
     expect(ctx.ptyManager.resize).toHaveBeenCalledWith("term-1", 90, 20, "renderer-message-port");
-    expect(ctx.ptyManager.write).toHaveBeenCalledWith("term-1", "x", undefined);
+    expect(ctx.ptyManager.write).toHaveBeenCalledWith(
+      "term-1",
+      "x",
+      undefined,
+      undefined,
+      undefined
+    );
 
     // A stamp that is not a lease id is no stamp at all.
     remote.emit("message", { data: { type: "write", id: "term-1", data: "y", leaseId: "4" } });

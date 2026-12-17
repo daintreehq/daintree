@@ -194,6 +194,7 @@ describe("useMcpBridge", () => {
         delegationOffer?: { label: string; detail: string; switchesMode?: true };
         dispatchDeadlineAt?: number;
         actionsListWalk?: boolean;
+        inputPrincipal?: string;
         callerOrigin?: "global-assistant";
       }) => void | Promise<void>)
     | undefined;
@@ -310,6 +311,25 @@ describe("useMcpBridge", () => {
       true,
       undefined,
     ]);
+  });
+
+  it("passes on which assistant a terminal write is sent as (#18528)", async () => {
+    mocks.get.mockReturnValue(safeManifestEntry());
+    mocks.dispatch.mockResolvedValue({ ok: true, result: { ok: true } });
+
+    renderHook(() => useMcpBridge());
+
+    await dispatchHandler?.({
+      requestId: "req-input",
+      actionId: "actions.list",
+      args: {},
+      inputPrincipal: "abc",
+    });
+
+    expect(mocks.dispatch.mock.calls[0]?.[2]).toMatchObject({
+      source: "agent",
+      inputPrincipal: "abc",
+    });
   });
 
   it("dispatches safe actions immediately without surfacing a confirmation modal", async () => {
