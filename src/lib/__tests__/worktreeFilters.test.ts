@@ -1975,3 +1975,39 @@ describe("custom titles in search (#13409)", () => {
     expect(sorted.map((w) => w.id)).toEqual(["b", "a"]);
   });
 });
+
+describe("the view's project name (#18533)", () => {
+  const main = () =>
+    createMockWorktree({ id: "main", name: "my-app-v2", branch: "main", isMainWorktree: true });
+
+  it("finds main by the project's name or by its folder", () => {
+    expect(scoreWorktree(main(), "my app", undefined, "My App 📱")).toBeGreaterThan(0);
+    expect(scoreWorktree(main(), "my-app-v2", undefined, "My App 📱")).toBeGreaterThan(0);
+    expect(scoreWorktree(main(), "my app")).toBe(0);
+  });
+
+  it("scores the project's name at the folder's weight", () => {
+    expect(scoreWorktree(main(), "my", undefined, "My App")).toBe(4);
+    expect(scoreWorktree(main(), "app", undefined, "My App")).toBe(3);
+  });
+
+  it("never lends the project's name to another worktree", () => {
+    const other = createMockWorktree({ id: "b", name: "feat-x", branch: "feature/x" });
+    expect(scoreWorktree(other, "my app", undefined, "My App")).toBe(0);
+  });
+
+  it("is read from the filters, for rows and their counts alike", () => {
+    const worktrees = [
+      main(),
+      createMockWorktree({ id: "b", name: "feat-x", branch: "feature/x" }),
+    ];
+    const filters = { ...createEmptyFilters(), query: "my app", mainProjectName: "My App" };
+    expect(matchesFilters(worktrees[0]!, filters, createEmptyMeta(), false)).toBe(true);
+    expect(matchesFilters(worktrees[1]!, filters, createEmptyMeta(), false)).toBe(false);
+    const map = new Map<string, DerivedWorktreeMeta>([
+      ["main", createEmptyMeta()],
+      ["b", createEmptyMeta()],
+    ]);
+    expect(computeChipCounts(worktrees, map, null, filters).status.idle).toBe(1);
+  });
+});

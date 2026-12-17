@@ -176,7 +176,7 @@ function toRow(
         ? getWorktreeBranchLabel(worktree)
         : headline.kind === "main"
           ? // A detached main's snapshot keeps a branch it no longer has out.
-            ((!worktree.isDetached && worktree.branch) || null)
+            (!worktree.isDetached && worktree.branch) || null
           : null;
   const isBranchTitled =
     headline.customTitle === undefined &&
