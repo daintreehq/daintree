@@ -115,14 +115,33 @@ describe("PtyClient terminal input feed (#18528)", () => {
     stop();
   });
 
-  it("publishes what the host reports with the terminal's own project", () => {
+  it("tells the host that replaces a crashed one", () => {
+    const stop = feed.observeTerminalInput(vi.fn());
+    ready();
+    const restarted = createMockChild();
+    shared.forkMock.mockReturnValue(restarted);
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    mockChild.emit("exit", 1);
+    vi.advanceTimersByTime(200);
+    restarted.emit("message", { type: "ready" });
+
+    expect(restarted.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "set-input-observed", observed: true })
+    );
+    stop();
+  });
+
+  it("publishes a write under the project of the run that took it, not the id's project now", () => {
     ready();
     client.spawn("t1", { cwd: "/repo", cols: 80, rows: 24, projectId: "p1" });
+    client.kill("t1");
+    client.spawn("t1", { cwd: "/other", cols: 80, rows: 24, projectId: "p2" });
+    expect(client.getTerminalProjectId("t1")).toBe("p2");
     const listener = vi.fn();
     const stop = feed.observeTerminalInput(listener);
     const input = { kind: "submit", writer: { source: "person" }, at: 4 };
 
-    mockChild.emit("message", { type: "input-written", id: "t1", input });
+    mockChild.emit("message", { type: "input-written", id: "t1", projectId: "p1", input });
 
     expect(listener).toHaveBeenCalledWith({ terminalId: "t1", projectId: "p1", input });
     stop();

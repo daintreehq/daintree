@@ -580,13 +580,14 @@ describe("installHostMetricsHostWith", () => {
       terminalId: "t1",
       text: "go",
       opId: "op-1",
+      writer: { source: "person", broadcast: true },
     });
     expect(submitFleet).toHaveBeenLastCalledWith(
       "t1",
       "go",
       { kind: "remote", sessionId: "sess-abc" },
       "op-1",
-      undefined
+      { source: "person", broadcast: true }
     );
     await expect(
       p.client.call(MetricsLinkMethod.SUBMIT_FLEET, { terminalId: "t1", text: "go", opId: "a b" })

@@ -899,9 +899,13 @@ describe("viewless actions", () => {
 
     it("submits through the host's submit handler with no view", async () => {
       const { deps, invoke } = makeDeps({ getPtyReader: () => pty });
+      const inputWriter = { source: "assistant", principal: "abc" } as const;
 
       const result = await executeViewlessAction(
-        request("terminal.sendCommand", { terminalId: "t-1", command: "ls" }),
+        {
+          ...request("terminal.sendCommand", { terminalId: "t-1", command: "ls" }),
+          inputWriter,
+        },
         deps
       );
 
@@ -915,7 +919,7 @@ describe("viewless actions", () => {
         undefined,
         undefined,
         "no-choice-dialog",
-        undefined,
+        inputWriter,
       ]);
     });
 

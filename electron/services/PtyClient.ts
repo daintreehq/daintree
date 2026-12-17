@@ -1042,12 +1042,8 @@ export class PtyClient extends EventEmitter {
         },
         onFirstPromptWritten: (id, launchGeneration, firstPrompt) =>
           this.acceptFirstPrompt(id, launchGeneration, firstPrompt),
-        onInputWritten: (id, input) =>
-          publishTerminalInput({
-            terminalId: id,
-            projectId: this.getTerminalProjectId(id),
-            input,
-          }),
+        onInputWritten: (id, projectId, input) =>
+          publishTerminalInput({ terminalId: id, projectId, input }),
       },
       logWarn: (message) => console.warn(message),
     };

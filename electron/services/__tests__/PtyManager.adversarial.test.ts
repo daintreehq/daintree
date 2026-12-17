@@ -387,6 +387,29 @@ describe("PtyManager adversarial", () => {
     expect(reported).toEqual([["t1", 2, record]]);
   });
 
+  it("INPUT_REPORTS_THE_PROJECT_OF_THE_INCARNATION_THAT_TOOK_IT (#18528)", () => {
+    const manager = new PtyManager();
+    const reported: unknown[][] = [];
+    manager.on("input-written", (...args: unknown[]) => reported.push(args));
+    const written = { kind: "keys", at: 5 } as const;
+
+    manager.spawn("t1", spawnOptions({ projectId: "project-a" }));
+    const oldTerminal = shared.created[0]!;
+    oldTerminal.callbacks.onInputWritten?.("t1", written);
+    oldTerminal.info.wasKilled = true;
+    manager.spawn("t1", spawnOptions({ projectId: "project-b" }));
+    oldTerminal.callbacks.onInputWritten?.("t1", written);
+    shared.created[1]!.callbacks.onInputWritten?.("t1", written);
+    manager.spawn("t2", spawnOptions({ projectId: undefined }));
+    shared.created[2]!.callbacks.onInputWritten?.("t2", written);
+
+    expect(reported).toEqual([
+      ["t1", "project-a", written],
+      ["t1", "project-b", written],
+      ["t2", null, written],
+    ]);
+  });
+
   it("ACTIVE_PROJECT_FILTER_GATES_DATA_EMISSION", () => {
     const manager = new PtyManager();
     const received: Array<{ id: string; data: string | Uint8Array }> = [];

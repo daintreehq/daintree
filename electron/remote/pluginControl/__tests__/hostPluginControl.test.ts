@@ -369,6 +369,7 @@ describe("agents a Shell plugin launched on a host (#16767)", () => {
       await h.control.agentInput(CALLER, input({ input: { op: "submit", text: "/compact" } }))
     ).toEqual({ status: "sent" });
     expect(h.pty.write).toHaveBeenCalledTimes(1);
+    expect(h.pty.write.mock.calls[0]?.[4]).toEqual({ source: "plugin", principal: "acme.beads" });
     expect(h.pty.submit).toHaveBeenCalledWith(
       "remote-1",
       "/compact",

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { Terminal } from "@xterm/xterm";
-import { trackTypedInput, writerOfEvent } from "../typedInputWriter";
+import { pasteFrom, trackTypedInput, writerOfEvent } from "../typedInputWriter";
 
 const PERSON = { source: "person" };
 
@@ -52,6 +52,20 @@ describe("trackTypedInput (#18528), against the real xterm", () => {
 
     expect(scripted.isTrusted).toBe(false);
     expect(heard).toEqual([["x", undefined]]);
+  });
+
+  it("credits a paste read after its key press to whoever pressed the key", () => {
+    const { terminal, heard } = observe();
+
+    pasteFrom(terminal, "a", undefined);
+    pasteFrom(terminal, "b", { source: "person" });
+    terminal.paste("c");
+
+    expect(heard).toEqual([
+      ["a", undefined],
+      ["b", PERSON],
+      ["c", PERSON],
+    ]);
   });
 
   it("names nobody once disposed, or on a build without the internal event", () => {

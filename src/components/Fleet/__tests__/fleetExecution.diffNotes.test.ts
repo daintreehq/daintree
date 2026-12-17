@@ -118,7 +118,7 @@ describe("executeFleetBroadcast with @notes", () => {
     const b = sentTo("b")!;
     expect(b[1]).toContain('"For two"');
     expect(b[1]).not.toContain("For one");
-    expect(sentTo("c")?.slice(0, 3)).toEqual(["c", "Fix [No pending diff notes]", undefined]);
+    expect(sentTo("c")).toEqual(["c", "Fix [No pending diff notes]", ...Array(4).fill(undefined)]);
 
     expect(a[2]).toEqual(expect.any(String));
     expect(a[2]).not.toBe(b[2]);
@@ -164,10 +164,10 @@ describe("executeFleetBroadcast with @notes", () => {
 
     await executeFleetBroadcast("Fix @notes", ["agent", "shell"]);
 
-    expect(sentTo("shell")?.slice(0, 3)).toEqual([
+    expect(sentTo("shell")).toEqual([
       "shell",
       "Fix [Diff notes aren't available here]",
-      undefined,
+      ...Array(4).fill(undefined),
     ]);
     expect(clearDiffNotesOnceWritten).toHaveBeenCalledTimes(1);
     expect(clearDiffNotesOnceWritten).toHaveBeenCalledWith("agent", sentTo("agent")![2], [note]);

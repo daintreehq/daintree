@@ -13,6 +13,23 @@ export function writerOfEvent(event: Event): TerminalInputWriter | undefined {
   return event.isTrusted ? PERSON_WRITER : undefined;
 }
 
+/** Set while {@link pasteFrom} runs: who asked for the paste, whatever event is current now. */
+let pasting: { writer: TerminalInputWriter | undefined } | null = null;
+
+/** Paste text read after its key press ended, as whoever pressed the key (#18528). */
+export function pasteFrom(
+  terminal: Terminal,
+  text: string,
+  writer: TerminalInputWriter | undefined
+): void {
+  pasting = { writer };
+  try {
+    terminal.paste(text);
+  } finally {
+    pasting = null;
+  }
+}
+
 /**
  * Tells what a person typed or pasted into an xterm from what it sends by
  * itself (#18528), which `onData` mixes together.
@@ -28,17 +45,21 @@ export function trackTypedInput(terminal: Terminal): {
   take(): TerminalInputWriter | undefined;
   dispose(): void;
 } {
-  let typed = false;
+  let writer: TerminalInputWriter | undefined;
   const core = (terminal as Terminal & { _core?: XtermUserInputCore })._core;
   const subscription = core?.coreService?.onUserInput?.(() => {
+    if (pasting !== null) {
+      writer = pasting.writer;
+      return;
+    }
     const event = window.event;
-    typed = event === undefined || event === null || event.isTrusted;
+    writer = event ? writerOfEvent(event) : PERSON_WRITER;
   });
   return {
     take() {
-      const was = typed;
-      typed = false;
-      return was ? PERSON_WRITER : undefined;
+      const sender = writer;
+      writer = undefined;
+      return sender;
     },
     dispose: () => subscription?.dispose(),
   };

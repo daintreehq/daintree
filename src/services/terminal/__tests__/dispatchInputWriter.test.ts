@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
 import type { ActionDispatchOptions } from "@shared/types/actions";
 import { asBroadcast, dispatchInputWriter } from "../dispatchInputWriter";
 
@@ -23,6 +24,29 @@ describe("dispatchInputWriter (#18528)", () => {
       expect(dispatchInputWriter({ source })).toEqual({ source: "person" });
     }
   );
+
+  describe("under an event", () => {
+    const own = Object.getOwnPropertyDescriptor(window, "event");
+    afterEach(() => {
+      if (own) Object.defineProperty(window, "event", own);
+      else Reflect.deleteProperty(window, "event");
+    });
+    const under = (event: Partial<Event>) =>
+      Object.defineProperty(window, "event", { configurable: true, value: event });
+
+    it("names nobody for a shortcut whose key press script made", () => {
+      under({ type: "keydown", isTrusted: false });
+      expect(dispatchInputWriter({ source: "keybinding" })).toBeUndefined();
+      expect(dispatchInputWriter({ source: "agent" })).toEqual({ source: "assistant" });
+    });
+
+    it("keeps a person's key press, and the app's own event raised by one", () => {
+      under({ type: "keydown", isTrusted: true });
+      expect(dispatchInputWriter({ source: "keybinding" })).toEqual({ source: "person" });
+      under({ type: "daintree:open", isTrusted: false });
+      expect(dispatchInputWriter({ source: "user" })).toEqual({ source: "person" });
+    });
+  });
 
   it("names nobody for a dispatch that doesn't say", () => {
     expect(dispatchInputWriter(undefined)).toBeUndefined();

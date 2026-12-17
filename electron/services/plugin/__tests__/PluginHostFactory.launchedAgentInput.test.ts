@@ -567,6 +567,8 @@ describe("host.agents input on agents the plugin launched (#14018)", () => {
       expect(result).toEqual({ status: "sent", keys: ["Down", "Enter"] });
       expect(pty.write).toHaveBeenCalledTimes(2);
       expect(pty.write.mock.calls.map((call) => call[0])).toEqual(["t-1", "t-1"]);
+      const sender = { source: "plugin", principal: PLUGIN_ID };
+      expect(pty.write.mock.calls.map((call) => call[4])).toEqual([sender, sender]);
     });
 
     it("answers a permission prompt by the option's label", async () => {

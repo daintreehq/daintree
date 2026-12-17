@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { relayOwnershipPrincipal } from "../../mcp-server/resourceOwnership.js";
+import { assistantInputWriter } from "../../pty/terminalInputFeed.js";
 import {
   DEFAULT_THROWAWAY_TIME_LIMIT_MS,
   HostThrowawayToolResultSchema,
@@ -24,6 +26,7 @@ function harness(overrides: Partial<HostThrowawayRunsDeps> = {}) {
   const killed: string[] = [];
   const written: Array<[string, string]> = [];
   const submitted: Array<[string, string]> = [];
+  const senders: unknown[] = [];
   const closedLog: HostThrowawayClosedEntry[] = [];
   // One fake clock for both the readings and the timers.
   const timers = new Set<{ at: number; fire: () => void }>();
@@ -44,10 +47,12 @@ function harness(overrides: Partial<HostThrowawayRunsDeps> = {}) {
       return true;
     },
     readScreen: async () => ({ content: "Weekly usage 42%", lineCount: 1, truncated: false }),
-    submit: async (terminalId, command) => {
+    submit: async (terminalId, command, writer) => {
+      senders.push(writer);
       submitted.push([terminalId, command]);
     },
-    write: async (terminalId, data) => {
+    write: async (terminalId, data, writer) => {
+      senders.push(writer);
       written.push([terminalId, data]);
     },
     // The pty-host answers a kill with the exit, as it does for a real one.
@@ -65,6 +70,7 @@ function harness(overrides: Partial<HostThrowawayRunsDeps> = {}) {
     killed,
     written,
     submitted,
+    senders,
     closedLog,
     pendingTimers: () => timers.size,
     advance: (ms: number) => {
@@ -197,7 +203,7 @@ describe("HostThrowawayRuns", () => {
       lineCount: 1,
       truncated: false,
     }));
-    const { runs, spawned, submitted, written } = harness({ readScreen });
+    const { runs, spawned, submitted, written, senders } = harness({ readScreen });
     const run = await launch(runs);
     const terminalId = spawned[0]!.terminalId;
     await expect(
@@ -222,6 +228,12 @@ describe("HostThrowawayRuns", () => {
       [terminalId, "\x1b[B"],
       [terminalId, "\r"],
     ]);
+    // As the assistant that holds the run, under one opaque name (#18528).
+    const sender = assistantInputWriter(
+      relayOwnershipPrincipal(OWNER.senderId, OWNER.helpSessionId)
+    );
+    expect(sender.source).toBe("assistant");
+    expect(senders).toEqual([sender, sender, sender]);
   });
 
   it("reports input that didn't reach the terminal as failed", async () => {

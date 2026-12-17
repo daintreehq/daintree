@@ -1320,9 +1320,13 @@ describe("createHost sendToActiveAgent", () => {
 
     const other = method === "stage" ? pty.submit : pty.stage;
     expect(pty[method]).toHaveBeenCalledTimes(1);
-    expect(pty[method].mock.calls[0]?.slice(0, 2)).toEqual(["term-grid", "hello"]);
-    // Its sender goes last on either call (#18528).
-    expect(pty[method].mock.calls[0]?.at(-1)).toEqual({ source: "plugin", principal: "acme" });
+    // Its sender is the last slot of either call (#18528).
+    const sender = { source: "plugin", principal: "acme" };
+    expect(pty[method].mock.calls[0]).toEqual(
+      method === "stage"
+        ? ["term-grid", "hello", sender]
+        : ["term-grid", "hello", ...Array(7).fill(undefined), sender]
+    );
     expect(other).not.toHaveBeenCalled();
   });
 
@@ -1731,17 +1735,35 @@ describe("createHost onDidReceiveTerminalInput (#18528)", () => {
     const h = makeInputHarness();
     const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
     const callback = vi.fn();
+    const other = vi.fn();
     const dispose = await host.onDidReceiveTerminalInput(callback);
-    await host.onDidReceiveTerminalInput(callback);
+    await host.onDidReceiveTerminalInput(other);
     expect(isTerminalInputObserved()).toBe(true);
 
     dispose();
     dispose();
     expect(isTerminalInputObserved()).toBe(true);
+    publishTerminalInput(input());
+    expect(callback).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
     for (const cleanup of [...(h.deps.pluginEventCleanups.get(PLUGIN_ID) ?? [])]) cleanup();
 
     expect(isTerminalInputObserved()).toBe(false);
     publishTerminalInput(input());
+    expect(callback).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a replaced plugin instance nothing more", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const callback = vi.fn();
+    const dispose = await host.onDidReceiveTerminalInput(callback);
+    h.plugins.set(PLUGIN_ID, fakePlugin());
+
+    publishTerminalInput(input());
+    dispose();
+
     expect(callback).not.toHaveBeenCalled();
   });
 

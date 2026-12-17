@@ -57,7 +57,8 @@ import { noteOsc52Gesture } from "@/services/terminal/osc52";
 import type { TerminalFocusTarget } from "./terminalFocus";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
 import { resolveInteractiveActionId } from "@/services/actions/resolveInteractiveActionId";
-import { writerOfEvent } from "@/services/terminal/typedInputWriter";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { pasteFrom, writerOfEvent } from "@/services/terminal/typedInputWriter";
 
 export interface XtermAdapterProps {
   terminalId: string;
@@ -456,13 +457,13 @@ export function XtermAdapter({
         // with no text gets the image route the DOM paste event takes on
         // macOS, so a screenshot arrives as a path. Text goes first because a
         // copy that carries both (spreadsheet cells, rich text) means the text.
-        const pasteFromClipboard = () => {
+        const pasteFromClipboard = (writer: TerminalInputWriter | undefined) => {
           void navigator.clipboard
             .readText()
             .then((text) => {
               if (managed.isInputLocked) return;
               if (text) {
-                managed.terminal.paste(text);
+                pasteFrom(managed.terminal, text, writer);
                 return;
               }
               const pasteImage = getClipboardImagePaster(terminalId);
@@ -633,7 +634,7 @@ export function XtermAdapter({
                 .then((text) => {
                   if (managed.isInputLocked) return;
                   if (text) {
-                    managed.terminal.paste(text);
+                    pasteFrom(managed.terminal, text, writerOfEvent(event));
                     return;
                   }
                   const literalNext = "\x16";
@@ -681,7 +682,7 @@ export function XtermAdapter({
             event.stopPropagation();
             // terminal.paste() follows the normal typed-input path (onData →
             // PTY + input accounting) and applies bracketed-paste wrapping.
-            if (!managed.isInputLocked) pasteFromClipboard();
+            if (!managed.isInputLocked) pasteFromClipboard(writerOfEvent(event));
             return false;
           }
 

@@ -9,6 +9,11 @@ const SOURCES: ReadonlySet<string> = new Set<TerminalInputWriter["source"]>([
 
 const MAX_PRINCIPAL_LENGTH = 256;
 
+/** Whether a sender of this kind has a name to give: a person and Daintree itself never do. */
+export function isNamedInputSource(source: unknown): boolean {
+  return source === "assistant" || source === "plugin";
+}
+
 export const PERSON_WRITER: TerminalInputWriter = Object.freeze({
   source: "person",
 });
@@ -38,7 +43,7 @@ export function terminalInputWriterOf(value: unknown): TerminalInputWriter | und
   }
   return {
     source: source as TerminalInputWriter["source"],
-    ...(principal !== undefined ? { principal } : {}),
+    ...(principal !== undefined && isNamedInputSource(source) ? { principal } : {}),
     ...(broadcast === true ? { broadcast: true as const } : {}),
   };
 }

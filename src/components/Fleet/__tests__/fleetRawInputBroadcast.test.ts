@@ -105,9 +105,12 @@ describe("broadcastFleetRawInput", () => {
     seedPanels([makeTerminal("t1"), makeTerminal("t2"), makeTerminal("t3")]);
     useFleetArmingStore.getState().armIds(["t2", "t1", "t3"]);
 
-    expect(broadcastFleetRawInput("t1", "npm test\r")).toBe(true);
+    expect(broadcastFleetRawInput("t1", "npm test\r", { source: "person" })).toBe(true);
 
-    expect(broadcastMock).toHaveBeenCalledWith(["t2", "t1", "t3"], "npm test\r", false, undefined);
+    expect(broadcastMock).toHaveBeenCalledWith(["t2", "t1", "t3"], "npm test\r", false, {
+      source: "person",
+      broadcast: true,
+    });
   });
 
   it("asks for successes only while a failure chip is showing", () => {
@@ -181,7 +184,7 @@ describe("broadcastFleetRawInput", () => {
 
     expect(broadcastFleetRawInput("a", "x")).toBe(true);
     expect(broadcastMock).toHaveBeenLastCalledWith(["a", "b"], "x", false, undefined);
-    expect(notifyUserInputMock).not.toHaveBeenCalledWith("c", "x");
+    expect(notifyUserInputMock.mock.calls.map(([id]) => id)).not.toContain("c");
 
     usePanelStore.setState((s) => ({
       panelsById: { ...s.panelsById, c: makeTerminal("c", { isInputLocked: false }) },

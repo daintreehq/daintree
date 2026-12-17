@@ -69,7 +69,8 @@ beforeEach(() => {
 
 describe("fleet submit authorization", () => {
   it("lets anyone submit while nobody drives the project", async () => {
-    await submitLocalFleet("t1", "go", { kind: "remote", sessionId: "sess-b" });
+    const writer = { source: "person", broadcast: true } as const;
+    await submitLocalFleet("t1", "go", { kind: "remote", sessionId: "sess-b" }, null, writer);
     expect(pty.submit).toHaveBeenCalledWith(
       "t1",
       "go",
@@ -80,7 +81,7 @@ describe("fleet submit authorization", () => {
       undefined,
       undefined,
       undefined,
-      undefined
+      writer
     );
   });
 

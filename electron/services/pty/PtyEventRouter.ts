@@ -127,7 +127,7 @@ export interface PtyEventRouterCallbacks {
     firstPrompt: TerminalFirstPrompt
   ) => void;
   /** Optional. The pty took a write while input is observed (#18528). */
-  onInputWritten?: (id: string, input: TerminalInputWritten) => void;
+  onInputWritten?: (id: string, projectId: string | null, input: TerminalInputWritten) => void;
 }
 
 export interface PtyEventRouterDeps {
@@ -308,7 +308,7 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       return true;
 
     case "input-written":
-      callbacks.onInputWritten?.(event.id, event.input);
+      callbacks.onInputWritten?.(event.id, event.projectId, event.input);
       return true;
 
     case "snapshot":

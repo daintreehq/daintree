@@ -186,9 +186,13 @@ describe("who sent a terminal its input (#18528)", () => {
     const terminal = createAgentTerminal("claude");
     const broadcast: TerminalInputWriter = { source: "person", broadcast: true };
 
+    expect(terminal.tryWrite("y", undefined, broadcast)).toEqual({ ok: true });
     expect(terminal.tryWrite("y\r", undefined, broadcast)).toEqual({ ok: true });
 
-    expect(heard).toEqual([{ kind: "submit", writer: broadcast, at: Date.now() }]);
+    expect(heard).toEqual([
+      { kind: "keys", writer: broadcast, at: Date.now() },
+      { kind: "submit", writer: broadcast, at: Date.now() },
+    ]);
   });
 
   it("leaves out what a terminal sends by itself", () => {

@@ -26,6 +26,7 @@ function fakePty() {
     spawnedAt: 100,
     isExited: false,
     writes: [] as string[],
+    senders: [] as unknown[],
     redraw: redrawFor as (screen: string, data: string) => string,
   };
   const pty = {
@@ -34,8 +35,15 @@ function fakePty() {
     getTerminalAsync: async () => ({ spawnedAt: state.spawnedAt, isExited: state.isExited }),
     getTerminalProjectId: () => "project-1",
     getSerializedStateAsync: async () => null,
-    write: (_id: string, data: string) => {
+    write: (
+      _id: string,
+      data: string,
+      _traceId?: string,
+      _inputOwner?: string,
+      writer?: unknown
+    ) => {
       state.writes.push(data);
+      state.senders.push(writer);
       screen.text = state.redraw(screen.text, data);
     },
   } as unknown as AnswerPtyClient;
@@ -84,6 +92,7 @@ describe("answerRunByLabel", () => {
       stillAllowed: () => null,
     });
     expect(state.writes).toEqual(["\x1b[B", "\r"]);
+    expect(state.senders).toEqual([{ source: "person" }, { source: "person" }]);
   });
 
   it("presses nothing when the label isn't drawn or the terminal was respawned", async () => {

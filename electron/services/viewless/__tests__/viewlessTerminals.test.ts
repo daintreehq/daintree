@@ -698,6 +698,8 @@ describe("terminal.close with no frontend", () => {
   });
 });
 
+const SENDER = { source: "assistant", principal: "abc" } as const;
+
 describe("terminal.interrupt with no frontend", () => {
   it("sends the cancel keystrokes to an agent mid-turn", async () => {
     const pty = makePty({
@@ -706,7 +708,7 @@ describe("terminal.interrupt with no frontend", () => {
     const { deps, send } = makeDeps({ getPtyReader: () => pty });
 
     const result = await executeViewlessAction(
-      request("terminal.interrupt", { terminalId: "t-1" }),
+      { ...request("terminal.interrupt", { terminalId: "t-1" }), inputWriter: SENDER },
       deps
     );
 
@@ -716,7 +718,7 @@ describe("terminal.interrupt with no frontend", () => {
     });
     expect(send).toHaveBeenCalledWith(PROJECT.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [
       ["t-1"],
-      undefined,
+      SENDER,
     ]);
   });
 
@@ -750,13 +752,16 @@ describe("terminal.sendKeys with no frontend", () => {
     const { deps, send } = makeDeps({ getPtyReader: () => pty });
 
     const result = await executeViewlessAction(
-      request("terminal.sendKeys", { terminalId: "t-1", keys: ["Down", "Enter"] }),
+      {
+        ...request("terminal.sendKeys", { terminalId: "t-1", keys: ["Down", "Enter"] }),
+        inputWriter: SENDER,
+      },
       deps
     );
 
     expect(send.mock.calls).toEqual([
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B", undefined]],
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r", undefined]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B", SENDER]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r", SENDER]],
     ]);
     expect(result).toMatchObject({
       ok: true,

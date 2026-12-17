@@ -41,6 +41,8 @@ await import("../terminalInputActions.impl");
 
 type ActionRegistry = Parameters<typeof registerTerminalInputActions>[0];
 
+const SENDER = { source: "assistant", principal: "abc" };
+
 function sendKeys(args: Record<string, unknown>): Promise<unknown> {
   const registry: ActionRegistry = new Map();
   registerTerminalInputActions(registry, {
@@ -48,7 +50,7 @@ function sendKeys(args: Record<string, unknown>): Promise<unknown> {
     onInject: vi.fn(),
   } as never);
   const run = registry.get("terminal.sendKeys")!().run as (a: unknown, c: unknown) => unknown;
-  return Promise.resolve(run(args, {}));
+  return Promise.resolve(run(args, { inputWriter: SENDER }));
 }
 
 function agentPanel(overrides: Partial<PtyPanelData> = {}): PtyPanelData {
@@ -108,6 +110,14 @@ describe("terminal.sendKeys result honesty (#16209)", () => {
       screen = "❯ \n";
     });
     await expect(press(["Escape"])).resolves.toMatchObject({ screenChanged: true });
+  });
+
+  it("presses every key as whoever dispatched it (#18528)", async () => {
+    await press(["Down", "Enter"]);
+    expect(vi.mocked(terminalClient.write).mock.calls.map((call) => call[2])).toEqual([
+      SENDER,
+      SENDER,
+    ]);
   });
 
   it("leaves it out when a read is missing", async () => {

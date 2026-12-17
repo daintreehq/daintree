@@ -23,8 +23,8 @@ describe("batch-double-escape", () => {
     } as unknown as HostContext)["batch-double-escape"]!;
     return {
       ptyManager,
-      escape: (inputOwner?: unknown) =>
-        handler({ type: "batch-double-escape", ids: ["t1"], inputOwner } as never),
+      escape: (inputOwner?: unknown, writer?: unknown) =>
+        handler({ type: "batch-double-escape", ids: ["t1"], inputOwner, writer } as never),
       restart: () => {
         spawnedAt = 200;
       },
@@ -61,6 +61,14 @@ describe("batch-double-escape", () => {
       ["t1", "\x1b", undefined, undefined, undefined],
       ["t1", "\x1b", undefined, undefined, undefined],
     ]);
+  });
+
+  it("names who sent both Escapes (#18528)", () => {
+    const { ptyManager, escape } = setup();
+    const writer = { source: "person", broadcast: true };
+    escape(undefined, writer);
+    vi.advanceTimersByTime(50);
+    expect(ptyManager.write.mock.calls.map((call) => call[4])).toEqual([writer, writer]);
   });
 
   // #14551: a restart under the same id in the gap is a new run that asked for no Escape.

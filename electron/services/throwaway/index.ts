@@ -108,7 +108,7 @@ export function liveHostThrowawayDeps(): HostThrowawayRunsDeps {
         MCP_RESPONSE_TEXT_MAX_BYTES
       );
     },
-    submit: async (terminalId, command) => {
+    submit: async (terminalId, command, writer) => {
       const [{ invokeHostChannel }, { CHANNELS }] = await Promise.all([
         import("../viewless/viewlessInvoke.js"),
         import("../../ipc/channels.js"),
@@ -117,12 +117,16 @@ export function liveHostThrowawayDeps(): HostThrowawayRunsDeps {
         terminalId,
         command,
         randomUUID(),
+        undefined,
+        undefined,
+        undefined,
+        writer,
       ]);
     },
-    write: async (terminalId, data) => {
+    write: async (terminalId, data, writer) => {
       const client = await pty();
       if (!client) throw new Error("Terminal service is not available");
-      client.write(terminalId, data);
+      client.write(terminalId, data, undefined, undefined, writer);
     },
     kill: (terminalId) => {
       void pty()

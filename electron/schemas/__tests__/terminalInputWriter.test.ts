@@ -28,6 +28,6 @@ describe("a sender carried between machines (#18528)", () => {
   });
 
   it("is absent from an older Shell's message, which still parses", () => {
-    expect(TerminalInPortMessageSchema.parse(write)).toMatchObject(write);
+    expect(TerminalInPortMessageSchema.parse(write)).toEqual(write);
   });
 });

@@ -1022,20 +1022,34 @@ describe("resize transport attribution (#12442)", () => {
     remote.emit("message", {
       data: { type: "resize", id: "term-1", cols: 90, rows: 20, leaseId: 4 },
     });
-    remote.emit("message", { data: { type: "write", id: "term-1", data: "x", leaseId: 4 } });
+    remote.emit("message", {
+      data: {
+        type: "write",
+        id: "term-1",
+        data: "x",
+        leaseId: 4,
+        writer: { source: "person", extra: "dropped" },
+      },
+    });
     expect(ctx.ptyManager.mayDriveFrom).toHaveBeenCalledWith("term-1", -3, 4);
     expect(ctx.ptyManager.resize).toHaveBeenCalledWith("term-1", 90, 20, "renderer-message-port");
-    expect(ctx.ptyManager.write).toHaveBeenCalledWith(
-      "term-1",
-      "x",
-      undefined,
-      undefined,
-      undefined
-    );
+    expect(ctx.ptyManager.write).toHaveBeenCalledWith("term-1", "x", undefined, undefined, {
+      source: "person",
+    });
 
     // A stamp that is not a lease id is no stamp at all.
     remote.emit("message", { data: { type: "write", id: "term-1", data: "y", leaseId: "4" } });
     expect(ctx.ptyManager.mayDriveFrom).toHaveBeenLastCalledWith("term-1", -3, undefined);
+  });
+
+  it("reports input only while main says someone observes it (#18528)", () => {
+    const setInputObserved = vi.fn();
+    const ctx = { ptyManager: { setInputObserved } } as unknown as HostContext;
+    const handler = createConnectionHandlers(ctx)["set-input-observed"];
+
+    for (const observed of [true, false, "yes"]) handler({ observed }, undefined as never);
+
+    expect(setInputObserved.mock.calls).toEqual([[true], [false], [false]]);
   });
 
   it("applies the lease table from Main and refuses a malformed one", () => {

@@ -3,6 +3,7 @@ import type {
   PluginTerminalInputKind,
   PluginTerminalInputSource,
 } from "../types/plugin.js";
+import { isNamedInputSource } from "./terminalInputWriter.js";
 
 /** Host-resolved context the value itself does not carry. */
 export interface PluginTerminalInputContext {
@@ -44,7 +45,7 @@ function project(fields: {
     ...(isNonEmptyString(workspaceId) ? { workspaceId } : {}),
     kind: kind as PluginTerminalInputKind,
     source: known ? (source as PluginTerminalInputSource) : "unknown",
-    ...(known && isNonEmptyString(principal) ? { principal } : {}),
+    ...(isNamedInputSource(source) && isNonEmptyString(principal) ? { principal } : {}),
     ...(known && broadcast === true ? { broadcast: true as const } : {}),
     timestamp,
   });

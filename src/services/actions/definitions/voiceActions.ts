@@ -11,6 +11,8 @@ import { usePanelStore } from "@/store/panelStore";
 import { useVoiceRecordingStore } from "@/store/voiceRecordingStore";
 import { usePaletteStore } from "@/store/paletteStore";
 import { notify } from "@/lib/notify";
+import { UnactionableTargetError } from "@/services/actions/unactionableTarget";
+import { isForegroundDispatch } from "./dispatchSource";
 
 // The service loads on first use; a voice key pressed while it couldn't yet
 // listen is handed to it, so a hold still ends on release.
@@ -103,7 +105,12 @@ export function registerVoiceActions(actions: ActionRegistry): void {
     danger: "safe",
     scope: "renderer",
     keywords: ["dictate", "mic", "speech", "submit", "send", "stop"],
-    run: async () => {
+    denyPluginDispatch: true,
+    run: async (_args: unknown, ctx) => {
+      // The composer sends it as the person's own message (#18528).
+      if (!isForegroundDispatch(ctx?.dispatchSource)) {
+        throw new UnactionableTargetError("Only a person can send a dictated prompt");
+      }
       await (await loadVoiceRecordingService()).stopAndSend();
     },
   }));

@@ -39,6 +39,17 @@ describe("pluginTerminalInputEventOf (#18528)", () => {
     }
   );
 
+  it("never names a person", () => {
+    const writer = { source: "person", principal: "someone" };
+    expect(pluginTerminalInputEventOf({ kind: "keys", at: 5, writer }, CONTEXT)).toEqual({
+      terminalId: "t1",
+      workspaceId: "p1",
+      kind: "keys",
+      source: "person",
+      timestamp: 5,
+    });
+  });
+
   it("leaves the workspace off a terminal that has none", () => {
     expect(
       pluginTerminalInputEventOf({ kind: "keys", at: 5 }, { terminalId: "t1", workspaceId: null })

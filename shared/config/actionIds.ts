@@ -693,6 +693,8 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "terminal.paste",
   // Replays a person's own message from their pane (#16746).
   "terminal.resendLastMessage",
+  // Sends what a person dictated as their own message (#18528).
+  "voiceInput.stopAndSend",
   // Takes back a person's own close (#17107); a plugin closed nothing of theirs.
   "panel.undoClose",
   "project.runCheck",

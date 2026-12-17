@@ -713,7 +713,7 @@ export class PtyManager extends EventEmitter {
           isInputObserved: () => this.inputObserved,
           onInputWritten: (termId, input) => {
             if (this.registry.get(termId) !== terminalProcess) return;
-            this.emit("input-written", termId, input);
+            this.emit("input-written", termId, options.projectId || null, input);
           },
           onObservedTitle: (termId, title) => {
             if (this.registry.get(termId) !== terminalProcess) return;

@@ -321,8 +321,8 @@ describe("useMcpBridge", () => {
 
     await dispatchHandler?.({
       requestId: "req-input",
-      actionId: "actions.list",
-      args: {},
+      actionId: "terminal.sendCommand",
+      args: { terminalId: "t1", command: "go" },
       inputPrincipal: "abc",
     });
 

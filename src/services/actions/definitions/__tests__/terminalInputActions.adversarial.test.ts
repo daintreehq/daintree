@@ -305,7 +305,10 @@ describe("terminalInputActions adversarial", () => {
       });
 
       const { run } = setupActions();
-      await run("terminal.paste", { terminalId: "t1" }, { dispatchSource: source });
+      const inputWriter = { source: takes ? "person" : "assistant" };
+      await run("terminal.paste", { terminalId: "t1" }, { dispatchSource: source, inputWriter });
+
+      expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "ls", inputWriter);
 
       expect(terminalInstanceMock.notifyUserInput).toHaveBeenCalledWith("t1", "", {
         takesSize: takes,

@@ -16,6 +16,15 @@ describe("terminalInputWriterOf (#18528)", () => {
     });
   });
 
+  it("gives a name to an assistant or a plugin only", () => {
+    expect(terminalInputWriterOf({ source: "person", principal: "p" })).toEqual({
+      source: "person",
+    });
+    expect(terminalInputWriterOf({ source: "daintree", principal: "p" })).toEqual({
+      source: "daintree",
+    });
+  });
+
   it.each([
     undefined,
     null,

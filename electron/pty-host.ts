@@ -1162,8 +1162,12 @@ ptyManager.on(
 
 ptyManager.on(
   "input-written",
-  (id: string, input: import("../shared/types/terminalInputWriter.js").TerminalInputWritten) => {
-    sendEvent({ type: "input-written", id, input });
+  (
+    id: string,
+    projectId: string | null,
+    input: import("../shared/types/terminalInputWriter.js").TerminalInputWritten
+  ) => {
+    sendEvent({ type: "input-written", id, projectId, input });
   }
 );
 

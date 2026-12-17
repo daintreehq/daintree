@@ -1208,19 +1208,26 @@ describe("HostMetricsClient", () => {
     ]);
     // The host's own word on completeness crosses the link unchanged.
     expect(list.complete).toBe(false);
-    await h.client.submitFleet({ hostId: "studio-01", terminalId: "t1", text: "hello" });
+    const writer = { source: "person", broadcast: true } as const;
+    await h.client.submitFleet({ hostId: "studio-01", terminalId: "t1", text: "hello", writer });
     expect(h.calls.at(-1)).toEqual({
       hostId: "studio-01",
       method: MetricsLinkMethod.SUBMIT_FLEET,
-      payload: { terminalId: "t1", text: "hello", opId: null },
+      payload: { terminalId: "t1", text: "hello", opId: null, writer },
     });
-    await h.client.submitFleet({ hostId: "local", terminalId: "t9", text: "here", opId: "op-9" });
+    await h.client.submitFleet({
+      hostId: "local",
+      terminalId: "t9",
+      text: "here",
+      opId: "op-9",
+      writer,
+    });
     expect(h.local.submitFleet).toHaveBeenCalledWith(
       "t9",
       "here",
       { kind: "local" },
       "op-9",
-      undefined
+      writer
     );
     await expect(
       h.client.submitFleet({ hostId: "nowhere", terminalId: "t1", text: "x" })

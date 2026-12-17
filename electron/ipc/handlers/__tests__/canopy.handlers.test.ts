@@ -2674,6 +2674,19 @@ describe("canopy IPC", () => {
       expect(state.submits).toEqual(["navy"]);
     });
 
+    it("reports as a person's only what the view says was typed (#18528)", async () => {
+      const { sender, watchId } = await openStream();
+      ptyClient.write.mockClear();
+      await invoke(CANOPY_METHOD_CHANNELS.terminalInput, sender, watchId, "y", true);
+      await invoke(CANOPY_METHOD_CHANNELS.terminalInput, sender, watchId, "\x1b[1;1R", false);
+      await invoke(CANOPY_METHOD_CHANNELS.terminalInput, sender, watchId, "z");
+      expect(ptyClient.write.mock.calls).toEqual([
+        ["run-1", "y", undefined, undefined, { source: "person" }],
+        ["run-1", "\x1b[1;1R", undefined, undefined, undefined],
+        ["run-1", "z", undefined, undefined, undefined],
+      ]);
+    });
+
     it("lets a late cleanup end only its own stream, never the one opened since (#14454)", async () => {
       const first = await openStream();
       const second = await openStream(first.sender);

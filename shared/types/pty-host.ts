@@ -908,8 +908,9 @@ export type PtyHostEvent =
       firstPrompt: TerminalFirstPrompt;
     }
   // One write the pty took (#18528), reported only while input is observed.
-  // Metadata alone: never the bytes, nor how many.
-  | { type: "input-written"; id: string; input: TerminalInputWritten }
+  // Metadata alone: never the bytes, nor how many. `projectId` is the project of
+  // the run that took it, since the id may be another project's by the time it lands.
+  | { type: "input-written"; id: string; projectId: string | null; input: TerminalInputWritten }
   | { type: "spawn-result"; id: string; result: SpawnResult }
   | { type: "resize-result"; id: string; result: TerminalResizeResult }
   | { type: "kill-by-project-result"; requestId: string; killed: number }

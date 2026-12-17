@@ -585,6 +585,7 @@ export class ActionService {
   ): Promise<ActionDispatchResult<Result>> {
     const definition = this.registry.get(actionId);
     const source: ActionSource = options?.source ?? "user";
+    const inputWriter = dispatchInputWriter(options);
 
     if (!definition) {
       const notOnHost = await this.pluginNotOnHost(actionId);
@@ -805,7 +806,7 @@ export class ActionService {
         hostApprovedPresetWrite: options?.hostApprovedPresetWrite,
         // Same unconditional stamp (#18528): the sender is the dispatch's own,
         // never one a `contextOverride` claims.
-        inputWriter: dispatchInputWriter(options),
+        inputWriter,
         // Same unconditional stamp, so a `contextOverride` can't turn a
         // confirmed restart into a hop or claim the offer main never made.
         hostOwnFallbackStep: ownFallbackStep ? true : undefined,

@@ -640,9 +640,9 @@ describe("CanopyTerminal", () => {
     const { frame } = mount();
     await open({ watchId: 7, snapshot: { data: "", cols: 80, rows: 24 } });
     fireEvent.keyDown(frame, { key: "Process", keyCode: 229 });
-    setTimeout(() => xterm.current!.emitData("あ"), 0);
+    setTimeout(() => xterm.current!.emitData("あ", true), 0);
     await act(() => new Promise((resolve) => setTimeout(resolve, COMPOSITION_SENT_MS)));
-    expect(terminalInput).toHaveBeenCalledWith(7, "あ", false);
+    expect(terminalInput).toHaveBeenCalledWith(7, "あ", true);
   });
 
   it("opens a stream at once, but waits out a burst of selections for the one that settles", () => {

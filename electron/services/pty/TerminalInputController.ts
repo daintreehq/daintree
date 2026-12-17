@@ -494,15 +494,20 @@ export class TerminalInputController {
     }
     // The submit lane drops the handback once its own Enter lands; typed keys
     // are the other way a prompt reaches the agent.
-    const pastes = whole || this.carriesPaste(data);
+    const pastes = this.carriesPaste(data, whole);
     const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
     this.reportWritten(data, submits, pastes, writer);
     return true;
   }
 
-  /** Whether `data` opens, or lands inside, a bracketed paste. Asked before {@link trackPaste} moves on. */
-  private carriesPaste(data: string): boolean {
-    return this.pasteOpenIn !== null || data.includes(BRACKETED_PASTE_START);
+  /**
+   * Whether `data` was written whole, or opens or lands inside a bracketed
+   * paste. Asked before {@link trackPaste} moves on, and only worked out for
+   * {@link reportWritten}, so not while nobody observes.
+   */
+  private carriesPaste(data: string, whole = false): boolean {
+    if (this.host.isInputObserved?.() !== true) return false;
+    return whole || this.pasteOpenIn !== null || data.includes(BRACKETED_PASTE_START);
   }
 
   /**

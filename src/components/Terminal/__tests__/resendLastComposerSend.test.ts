@@ -59,6 +59,9 @@ function pane(fields: Record<string, unknown> = {}): void {
   panels.setState({ panelsById: { t1: { id: "t1", kind: "terminal", ...fields } } });
 }
 
+/** What follows the text of a plain send: no token, handback or guard, and its sender. */
+const AS_PERSON = [undefined, undefined, undefined, { source: "person" }] as const;
+
 function reason(): string | undefined {
   return resendUnavailableReason(readResendReadiness("t1"));
 }
@@ -81,7 +84,13 @@ describe("resendLastComposerSend (#16746)", () => {
 
     await expect(resendLastComposerSend("t1")).resolves.toBe(true);
 
-    expect(client.submitWithImages).toHaveBeenCalledWith("t1", "expanded text /a.png", ["/a.png"]);
+    expect(client.submitWithImages).toHaveBeenCalledWith(
+      "t1",
+      "expanded text /a.png",
+      ["/a.png"],
+      undefined,
+      { source: "person" }
+    );
     expect(service.notifyUserInput).toHaveBeenCalledWith("t1");
   });
 
@@ -93,7 +102,7 @@ describe("resendLastComposerSend (#16746)", () => {
       await resendLastComposerSend("t1");
 
       expect(useTerminalInputStore.getState().getDraftInput("t1")).toBe("half-typed next prompt");
-      expect(client.submit).toHaveBeenCalledWith("t1", "the last one");
+      expect(client.submit).toHaveBeenCalledWith("t1", "the last one", ...AS_PERSON);
     } finally {
       useTerminalInputStore.getState().clearDraftInput("t1");
     }
@@ -109,7 +118,7 @@ describe("resendLastComposerSend (#16746)", () => {
       await expect(resendLastComposerSend("t1")).resolves.toBe(true);
 
       expect(holdClient.hold).toHaveBeenCalledWith("t1", "and then", undefined);
-      expect(client.submit).toHaveBeenCalledWith("t1", "and then");
+      expect(client.submit).toHaveBeenCalledWith("t1", "and then", ...AS_PERSON);
     }
   );
 
@@ -120,7 +129,7 @@ describe("resendLastComposerSend (#16746)", () => {
     await expect(resendLastComposerSend("t1")).resolves.toBe(true);
 
     expect(holdClient.hold).not.toHaveBeenCalled();
-    expect(client.submit).toHaveBeenCalledWith("t1", "and then");
+    expect(client.submit).toHaveBeenCalledWith("t1", "and then", ...AS_PERSON);
   });
 
   it("is held at a choice dialog, as a typed send is", async () => {
