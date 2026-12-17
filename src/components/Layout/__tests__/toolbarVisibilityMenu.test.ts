@@ -151,17 +151,17 @@ describe("resolveToolbarButtonMetadata", () => {
     expect(resolveToolbarButtonMetadata("terminal", METADATA, { terminal: meta("Shadow") })).toBe(
       METADATA.terminal
     );
-    expect(resolveToolbarButtonMetadata("copy-tree", METADATA, { "copy-tree": pluginMeta })).toBe(
-      pluginMeta
-    );
+    expect(
+      resolveToolbarButtonMetadata("resume-sessions", METADATA, { "resume-sessions": pluginMeta })
+    ).toBe(pluginMeta);
   });
 
   it("ignores entries the lookup tables only inherit", () => {
     const inherited: Record<string, ToolbarButtonMetadata> = Object.create({
-      "copy-tree": meta("Inherited"),
+      "resume-sessions": meta("Inherited"),
     });
 
-    expect(resolveToolbarButtonMetadata("copy-tree", METADATA, inherited)).toBeUndefined();
+    expect(resolveToolbarButtonMetadata("resume-sessions", METADATA, inherited)).toBeUndefined();
   });
 });
 

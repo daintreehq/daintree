@@ -2,15 +2,15 @@ import { notify } from "@/lib/notify";
 
 /**
  * Completion feedback for copy-tree runs that produce an artifact the user
- * asked for — the clipboard copies and the temp-file bundle alike (the full
- * toast felt heavy for a one-second copy). The toolbar's Copy context button
- * registers a presenter that shows the notice as a transient tooltip on the
- * button itself; `announceCopyTreeCopy` hands each completion to that presenter
- * first and only falls back to notify() when no visible button can carry it —
- * the button unpinned from the toolbar, evicted into the overflow menu, or not
- * mounted at all. That fallback is a toast while the window is focused and an
- * inbox row otherwise, which is notify()'s own gate, not a choice made here.
- * Feedback about work the user did not watch happen must never just vanish.
+ * asked for — the clipboard copies and the temp-file bundle alike.
+ * `announceCopyTreeCopy` offers each completion to a registered presenter
+ * first, a surface that can show it in place, and falls back to notify() when
+ * none is registered or the one there declines. Nothing registers one since
+ * Copy context left the toolbar for the file browser (#18514), whose menu
+ * closes on the click, so every completion is the notify() fallback: a toast
+ * while the window is focused and an inbox row otherwise, which is notify()'s
+ * own gate, not a choice made here. Feedback about work the user did not watch
+ * happen must never just vanish.
  */
 export interface CopyTreeCompletionNotice {
   /** Short outcome line, e.g. "Context copied". */
@@ -24,10 +24,9 @@ type CopyTreeNoticePresenter = (notice: CopyTreeCompletionNotice) => boolean;
 let presenter: CopyTreeNoticePresenter | null = null;
 
 /**
- * One presenter at a time — each project view runs its own V8 context with its
- * own toolbar, so "the" button is unambiguous here. The presenter returns false
- * to decline (its anchor is currently hidden), which sends the notice down the
- * toast fallback instead.
+ * One presenter at a time — each project view runs its own V8 context. The
+ * presenter returns false to decline (its anchor is currently hidden), which
+ * sends the notice down the toast fallback instead.
  */
 export function registerCopyTreeNoticePresenter(next: CopyTreeNoticePresenter): () => void {
   presenter = next;

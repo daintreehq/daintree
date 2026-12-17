@@ -318,8 +318,8 @@ export const worktreeContextActionRuns: {
 
     const format = explicitFormat ?? DEFAULT_COPYTREE_FORMAT;
 
-    // Bracketed for the toolbar spinner, whoever dispatched — an MCP copy
-    // spins the Copy context button the same as a clicked one. After the
+    // Bracketed in the run store, whoever dispatched — an MCP copy holds back
+    // File tree options' Copy context the same as a clicked one. After the
     // no-workspace return so a refused dispatch never blips it.
     const runStore = useCopyTreeRunStore.getState();
     runStore.beginRun();

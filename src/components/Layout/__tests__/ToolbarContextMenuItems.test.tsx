@@ -175,10 +175,12 @@ describe("ToolbarContextMenuItems", () => {
   });
 
   it("calls toggleButtonVisibility(buttonId, side) when the unpin entry is clicked (context variant)", () => {
-    const { getByTestId } = render(<ToolbarContextMenuItems buttonId="copy-tree" side="right" />);
+    const { getByTestId } = render(
+      <ToolbarContextMenuItems buttonId="resume-sessions" side="right" />
+    );
     const unpin = getByTestId("context-menu-item");
     fireEvent.click(unpin);
-    expect(toggleButtonVisibilityMock).toHaveBeenCalledWith("copy-tree", "right");
+    expect(toggleButtonVisibilityMock).toHaveBeenCalledWith("resume-sessions", "right");
   });
 
   it("propagates buttonId and side to the dropdown variant's unpin handler", () => {

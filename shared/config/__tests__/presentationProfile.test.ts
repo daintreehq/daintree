@@ -96,12 +96,16 @@ describe("resolvePresentation", () => {
   });
 
   it("draws every toolbar feature at its default while the project's toolbar is off", () => {
-    const levels = { copyTree: "demoted", forgeStats: "hidden", gitDetail: "demoted" } as const;
+    const levels = {
+      resumeSessions: "demoted",
+      forgeStats: "hidden",
+      gitDetail: "demoted",
+    } as const;
     const on = resolvePresentation(levels, { gitBacked: true });
-    expect(on.copyTree).toBe("demoted");
+    expect(on.resumeSessions).toBe("demoted");
     expect(on.forgeStats).toBe("hidden");
     const off = resolvePresentation(levels, { gitBacked: true }, { toolbar: false });
-    expect(off.copyTree).toBe("shown");
+    expect(off.resumeSessions).toBe("shown");
     expect(off.forgeStats).toBe("shown");
     // Git detail lives on worktree cards, not the toolbar, so the toggle leaves it alone.
     expect(off.gitDetail).toBe("demoted");
@@ -152,7 +156,7 @@ describe("toolbar features (#13783)", () => {
       expect(isLevelAllowed(id, "demoted")).toBe(true);
       expect(isLevelAllowed(id, "hidden")).toBe(false);
     }
-    expect(parsePresentationLevels({ copyTree: "hidden", terminal: "demoted" })).toEqual({
+    expect(parsePresentationLevels({ resumeSessions: "hidden", terminal: "demoted" })).toEqual({
       terminal: "demoted",
     });
   });
@@ -161,14 +165,14 @@ describe("toolbar features (#13783)", () => {
     const none = { levels: {}, useProjectToolbar: null, promotedPluginButtons: [] };
     expect(hasProjectToolbarOverrides(none)).toBe(false);
     expect(isProjectToolbarActive(none)).toBe(false);
-    expect(isProjectToolbarActive({ ...none, levels: { copyTree: "demoted" } })).toBe(true);
+    expect(isProjectToolbarActive({ ...none, levels: { resumeSessions: "demoted" } })).toBe(true);
     expect(isProjectToolbarActive({ ...none, promotedPluginButtons: ["x"] })).toBe(true);
     // An explicit choice wins either way.
     expect(isProjectToolbarActive({ ...none, useProjectToolbar: true })).toBe(true);
     expect(
       isProjectToolbarActive({
         ...none,
-        levels: { copyTree: "demoted" },
+        levels: { resumeSessions: "demoted" },
         useProjectToolbar: false,
       })
     ).toBe(false);
@@ -193,11 +197,15 @@ describe("the dev preview (#14069)", () => {
   });
 
   it("holds its level while the project's toolbar is off, and never turns it on", () => {
-    const off = resolvePresentation({ devServer: "hidden", copyTree: "demoted" }, offered(true), {
-      toolbar: false,
-    });
+    const off = resolvePresentation(
+      { devServer: "hidden", resumeSessions: "demoted" },
+      offered(true),
+      {
+        toolbar: false,
+      }
+    );
     expect(off.devServer).toBe("hidden");
-    expect(off.copyTree).toBe("shown");
+    expect(off.resumeSessions).toBe("shown");
     const profile = {
       levels: { devServer: "hidden" },
       useProjectToolbar: null,
@@ -223,7 +231,7 @@ describe("buildPresentationWhenContext", () => {
     );
     expect(context.presentationForgeStats).toBe("demoted");
     expect(context.presentationDevServer).toBe("demoted");
-    expect(context.presentationCopyTree).toBe("shown");
+    expect(context.presentationResumeSessions).toBe("shown");
     expect(context.presentationGitDetail).toBe("demoted");
   });
 });
@@ -237,7 +245,7 @@ describe("launcher features (#13791)", () => {
       expect(isLevelAllowed(id, "hidden")).toBe(false);
       expect(defaultPresentationLevel(id, { gitBacked: false })).toBe("shown");
     }
-    expect(isLauncherPresentationFeature("copyTree")).toBe(false);
+    expect(isLauncherPresentationFeature("resumeSessions")).toBe(false);
     expect(
       parsePresentationLevels({ launcherAgents: "hidden", launcherPanels: "demoted" })
     ).toEqual({ launcherPanels: "demoted" });

@@ -30,6 +30,11 @@ import { notify } from "@/lib/notify";
 import { logError } from "@/utils/logger";
 import { actionService } from "@/services/ActionService";
 import { useProjectStore } from "@/store/projectStore";
+import { useCopyTreeRunStore } from "@/store/copyTreeRunStore";
+import { useWorktreeSelectionStore } from "@/store/worktreeStore";
+import { copyContextWithFeedback, replayCopyTreeWithFeedback } from "@/hooks/useWorktreeActions";
+import type { CopyTreeMenuItemsProps } from "@/components/CopyTree/CopyTreeRecentsPanel";
+import type { CopyTreeHistoryRecord } from "@shared/types";
 import { getFileDocumentProjection, useFileDocumentFlags } from "@/store/fileDocumentStore";
 import { consultPanelCloseGuards } from "@/services/panelCloseGuard";
 import { usePanelStore } from "@/store/panelStore";
@@ -1148,6 +1153,97 @@ export function FileBrowserPane({
     copyTreeRunSource: "file-browser",
   });
 
+  // File tree options' Copy context (#18514), which took over from the main
+  // toolbar's button. Its target is the tree on screen, never the active
+  // worktree: a file browser can be pinned to another worktree, or re-rooted to
+  // a folder, and the toolbar's target would copy the wrong one.
+  //
+  // A worktree-rooted tree copies its worktree. A workspace-rooted one copies
+  // the workspace root only where the view has no worktree at all — a scratch,
+  // or a project whose worktree list loaded empty (#13210) — and nothing is
+  // focused or active: a copy that names no worktree falls back to the focused
+  // or active one, which would be a different folder from the one this tree
+  // shows. The selection half holds even if the project read failed and left
+  // the view looking projectless.
+  const worktreeListEmpty = useWorktreeStore(
+    (state) => state.isInitialized && state.worktrees.size === 0
+  );
+  const hasSelectedWorktree = useWorktreeSelectionStore(
+    (state) => state.activeWorktreeId !== null || state.focusedWorktreeId !== null
+  );
+  // A worktree source exists only once its path resolved, so a worktree that
+  // is still loading or has gone has no copy target either.
+  const copyTargetKind: "worktree" | "workspace" | null =
+    source?.kind === "worktree"
+      ? "worktree"
+      : source?.kind === "workspace" && !hasSelectedWorktree && (!project || worktreeListEmpty)
+        ? "workspace"
+        : null;
+  const copyTargetWorktreeId = copyTargetKind === "worktree" ? (sourceWorktreeId ?? null) : null;
+  const isCopyingTree = useCopyTreeRunStore((state) => state.activeRunCount > 0);
+
+  // A re-rooted tree copies the folder it is rooted at, the same scoped copy a
+  // right-click on that folder's row takes; at the base it copies everything.
+  // The progress toast `copyContextWithFeedback` raises is the completion
+  // feedback: the menu closes on the click, so there is nothing to pin it to.
+  const handleCopyTreeRoot = useCallback(() => {
+    if (copyTargetKind === null || isCopyingTree) return;
+    void copyContextWithFeedback(
+      copyTargetWorktreeId,
+      "context-menu",
+      rootPath === "" ? undefined : { scopePaths: [rootPath], scopeKind: "folder" },
+      "file-browser"
+    );
+  }, [copyTargetKind, copyTargetWorktreeId, isCopyingTree, rootPath]);
+
+  // A recent replays its stored options verbatim against the tree's worktree
+  // (or workspace root), never the worktree stored on the record: the history
+  // dedupe key covers options alone, so that is whichever worktree ran it last.
+  // Not narrowed to a re-rooted tree's folder: a recent is a named run the
+  // user picks for what it covers, relative to the worktree, and narrowing it
+  // would quietly copy something other than what its row says.
+  const handleCopyTreeRunRecent = useCallback(
+    (record: CopyTreeHistoryRecord) => {
+      if (copyTargetKind === null || isCopyingTree) return;
+      void replayCopyTreeWithFeedback(
+        copyTargetWorktreeId,
+        record.options,
+        "context-menu",
+        "file-browser"
+      );
+    },
+    [copyTargetKind, copyTargetWorktreeId, isCopyingTree]
+  );
+
+  // Project settings, on the Context tab — where the excludes, always-include
+  // lists and size budgets that shape every copy live. Same CustomEvent the
+  // `project.settings.open` action uses. A scratch has no project settings.
+  const handleOpenContextSettings = useCallback(() => {
+    window.dispatchEvent(
+      new CustomEvent("daintree:open-settings-tab", { detail: { tab: "project:context" } })
+    );
+  }, []);
+
+  const copyContext = useMemo(
+    (): CopyTreeMenuItemsProps => ({
+      copyLabel: rootPath === "" ? "Copy full context" : "Copy folder context",
+      onCopy: copyTargetKind === null ? undefined : handleCopyTreeRoot,
+      pinnedScopePath: rootPath === "" ? undefined : rootPath,
+      onRunRecent: copyTargetKind === null ? undefined : handleCopyTreeRunRecent,
+      busy: isCopyingTree,
+      onOpenContextSettings: project ? handleOpenContextSettings : undefined,
+    }),
+    [
+      rootPath,
+      copyTargetKind,
+      handleCopyTreeRoot,
+      handleCopyTreeRunRecent,
+      isCopyingTree,
+      project,
+      handleOpenContextSettings,
+    ]
+  );
+
   // Hand a row to the agent the user was last talking to, without a drag
   // (#11577). `basePath` turns the tree's relative row into the absolute path
   // the hook needs; the hook then relativizes it against the destination
@@ -1679,6 +1775,7 @@ export function FileBrowserPane({
                 isRefreshing={isRefreshing}
                 onCollapseAll={handleCollapseAll}
                 canCollapseAll={stableExpandedPaths.length > 0}
+                copyContext={copyContext}
                 data-testid="file-browser-view-options"
               />
               {/* The viewer's disclosure, homed here rather than in the viewer —
@@ -1768,6 +1865,7 @@ export function FileBrowserPane({
               isRefreshing={isRefreshing}
               onCollapseAll={handleCollapseAll}
               canCollapseAll={stableExpandedPaths.length > 0}
+              copyContext={copyContext}
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={handleToggleSidebar}
               treeSidebarId={treeSidebarId}

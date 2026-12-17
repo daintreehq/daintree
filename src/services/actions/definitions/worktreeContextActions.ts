@@ -171,13 +171,12 @@ export function registerWorktreeContextActions(
       kind: "command",
       danger: "safe",
       scope: "renderer",
-      // Completion feedback is a transient tooltip pinned to the toolbar's Copy
-      // context button (announceCopyTreeCopy), which a shortcut hint on that
-      // same button would sit directly on top of. 219e2908f already dismissed
-      // the hint for exactly this overlap back when the result showed in a
-      // forced tooltip. The hint only fires for source "user", so this costs
-      // the toolbar and palette routes nothing the completion notice doesn't
-      // already cover, and the keybinding route never raised one (#11735).
+      // Completion feedback is a toast (announceCopyTreeCopy), and a shortcut
+      // hint would land in the same corner beside it. 219e2908f dismissed the
+      // hint for this overlap back when the result showed in a forced
+      // tooltip. The hint only fires for source "user", so this costs the
+      // palette route nothing the completion notice doesn't already cover,
+      // and the keybinding route never raised one (#11735).
       suppressShortcutHint: true,
       argsSchema: z
         .object({

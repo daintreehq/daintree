@@ -388,7 +388,7 @@ describe("Toolbar responsive design — issue #4133", () => {
 
 // Issue #9821 — the `…` overflow menu dropped every contextual signal the
 // evicted toolbar buttons carry (error/unread counts, agent-state dots,
-// keyboard shortcuts, the GitHub group label), gave no feedback when copy-tree
+// keyboard shortcuts, the GitHub group label), gave no feedback when a copy
 // fired from overflow, and the trigger popped in/out without an animation.
 // These are static-source assertions (the rest of the Toolbar.* suite uses the
 // same approach — Toolbar.tsx has too many IPC dependencies to render in jsdom).
@@ -433,7 +433,6 @@ describe("Toolbar overflow menu state preservation — issue #9821", () => {
     // The menu primitive draws each item's live binding from the action id it is
     // handed, so what must hold here is the id → action mapping and its use.
     const EXPECTED: Record<string, string> = {
-      "copy-tree": "worktree.copyTree",
       "notification-center": "notifications.toggle",
       "command-palette": "action.palette.open",
       "dev-server": "devServer.start",
@@ -483,48 +482,6 @@ describe("Toolbar overflow menu state preservation — issue #9821", () => {
         /useEffect\(\(\)\s*=>\s*\{\s*if \(isEmpty\) setOpen\(false\);?\s*\}, \[isEmpty\]\)/
       );
     });
-
-    it("disables the overflow copy-tree item exactly when its handler would refuse", () => {
-      // Mirrors the visible button's aria-disabled states: nothing to copy yet
-      // and a copy already in flight — which can start from routes that never
-      // touch this menu (MCP, Cmd+Shift+C), so the item must not look live
-      // while activation would silently no-op. A worktree-less workspace still
-      // copies its root (#13210), so it must not disable the item.
-      expect(source).toMatch(/id === "copy-tree" && \(!canCopyTree \|\| isCopyingTree\)/);
-      expect(source).toContain("canCopyTree={canCopyTree}");
-      expect(source).toMatch(
-        /const canCopyTree =\s*Boolean\(activeWorktree\) \|\| \(hasWorkspace && \(!currentProject \|\| worktreeListEmpty\)\)/
-      );
-      expect(source).toContain("disabled={disabled}");
-    });
-
-    it("says why the copy-tree row is disabled while a copy is in flight", () => {
-      // A greyed row alone reads as unavailable, not busy. The in-flight state
-      // must change what the row says, not only its opacity, and its spinner
-      // takes the same Doherty gate as the visible button's so a quick copy
-      // never flashes one.
-      const menu = source.match(/function OverflowMenu[\s\S]*?\n}\n/);
-      expect(menu).not.toBeNull();
-      const flag = menu![0].match(/const (\w+) = id === "copy-tree" && isCopyingTree;/);
-      expect(flag).not.toBeNull();
-      const copying = flag![1]!;
-      expect(menu![0]).toContain("const showCopyingSpinner = useDohertyGate(isCopyingTree);");
-      expect(menu![0]).toMatch(
-        // A toggle row gives its leading column to the menu's check, so the
-        // gate sits behind that branch; copy-tree is never a toggle.
-        new RegExp(
-          `\\{isToggle \\? null : ${copying} && showCopyingSpinner \\?\\s*\\(?\\s*<Spinner`
-        )
-      );
-      const label = menu![0].match(new RegExp(`\\{${copying} \\? "([^"]+)" : meta\\.label\\}`));
-      expect(label).not.toBeNull();
-      expect(label![1]).toMatch(/…$/);
-      // The busy label's width is reserved in the same cell, so an open menu
-      // doesn't resize when a copy starts or lands.
-      expect(menu![0]).toMatch(
-        new RegExp(`aria-hidden="true" className="invisible[^"]*">\\s*${label![1]}\\s*<`)
-      );
-    });
   });
 
   describe("forge-stats group label", () => {
@@ -534,43 +491,6 @@ describe("Toolbar overflow menu state preservation — issue #9821", () => {
       expect(source).toMatch(
         /<DropdownMenuGroup[\s\S]*?<DropdownMenuLabel[^>]*>\s*\{forgeProviderName\}[\s\S]*?<\/DropdownMenuLabel>/
       );
-    });
-  });
-
-  describe("copy-tree feedback from overflow — #9821, superseded by #11735", () => {
-    it("keeps the overflow item on the immediate-copy handler the panel also calls", () => {
-      // #9821 gave overflow its own handler because the visible button's only
-      // feedback was an inline check the overflow menu couldn't show. Once
-      // completion became a toast from the `worktree.copyTree` action, both
-      // routes collapsed onto one handler — and #11733 kept it that way rather
-      // than nesting a panel inside the overflow menu. So the overflow row and
-      // the panel's own "Copy full context" row must reach the SAME handler;
-      // a second one could only drift from the first.
-      expect(source).toMatch(/"copy-tree":\s*\(\)\s*=>\s*\{\s*void handleCopyTreeClick\(\)/);
-      expect(source).not.toContain("handleCopyTreeOverflow");
-      expect(source).toMatch(
-        /const handleCopyTreeFullContext = useCallback\(\(\) => \{[\s\S]*?void handleCopyTreeClick\(\)/
-      );
-    });
-
-    it("routes the visible button to the menu, not to the immediate copy (#11733)", () => {
-      // The half of the split that is easy to regress: re-pointing the trigger
-      // back at the immediate handler would restore one-click copying and
-      // silently strand the menu. Asserted on the block rather than the file
-      // because the immediate handler still legitimately appears elsewhere.
-      const copyTreeBlock = source.match(/"copy-tree":\s*\{[\s\S]*?isAvailable/);
-      expect(copyTreeBlock).not.toBeNull();
-      // The button is the menu's trigger, and the menu's open state is what
-      // the toolbar controls — not a click handler on the button.
-      expect(copyTreeBlock![0]).toContain("<DropdownMenuTrigger asChild>");
-      expect(copyTreeBlock![0]).toContain("onOpenChange={handleCopyTreeOpenChange}");
-      expect(copyTreeBlock![0]).not.toContain("onClick={handleCopyTreeClick}");
-    });
-
-    it("no longer raises its own copy-tree toast in the toolbar", () => {
-      // The toolbar must not re-announce what the action already announces;
-      // two toasts per press was the failure mode this consolidation prevents.
-      expect(source).not.toMatch(/notify\(\{[\s\S]{0,200}?title: "Context copied"/);
     });
   });
 

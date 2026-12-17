@@ -65,7 +65,6 @@ const DEFAULT_RIGHT = [
   "plugin-tray",
   "canopy",
   "notification-center",
-  "copy-tree",
   "resume-sessions",
   "command-palette",
   "settings",

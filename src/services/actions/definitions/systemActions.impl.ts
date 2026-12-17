@@ -324,12 +324,12 @@ export const systemActionRuns: {
       requireExplicitWorktreeForAgentDispatch("copyTree.generateAndCopyFile", args, ctx);
       worktreeId = requireWorktreeId(args, ctx);
     }
-    // Bracketed for the toolbar's Copy context spinner — this is the action
-    // MCP clipboard copies and the recents replay land on, and both should
-    // spin the button exactly like a direct click (the other clipboard
+    // Bracketed in the run store — this is the action MCP clipboard copies
+    // and the recents replay land on, and both should hold back File tree
+    // options' Copy context exactly like a direct click (the other clipboard
     // route, worktree.copyTree, brackets itself the same way). The
     // temp-file and terminal-injection siblings deliberately don't: the
-    // button advertises a clipboard copy, and neither touches the clipboard.
+    // store counts clipboard copies, and neither touches the clipboard.
     const runStore = useCopyTreeRunStore.getState();
     runStore.beginRun();
     let result: CopyTreeResult;
@@ -345,30 +345,36 @@ export const systemActionRuns: {
     }
     throwOnCopyTreeFailure(result);
     const { filePath, outputBytes } = requireGeneratedFile(result);
-    // Announced for every dispatch source, not just agents. The old
-    // agent-only gate assumed a person who triggered this already knows
-    // their clipboard changed — true of a button with inline feedback, but
-    // this action's other human routes (palette, recents replay) leave
-    // nothing on screen at all (#11735). The announcement is a transient
-    // tooltip on the toolbar's Copy context button, with a toast fallback
-    // when that button isn't visible. Ordered after the failure checks so a
-    // failed generate or a failed clipboard write can never announce
-    // success.
-    announceCopyTreeCopy(
-      {
-        // Matches the title every other copy-tree completion uses for this
-        // artifact ("context", never "reference file"), paired with the
-        // same formatCopyResultMessage body — see worktreeContextActions.impl.ts.
-        title: copyTreeRunTitle("Context copied", args?.name),
-        message: formatCopyResultMessage({
-          fileCount: result.fileCount,
-          stats: result.stats,
-          format: args?.options?.format,
-        }),
-      },
-      "copyTree.generateAndCopyFile",
-      worktreeId
-    );
+    // Announced for every route but one, not just agents. The old agent-only
+    // gate assumed a person who triggered this already knows their clipboard
+    // changed — true of a button with inline feedback, but this action's other
+    // human routes (the palette, a plugin's menu row) leave nothing on screen
+    // at all (#11735). The one exception is the file browser's recents replay
+    // (`replayCopyTreeWithFeedback`): it owns a progress toast it updates in
+    // place, so announcing here too would report the copy twice. Matched on
+    // both halves, since a plugin row in a context menu also dispatches as
+    // "context-menu" and has no toast of its own. Ordered after the failure
+    // checks so a failed generate or a failed clipboard write can never
+    // announce success.
+    const ownsFeedback =
+      ctx.dispatchSource === "context-menu" && ctx.copyTreeRunSource === "file-browser";
+    if (!ownsFeedback) {
+      announceCopyTreeCopy(
+        {
+          // Matches the title every other copy-tree completion uses for this
+          // artifact ("context", never "reference file"), paired with the
+          // same formatCopyResultMessage body — see worktreeContextActions.impl.ts.
+          title: copyTreeRunTitle("Context copied", args?.name),
+          message: formatCopyResultMessage({
+            fileCount: result.fileCount,
+            stats: result.stats,
+            format: args?.options?.format,
+          }),
+        },
+        "copyTree.generateAndCopyFile",
+        worktreeId
+      );
+    }
     return {
       filePath,
       fileCount: result.fileCount,

@@ -38,7 +38,7 @@ const FULL_APPLICATION = {
   welcomeTour: { id: "welcome", version: 2 },
   firstWorkflow: "record",
   requiredTools: ["data"],
-  presentation: { forgeStats: "hidden", copyTree: "demoted" },
+  presentation: { forgeStats: "hidden", resumeSessions: "demoted" },
 };
 
 function manifest(application: unknown, overrides: Record<string, unknown> = {}) {
@@ -83,6 +83,15 @@ describe("manifest application descriptor (#14097)", () => {
     expect(issues(result)).toEqual([]);
     if (!result.success) return;
     expect(result.data.application).toEqual(FULL_APPLICATION);
+  });
+
+  it("still accepts a manifest naming the retired copyTree feature (#18514)", () => {
+    // Its toolbar button moved into the file browser; a manifest published
+    // while it existed must keep loading, and the key does nothing now.
+    const result = parse(
+      manifest({ ...FULL_APPLICATION, presentation: { forgeStats: "hidden", copyTree: "demoted" } })
+    );
+    expect(issues(result)).toEqual([]);
   });
 
   it("leaves a manifest without one exactly as it was", () => {
@@ -178,9 +187,9 @@ describe("manifest application descriptor (#14097)", () => {
       "application.presentation.noSuchFeature",
     ],
     [
-      { presentation: { copyTree: "hidden" } },
+      { presentation: { resumeSessions: "hidden" } },
       "application_presentation_level",
-      "application.presentation.copyTree",
+      "application.presentation.resumeSessions",
     ],
   ])("rejects %j with %s", (patch, code, path) => {
     expect(issues(parse(withApplication(patch)))).toEqual([{ code, path }]);

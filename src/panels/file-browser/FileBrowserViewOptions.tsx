@@ -17,6 +17,10 @@ import { SpinningIcon } from "@/components/ui/SpinningIcon";
 import type { FileBrowserSortKey } from "@shared/types/panel";
 import type { FileBrowserSortOrder, HiddenRowCounts } from "./fileBrowserTree";
 import { PANE_TOOLBAR_ICON_BUTTON_CLASS } from "@/components/ui/paneToolbarStyles";
+import {
+  CopyTreeSubmenu,
+  type CopyTreeMenuItemsProps,
+} from "@/components/CopyTree/CopyTreeRecentsPanel";
 
 const SORT_OPTIONS: ReadonlyArray<{ value: FileBrowserSortKey; label: string }> = [
   { value: "name", label: "Name" },
@@ -66,6 +70,12 @@ export interface FileBrowserViewOptionsProps {
   onCollapseAll: () => void;
   /** False when nothing is expanded, so the item cannot promise a no-op. */
   canCollapseAll: boolean;
+  /**
+   * The Copy context submenu for the tree's root, its recent copies and the
+   * project's Context settings (#18514). Absent where the host has no tree to
+   * copy.
+   */
+  copyContext?: CopyTreeMenuItemsProps;
   "data-testid"?: string;
 }
 
@@ -102,6 +112,7 @@ export function FileBrowserViewOptions({
   isRefreshing,
   onCollapseAll,
   canCollapseAll,
+  copyContext,
   "data-testid": testId,
 }: FileBrowserViewOptionsProps) {
   // Just the name. What the filters are doing is announced by the strip under
@@ -221,6 +232,16 @@ export function FileBrowserViewOptions({
           />
           Refresh
         </DropdownMenuItem>
+        {/* Copy context lived on the main toolbar, where it copied the whole
+            active worktree — more than most web chats take. Here it copies
+            the root this tree shows, beside the folder rows whose own Copy
+            context is the scoped copy people reach for (#18514). */}
+        {copyContext ? (
+          <>
+            <DropdownMenuSeparator />
+            <CopyTreeSubmenu {...copyContext} data-testid="file-browser-copy-context" />
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

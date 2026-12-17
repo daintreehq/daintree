@@ -5,7 +5,7 @@ export const SEL = {
     openSettings: '[aria-label="Open settings"]',
     openBrowser: '[aria-label="Open browser"]',
     openDevPreview: '[aria-label="Open dev preview"]',
-    copyContext: '[aria-label="Copy context"]',
+    browseFiles: '[aria-label="Browse files"]',
     projectSwitcherTrigger: '[data-testid="project-switcher-trigger"]',
   },
   sidebar: {

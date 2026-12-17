@@ -281,13 +281,13 @@ describe("project toolbar ops (#13783)", () => {
   });
 
   it("sets the toggle and resets the toolbar for the sender's project", async () => {
-    await invoke("project-presentation:set-level", "copyTree", "demoted");
+    await invoke("project-presentation:set-level", "resumeSessions", "demoted");
     const off = (await invoke(
       "project-presentation:set-toolbar-enabled",
       false
     )) as ProjectPresentationSnapshot;
     expect(off.useProjectToolbar).toBe(false);
-    expect(off.levels).toEqual({ copyTree: "demoted" });
+    expect(off.levels).toEqual({ resumeSessions: "demoted" });
     await expect(invoke("project-presentation:set-toolbar-enabled", "no")).rejects.toThrow();
 
     const reset = (await invoke(

@@ -66,7 +66,6 @@ export type ToolbarButtonId =
   | "dev-server"
   | "voice-recording"
   | "forge-stats"
-  | "copy-tree"
   | "command-palette"
   | "resume-sessions"
   | "settings"
@@ -371,7 +370,6 @@ export const TOOLBAR_BUTTON_PRIORITIES: Record<ToolbarButtonId, ToolbarButtonPri
   "command-palette": 4,
   settings: 4,
   "resume-sessions": 5,
-  "copy-tree": 5,
 };
 
 /** Complete toolbar preferences configuration */

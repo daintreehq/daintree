@@ -324,12 +324,13 @@ describe("systemActions adversarial", () => {
       expect(payload.message).not.toContain("clipboard");
     });
 
-    it("anchors the bundle completion to the Copy context button, not a toast", async () => {
+    it("offers the bundle completion to a registered presenter before any toast", async () => {
       // The two actions that produce a bundle the user asked for — the clipboard
-      // copy and this temp-file generate — both pin their completion to the
-      // toolbar button, which is where their run history already lives. Terminal
-      // injection is the odd one out: its result lands in a pane rather than on
-      // that button, so it stays a plain toast. Asserted as a partition over all
+      // copy and this temp-file generate — both offer their completion to the
+      // copy-tree presenter first (none is registered since Copy context left
+      // the toolbar, #18514, so in the app both fall through to a toast).
+      // Terminal injection is the odd one out: its result lands in a pane, so
+      // it is always a plain toast. Asserted as a partition over all
       // three so what's pinned is the distinction between them, not one literal.
       const seenByButton: string[] = [];
       const presenter = vi.fn((notice: { title: string }) => {
@@ -504,9 +505,43 @@ describe("systemActions adversarial", () => {
       ).rejects.toThrow("Failed to copy file to clipboard: EACCES");
     });
 
-    it("brackets the shared run store so the toolbar spinner tracks MCP copies", async () => {
+    it("leaves the completion to the file browser's replay toast when dispatched from its menu (#18514)", async () => {
+      // `replayCopyTreeWithFeedback` dispatches as "context-menu" from the file
+      // browser and updates its own progress toast; announcing here too would
+      // report it twice.
+      const { run } = setupActions();
+      const presenter = vi.fn(() => true);
+      const restore = registerCopyTreeNoticePresenter(presenter);
+      try {
+        await run(
+          "copyTree.generateAndCopyFile",
+          { worktreeId: "wt-1" },
+          { dispatchSource: "context-menu", copyTreeRunSource: "file-browser" }
+        );
+        expect(presenter).not.toHaveBeenCalled();
+        expect(notifyMock).not.toHaveBeenCalled();
+
+        // A plugin's context-menu row dispatches as "context-menu" too, with
+        // no toast of its own, and a "user" dispatch can carry the same run
+        // source: both still announce.
+        for (const ctx of [
+          { dispatchSource: "context-menu" as const },
+          { dispatchSource: "user" as const, copyTreeRunSource: "file-browser" as const },
+        ]) {
+          presenter.mockClear();
+          notifyMock.mockClear();
+          await run("copyTree.generateAndCopyFile", { worktreeId: "wt-1" }, ctx);
+          expect(presenter.mock.calls.length + notifyMock.mock.calls.length).toBe(1);
+        }
+      } finally {
+        restore();
+        _resetCopyTreeNoticePresenterForTest();
+      }
+    });
+
+    it("brackets the shared run store so the file browser's copy entries track MCP copies", async () => {
       // This is the action MCP clipboard copies and the recents replay land
-      // on; the toolbar's Copy context spinner derives from this count.
+      // on; File tree options' Copy context holds back while this count is up.
       const { run } = setupActions();
       let midFlightCount = -1;
       copyTreeClientMock.generateAndCopyFile.mockImplementationOnce(async () => {

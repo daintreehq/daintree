@@ -281,7 +281,7 @@ Names a project plugin as its project's application and points at the parts of i
   "welcomeTour": { "id": "welcome", "version": 1 },
   "firstWorkflow": "record-transaction",
   "requiredTools": ["ledger"],
-  "presentation": { "forgeStats": "hidden", "copyTree": "demoted" }
+  "presentation": { "forgeStats": "hidden", "terminal": "demoted" }
 }
 ```
 
@@ -296,7 +296,7 @@ Names a project plugin as its project's application and points at the parts of i
 | `welcomeTour` | no | `id`: a `contributes.tours` entry with no `panelKind` (`application_tour_unknown`, `application_tour_panel_scoped`). `version`: a positive integer, raised when the tour is worth offering again. |
 | `firstWorkflow` | no | The bare id of a `contributes.commands` entry of kind `"command"` (`application_command_unknown`, `application_command_query`). |
 | `requiredTools` | no | `contributes.agentMcp` endpoint ids (`application_tool_unknown`), at most as many as a plugin may declare. Declaring one grants no access. |
-| `presentation` | no | Presentation features and levels the host offers (`application_presentation_unknown`, `application_presentation_level`). |
+| `presentation` | no | Presentation features and levels the host offers (`application_presentation_unknown`, `application_presentation_level`). A retired feature (`copyTree`, whose toolbar button moved into the file browser) is still accepted and ignored. |
 | `navigation` | no | The application's sections, below. Self-contained: it names no view, command or URL. |
 
 The object is strict, so nothing undeclared rides along, and it holds no credentials, settings values or customer data.

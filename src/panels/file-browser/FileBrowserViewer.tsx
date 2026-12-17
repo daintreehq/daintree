@@ -97,6 +97,7 @@ import { useDohertyGate } from "@/hooks/useDeferredLoading";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import { FolderListingView } from "./FolderListingView";
 import { FileBrowserViewOptions } from "./FileBrowserViewOptions";
+import type { CopyTreeMenuItemsProps } from "@/components/CopyTree/CopyTreeRecentsPanel";
 import { FileBrowserHiddenStrip } from "./FileBrowserHiddenStrip";
 import type {
   FileBrowserSortOrder,
@@ -176,6 +177,8 @@ export interface FileBrowserViewerProps {
   /** Collapses every expanded tree branch; disabled when none are open. */
   onCollapseAll: () => void;
   canCollapseAll: boolean;
+  /** The tree root's Copy context submenu, shown in the options menu this toolbar hosts. */
+  copyContext?: CopyTreeMenuItemsProps;
   /** Whether the tree sidebar is collapsed; drives the disclosure toggle's icon and state. */
   sidebarCollapsed: boolean;
   /** Opens/closes the tree sidebar. Owned by the pane, which persists the state. */
@@ -376,6 +379,7 @@ export function FileBrowserViewer({
   isRefreshing,
   onCollapseAll,
   canCollapseAll,
+  copyContext,
   sidebarCollapsed,
   onToggleSidebar,
   treeSidebarId,
@@ -1074,6 +1078,7 @@ export function FileBrowserViewer({
               isRefreshing={isRefreshing}
               onCollapseAll={onCollapseAll}
               canCollapseAll={canCollapseAll}
+              copyContext={copyContext}
               data-testid="file-browser-view-options"
             />
           )}

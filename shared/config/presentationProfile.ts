@@ -106,15 +106,6 @@ export const PRESENTATION_FEATURES = {
     requiresRepository: true,
     toolbar: "forge-stats",
   },
-  copyTree: {
-    label: "CopyTree",
-    noun: "CopyTree",
-    description: "The toolbar button that copies the worktree's context for an agent",
-    levels: DEMOTABLE,
-    contextKey: "presentationCopyTree",
-    defaultLevel: shownByDefault,
-    toolbar: "copy-tree",
-  },
   resumeSessions: {
     label: "Resume sessions",
     noun: "resume sessions",
@@ -221,6 +212,14 @@ export type PresentationLevels = Partial<Record<PresentationFeatureId, Presentat
 
 /** Every feature with a level, defaults filled in. */
 export type ResolvedPresentation = Record<PresentationFeatureId, PresentationLevel>;
+
+/**
+ * Features that no longer exist. A plugin manifest published while one did may
+ * still name it, so the descriptor accepts it and the host ignores it; stored
+ * profiles already drop any key they don't recognise on read. CopyTree's
+ * toolbar button moved into the file browser's File tree options (#18514).
+ */
+export const RETIRED_PRESENTATION_FEATURE_IDS: ReadonlySet<string> = new Set(["copyTree"]);
 
 export function isPresentationFeatureId(value: unknown): value is PresentationFeatureId {
   return typeof value === "string" && Object.hasOwn(PRESENTATION_FEATURES, value);
