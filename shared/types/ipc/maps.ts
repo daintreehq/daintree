@@ -379,6 +379,12 @@ export interface MainProcessToastPayload {
    */
   agentCliCopies?: { agentId: string };
   /**
+   * The coordinating global session stopped at a usage limit (#18510): the
+   * renderer turns it into a button handing coordination from `from` to `to`
+   * through an action, so it stays on the inbox row too.
+   */
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
+  /**
    * Threaded through to `notify({ context })`: what a plugin's toast or
    * notification is about and which plugin raised it (#13818). Main sets every
    * field from the plugin's own binding and its checked target, never from

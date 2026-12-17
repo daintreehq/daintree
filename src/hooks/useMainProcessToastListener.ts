@@ -10,6 +10,10 @@ import { useUIStore } from "@/store/uiStore";
 import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
+import {
+  globalAssistantSessionNumber,
+  isGlobalAssistantSlot,
+} from "@shared/config/globalAssistantSessions";
 
 const TRUSTED_EXTERNAL_HOST = "daintree.org";
 
@@ -160,6 +164,35 @@ function canOpenNotificationCenter(): boolean {
   );
 }
 
+/**
+ * The coordinating session stopped at a usage limit (#18510): the offer's
+ * button, an action so the inbox row keeps it once the toast is gone. Null for
+ * an offer that names no two sessions.
+ */
+function toHandCoordinationAction(
+  offer: NonNullable<MainProcessToastPayload["coordinatorHandover"]>
+): NotificationAction | null {
+  const { from, to, fromSession, toSession } = offer;
+  if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
+  const sessionId = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 200;
+  if (!sessionId(fromSession) || !sessionId(toSession)) return null;
+  const args = { from, to, fromSession, toSession };
+  return {
+    label: `Hand to Session ${globalAssistantSessionNumber(to)}`,
+    variant: "primary",
+    actionId: "help.handGlobalCoordination",
+    actionArgs: args,
+    onClick: async () => {
+      const result = await actionService.dispatch("help.handGlobalCoordination", args, {
+        source: "user",
+      });
+      if (!result.ok) {
+        console.warn("[MainProcessToast] Couldn't hand coordination over:", result.error);
+      }
+    },
+  };
+}
+
 export function useMainProcessToastListener(): void {
   useEffect(() => {
     if (!window.electron?.notification?.onShowToast) return;
@@ -241,7 +274,9 @@ export function useMainProcessToastListener(): void {
         priority: payload.priority,
         action: payload.agentCliCopies
           ? toAgentCliCopiesAction(payload.agentCliCopies.agentId)
-          : action,
+          : payload.coordinatorHandover
+            ? (toHandCoordinationAction(payload.coordinatorHandover) ?? undefined)
+            : action,
         ...(payload.urgent !== undefined ? { urgent: payload.urgent } : {}),
         ...(pluginActions ? { actions: pluginActions, urgent: false } : {}),
         ...(payload.replaceKey !== undefined ? { replaceKey: payload.replaceKey } : {}),

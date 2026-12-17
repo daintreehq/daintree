@@ -925,6 +925,17 @@ export class PtyManager extends EventEmitter {
     );
   }
 
+  /**
+   * Whether the terminal still shows the limit stop it reported (#18510);
+   * false for none, null when its screen couldn't be read just now.
+   */
+  async limitStopShown(id: string, stop: CodexLimitStopRef): Promise<boolean | null> {
+    const terminal = this.registry.get(id);
+    if (!terminal || this.isInTrash(id)) return false;
+    const shown = await terminal.limitStopShown(stop);
+    return this.isInTrash(id) ? false : shown;
+  }
+
   /** Undefined when the registry holds no such terminal. */
   hasPendingSubmission(id: string): boolean | undefined {
     return this.registry.get(id)?.hasPendingSubmission();

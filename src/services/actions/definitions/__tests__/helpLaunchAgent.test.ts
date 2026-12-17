@@ -535,6 +535,7 @@ describe("help.launchAgent", () => {
       daintreeConfirmations: "inherit",
       daintreeConfirmationsExcept: [],
       acceptRemoteControl: true,
+      coordinatorUsageLimit: "ask",
     });
 
     await action.run({ agentId: "codex" }, stubCtx);

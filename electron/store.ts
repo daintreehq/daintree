@@ -494,6 +494,8 @@ export interface StoreSchema {
     daintreeConfirmationsExcept?: string[];
     /** Absent in stores written before #13493; read as on. */
     acceptRemoteControl?: boolean;
+    /** Absent in stores written before #18510; read as `"ask"`. */
+    coordinatorUsageLimit?: "ask" | "hand-over";
     /**
      * The agent the assistant runs on (#13345). Absent means never set on this
      * host; `null` is an explicit clear. Written only through

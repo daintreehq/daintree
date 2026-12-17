@@ -3114,6 +3114,55 @@ export class TerminalProcess {
   }
 
   /**
+   * Whether the pane still shows the limit stop it reported (#18510): the same
+   * process and sighting, the agent settled, and on a screen read now the stop
+   * the last thing above its composer. The report's locator can find an older
+   * banner above a newer error; this is the check continuing makes before it
+   * types. A draft or an unfamiliar footer still shows the stop. Null when the
+   * screen can't tell yet: a banner hidden only as long as a repaint takes, a
+   * frame read before the pane's own look caught up with it, or output since.
+   * Only a yes is acted on. Types nothing.
+   */
+  async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
+    const t = this.terminalInfo;
+    const held = () => {
+      if (stop.run !== this.codexLimitRun) return null;
+      if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
+      if (t.agentState === "working") return null;
+      const current = this.heldLimitStop();
+      return current !== null &&
+        current.seq === stop.seq &&
+        current.incarnation === (t.agentIncarnation ?? 0)
+        ? current
+        : null;
+    };
+    const first = held();
+    if (first === null) return false;
+    // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
+    if (!first.shown) return null;
+    const streamOffset = this.emittedBytes;
+    const snapshot = await this.getSerializedStateAsync().catch(() => null);
+    const after = held();
+    if (after === null) return false;
+    if (!after.shown) return null;
+    if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
+    if (this.emittedBytes !== streamOffset) return null;
+    const cols = readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined;
+    const verdict = after.judge(snapshot.data, cols);
+    if (!("skip" in verdict)) return true;
+    if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
+    // A banner with no composer its readers know under it still shows the
+    // stop: Codex's judge has matched the banner and what follows it by then.
+    // Claude's can say so of a dialog in the composer's place, so it says
+    // nothing either way.
+    if (verdict.skip === "no-composer") return getLiveAgentId(t) === "claude" ? null : true;
+    // No banner, where the pane's last look saw one, is a frame the look
+    // hasn't caught up with.
+    if (verdict.skip === "banner-gone") return null;
+    return false;
+  }
+
+  /**
    * Type the line that continues this pane's Codex run after its usage limit
    * reset (#17909), only if the pane is still where the limit left it: the
    * same process and sighting, no input written and no choice dialog seen

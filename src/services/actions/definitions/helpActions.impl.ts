@@ -6,6 +6,7 @@ import type { ActionContext } from "@shared/types/actions";
 import type { HelpPastSession } from "@shared/types/ipc/help";
 import { suppressSidebarResizes } from "@/lib/sidebarToggle";
 import { notify } from "@/lib/notify";
+import { handGlobalCoordinationAsOffered } from "./handGlobalCoordination";
 import { currentHostId, getHostPlatformInfo, isRemoteWindow } from "@/hooks/useHostPlatform";
 import { actionService } from "@/services/ActionService";
 import { useAgentPreferencesStore } from "@/store/agentPreferencesStore";
@@ -1179,6 +1180,15 @@ export const helpActionRuns = {
     requestGlobalAssistantReplacement(
       readArgs<{ agentId: string; prompt: string; terminalId?: string }>(args),
       ctx
+    ),
+  "help.handGlobalCoordination": async (args) =>
+    handGlobalCoordinationAsOffered(
+      readArgs<{
+        from: GlobalAssistantSlot;
+        to: GlobalAssistantSlot;
+        fromSession: string;
+        toSession: string;
+      }>(args)
     ),
   "help.resumeGlobalConversation": async (args, ctx) =>
     requestGlobalAssistantResume(

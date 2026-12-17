@@ -1397,6 +1397,26 @@ export const SETTINGS_REGISTRY = [
         keywords: ["assistant", "control", "mcp", "actions", "tools", "behavior"],
       },
       {
+        id: "assistant-coordinator-usage-limit",
+        section: "Global sessions",
+        title: "When the coordinator hits a usage limit",
+        description:
+          "When a coordinating Claude or Codex session stops at its usage limit: offer the handover, or hand coordination to the next running session",
+        keywords: [
+          "assistant",
+          "coordinator",
+          "coordination",
+          "usage limit",
+          "quota",
+          "rate limit",
+          "hand over",
+          "handover",
+          "global",
+          "sessions",
+          "workers",
+        ],
+      },
+      {
         id: "assistant-skip-permissions",
         section: "Security",
         title: "Skip permission prompts",

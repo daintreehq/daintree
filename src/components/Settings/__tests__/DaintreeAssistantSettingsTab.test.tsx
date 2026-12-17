@@ -3247,6 +3247,7 @@ describe("DaintreeAssistantSettingsTab letting other machines' assistants work h
     loadGlobalHooksAndServers: false,
     daintreeConfirmations: "inherit" as const,
     acceptRemoteControl,
+    coordinatorUsageLimit: "ask" as const,
   });
 
   beforeEach(() => {
@@ -3282,6 +3283,22 @@ describe("DaintreeAssistantSettingsTab letting other machines' assistants work h
         <DaintreeAssistantSettingsTab />
       </SettingsValidationProvider>
     );
+
+  it("offers the usage-limit choice only when the host reports it (#18510)", async () => {
+    const { container, unmount } = renderTab();
+    await waitForContent(container, "When the coordinator hits a usage limit");
+    unmount();
+
+    // A host from before the setting would ignore a save of it.
+    const { coordinatorUsageLimit: _absent, ...older } = savedSettings(true);
+    installApi({ getSettings: vi.fn().mockResolvedValue(older) });
+    const second = renderTab();
+    await waitForContent(second.container, "Search documentation");
+    await waitFor(() => expect(window.electron.helpAssistant.getSettings).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(second.container.textContent).not.toContain("When the coordinator hits a usage limit")
+    );
+  });
 
   it("stays hidden on a machine that can't be a host", async () => {
     remoteHostSupport.supported = false;

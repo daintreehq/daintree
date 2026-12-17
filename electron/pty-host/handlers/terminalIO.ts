@@ -161,6 +161,26 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         .then(send, () => send({ status: "skipped", reason: "not-delivered" }));
     },
 
+    "check-limit-stop": (msg) => {
+      const stop = codexLimitStopOf(msg.stop);
+      const send = (shown: boolean | null) =>
+        sendEvent({ type: "check-limit-stop-result", requestId: msg.requestId, shown });
+      if (stop === null) {
+        send(false);
+        return;
+      }
+      // Output held unread may already say the pane moved on: unread, not gone.
+      const paused = readsPausedFor(msg.id);
+      if (paused()) {
+        send(null);
+        return;
+      }
+      void ptyManager.limitStopShown(msg.id, stop).then(
+        (shown) => send(shown === true && paused() ? null : shown),
+        () => send(null)
+      );
+    },
+
     "withdraw-submission": (msg) => {
       if (typeof msg.submissionToken !== "string") return;
       ptyManager.withdrawGuardedSubmission(msg.id, msg.submissionToken);

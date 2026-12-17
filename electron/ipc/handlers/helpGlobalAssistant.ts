@@ -541,18 +541,35 @@ export async function handleDiscardGlobalAssistant(
 
 /**
  * Hand coordination to the session at `slot`, as the person asked in this
- * window (#18143). Answers with every session, each saying whether it
- * coordinates now.
+ * window (#18143), from the session at `from` only, when given (#18510).
+ * Answers with every session, each saying whether it coordinates now.
  */
+/** The runs a usage-limit offer was made for (#18510): two session ids. */
+function isOfferedRuns(value: unknown): value is { from: string; to: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const { from, to } = value as Record<string, unknown>;
+  const id = (part: unknown) => typeof part === "string" && part.length > 0 && part.length <= 200;
+  return id(from) && id(to);
+}
+
 export async function handleSetGlobalAssistantCoordinator(
   ctx: IpcContext,
-  slot: number
+  slot: number,
+  from?: number,
+  runs?: { from: string; to: string }
 ): Promise<GlobalAssistantView[]> {
   requireWindow(ctx);
-  if (!isGlobalAssistantSlot(slot)) {
+  if (!isGlobalAssistantSlot(slot) || (from !== undefined && !isGlobalAssistantSlot(from))) {
     throw new AppError({ code: "VALIDATION", message: "Invalid global assistant session." });
   }
-  await handGlobalAssistantCoordination(slot);
+  if (runs !== undefined && (from === undefined || !isOfferedRuns(runs))) {
+    throw new AppError({ code: "VALIDATION", message: "Invalid offered sessions." });
+  }
+  await (from === undefined
+    ? handGlobalAssistantCoordination(slot)
+    : runs === undefined
+      ? handGlobalAssistantCoordination(slot, from)
+      : handGlobalAssistantCoordination(slot, from, { from: runs.from, to: runs.to }));
   return GLOBAL_ASSISTANT_SLOTS.map((at) => globalAssistantView(service(at)));
 }
 

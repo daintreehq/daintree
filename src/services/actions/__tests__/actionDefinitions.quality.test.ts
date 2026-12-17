@@ -1700,7 +1700,8 @@ describe("plugin-dispatch injection guard (#10558)", () => {
     // pluginId and a flag; agentSettings.set an agentId and settings;
     // worktree.retireOwned a worktreeId; schedules.runNow a scheduleId;
     // terminal.cancelQueuedSend a queuedSendToken;
-    // terminal.setHoldOnRestartOwned a hold). Schemas are non-strict, so
+    // terminal.setHoldOnRestartOwned a hold; help.handGlobalCoordination two
+    // sessions). Schemas are non-strict, so
     // the union satisfies every denied action.
     const args = {
       terminalId: "t-placeholder",
@@ -1719,6 +1720,10 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       worktreeId: "/wt/placeholder",
       scheduleId: "s-placeholder",
       queuedSendToken: "q-placeholder",
+      from: 0,
+      to: 1,
+      fromSession: "s-placeholder",
+      toSession: "s-placeholder-2",
     };
     // ...except where a schema is strict, which the union above cannot satisfy:
     // the extra keys are themselves a VALIDATION_ERROR, so dispatch would never

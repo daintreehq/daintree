@@ -51,6 +51,7 @@ const STORED: HelpAssistantSettings = {
   daintreeConfirmations: "inherit",
   daintreeConfirmationsExcept: [],
   acceptRemoteControl: true,
+  coordinatorUsageLimit: "ask",
 };
 
 let setSettings: Mock<(patch: Partial<HelpAssistantSettings>) => Promise<void>>;

@@ -3636,7 +3636,19 @@ export interface HelpAssistantSettings {
    * Machine-owned; never travels. Defaults to true.
    */
   acceptRemoteControl: boolean;
+  /**
+   * What happens when the global session that coordinates is seen stopped on
+   * a usage limit while another session runs (#18510): `ask` raises one
+   * notification offering the handover, `hand-over` hands coordination and
+   * its workers to the lowest-numbered other running session that isn't
+   * stopped on a limit, keeping the limited conversation open. Never handed
+   * back on its own. Defaults to `"ask"`.
+   */
+  coordinatorUsageLimit: HelpAssistantCoordinatorUsageLimit;
 }
+
+/** The person's choice for a coordinator stopped on a usage limit (#18510). */
+export type HelpAssistantCoordinatorUsageLimit = "ask" | "hand-over";
 
 /**
  * One grant currently active for the pinned help session. Covers both the

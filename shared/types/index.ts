@@ -328,6 +328,7 @@ export type {
   VoiceRecordingMode,
   HelpAssistantSettings,
   HelpAssistantAuditRetention,
+  HelpAssistantCoordinatorUsageLimit,
   HelpAssistantIdleHibernateMinutes,
   HelpAssistantDaintreeConfirmations,
   HelpSessionLiveStatus,

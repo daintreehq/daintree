@@ -50,6 +50,7 @@ type ToastCallback = (payload: {
   urgent?: boolean;
   action?: { label: string; ipcChannel: string; data?: string };
   agentCliCopies?: { agentId: string };
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   hostSwitchFailure?: {
     hostId: string;
     projectId: string;
@@ -240,6 +241,49 @@ describe("useMainProcessToastListener", () => {
     }
     expect(switchToHostMock).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("turns a usage-limit offer into a hand-over action the inbox keeps (#18510)", async () => {
+    renderHook(() => useMainProcessToastListener());
+    const show = (coordinatorHandover: {
+      from: number;
+      to: number;
+      fromSession: string;
+      toSession: string;
+    }) => {
+      act(() => {
+        capturedCallback!({
+          type: "warning",
+          title: "Session 1 stopped at a usage limit",
+          message: "It still coordinates the workers, so they wait on it.",
+          coordinatorHandover,
+        });
+      });
+      return notifyMock.mock.calls.at(-1)![0].action;
+    };
+
+    const offer = { from: 0, to: 2, fromSession: "s-a", toSession: "s-b" };
+    const action = show(offer)!;
+    expect(action).toMatchObject({
+      label: "Hand to Session 3",
+      actionId: "help.handGlobalCoordination",
+      actionArgs: offer,
+    });
+    await act(async () => action.onClick!());
+    expect(dispatchMock).toHaveBeenCalledWith("help.handGlobalCoordination", offer, {
+      source: "user",
+    });
+
+    // An offer that names no two sessions gets no button.
+    for (const bad of [
+      { ...offer, to: 7 },
+      { ...offer, from: 2 },
+      { ...offer, from: -1, to: 0 },
+      { ...offer, fromSession: "" },
+      { ...offer, toSession: "x".repeat(201) },
+    ]) {
+      expect(show(bad)).toBeUndefined();
+    }
   });
 
   it("hands a failed host restore to the shared host-switch presenter", async () => {

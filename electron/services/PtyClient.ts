@@ -381,6 +381,8 @@ const END_TRASH_GRACE_TIMEOUT_MS = 5000;
 const HANDOFF_TREE_KILL_TIMEOUT_MS = 3000;
 /** The host's own lane wait (30 s) plus the screen read, before main stops listening (#17909). */
 const CONTINUE_CODEX_LIMIT_TIMEOUT_MS = 45_000;
+/** One screen read in the host, before main counts the stop as not shown (#18510). */
+const CHECK_LIMIT_STOP_TIMEOUT_MS = 10_000;
 /**
  * How long quit waits, once the hosts have exited, for those kills: Main's
  * helper is usually cold, and it dies with Main. Only a host that could not
@@ -3274,6 +3276,21 @@ export class PtyClient extends EventEmitter {
       (requestId) => ({ type: "continue-codex-limit", id, requestId, stop }),
       { method: "continue-codex-limit", timeoutMs: CONTINUE_CODEX_LIMIT_TIMEOUT_MS }
     );
+  }
+
+  /**
+   * Whether the terminal still shows the limit stop its host reported
+   * (#18510), read off a fresh screen; null when it couldn't be read, or the
+   * host didn't answer.
+   */
+  limitStopShownAsync(id: string, stop: CodexLimitStopRef): Promise<boolean | null> {
+    const shard = this.shardForTerminal(id);
+    return sendPtyHostRpc<boolean | null>(
+      shard,
+      `check-limit-stop-${id}`,
+      (requestId) => ({ type: "check-limit-stop", id, requestId, stop }),
+      { method: "check-limit-stop", timeoutMs: CHECK_LIMIT_STOP_TIMEOUT_MS }
+    ).catch(() => null);
   }
 
   /** Replay terminal history */
