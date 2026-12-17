@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IPty } from "node-pty";
 import type { PtyHostSpawnOptions } from "../../../shared/types/pty-host.js";
 import type { TerminalFirstPrompt } from "../../../shared/types/panel.js";
+import type { TerminalInputWritten } from "../../../shared/types/terminalInputWriter.js";
 
 const shared = vi.hoisted(() => ({
   terminals: new Map<string, MockTerminalProcess>(),
@@ -31,6 +32,7 @@ interface TerminalCallbacks {
     id: string
   ) => { shouldDiscard(data: string): boolean; close(): void } | null;
   onFirstPromptWritten?: (id: string, firstPrompt: TerminalFirstPrompt) => void;
+  onInputWritten?: (id: string, input: TerminalInputWritten) => void;
 }
 
 type MockPtyProcess = Pick<IPty, "kill" | "pid" | "cols" | "rows" | "process"> & {

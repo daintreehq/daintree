@@ -1,3 +1,5 @@
+import type { BuiltInKeyAction } from "../types/keymap.js";
+
 // Single source of truth for built-in action IDs registered at runtime.
 // Adding an action: append to this array + add the definition in a register*() function.
 //
@@ -667,7 +669,7 @@ export type BuiltInRuntimeActionId = (typeof BUILT_IN_ACTION_IDS)[number];
 // fleet command relays) can never be dispatched from a plugin contribution — the
 // host refuses the dispatch at runtime. A contribution wired to one of these
 // paints a button that is dead on arrival, so the manifest validator rejects it
-// at authoring time. `satisfies readonly BuiltInRuntimeActionId[]` is a
+// at authoring time. The `satisfies` on the list is a
 // compile-time drift guard: renaming or removing any of these built-ins breaks
 // the build instead of silently leaving a stale entry here (#8341).
 export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
@@ -794,4 +796,4 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   // Makes credential folders and changes what later launches sign in as; the
   // person ticks each one in a dialog a plugin dispatch never raises (#17079).
   "agent.addAccount",
-] as const satisfies readonly BuiltInRuntimeActionId[];
+] as const satisfies readonly (BuiltInRuntimeActionId | BuiltInKeyAction)[];

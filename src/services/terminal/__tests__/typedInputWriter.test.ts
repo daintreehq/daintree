@@ -56,6 +56,9 @@ describe("trackTypedInput (#18528), against the real xterm", () => {
 
   it("credits a paste read after its key press to whoever pressed the key", () => {
     const { terminal, heard } = observe();
+    // `paste` clears the textarea an opened terminal has.
+    (terminal as Terminal & { _core: { textarea?: HTMLTextAreaElement } })._core.textarea =
+      document.createElement("textarea");
 
     pasteFrom(terminal, "a", undefined);
     pasteFrom(terminal, "b", { source: "person" });

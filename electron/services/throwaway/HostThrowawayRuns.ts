@@ -15,7 +15,7 @@ import type {
   HostThrowawayOwnerGone,
 } from "../../remote/assistant/throwawayRelay.js";
 import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
-import { relayOwnershipPrincipal } from "../mcp-server/resourceOwnership.js";
+import { principalOwnerKey, relayOwnershipPrincipal } from "../mcp-server/resourceOwnership.js";
 import { assistantInputWriter } from "../pty/terminalInputFeed.js";
 
 export type { HostThrowawayOwner };
@@ -109,7 +109,9 @@ const sameOwner = (a: HostThrowawayOwner, b: HostThrowawayOwner): boolean =>
 
 /** The same name its input to this host's project terminals carries. */
 const inputWriterOf = (owner: HostThrowawayOwner): TerminalInputWriter =>
-  assistantInputWriter(relayOwnershipPrincipal(owner.senderId, owner.helpSessionId));
+  assistantInputWriter(
+    principalOwnerKey(relayOwnershipPrincipal(owner.senderId, owner.helpSessionId))
+  );
 
 /**
  * The throwaway agents this host runs for Shell assistants (#14445), with no

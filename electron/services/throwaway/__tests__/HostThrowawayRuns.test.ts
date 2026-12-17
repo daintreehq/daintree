@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { relayOwnershipPrincipal } from "../../mcp-server/resourceOwnership.js";
+import {
+  ResourceOwnershipLedger,
+  relayOwnershipPrincipal,
+} from "../../mcp-server/resourceOwnership.js";
 import { assistantInputWriter } from "../../pty/terminalInputFeed.js";
 import {
   DEFAULT_THROWAWAY_TIME_LIMIT_MS,
@@ -228,10 +231,14 @@ describe("HostThrowawayRuns", () => {
       [terminalId, "\x1b[B"],
       [terminalId, "\r"],
     ]);
-    // As the assistant that holds the run, under one opaque name (#18528).
-    const sender = assistantInputWriter(
+    // As the assistant that holds the run, under the name its relayed session's
+    // input to this host's project terminals carries (#18528).
+    const ownership = new ResourceOwnershipLedger();
+    ownership.bindPrincipal(
+      "session-1",
       relayOwnershipPrincipal(OWNER.senderId, OWNER.helpSessionId)
     );
+    const sender = assistantInputWriter(ownership.ownerOf("session-1"));
     expect(sender.source).toBe("assistant");
     expect(senders).toEqual([sender, sender, sender]);
   });
