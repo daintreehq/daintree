@@ -222,6 +222,16 @@ describe("useHasSidebar", () => {
   });
 });
 
+describe("useHasSidebar between the checkout and the reload", () => {
+  it("has none while the canvas's copy of the project still shows the clone", () => {
+    const cloning = makeProject({ cloneState: "cloning" });
+    getViewWorkspaceId.mockReturnValue(cloning.id);
+    projectSlice = { projects: [makeProject()], currentProject: cloning };
+
+    expect(renderHook(() => useHasSidebar()).result.current).toBe(false);
+  });
+});
+
 describe("getWorkspaceRoot", () => {
   it("answers exactly what the hook does for the same stores", () => {
     const own = makeProject({ id: "proj-own", gitBacked: false });

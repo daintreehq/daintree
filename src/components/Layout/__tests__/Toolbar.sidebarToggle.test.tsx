@@ -80,6 +80,8 @@ describe("Toolbar sidebar toggle", () => {
     });
 
     expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    // Never natively disabled: that would drop the events the tooltip opens on.
+    expect(toggle.hasAttribute("disabled")).toBe(false);
     fireEvent.click(toggle);
     expect(onToggle).not.toHaveBeenCalled();
     expect(await tooltipOf(toggle)).toContain("Finish cloning the project to use the sidebar");

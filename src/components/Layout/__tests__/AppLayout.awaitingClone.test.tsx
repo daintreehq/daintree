@@ -10,7 +10,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import type { Project } from "@shared/types";
 
-const { setFocusMode, empty } = vi.hoisted(() => ({
+const { setFocusMode, toolbarProps, empty } = vi.hoisted(() => ({
+  toolbarProps: vi.fn((_props: Record<string, unknown>) => {}),
   setFocusMode: vi.fn((_workspaceId: string, _focusMode: boolean) => Promise.resolve()),
   empty: () => null,
 }));
@@ -25,7 +26,12 @@ vi.mock("@/clients", async (importOriginal) => ({
 vi.mock("@/store/persistence/hostOwnedWrites", () => ({
   sendHostOwnedWrite: (_key: string, send: () => Promise<unknown>) => send(),
 }));
-vi.mock("../Toolbar", () => ({ Toolbar: empty }));
+vi.mock("../Toolbar", () => ({
+  Toolbar: (props: Record<string, unknown>) => {
+    toolbarProps(props);
+    return null;
+  },
+}));
 vi.mock("../Sidebar", () => ({
   Sidebar: ({ children }: { children?: ReactNode }) => <aside>{children}</aside>,
 }));
@@ -201,31 +207,90 @@ describe("AppLayout for a project awaiting its clone (#18532)", () => {
     expect(savedHidden()).toContain(true);
   });
 
-  it("leaves a sidebar hidden by choice hidden when focus mode is toggled", async () => {
-    // Hydration restores the choice as a focus gesture that hid only the sidebar.
-    useFocusStore.getState().setFocusMode(true);
+  it("keeps the toolbar's other controls on the workspace, not the sidebar", async () => {
     showProject({ ...READY, cloneState: "cloning" });
     await mountLayout();
 
-    press("daintree:toggle-focus-mode");
-    await settleSaves();
-
-    expect(useFocusStore.getState().gestureSidebarHidden).toBe(true);
-    expect(savedHidden()).not.toContain(false);
+    expect(toolbarProps.mock.lastCall?.[0]).toMatchObject({
+      hasWorkspace: true,
+      hasSidebar: false,
+    });
   });
 
-  it("saves no hidden sidebar when focus mode hides only the assistant", async () => {
-    useHelpPanelStore.setState({ isOpen: true });
-    showProject({ ...READY, cloneState: "cloning" });
-    await mountLayout();
+  describe("focus mode", () => {
+    /** What the gesture itself saves, before the debounced save that follows it. */
+    function savedByGesture(): boolean[] {
+      setFocusMode.mockClear();
+      press("daintree:toggle-focus-mode");
+      return savedHidden();
+    }
 
-    press("daintree:toggle-focus-mode");
-    expect(useFocusStore.getState().gestureAssistantHidden).toBe(true);
-    press("daintree:toggle-focus-mode");
-    await settleSaves();
+    it.each([false, true])(
+      "hides and restores only the assistant, keeping the sidebar preference (hidden: %s)",
+      async (hidden) => {
+        // Hydration restores the choice as a focus gesture that hid only the sidebar.
+        useFocusStore.getState().setFocusMode(hidden);
+        useHelpPanelStore.setState({ isOpen: true });
+        showProject({ ...READY, cloneState: "cloning" });
+        await mountLayout();
 
-    expect(useFocusStore.getState().gestureAssistantHidden).toBe(false);
-    expect(useHelpPanelStore.getState().isOpen).toBe(true);
-    expect(savedHidden()).not.toContain(true);
+        expect(savedByGesture()).toEqual([hidden]);
+        expect(useFocusStore.getState().gestureAssistantHidden).toBe(true);
+        expect(useFocusStore.getState().gestureSidebarHidden).toBe(hidden);
+
+        expect(savedByGesture()).toEqual([hidden]);
+        expect(useFocusStore.getState().gestureAssistantHidden).toBe(false);
+        expect(useFocusStore.getState().gestureSidebarHidden).toBe(hidden);
+        expect(useHelpPanelStore.getState().isOpen).toBe(true);
+
+        await settleSaves();
+        expect(savedHidden()).not.toContain(!hidden);
+        showProject(READY);
+        expect(useMacroFocusStore.getState().visibility.sidebar).toBe(!hidden);
+      }
+    );
+
+    it("leaves a sidebar hidden by choice hidden with no assistant open either", async () => {
+      useFocusStore.getState().setFocusMode(true);
+      showProject({ ...READY, cloneState: "cloning" });
+      await mountLayout();
+
+      savedByGesture();
+      savedByGesture();
+      await settleSaves();
+
+      expect(useFocusStore.getState().gestureSidebarHidden).toBe(true);
+      expect(savedHidden()).not.toContain(false);
+    });
+
+    it("hides and brings back the sidebar of a ready project", async () => {
+      showProject(READY);
+      await mountLayout();
+
+      expect(savedByGesture()).toEqual([true]);
+      expect(useFocusStore.getState().gestureSidebarHidden).toBe(true);
+      expect(savedByGesture()).toEqual([false]);
+      expect(useFocusStore.getState().gestureSidebarHidden).toBe(false);
+    });
+
+    it("brings back a ready project's sidebar hydrated as hidden", async () => {
+      useFocusStore.getState().setFocusMode(true);
+      showProject(READY);
+      await mountLayout();
+
+      expect(savedByGesture()).toEqual([false]);
+      expect(useFocusStore.getState().gestureSidebarHidden).toBe(false);
+    });
+
+    it("keeps a ready project's sidebar saved as hidden when the toolbar hid it first", async () => {
+      useHelpPanelStore.setState({ isOpen: true });
+      showProject(READY);
+      await mountLayout();
+      press("daintree:toggle-sidebar");
+
+      expect(savedByGesture()).toEqual([true]);
+      expect(savedByGesture()).toEqual([true]);
+      expect(useFocusStore.getState().gestureSidebarHidden).toBe(true);
+    });
   });
 });

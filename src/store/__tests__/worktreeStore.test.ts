@@ -179,7 +179,11 @@ import {
   setHostInputBlock,
   setLeaseInputBlock,
 } from "@/services/terminal/inputGate";
-import { setFleetArmedIdsAccessor, setFleetLastArmedIdAccessor } from "../storeAccessors";
+import {
+  setCurrentProjectAwaitingCloneAccessor,
+  setFleetArmedIdsAccessor,
+  setFleetLastArmedIdAccessor,
+} from "../storeAccessors";
 import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
 import { getRecentViewSwitch, resetSwitchTraceForTesting } from "@/utils/switchTrace";
@@ -225,6 +229,47 @@ describe("worktreeStore", () => {
       clearSidebarGesture: clearSidebarGestureMock,
     });
     clearSidebarGestureMock.mockReset();
+  });
+
+  describe("a sidebar hidden by choice, when a dialog opens", () => {
+    const openers: Array<[string, () => void]> = [
+      ["openCreateDialog", () => useWorktreeSelectionStore.getState().openCreateDialog()],
+      [
+        "openCreateDialogForPR",
+        () => useWorktreeSelectionStore.getState().openCreateDialogForPR(makePR()),
+      ],
+      [
+        "openBulkCreateDialog",
+        () => useWorktreeSelectionStore.getState().openBulkCreateDialog([makeIssue()]),
+      ],
+      [
+        "openBulkCreateDialogForPRs",
+        () => useWorktreeSelectionStore.getState().openBulkCreateDialogForPRs([makePR()]),
+      ],
+      ["openQuickCreate", () => useWorktreeSelectionStore.getState().openQuickCreate()],
+    ];
+
+    beforeEach(() => {
+      focusStateGetterMock.mockReturnValue({
+        isFocusMode: true,
+        gestureSidebarHidden: true,
+        gestureAssistantHidden: false,
+        clearSidebarGesture: clearSidebarGestureMock,
+      });
+    });
+
+    afterEach(() => setCurrentProjectAwaitingCloneAccessor(() => false));
+
+    it.each(openers)("%s brings it back", (_name, open) => {
+      open();
+      expect(clearSidebarGestureMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(openers)("%s leaves it hidden while the clone is pending (#18532)", (_name, open) => {
+      setCurrentProjectAwaitingCloneAccessor(() => true);
+      open();
+      expect(clearSidebarGestureMock).not.toHaveBeenCalled();
+    });
   });
 
   it("openCreateDialog does not throw when window is unavailable", () => {
