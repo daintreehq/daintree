@@ -584,15 +584,16 @@ export function AppLayout({
     // only the worktree sidebar, and using it here would treat that single
     // toolbar action as a gesture exit (clearing the sidebar gesture instead
     // of entering the gesture and hiding the assistant).
-    let snapshot = useFocusStore.getState().gestureSnapshot;
+    //
     // A sidebar hidden by choice hydrates as a gesture that hid only the sidebar.
-    // With no sidebar here there is nothing for an exit to bring back, and it
-    // would drop that choice for when a clone lands (#18532), so the record goes
-    // and the flag stays: the gesture is then the assistant's alone.
-    if (!hasSidebar && snapshot?.hidSidebar && !snapshot.hidAssistant) {
+    // Before a clone lands there is nothing for an exit to bring back, and it
+    // would drop that choice for when the sidebar appears (#18532), so the record
+    // goes and the flag stays: the gesture is then the assistant's alone.
+    const held = useFocusStore.getState().gestureSnapshot;
+    if (hasWorkspace && !hasSidebar && held?.hidSidebar && !held.hidAssistant) {
       useFocusStore.setState({ gestureSnapshot: null });
-      snapshot = null;
     }
+    const snapshot = useFocusStore.getState().gestureSnapshot;
     const gestureActive = snapshot !== null;
     if (gestureActive) {
       if (layout.savedPanelState) {

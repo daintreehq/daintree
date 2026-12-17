@@ -263,6 +263,15 @@ describe("AppLayout for a project awaiting its clone (#18532)", () => {
       expect(savedHidden()).not.toContain(false);
     });
 
+    it("ends a hydrated sidebar gesture on the welcome screen, where no clone is pending", async () => {
+      useFocusStore.getState().setFocusMode(true);
+      await mountLayout();
+
+      press("daintree:toggle-focus-mode");
+
+      expect(useFocusStore.getState().isFocusMode).toBe(false);
+    });
+
     it("hides and brings back the sidebar of a ready project", async () => {
       showProject(READY);
       await mountLayout();
