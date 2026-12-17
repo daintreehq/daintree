@@ -61,6 +61,12 @@ const slotSchema = z
   .min(0)
   .max(MAX_ASSISTANT_SLOTS - 1);
 
+/**
+ * When its pane last showed a usage-limit banner, held until it works again
+ * (#18511). Printed text, not an account fact; absent when not observed.
+ */
+const usageLimitObservedAtSchema = z.number().optional();
+
 export const AssistantListArgsSchema = z.object({});
 export type AssistantListArgs = z.infer<typeof AssistantListArgsSchema>;
 
@@ -76,6 +82,7 @@ export const AssistantEntrySchema = z.object({
     .nullable()
     .describe("As last observed; not proof of what it is doing."),
   waitingReason: z.enum(["prompt", "question", "approval", "error"]).nullable(),
+  usageLimitObservedAt: usageLimitObservedAtSchema,
   /** Shown in a window here; false while it runs with no view. */
   attached: z.boolean(),
   /** Started by this caller, so this caller may close it. */
@@ -92,6 +99,7 @@ export const GlobalAssistantEntrySchema = z.object({
   terminalId: z.string(),
   generation: z.number(),
   agentState: AssistantEntrySchema.shape.agentState,
+  usageLimitObservedAt: usageLimitObservedAtSchema,
 });
 export type GlobalAssistantEntry = z.infer<typeof GlobalAssistantEntrySchema>;
 
@@ -121,6 +129,7 @@ export const AssistantSelfSchema = z.object({
   agentId: z.string(),
   /** A global session's side as of this listing (#18280); absent for a project's lane. */
   role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+  usageLimitObservedAt: usageLimitObservedAtSchema,
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 

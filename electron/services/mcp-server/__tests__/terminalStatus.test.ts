@@ -19,6 +19,7 @@ import {
   withSignalReceivers,
 } from "../terminalStatus.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../../shared/config/mcpLimits.js";
+import { TerminalStatusEntrySchema } from "../../../../shared/types/terminalStatusSchemas.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import type { TerminalSubmissionRecord } from "../../../../shared/types/terminalSubmission.js";
 
@@ -641,6 +642,26 @@ describe("buildViewlessTerminalStatus results", () => {
     expect(result.terminals[0]).toMatchObject({ agentState: "working", updateInstalled });
     expect(result.terminals[0]).not.toHaveProperty("waitingReason");
     expect(result.terminals[1]).not.toHaveProperty("updateInstalled");
+  });
+
+  it("reports a pane's usage-limit sighting off the host record, whatever its state (#18511)", async () => {
+    const result = await buildViewlessTerminalStatus(
+      deps([
+        record({ id: "limited", agentState: "waiting", usageLimitObservedAt: 9_000 }),
+        record({ id: "exited", agentState: "exited", usageLimitObservedAt: 9_500 }),
+        record({ id: "plain" }),
+      ]),
+      WORKSPACE,
+      { terminalIds: ["limited", "exited", "plain"] }
+    );
+
+    expect(result.terminals[0]).toMatchObject({ usageLimitObservedAt: 9_000 });
+    expect(result.terminals[1]).toMatchObject({ usageLimitObservedAt: 9_500 });
+    expect(result.terminals[2]).not.toHaveProperty("usageLimitObservedAt");
+    expect(TerminalStatusEntrySchema.parse(result.terminals[1])).toMatchObject({
+      usageLimitObservedAt: 9_500,
+    });
+    expect(result.unavailableFields).not.toContain("usageLimitObservedAt");
   });
 
   it("keeps hasPty through the output attachment, in both polarities", async () => {

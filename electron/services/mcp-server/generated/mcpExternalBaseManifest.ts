@@ -1775,6 +1775,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 description:
                   'Claude Code showed "Update installed" this run: when, and if its text named /restart.',
               },
+              usageLimitObservedAt: {
+                type: "number",
+              },
               lastTransitionAt: {
                 type: "number",
               },
@@ -3197,6 +3200,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           },
           required: ["message", "observedAt", "truncated"],
         },
+        usageLimitObservedAt: {
+          type: "number",
+        },
         exitCode: {
           type: ["number", "null"],
           description:
@@ -3332,6 +3338,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                   },
                 },
                 required: ["message", "observedAt", "truncated"],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               exitCode: {
                 type: ["number", "null"],

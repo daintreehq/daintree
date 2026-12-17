@@ -668,7 +668,10 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // otherwise report opposite results, both complete, with nothing to tell which
   // was current. The result schema is closed, so both fields are advertised; a
   // `done`/`failed` enum was dropped and the descriptions cut first.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 66_200;
+  // 66_200 → 66_300 for #18511, measured at 66_226 (+123 over 66_103):
+  // `usageLimitObservedAt` on `terminal.getStatus` and both idle waits, with
+  // no field description.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 66_300;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1210,7 +1213,13 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // incarnation, bounded) and the shared outcome result, so the global
   // Assistant can hand agents to the person's Trash review. In-app only; its
   // description and field descriptions were trimmed first.
-  const MAX_COHORT_PAYLOAD_BYTES = 215_100;
+  // 215_100 → 215_500 for #18511, measured at 215_439 (+410 over 215_029):
+  // `usageLimitObservedAt` on `assistant.list`'s entries, self and global
+  // pointer, `terminal.getStatus`, both idle waits, and `host.list` agent
+  // entries, so an Assistant sees a pane stopped on a usage limit without
+  // reading its screen. Advertised with no field description, which would
+  // have cost ~700 more.
+  const MAX_COHORT_PAYLOAD_BYTES = 215_500;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

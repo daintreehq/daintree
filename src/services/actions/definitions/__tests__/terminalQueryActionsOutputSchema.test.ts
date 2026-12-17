@@ -29,7 +29,15 @@ vi.mock("@/store/panelStore", () => ({
 vi.mock("@/store/fleetArmingStore", () => ({
   useFleetArmingStore: { getState: () => ({ armedIds: new Set<string>() }) },
 }));
-vi.mock("@/clients", () => ({ terminalClient: { submit: vi.fn() } }));
+vi.mock("@/clients", () => ({
+  terminalClient: {
+    submit: vi.fn(),
+    // Every status call reads the host's fields (#18511); none observed here.
+    getOutputActivity: vi.fn(async (ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, { status: "read" }]))
+    ),
+  },
+}));
 vi.mock("@shared/config/panelKindRegistry", () => ({
   panelKindHasPty: (kind: string) => kind === "terminal" || kind === "agent",
 }));

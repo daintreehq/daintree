@@ -8,7 +8,10 @@ import {
   liveAssistantTerminalControl,
 } from "../AssistantTerminalControl.js";
 import { MAX_ASSISTANT_SLOTS } from "../../../../shared/config/assistantSlots.js";
-import { ASSISTANT_TARGET_REFUSALS } from "../../../../shared/types/assistantControl.js";
+import {
+  ASSISTANT_TARGET_REFUSALS,
+  AssistantListResultSchema,
+} from "../../../../shared/types/assistantControl.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
@@ -234,6 +237,24 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(relayed).not.toHaveProperty("self");
       expect(relayed.assistants.map((entry) => entry.slot)).toEqual([0, 1]);
       expect(await control.list({ ...LOCAL, helpSessionId: "gone" })).not.toHaveProperty("self");
+    });
+
+    it("reports a usage-limit sighting on an entry and on self, and leaves it out when none is held (#18511)", async () => {
+      addLane(0, "t-hub", {
+        sessionId: "hub-session",
+        record: atPrompt({ agentState: "idle", usageLimitObservedAt: 4_000 }),
+      });
+      // Held whatever the state: a pane keeps it until its agent works again.
+      addLane(1, "t-one", {
+        record: atPrompt({ agentState: "working", usageLimitObservedAt: 5_000 }),
+      });
+      addLane(2, "t-two");
+
+      const listed = await control.list(LOCAL);
+      expect(listed.self).toEqual({ slot: 0, agentId: "codex", usageLimitObservedAt: 4_000 });
+      expect(listed.assistants[0]).toMatchObject({ slot: 1, usageLimitObservedAt: 5_000 });
+      expect(listed.assistants[1]).not.toHaveProperty("usageLimitObservedAt");
+      expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
     });
 
     it("lists a stopped lane's kept conversation apart, and never as vacant (#16763)", async () => {
@@ -1619,6 +1640,20 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect((await control.list(RELAY)).global).toBeNull();
     });
 
+    it("reports the global's usage-limit sighting on its pointer (#18511)", async () => {
+      addGlobal({
+        generation: 7,
+        record: atPrompt({ agentState: "exited", usageLimitObservedAt: 6_000 }),
+      });
+
+      expect((await control.list(LOCAL)).global).toEqual({
+        terminalId: "t-global",
+        generation: 7,
+        agentState: "exited",
+        usageLimitObservedAt: 6_000,
+      });
+    });
+
     it("lists the first session whichever started first, and reaches only it (#18142, #18280)", async () => {
       addLane(1, "t-global-2", {
         projectId: GLOBAL_ASSISTANT_ID,
@@ -1794,6 +1829,34 @@ describe("AssistantTerminalControl (#13496)", () => {
           [2, "coordinator"],
         ]);
         expect(afterHandover.global?.terminalId).toBe("t-global-2");
+      });
+
+      it("reports each session's usage-limit sighting: self, peers and `global` (#18511)", async () => {
+        byTerminal("t-global-0")!.record = atPrompt({
+          agentState: "working",
+          usageLimitObservedAt: 7_000,
+        });
+        byTerminal("t-global-1")!.record = atPrompt({
+          agentState: "idle",
+          usageLimitObservedAt: 8_000,
+        });
+
+        const listed = await control.list(callerAt(1));
+        expect(listed.self).toMatchObject({ slot: 1, usageLimitObservedAt: 8_000 });
+        expect(listed.assistants.map((peer) => [peer.slot, peer.usageLimitObservedAt])).toEqual([
+          [0, 7_000],
+          [2, undefined],
+        ]);
+        expect(listed.global).toMatchObject({
+          terminalId: "t-global-0",
+          usageLimitObservedAt: 7_000,
+        });
+        const fromCoordinator = await control.list(callerAt(0));
+        expect(fromCoordinator.global).toMatchObject({
+          terminalId: "t-global-1",
+          usageLimitObservedAt: 8_000,
+        });
+        expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
       });
 
       it("gives a conversation no `global` while the coordinator isn't running, only the others", async () => {

@@ -1384,6 +1384,23 @@ describe("terminal:get-output-activity (#12495)", () => {
     });
   });
 
+  it("projects the usage-limit sighting beside the timestamps, and nothing when none is held (#18511)", async () => {
+    readRecord.mockResolvedValue({
+      id: "term-a",
+      projectId: "project-a",
+      lastOutputChangeAt: 5_000,
+      usageLimitObservedAt: 9_000,
+    });
+
+    await expect(getOutputActivity(SENDER_A, ["term-a"])).resolves.toEqual({
+      "term-a": { status: "read", lastOutputChangeAt: 5_000, usageLimitObservedAt: 9_000 },
+    });
+
+    readRecord.mockResolvedValue({ id: "term-a", projectId: "project-a" });
+    const result = (await getOutputActivity(SENDER_A, ["term-a"])) as Record<string, object>;
+    expect(result["term-a"]).not.toHaveProperty("usageLimitObservedAt");
+  });
+
   it("tells the outcomes apart within one batch", async () => {
     getTerminalProjectId.mockReturnValue("project-a");
     readRecord.mockImplementation(async (id: string) => {

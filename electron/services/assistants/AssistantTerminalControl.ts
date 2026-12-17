@@ -123,6 +123,7 @@ export interface AssistantTerminalRecord {
   agentState?: AgentState;
   waitingReason?: WaitingReason;
   lastStateChange?: number;
+  usageLimitObservedAt?: number;
   lastTypedInputAt?: number;
   lastOwnedInput?: { owner: string; at: number };
   lastForeignInputAt?: number;
@@ -609,6 +610,7 @@ export class AssistantTerminalControl {
         slot: lane.slot,
         agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
         role,
+        ...usageLimitField(record),
       };
     }
     peers.sort((a, b) => a.slot - b.slot);
@@ -630,6 +632,9 @@ export class AssistantTerminalControl {
               terminalId: global.terminalId,
               generation: global.generation,
               agentState: global.agentState,
+              ...(global.usageLimitObservedAt !== undefined
+                ? { usageLimitObservedAt: global.usageLimitObservedAt }
+                : {}),
             },
     };
   }
@@ -659,6 +664,7 @@ export class AssistantTerminalControl {
         self = {
           slot: lane.slot,
           agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+          ...usageLimitField(record),
         };
         continue;
       }
@@ -710,7 +716,12 @@ export class AssistantTerminalControl {
     const generation = this.deps.getLiveGeneration(running.terminalId);
     if (generation === null) return null;
     const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
-    return { terminalId: running.terminalId, generation, agentState: record?.agentState ?? null };
+    return {
+      terminalId: running.terminalId,
+      generation,
+      agentState: record?.agentState ?? null,
+      ...usageLimitField(record),
+    };
   }
 
   async start(caller: AssistantCaller, args: AssistantStartArgs): Promise<AssistantStartResult> {
@@ -1471,10 +1482,19 @@ export class AssistantTerminalControl {
       agentId: record?.detectedAgentId ?? record?.launchAgentId ?? laneAgentId,
       agentState,
       waitingReason: agentState === "waiting" ? (record?.waitingReason ?? null) : null,
+      ...usageLimitField(record),
       attached: target.attached,
       startedByYou: wasStartedBy(target, caller),
     };
   }
+}
+
+/** The pane's usage-limit sighting (#18511), left out when none is held. */
+function usageLimitField(record: AssistantTerminalRecord | null | undefined): {
+  usageLimitObservedAt?: number;
+} {
+  const at = record?.usageLimitObservedAt;
+  return at === undefined ? {} : { usageLimitObservedAt: at };
 }
 
 /** The control as the app runs it, over the help sessions and the pty-host. */

@@ -186,6 +186,8 @@ interface TerminalInfoResponse {
   /** Which selector an `approval` wait shows, when the screen named it (#18170). */
   approvalKind?: ApprovalKind;
   lastStateChange?: number;
+  /** When the pane last showed a usage-limit banner, until its agent works again (#16136). */
+  usageLimitObservedAt?: number;
   /** Its agent run hasn't been observed waiting at its prompt or a question yet (#18014). */
   promptUnseen?: true;
   /** Working, with a menu over its turn that would take a typed line (#18167). */

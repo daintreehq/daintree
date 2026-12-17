@@ -122,6 +122,12 @@ export const AgentDirectoryLiveEntrySchema = z.object({
   approvalKind: z.literal("trust").optional().catch(undefined),
   /** Epoch ms of the last observed state change. */
   since: z.number().nullable(),
+  /**
+   * When its pane last showed a usage-limit banner, held until it works again
+   * (#18511): printed text, not an account fact. Absent when not observed, and
+   * from a host that doesn't report it.
+   */
+  usageLimitObservedAt: z.number().optional().catch(undefined),
   /** The pane's own title, cut to a short label; null when it has none. */
   label: z.string().nullable(),
   /** An assistant shown in a window here; false while it runs with no view; null for a worker. */
