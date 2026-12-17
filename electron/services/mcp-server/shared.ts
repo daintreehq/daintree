@@ -321,12 +321,12 @@ export const MAX_PORT_RETRIES = 10;
 export const MCP_SSE_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
- * Live sessions one pane bearer may hold, across both transports. A pane
- * session never idles out (#13635), so this bounds a client that keeps
- * initializing without closing; the pane's least recently used session is
- * retired to admit a new one. Same bound as the plugin route's (#13532).
+ * Live sessions one pane or help-session bearer may hold, across both
+ * transports. They never idle out (#13635, #18517), so this bounds a client
+ * that keeps initializing without closing; `SessionStore.armIdleTimer` retires
+ * one to admit a new one. Same bound as the plugin route's (#13532).
  */
-export const MCP_PANE_SESSION_CAP = 8;
+export const MCP_PRINCIPAL_SESSION_CAP = 8;
 
 /**
  * Cadence of the SSE comment heartbeat on an open `/sse` stream. Well inside
@@ -346,8 +346,9 @@ export const MCP_SSE_HEARTBEAT_INTERVAL_MS = 15_000;
  * corrected via {@link SystemSleepService.getAwakeTimeSince} so suspend time
  * doesn't count against it, exactly like the idle reaper. Intentionally
  * equal to {@link MCP_SSE_IDLE_TIMEOUT_MS}: a tier can never silently apply
- * to a session the idle reaper has already collected. A pane bearer's session
- * is never reaped (#13635); the elevation still decays on this timer.
+ * to a session the idle reaper has already collected. A pane or help-session
+ * bearer's session is never reaped (#13635, #18517); the elevation still decays
+ * on this timer.
  */
 export const MCP_TIER_ELEVATION_TTL_MS = 30 * 60 * 1000;
 
@@ -1333,14 +1334,14 @@ export interface McpSseSession {
   // same reason; the SSE path previously let the reference go out of scope
   // after `server.connect(transport)`.
   server: import("@modelcontextprotocol/sdk/server/index.js").Server;
-  /** Absent for a per-pane bearer's session, which never idles out (#13635). */
+  /** Absent for a pane or help-session bearer's session, which never idles out (#13635, #18517). */
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 export interface McpHttpSession {
   transport: import("@modelcontextprotocol/sdk/server/streamableHttp.js").StreamableHTTPServerTransport;
   server: import("@modelcontextprotocol/sdk/server/index.js").Server;
-  /** Absent for a per-pane bearer's session, which never idles out (#13635). */
+  /** Absent for a pane or help-session bearer's session, which never idles out (#13635, #18517). */
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
 

@@ -5182,10 +5182,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
         if (outcome.value.ok) {
           // Sliding-TTL refresh: a successful dispatch through a grant
-          // extends its window AND resets the session idle timer. Without
-          // resetting the idle timer, a 15-min grant could be silently
-          // truncated by a 30-min idle reaper that started before the
-          // grant was issued (#8442). The `grantIssuedAt` token guards
+          // extends its window AND marks the session used. Without that, a
+          // 15-min grant could be silently truncated by a 30-min idle reaper
+          // that started before the grant was issued (#8442), or, on a bearer
+          // with no reaper (#18517), by the cap retiring the least recent. The `grantIssuedAt` token guards
           // against a revoke-and-reissue race (#2243): if the entry was
           // replaced mid-dispatch, `refresh` is a silent no-op.
           if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {

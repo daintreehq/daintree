@@ -31,7 +31,7 @@ import { HttpLifecycle, type HttpLifecycleDeps } from "../httpLifecycle.js";
 import { helpOwnershipPrincipal } from "../resourceOwnership.js";
 import { cleanupResourceSubscriptions } from "../sessionResources.js";
 import { SessionStore, type SessionRetireReason } from "../sessionStore.js";
-import { MCP_PANE_SESSION_CAP, MCP_SSE_IDLE_TIMEOUT_MS } from "../shared.js";
+import { MCP_PRINCIPAL_SESSION_CAP, MCP_SSE_IDLE_TIMEOUT_MS } from "../shared.js";
 import {
   OPAQUE_HOLDERS,
   RETAINED_COLLECTIONS,
@@ -218,12 +218,12 @@ describe("SessionStore retirement routes (#15624)", () => {
       },
     },
     {
-      name: "the per-pane cap retiring the least recently used session",
+      name: "the per-bearer cap retiring the least recently used session",
       reason: "session-ended",
       open: (store) => openSession(store, "target", "sse", "capped-pane"),
       retire: (store, seedNow) => {
         seedNow();
-        for (let i = 1; i < MCP_PANE_SESSION_CAP; i++) {
+        for (let i = 1; i < MCP_PRINCIPAL_SESSION_CAP; i++) {
           openSession(store, `pane-${i}`, "sse", "capped-pane");
         }
         expect(store.sessions.has("target")).toBe(true);

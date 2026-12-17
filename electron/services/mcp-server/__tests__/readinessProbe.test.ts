@@ -248,9 +248,8 @@ describe("probeMcpServer", () => {
         res.flushHeaders();
         return;
       }
-      // DELETE returns 404 — server says "no such session" — non-fatal
-      // but should be logged so operators can see something is off.
-      res.writeHead(404);
+      // Non-fatal, but logged so operators can see something is off.
+      res.writeHead(500);
       res.end();
     });
 
@@ -258,9 +257,31 @@ describe("probeMcpServer", () => {
     await vi.waitFor(() =>
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining("Readiness probe cleanup DELETE failed"),
-        expect.objectContaining({ message: expect.stringContaining("status 404") })
+        expect.objectContaining({ message: expect.stringContaining("status 500") })
       )
     );
+    warn.mockRestore();
+  });
+
+  it("says nothing when DELETE finds the probe's session already closed (#18517)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let deletes = 0;
+    fake = await startFakeServer((req, res) => {
+      if (req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "text/event-stream", "mcp-session-id": "closed" });
+        res.flushHeaders();
+        return;
+      }
+      res.writeHead(404);
+      res.end(() => {
+        deletes += 1;
+      });
+    });
+
+    await probeMcpServer(fake.port, "test-api-key");
+    await vi.waitFor(() => expect(deletes).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

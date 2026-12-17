@@ -100,7 +100,11 @@ import type { AssistantApproval } from "./mcp-server/noticeFormat.js";
 import type { PaneNotifyState } from "../../shared/types/terminalNotify.js";
 import { broadcastToProjectRenderers } from "../ipc/utils.js";
 import { cleanupResourceSubscriptions } from "./mcp-server/sessionServer.js";
-import { HttpLifecycle, sendToPinnedView } from "./mcp-server/httpLifecycle.js";
+import {
+  HttpLifecycle,
+  sendToPinnedView,
+  sessionCredentialDigest,
+} from "./mcp-server/httpLifecycle.js";
 import { McpDiscoveryFile } from "./mcp-server/discoveryFile.js";
 import { AbusePolicy } from "./mcp-server/abusePolicy.js";
 import { WorkspaceViewLeaseRegistry } from "./mcp-server/workspaceViewLease.js";
@@ -999,7 +1003,7 @@ export class McpServerService {
    * (#13635), so this is what ends them.
    */
   revokePaneBearer(principal: string): void {
-    const sessionIds = this.sessionStore.paneSessionsOf(principal);
+    const sessionIds = this.sessionStore.principalSessionsOf(principal);
     try {
       this.revokeOwnershipPrincipal(principal);
     } finally {
@@ -1820,8 +1824,8 @@ export class McpServerService {
    * Eagerly tear down the live MCP session(s) a help-session bearer owns
    * when the help session is revoked (#9151). Resolves the raw help token to
    * its register key, then reuses {@link disconnectBearer} so tier, grants,
-   * and pin drop immediately instead of lingering until the 30-minute idle
-   * reaper. Wired in via `HelpSessionService.setOnMcpSessionRevoked`.
+   * and pin drop immediately. Help sessions never idle out (#18517), so this is
+   * what ends them. Wired in via `HelpSessionService.setOnMcpSessionRevoked`.
    *
    * The help session's ownership principal (#12993) is revoked first and
    * unconditionally: its records outlive every transport, so a help session
@@ -1835,8 +1839,7 @@ export class McpServerService {
       // The lane's own notices and wakes are held under its session id.
       this.terminalNotify.revokeOwner(helpNotifyKey(helpSessionId));
     } finally {
-      const tokenHash = this.httpLifecycle.findHelpBearerHash(rawToken);
-      if (tokenHash !== null) this.disconnectBearer(tokenHash);
+      this.closeHelpTransports(rawToken);
     }
   }
 
@@ -1848,8 +1851,19 @@ export class McpServerService {
    * — the assistant is the same session, and what it launched is still its own.
    */
   resetHelpTransports(rawToken: string): void {
+    this.closeHelpTransports(rawToken);
+  }
+
+  /**
+   * Close every transport a help bearer opened. The register is keyed by the
+   * `Authorization` header as sent, so a second spelling of one token sits in a
+   * row of its own; with no idle reaper to collect what is missed (#18517), the
+   * credential each session is bound to closes the rest.
+   */
+  private closeHelpTransports(rawToken: string): void {
     const tokenHash = this.httpLifecycle.findHelpBearerHash(rawToken);
     if (tokenHash !== null) this.disconnectBearer(tokenHash);
+    this.sessionStore.revokeSessionsByCredential(sessionCredentialDigest(`Bearer ${rawToken}`));
   }
 
   /**
