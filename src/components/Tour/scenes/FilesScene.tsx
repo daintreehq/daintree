@@ -81,12 +81,14 @@ export const CURSOR: readonly CursorStep[] = [
   { cue: "drop", offset: 0.5, at: CLAUDE_INPUT, click: true },
   { cue: "options", at: OPTIONS_BUTTON },
   { cue: "options", offset: 0.5, at: OPTIONS_BUTTON, click: true },
+  // No click: reaching the row opens its submenu, as hovering it does in the app.
   { cue: "copy", at: COPY_ROW },
-  { cue: "copy", offset: 0.5, at: COPY_ROW, click: true },
   { cue: "full", at: COPY_FULL },
   { cue: "full", offset: 0.5, at: COPY_FULL, click: true },
-  { cue: "clipboard", offset: 0.8, at: COMPOSER },
-  { cue: "paste", at: COMPOSER, click: true },
+  // "Clipboard" and "paste" are spoken within a second of each other, so the
+  // pointer leaves early and clicks late to finish its glide in between.
+  { cue: "clipboard", offset: 0.4, at: COMPOSER },
+  { cue: "paste", offset: 0.2, at: COMPOSER, click: true },
 ];
 
 function FileBrowser({
@@ -214,9 +216,9 @@ export function FilesScene() {
   const optionsCue = useCue("options");
   const optionsOpen = useCue("options", 0.6);
   const copyCue = useCue("copy");
-  const copyMenuOpen = useCue("copy", 0.6);
+  const copyMenuOpen = useCue("copy", 0.45);
   const copied = useCue("full", 0.6);
-  const chatOpen = useCue("clipboard", 0.6);
+  const chatOpen = useCue("clipboard", 0.5);
   const pasted = useCue("paste", 0.3);
   const cursor = useMockCursor({ x: 360, y: 200 }, CURSOR);
 

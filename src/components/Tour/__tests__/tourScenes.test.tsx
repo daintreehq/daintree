@@ -150,21 +150,34 @@ describe("tour scenes", () => {
 
   // Menus and dialogs stay mounted while hidden, so an anchor can be rendered
   // and still be invisible when the pointer presses it.
-  it("files: every click lands on something showing", () => {
+  const filesShows = (anchor: string, cue: string, offset: number) => {
     const chapter = TOUR_CHAPTERS.find((c) => c.id === "files")!;
-    const { cues } = resolveChapterTiming(chapter);
-    for (const step of FILES_CURSOR) {
-      if (!step.click || !("anchor" in step.at)) continue;
-      const t = cues[step.cue]! + (step.offset ?? 0) + 0.02;
-      const canvas = sceneAt("files", t);
-      const el = canvas.querySelector(`[data-tour-anchor="${step.at.anchor}"]`);
-      expect(el, `files@${t.toFixed(2)}: "${step.at.anchor}" exists`).not.toBeNull();
-      expect(
-        el!.closest(".opacity-0"),
-        `files@${t.toFixed(2)}: "${step.at.anchor}" is hidden when clicked`
-      ).toBeNull();
-      cleanup();
+    const canvas = sceneAt("files", resolveChapterTiming(chapter).cues[cue]! + offset);
+    const el = canvas.querySelector(`[data-tour-anchor="${anchor}"]`);
+    const shown = el !== null && el.closest(".opacity-0") === null;
+    cleanup();
+    return shown;
+  };
+
+  it("files: every click lands on something showing", () => {
+    const clicked = FILES_CURSOR.flatMap((step) =>
+      step.click && "anchor" in step.at ? [{ ...step, anchor: step.at.anchor }] : []
+    );
+    expect(clicked.map((step) => step.anchor)).toEqual(
+      expect.arrayContaining(["tree-options", "copy-menu-0", "chat-composer"])
+    );
+    for (const { anchor, cue, offset = 0 } of clicked) {
+      expect(filesShows(anchor, cue, offset + 0.02), `"${anchor}" when clicked`).toBe(true);
     }
+  });
+
+  it("files: each menu opens on its own line and both close on the copy", () => {
+    expect(filesShows("options-menu-4", "options", 0.3)).toBe(false);
+    expect(filesShows("options-menu-4", "copy", 0.02)).toBe(true);
+    expect(filesShows("copy-menu-0", "copy", 0.02)).toBe(false);
+    expect(filesShows("copy-menu-0", "full", 0.02)).toBe(true);
+    expect(filesShows("options-menu-4", "full", 0.7)).toBe(false);
+    expect(filesShows("copy-menu-0", "full", 0.7)).toBe(false);
   });
 
   // The toolbar's project pill names the selected worktree's branch; a frame
