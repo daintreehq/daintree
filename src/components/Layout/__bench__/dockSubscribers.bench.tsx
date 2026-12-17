@@ -151,6 +151,7 @@ function Harness(props: { availability: CliAvailability }) {
         onLaunchAgent={noop}
         onSettings={noop}
         hasWorkspace
+        hasSidebar
         agentAvailability={props.availability}
         projectSwitcherPalette={projectSwitcherPalette}
       />
