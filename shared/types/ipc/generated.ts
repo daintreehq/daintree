@@ -449,6 +449,7 @@ export interface GeneratedIpcInvokeMap {
             attached: boolean | null;
             handback: { observedAt: number; report?: "done" | "needs-you" | undefined } | null;
             approvalKind?: "trust" | undefined;
+            usageLimitObservedAt?: number | undefined;
             confirmations?:
               | {
                   waiting: { actionId: string; since: number; expiresAt: number }[];
