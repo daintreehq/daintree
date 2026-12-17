@@ -413,7 +413,7 @@ const GLOBAL_SEND_ONLY_MESSAGE =
   "The global Assistant is the person's own conversation, so a project's assistant may only send to it and read its status. Nothing was done.";
 
 const GLOBAL_PEER_SEND_ONLY_MESSAGE =
-  "Another global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
+  "Another global session takes a plain send from this one, held for its next prompt when it is mid-turn, nothing else: no keys, interrupt, close, read or handback. Nothing was done.";
 
 const OWN_KEYS_HELD_MESSAGE =
   "The only input at the assistant's prompt since it settled is keys you sent, which can leave text there. Nothing was sent; send once it has settled again.";
@@ -920,7 +920,9 @@ export class AssistantTerminalControl {
       whenBusy?: AssistantWhenBusy;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
-    if (target.scope === "global-peer" && (request.handback || request.whenBusy)) {
+    // A held plain send is typed only at the peer's own settled prompt (#18509),
+    // so it never meets the person's draft or turn; a handback still would.
+    if (target.scope === "global-peer" && request.handback) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.globalSendOnly,
         GLOBAL_PEER_SEND_ONLY_MESSAGE
@@ -1069,6 +1071,10 @@ export class AssistantTerminalControl {
     // The read was async: the run must still be the one the caller named.
     this.requireGeneration(caller, target, request.generation);
     const { text, handbackCode } = this.prepareLine(caller, target, request);
+    // A peer's message is stamped with the side its sender wrote from (#18509),
+    // which a handover can swap before it is typed.
+    const sentAsSlot = target.scope === "global-peer" ? this.callerGlobalSlot(caller) : null;
+    const sentAsRole = sentAsSlot === null ? null : this.globalRoleOf(sentAsSlot);
     let held: ReturnType<WorkerSteerQueue["hold"]>;
     try {
       held = queue!.hold({
@@ -1096,13 +1102,21 @@ export class AssistantTerminalControl {
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
         // Still the session the caller named, and still one it reaches.
-        authorize: () =>
-          this.resolve(caller, terminalId)?.sessionId === target.sessionId
-            ? whenBusy.authorize()
-            : {
-                code: ASSISTANT_TARGET_REFUSALS.notFound,
-                message: "The assistant it was held for is gone.",
-              },
+        authorize: () => {
+          if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "The assistant it was held for is gone.",
+            };
+          }
+          if (sentAsSlot !== null && this.globalRoleOf(sentAsSlot) !== sentAsRole) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "Coordination moved since it was held, so its stamp no longer holds.",
+            };
+          }
+          return whenBusy.authorize();
+        },
         isWriting: () => this.writing.has(terminalId),
         ...(whenBusy.takeNotice !== undefined ? { takeNotice: whenBusy.takeNotice } : {}),
         ...(whenBusy.onWritten !== undefined ? { onWritten: whenBusy.onWritten } : {}),

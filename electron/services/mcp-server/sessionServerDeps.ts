@@ -1340,11 +1340,13 @@ export function createSessionServerDeps(
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
     ...(deps.signalReceiverOf !== undefined ? { signalReceiverOf: deps.signalReceiverOf } : {}),
     ...(deps.assistantLanes !== undefined ? { assistantLanes: deps.assistantLanes } : {}),
-    // Only a relayed session or an agent pane holds any: a global Assistant's
-    // for a worker (#16187), any assistant's for another assistant (#16620),
-    // or either's for its own worker (#18172). Each answers to a principal
-    // whose end drops what it held; an api-key client has none.
-    ...(deps.workerSteerQueue !== undefined && (relay !== undefined || role === "agent-pane")
+    // Only a relayed session, an agent pane or a global session holds any: a
+    // global Assistant's for a worker (#16187), any assistant's for another
+    // assistant (#16620), either's for its own worker (#18172), or a global
+    // session's for another global session (#18509). Each answers to a
+    // principal whose end drops what it held; an api-key client has none.
+    ...(deps.workerSteerQueue !== undefined &&
+    (relay !== undefined || role === "agent-pane" || role === "global-assistant")
       ? { workerSteerQueue: deps.workerSteerQueue }
       : {}),
     // A relayed session is never this machine's assistant: no lane, and no

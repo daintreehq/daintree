@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Ajv2020 } from "ajv/dist/2020.js";
 
 vi.mock("electron", () => ({
   app: { getVersion: () => "0.0.0-test" },
@@ -12,6 +13,7 @@ import {
 } from "../../../../shared/config/globalAssistant.js";
 import { HOST_CONTROL_TOOL_IDS } from "../../../../shared/types/hostControl.js";
 import { createSessionServer } from "../sessionServer.js";
+import { helpOwnershipPrincipal, principalOwnerKey } from "../resourceOwnership.js";
 import {
   createSessionServerDeps,
   type SessionServerDepsHost,
@@ -56,13 +58,16 @@ async function serverFor(
   viewlessProjectId: string,
   tier: "core" | "full",
   control: AssistantControlBinding["control"] | null = null,
-  bound = control !== null
+  bound = control !== null,
+  workerSteerQueue?: SessionServerDepsSource["workerSteerQueue"]
 ) {
   const sessionStore = fakeSessionStore(tier);
   const mutable = sessionStore as unknown as { sessionHelpIdMap: Map<string, string> };
   mutable.sessionHelpIdMap = new Map([[SESSION, HELP]]);
   sessionStore.sessionOriginMap.set(SESSION, "help");
   sessionStore.sessionViewlessHelpMap.set(SESSION, viewlessProjectId);
+  // As the help bearer's handshake binds it, so held sends answer to the lane, not the transport.
+  sessionStore.resourceOwnership.bindPrincipal(SESSION, helpOwnershipPrincipal(HELP));
   const source = {
     sessionStore,
     turnOutcomeService: { getCurrentTurnIdForSession: vi.fn(() => null) },
@@ -74,6 +79,7 @@ async function serverFor(
     getCachedManifest: vi.fn(() => null),
     dispatchAction: vi.fn(),
     dispatchActionWithoutView: vi.fn(),
+    ...(workerSteerQueue !== undefined ? { workerSteerQueue } : {}),
   } as unknown as SessionServerDepsSource;
   const host: SessionServerDepsHost = {
     registry: () => null,
@@ -167,6 +173,8 @@ describe("the global assistant's tool discovery (#14453)", () => {
     const names = (await listFor(GLOBAL_ASSISTANT_ID, "full")).map((tool) => tool.name);
     expect(names).not.toContain("assistant.list");
     expect(names).not.toContain("terminal.sendCommand");
+    expect(names).not.toContain("terminal.getStatus");
+    expect(names).not.toContain("terminal.cancelQueuedSend");
     expect(names).toContain("host.call");
   });
 
@@ -287,9 +295,41 @@ describe("the global assistant's send to its other session (#18280)", () => {
       { terminalId: "t-peer", generation: 4, command: "x", handback: true },
     ],
     [
-      "a held send",
+      "a held handback",
       /takes no `notify`/,
-      { terminalId: "t-peer", generation: 4, command: "x", whenBusy: "queue" },
+      { terminalId: "t-peer", generation: 4, command: "x", handback: true, whenBusy: "queue" },
+    ],
+    [
+      "a held time out of range",
+      /`queueTtlSeconds` is a whole number/,
+      { terminalId: "t-peer", generation: 4, command: "x", whenBusy: "queue", queueTtlSeconds: 5 },
+    ],
+    [
+      "a held time past the most",
+      /`queueTtlSeconds` is a whole number/,
+      {
+        terminalId: "t-peer",
+        generation: 4,
+        command: "x",
+        whenBusy: "queue",
+        queueTtlSeconds: 3_601,
+      },
+    ],
+    [
+      "a held time with a refusal",
+      /`queueTtlSeconds` goes only with `whenBusy: /,
+      {
+        terminalId: "t-peer",
+        generation: 4,
+        command: "x",
+        whenBusy: "refuse",
+        queueTtlSeconds: 120,
+      },
+    ],
+    [
+      "a held time without holding",
+      /`queueTtlSeconds` goes only with `whenBusy: /,
+      { terminalId: "t-peer", generation: 4, command: "x", queueTtlSeconds: 120 },
     ],
   ])("refuses %s, sending nothing anywhere", async (_name, refusal, args) => {
     installHostRuntime(true);
@@ -323,5 +363,205 @@ describe("the global assistant's send to its other session (#18280)", () => {
     expect(submit).not.toHaveBeenCalled();
     expect(source.dispatchAction).not.toHaveBeenCalled();
     expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
+  });
+});
+
+describe("a send held for another global session mid-turn (#18509)", () => {
+  const RECORD = { status: "queued", queuedAt: 1_000, expiresAt: 9_000, waitingOn: "working" };
+  // The lane's principal the control held it under, which outlives any one transport.
+  const OWNER = principalOwnerKey(helpOwnershipPrincipal(HELP));
+  const HELD = {
+    sent: false,
+    queued: true,
+    terminalId: "t-peer",
+    command: "The person wants X.",
+    queuedSendToken: "q-1",
+    expiresAt: 9_000,
+    supersededToken: "q-0",
+    message: "Held for its next prompt.",
+  };
+  function fakeQueue() {
+    return {
+      status: vi.fn((owner: string, token: string) =>
+        owner === OWNER && token === "q-1" ? RECORD : null
+      ),
+      cancel: vi.fn((owner: string, terminalId: string, token: string) =>
+        owner === OWNER && terminalId === "t-peer" && token === "q-1"
+          ? { cancelled: true, record: { ...RECORD, status: "cancelled", endedAt: 2_000 } }
+          : null
+      ),
+    };
+  }
+  const asQueue = (queue: ReturnType<typeof fakeQueue>) =>
+    queue as unknown as SessionServerDepsSource["workerSteerQueue"];
+
+  it("holds it through the control, with no notice and no project's drive rule", async () => {
+    installHostRuntime(true);
+    const { control, submit } = peerControl();
+    submit.mockResolvedValueOnce(HELD as never);
+    const { server, source } = await serverFor(GLOBAL_ASSISTANT_ID, "core", control);
+
+    const result = await callTool(server, {
+      name: "terminal.sendCommand",
+      arguments: {
+        terminalId: "t-peer",
+        generation: 4,
+        command: "The person wants X.",
+        whenBusy: "queue",
+        queueTtlSeconds: 120,
+      },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ queued: true, queuedSendToken: "q-1" });
+    expect(submit).toHaveBeenCalledTimes(1);
+    const request = (submit.mock.calls[0] as unknown[])[2] as {
+      whenBusy?: { queue: { ttlSeconds: number }; authorize: () => unknown };
+    };
+    expect(request).toMatchObject({ command: "The person wants X.", generation: 4 });
+    expect(request.whenBusy?.queue).toEqual({ ttlSeconds: 120 });
+    expect(request.whenBusy?.authorize()).toBeNull();
+    expect(Object.keys(request.whenBusy ?? {}).sort()).toEqual(["authorize", "queue"]);
+    expect(source.dispatchAction).not.toHaveBeenCalled();
+    expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
+  });
+
+  it('sends at once, holding nothing, with `whenBusy: "refuse"`', async () => {
+    installHostRuntime(true);
+    const { control, submit } = peerControl();
+    const { server } = await serverFor(GLOBAL_ASSISTANT_ID, "core", control);
+
+    const result = await callTool(server, {
+      name: "terminal.sendCommand",
+      arguments: { terminalId: "t-peer", generation: 4, command: "x", whenBusy: "refuse" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ sent: true, submissionToken: "tok" });
+    expect(submit).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+      command: "x",
+      generation: 4,
+      handback: false,
+    });
+  });
+
+  it("reads what became of its own held send by the token alone", async () => {
+    installHostRuntime(true);
+    const queue = fakeQueue();
+    const { server, source } = await serverFor(
+      GLOBAL_ASSISTANT_ID,
+      "core",
+      peerControl().control,
+      true,
+      asQueue(queue)
+    );
+
+    const result = await callTool(server, {
+      name: "terminal.getStatus",
+      arguments: { queuedSendToken: "q-1" },
+    });
+    const unknown = await callTool(server, {
+      name: "terminal.getStatus",
+      arguments: { queuedSendToken: "q-other" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({ queuedSend: RECORD });
+    expect(unknown.structuredContent).toEqual({ queuedSend: null });
+    // Read under the lane's principal, never the transport's session.
+    expect(queue.status.mock.calls.map((call) => call[0])).toEqual([OWNER, OWNER]);
+    expect(source.dispatchAction).not.toHaveBeenCalled();
+    expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a terminal", { queuedSendToken: "q-1", terminalIds: ["t-peer"] }],
+    ["one terminal", { queuedSendToken: "q-1", terminalId: "t-peer" }],
+    ["no screen", { queuedSendToken: "q-1", includeOutput: false }],
+    ["an empty token", { queuedSendToken: "" }],
+    ["its screen", { queuedSendToken: "q-1", includeOutput: true }],
+    ["a submission", { queuedSendToken: "q-1", submissionToken: "tok" }],
+    ["no token", {}],
+  ])("refuses a status read that names %s, reading nothing", async (_name, args) => {
+    installHostRuntime(true);
+    const queue = fakeQueue();
+    const { control } = peerControl();
+    const { server, source } = await serverFor(
+      GLOBAL_ASSISTANT_ID,
+      "full",
+      control,
+      true,
+      asQueue(queue)
+    );
+
+    const result = await callTool(server, { name: "terminal.getStatus", arguments: args });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toMatch(/`queuedSendToken` and nothing else/);
+    expect(queue.status).not.toHaveBeenCalled();
+    expect(source.dispatchAction).not.toHaveBeenCalled();
+    expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
+  });
+
+  it("withdraws its own held send", async () => {
+    installHostRuntime(true);
+    const queue = fakeQueue();
+    const { server } = await serverFor(
+      GLOBAL_ASSISTANT_ID,
+      "core",
+      peerControl().control,
+      true,
+      asQueue(queue)
+    );
+
+    const result = await callTool(server, {
+      name: "terminal.cancelQueuedSend",
+      arguments: { terminalId: "t-peer", queuedSendToken: "q-1" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      cancelled: true,
+      queuedSend: { status: "cancelled" },
+    });
+    expect(queue.cancel).toHaveBeenCalledWith(OWNER, "t-peer", "q-1");
+  });
+
+  it("serves held and immediate receipts that the listed output schema admits", async () => {
+    installHostRuntime(true);
+    const tools = await listFor(GLOBAL_ASSISTANT_ID, "core", peerControl().control);
+    const ajv = new Ajv2020({ strict: false });
+    const send = tools.find((tool) => tool.name === "terminal.sendCommand")!;
+    const admitsReceipt = ajv.compile(send.outputSchema!);
+    // Nothing of the peer's screen comes back.
+    expect(Object.keys(send.outputSchema?.properties ?? {})).not.toContain("reply");
+    expect(admitsReceipt(HELD)).toBe(true);
+    expect(
+      admitsReceipt({
+        sent: true,
+        terminalId: "t-peer",
+        command: "x",
+        submissionToken: "tok",
+        message: "Accepted, not held.",
+      })
+    ).toBe(true);
+    // Only what a send between sessions takes, and always the run it names.
+    expect(Object.keys(send.inputSchema?.properties ?? {}).sort()).toEqual([
+      "command",
+      "generation",
+      "queueTtlSeconds",
+      "terminalId",
+      "whenBusy",
+    ]);
+    expect((send.inputSchema as { required?: string[] }).required?.sort()).toEqual([
+      "command",
+      "generation",
+      "terminalId",
+    ]);
+    const status = tools.find((tool) => tool.name === "terminal.getStatus")!;
+    expect(Object.keys(status.inputSchema?.properties ?? {})).toEqual(["queuedSendToken"]);
+    const admitsStatus = ajv.compile(status.outputSchema!);
+    expect(admitsStatus({ queuedSend: RECORD })).toBe(true);
+    expect(admitsStatus({ queuedSend: null })).toBe(true);
   });
 });

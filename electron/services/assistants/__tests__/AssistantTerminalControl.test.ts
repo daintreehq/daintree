@@ -2020,7 +2020,10 @@ describe("AssistantTerminalControl (#13496)", () => {
         );
       });
 
-      it("refuses a handback or a held send, sending nothing", async () => {
+      it("refuses a handback, held or not, sending and holding nothing", async () => {
+        const hold = vi.fn();
+        control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+        byTerminal("t-global-2")!.record = atPrompt({ agentState: "working" });
         const target = control.require(GLOBAL_CALLER, "t-global-2");
         const refused = { code: "ASSISTANT_GLOBAL_SEND_ONLY" };
         await expect(
@@ -2030,11 +2033,104 @@ describe("AssistantTerminalControl (#13496)", () => {
           control.submit(GLOBAL_CALLER, target, {
             command: "x",
             generation: 4,
-            handback: false,
+            handback: true,
             whenBusy: { queue: { ttlSeconds: 60 }, authorize: () => null },
           })
         ).rejects.toMatchObject(refused);
         expect(mocks.submit).not.toHaveBeenCalled();
+        expect(hold).not.toHaveBeenCalled();
+      });
+
+      describe("a plain send held for a peer mid-turn (#18509)", () => {
+        type HoldRequest = Parameters<WorkerSteerQueue["hold"]>[0];
+        let hold: Mock<(request: HoldRequest) => ReturnType<WorkerSteerQueue["hold"]>>;
+        const whenBusy = { queue: { ttlSeconds: 600 }, authorize: () => null };
+
+        beforeEach(() => {
+          hold = vi.fn(() => ({ queuedSendToken: "held-peer", expiresAt: 9_000 }));
+          control = new AssistantTerminalControl({
+            ...deps,
+            globalCoordinatorSlot: () => coordinator,
+            queue: () => ({ hold }),
+          });
+          byTerminal("t-global")!.record = atPrompt({
+            agentState: "working",
+            lastForeignPromptInputAt: 500,
+          });
+        });
+        const sendUp = () =>
+          control.submit(CONVERSATION, control.require(CONVERSATION, "t-global"), {
+            command: "The person wants the GPU run on studio-02.",
+            generation: 7,
+            handback: false,
+            whenBusy,
+          });
+
+        it("holds it for the coordinator's next prompt, stamped as an immediate send is", async () => {
+          const receipt = await sendUp();
+          expect(mocks.submit).not.toHaveBeenCalled();
+          expect(receipt).toMatchObject({
+            sent: false,
+            queued: true,
+            terminalId: "t-global",
+            queuedSendToken: "held-peer",
+          });
+          const request = hold.mock.calls[0]![0];
+          expect(request).toMatchObject({
+            terminalId: "t-global",
+            generation: 7,
+            ttlSeconds: 600,
+            promptAsWritten: "The person wants the GPU run on studio-02.",
+            // What someone else typed before it was held, so later input drops it.
+            run: { lastForeignPromptInputAt: 500 },
+          });
+          expect(request.handbackCode).toBeUndefined();
+          expect(request.text).toMatch(
+            /^From the global Daintree Assistant's conversation session \(slot 1\) on studio-01\./
+          );
+          expect(request.text.endsWith("\n\nThe person wants the GPU run on studio-02.")).toBe(
+            true
+          );
+        });
+
+        it("drops it once the sender's own session ends", async () => {
+          await sendUp();
+          const { authorize } = hold.mock.calls[0]![0];
+          expect(authorize()).toBeNull();
+          lanes.splice(
+            lanes.findIndex((lane) => lane.running.terminalId === "t-global-2"),
+            1
+          );
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once the peer's session is replaced", async () => {
+          await sendUp();
+          const { authorize } = hold.mock.calls[0]![0];
+          lanes.find((lane) => lane.running.terminalId === "t-global")!.running.sessionId =
+            "global-session-replaced";
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once a handover swaps the side its stamp names", async () => {
+          await sendUp();
+          const { authorize, text } = hold.mock.calls[0]![0];
+          expect(text).toMatch(/conversation session \(slot 1\)/);
+          // Same sessions, same runs: only which one coordinates moved.
+          coordinator = 1;
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+          coordinator = GLOBAL_ASSISTANT_SLOT;
+          expect(authorize()).toBeNull();
+        });
+
+        it("still refuses one whose peer has a draft typed since it settled", async () => {
+          byTerminal("t-global")!.record = atPrompt({
+            agentState: "working",
+            lastForeignInputAt: 5_000,
+          });
+          await expect(sendUp()).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
+          expect(hold).not.toHaveBeenCalled();
+        });
       });
 
       it("refuses keys, an interrupt, a close or a reply read, doing nothing", async () => {
