@@ -18,7 +18,7 @@ import {
   PanelTopClose,
   RotateCcw,
 } from "lucide-react";
-import { FolderGit2 } from "@/components/icons";
+import { FolderGit2, Sprout } from "@/components/icons";
 import { ICON_CLASS, type MenuActionHandler } from "./menuShared";
 
 // Main, the pins and the most recent few: what a hover submenu is good for.
@@ -61,7 +61,12 @@ export function MoveToWorktreeSubmenu({
               disabled={isCurrent}
               onSelect={() => onAction(`move-to-worktree:${wt.id}`)}
             >
-              <FolderGit2 className={ICON_CLASS} />
+              {/* Main is named for its project here, which a branch may share. */}
+              {wt.isMainWorktree ? (
+                <Sprout className={ICON_CLASS} />
+              ) : (
+                <FolderGit2 className={ICON_CLASS} />
+              )}
               {getWorktreeHeadline(wt, customTitles[wt.id], mainProjectName).label}
             </ContextMenuItem>
           );

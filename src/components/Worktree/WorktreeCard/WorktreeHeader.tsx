@@ -247,6 +247,10 @@ export function WorktreeHeader({
   // layout sets main's name, since a project name is not a branch.
   const isMainNamedWithoutBranch =
     !!mainProject && !hasDisplayTitle && isMainWorktreeWithoutBranch(worktree);
+  // What a tooltip names main by when it has no branch: the project, not the
+  // folder `branchLabel` falls back to.
+  const namingBranchLabel =
+    mainProject && isMainWorktreeWithoutBranch(worktree) ? mainProject.name : branchLabel;
   const isExternal = isExternalWorktree(worktree);
   // On the sidebar the title outranks infrastructure: a port or attachment
   // name took 60% of the active card's title row at the default width and the
@@ -340,7 +344,7 @@ export function WorktreeHeader({
           ? `Issue ${worktree.issueKey ?? `#${headline.number}`}`
           : undefined,
     headline.computedLabel,
-    branchLabel,
+    namingBranchLabel,
   ].filter(
     (line, i, lines): line is string =>
       Boolean(line) && line !== quietHeadlineTitle && lines.indexOf(line) === i
@@ -369,7 +373,7 @@ export function WorktreeHeader({
             // About the sprout's box, with no tile: the row's min height holds
             // the card's height whatever the emoji's own line box is.
             <span
-              className="flex size-3.5 shrink-0 items-center justify-center text-sm leading-none select-none pointer-events-none"
+              className="flex size-3.5 shrink-0 items-center justify-center overflow-hidden text-sm leading-none select-none pointer-events-none"
               aria-hidden="true"
               data-testid="main-worktree-project-emoji"
             >
@@ -390,7 +394,7 @@ export function WorktreeHeader({
                 quietGit
                   ? quietDisplaced
                   : isCollapsed
-                    ? [headline.computedLabel!, branchLabel].filter(
+                    ? [headline.computedLabel!, namingBranchLabel].filter(
                         (line, i, lines) => line && lines.indexOf(line) === i
                       )
                     : isMainStandardLayout

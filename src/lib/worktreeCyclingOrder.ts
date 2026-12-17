@@ -262,15 +262,20 @@ export function getVisibleWorktreesForCycling(
       buckets: EMPTY_WORKTREE_AGENT_BUCKETS,
       chipState: null,
     };
+    // The sidebar's main card takes the quick-state bar like any other card,
+    // so cycling never lands on a card the sidebar's segment is hiding.
+    const mainMatchesQuickState =
+      quickStateFilter === "all" || matchesQuickStateFilter(quickStateFilter, mainDerived);
     if (
-      !hasFacetFiltersActive ||
-      matchesFilters(
-        mainWorktree,
-        filters,
-        mainDerived,
-        mainWorktree.id === activeWorktreeId,
-        devServerSessions
-      )
+      mainMatchesQuickState &&
+      (!hasFacetFiltersActive ||
+        matchesFilters(
+          mainWorktree,
+          filters,
+          mainDerived,
+          mainWorktree.id === activeWorktreeId,
+          devServerSessions
+        ))
     ) {
       topPinned.push(mainWorktree);
     }
