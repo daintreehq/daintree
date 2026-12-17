@@ -86,9 +86,10 @@ export const CURSOR: readonly CursorStep[] = [
   { cue: "full", at: COPY_FULL },
   { cue: "full", offset: 0.5, at: COPY_FULL, click: true },
   // "Clipboard" and "paste" are spoken within a second of each other, so the
-  // pointer leaves early and clicks late to finish its glide in between.
+  // pointer sets off early, and the click waits out a glide that starts on "paste".
   { cue: "clipboard", offset: 0.4, at: COMPOSER },
-  { cue: "paste", offset: 0.2, at: COMPOSER, click: true },
+  { cue: "paste", at: COMPOSER },
+  { cue: "paste", offset: 0.5, at: COMPOSER, click: true },
 ];
 
 function FileBrowser({
@@ -216,10 +217,15 @@ export function FilesScene() {
   const optionsCue = useCue("options");
   const optionsOpen = useCue("options", 0.6);
   const copyCue = useCue("copy");
-  const copyMenuOpen = useCue("copy", 0.45);
+  // A later line forces open whatever it points into, however fast it's read.
+  const copyHovered = useCue("copy", 0.45);
+  const fullCue = useCue("full");
+  const copyMenuOpen = copyHovered || fullCue;
   const copied = useCue("full", 0.6);
-  const chatOpen = useCue("clipboard", 0.5);
-  const pasted = useCue("paste", 0.3);
+  const chatRevealed = useCue("clipboard", 0.5);
+  const pasteCue = useCue("paste");
+  const chatOpen = chatRevealed || pasteCue;
+  const pasted = useCue("paste", 0.6);
   const cursor = useMockCursor({ x: 360, y: 200 }, CURSOR);
 
   const spotlight = pasted
