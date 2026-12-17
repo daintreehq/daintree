@@ -84,12 +84,24 @@ describe("HostDetail forge connections", () => {
             account: null,
           },
           { providerId: "acme.gitea.gitea", name: "Gitea", hasCredential: true, account: null },
+          {
+            providerId: "acme.bitbucket.bitbucket",
+            name: "Bitbucket",
+            hasCredential: true,
+            account: "gp",
+          },
         ])}
         onBack={() => {}}
       />
     );
     const text = accounts();
-    expect(text).toContain("Signed in as greg on studio-01");
+    // GitHub's requests are made by the computer driving the project, with its
+    // credential; the host's own sign-in is only the fallback (#18513).
+    expect(text).toContain(
+      "Uses the GitHub account on this computer, and studio-01's own sign-in as greg when no computer is connected"
+    );
+    expect(text).not.toContain("Signed in as greg on studio-01");
+    expect(text).toContain("Signed in as gp on studio-01");
     expect(text).toContain("GitLab isn't connected on studio-01");
     expect(text).toContain("A credential is saved on studio-01, and it hasn't reported an account");
     expect(text).not.toContain("Not reported by this host yet");
@@ -105,13 +117,32 @@ describe("HostDetail forge connections", () => {
 
   it("never shows what a host reported before it disconnected as if it were current", () => {
     const stale = entry([
-      { providerId: "github", name: "GitHub", hasCredential: true, account: "greg" },
+      { providerId: "github", name: "GitHub", hasCredential: true, account: "stale-octocat" },
     ]);
     render(
       <HostDetail entry={{ ...stale, connection: { status: "disconnected" } }} onBack={() => {}} />
     );
     expect(accounts()).toContain("Connect to studio-01 to see its forge connections");
-    expect(accounts()).not.toContain("GitHub");
+    // The section's description names GitHub; the stale row must not appear.
+    expect(accounts()).not.toContain("stale-octocat");
+  });
+
+  it("says GitHub uses this computer's account when the host has none of its own", () => {
+    render(
+      <HostDetail
+        entry={entry([
+          {
+            providerId: "daintree.github.github",
+            name: "GitHub",
+            hasCredential: false,
+            account: null,
+          },
+        ])}
+        onBack={() => {}}
+      />
+    );
+    expect(accounts()).toContain("Uses the GitHub account on this computer");
+    expect(accounts()).not.toContain("GitHub isn't connected on studio-01");
   });
 
   it("says when the host has no forge providers", () => {

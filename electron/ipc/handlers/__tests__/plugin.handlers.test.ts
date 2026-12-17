@@ -4461,6 +4461,8 @@ describe("plugin:invoke over the link", () => {
   beforeEach(() => {
     _resetIpcDispatcherForTesting();
     _resetPluginFrontendRoutingForTesting();
+    // plugin:invoke is hybrid (#18513); a host admits its host leg at startup.
+    getIpcDispatcher().allowHybridOverLink("plugin:invoke");
     getIpcDispatcher().setInvokeEnveloper(async (_channel, _args, call) => {
       try {
         return wrapSuccess(await call());

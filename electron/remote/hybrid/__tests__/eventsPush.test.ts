@@ -140,3 +140,36 @@ describe("memory episode routing for a remote-bound view (#18275)", () => {
     }
   });
 });
+
+describe("token health routing for a remote-bound view (#18513)", () => {
+  const github = { providerId: "daintree.github.github", isUnhealthy: true };
+  const gitea = { providerId: "acme.gitea.gitea", isUnhealthy: true };
+
+  it("takes GitHub's health from this machine, whose token the host's requests use", () => {
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [github])).toBe(true);
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [github])).toBe(false);
+  });
+
+  it("takes every other provider's health from the host", () => {
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [gitea])).toBe(true);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [gitea])).toBe(false);
+  });
+
+  it("drops a push that names no provider", () => {
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [{}])).toBe(false);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [{}])).toBe(false);
+  });
+});
+
+describe("rate limit routing for a remote-bound view (#18513)", () => {
+  const state = { limit: 5000, remaining: 0, resetAt: 1 };
+
+  it("takes GitHub's rate limit from this machine and the others' from the host", () => {
+    const github = { providerId: "daintree.github.github", state };
+    const gitea = { providerId: "acme.gitea.gitea", state };
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [github])).toBe(true);
+    expect(acceptHostPush(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [github])).toBe(false);
+    expect(acceptHostPush(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [gitea])).toBe(true);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [gitea])).toBe(false);
+  });
+});

@@ -19,6 +19,7 @@ import {
 } from "@/store/forgeProviderHealthStore";
 import { useForgeTokenCalloutStore } from "@/store/forgeTokenCalloutStore";
 import { useRemoteHostName } from "@/hooks/useSettingsOwner";
+import { BUILTIN_GITHUB_PROVIDER_ID, normalizeProviderId } from "@shared/utils/forgeProviderIds";
 
 const CALLOUT_WIDTH = 320;
 const VIEWPORT_GUTTER = 8;
@@ -212,8 +213,11 @@ export function ForgeTokenCallout({
 }: ForgeTokenCalloutProps) {
   const reconnectKind = errorKind !== null && errorKind !== "not-configured" ? errorKind : null;
   // A remote window's forge counts come from the host's own sign-in, so the
-  // failing token is named as the host's; Reconnect opens the host's connect flow.
-  const remoteHostName = useRemoteHostName();
+  // failing token is named as the host's; Reconnect opens the host's connect
+  // flow. GitHub's token is this computer's in every window (#18513).
+  const windowHostName = useRemoteHostName();
+  const remoteHostName =
+    normalizeProviderId(providerId) === BUILTIN_GITHUB_PROVIDER_ID ? null : windowHostName;
   const health = useForgeProviderHealthStore(selectForgeProviderHealth(providerId));
   const reauthUrl = health.tokenHealth?.reauthUrl;
   const fingerprint = useFailureFingerprint(providerId, reconnectKind !== null, validating);

@@ -6,8 +6,20 @@ import { currentHostId, isRemoteWindow } from "@/hooks/useHostPlatform";
 import { getRemoteHostName } from "@/hooks/useSettingsOwner";
 import { useResolvedForgeProvider } from "@/hooks/useResolvedForgeProvider";
 import { useForgeProviderHealthStore } from "@/store/forgeProviderHealthStore";
-import { makeForgeProviderId } from "@shared/utils/forgeProviderIds";
+import {
+  BUILTIN_GITHUB_PROVIDER_ID,
+  makeForgeProviderId,
+  normalizeProviderId,
+} from "@shared/utils/forgeProviderIds";
 import type { ForgeTokenHealthState } from "@shared/types/forge";
+
+/**
+ * Whether this view's token for the provider is its host's. GitHub's is this
+ * computer's in every window: a host's GitHub requests are made here (#18513).
+ */
+function tokenIsHosts(providerId: string): boolean {
+  return isRemoteWindow() && normalizeProviderId(providerId) !== BUILTIN_GITHUB_PROVIDER_ID;
+}
 
 /**
  * Each machine holds its own token, and every view files into one persisted
@@ -15,7 +27,9 @@ import type { ForgeTokenHealthState } from "@shared/types/forge";
  * another's. Keyed by host id, since two hosts can share a name.
  */
 export const forgeTokenSupersedeKey = (providerId: string): string =>
-  isRemoteWindow() ? `forge-token:${providerId}:${currentHostId()}` : `forge-token:${providerId}`;
+  tokenIsHosts(providerId)
+    ? `forge-token:${providerId}:${currentHostId()}`
+    : `forge-token:${providerId}`;
 
 /**
  * One inbox row per verdict: main pushes it to every view at once, and each
@@ -25,9 +39,9 @@ function healthRowId(key: string, state: ForgeTokenHealthState | undefined): str
   return state && state.checkedAt > 0 ? `${key}:${state.status}:${state.checkedAt}` : undefined;
 }
 
-/** " on <host>" in a view of a remote host, worded as the forge pill's callout words it. */
-function onRemoteHost(): string {
-  const hostName = getRemoteHostName();
+/** " on <host>" for a host's token, worded as the forge pill's callout words it. */
+function onRemoteHost(providerId: string): string {
+  const hostName = tokenIsHosts(providerId) ? getRemoteHostName() : null;
   return hostName === null ? "" : ` on ${hostName}`;
 }
 
@@ -145,7 +159,7 @@ export function useForgeTokenHealth(): void {
           notify({
             type: "warning",
             priority: "low",
-            title: `${display} token rejected${onRemoteHost()}`,
+            title: `${display} token rejected${onRemoteHost(id)}`,
             message: `Reconnect to restore ${display} features.`,
             supersedeKey,
             historyId: healthRowId(supersedeKey, state),
@@ -171,7 +185,7 @@ export function useForgeTokenHealth(): void {
           notify({
             type: "success",
             priority: "low",
-            title: `${display} token validated${onRemoteHost()}`,
+            title: `${display} token validated${onRemoteHost(id)}`,
             message: `Your ${display} token is working again.`,
             supersedeKey,
             historyId: healthRowId(supersedeKey, state),

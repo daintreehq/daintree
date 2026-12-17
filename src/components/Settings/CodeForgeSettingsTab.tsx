@@ -578,7 +578,8 @@ function GenericCredentialForm({
   const [credentialKnown, setCredentialKnown] = useState(false);
   const [statusFailed, setStatusFailed] = useState(false);
   const [statusAttempt, setStatusAttempt] = useState(0);
-  // Credentials belong to the host the window works on, and each host signs in on its own.
+  // A forge's credential belongs to the host the window works on, and each host
+  // signs in on its own. GitHub's is this computer's; its tab is the plugin's own.
   const remoteHostName = useRemoteHostName();
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [isClearing, setIsClearing] = useState(false);

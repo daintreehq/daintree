@@ -1389,3 +1389,183 @@ describe("plugin account sign-in from a remote window (#14111)", () => {
     expect(loopback.start).not.toHaveBeenCalled();
   });
 });
+
+describe("forge credentials from a remote window (#18513)", () => {
+  function split(channel: string, args: unknown[]) {
+    const local = vi.fn(async () => "here");
+    const remote = vi.fn(async () => "host");
+    const answer = (HYBRID_SPLITS[channel] as HybridSplit)({
+      hostId: "studio",
+      webContentsId: REMOTE_SENDER,
+      args,
+      local,
+      remote,
+    });
+    return { answer, local, remote };
+  }
+
+  it("answers GitHub's credential here, by any of its ids, and every other provider's on the host", async () => {
+    const positional = [
+      CHANNELS.FORGE_GET_CREDENTIAL_STATUS,
+      CHANNELS.FORGE_SET_CREDENTIAL,
+      CHANNELS.FORGE_CLEAR_CREDENTIAL,
+      CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT,
+      CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT,
+    ];
+    for (const channel of positional) {
+      await expect(split(channel, ["daintree.github.github"]).answer).resolves.toBe("here");
+      await expect(split(channel, ["github"]).answer).resolves.toBe("here");
+      await expect(split(channel, ["acme.gitea.gitea"]).answer).resolves.toBe("host");
+      expect(HYBRID_HOST_LEGS).toContain(channel);
+      expect(getChannelLocality(channel)).toBe("hybrid");
+    }
+    for (const channel of [CHANNELS.FORGE_VALIDATE_TOKEN, CHANNELS.FORGE_GET_TOKEN_HEALTH]) {
+      await expect(
+        split(channel, [{ providerId: "daintree.github.github", token: "t" }]).answer
+      ).resolves.toBe("here");
+      await expect(split(channel, [{ providerId: "acme.gitea.gitea" }]).answer).resolves.toBe(
+        "host"
+      );
+      expect(HYBRID_HOST_LEGS).toContain(channel);
+    }
+  });
+
+  it("leaves a malformed call to the host, which refuses it", async () => {
+    const { answer, local } = split(CHANNELS.FORGE_SET_CREDENTIAL, [42]);
+    await expect(answer).resolves.toBe("host");
+    expect(local).not.toHaveBeenCalled();
+  });
+
+  it("keeps the GitHub Enterprise token here and every other plugin call on the host", async () => {
+    expect(getChannelLocality(CHANNELS.PLUGIN_INVOKE)).toBe("hybrid");
+    expect(HYBRID_HOST_LEGS).toContain(CHANNELS.PLUGIN_INVOKE);
+    for (const channel of [
+      "enterprise.testToken",
+      "enterprise.saveToken",
+      "enterprise.commitImport",
+    ]) {
+      const { answer, remote } = split(CHANNELS.PLUGIN_INVOKE, ["daintree.github", channel, {}]);
+      await expect(answer).resolves.toBe("here");
+      expect(remote).not.toHaveBeenCalled();
+    }
+    for (const args of [
+      ["daintree.github", "issues.list", {}],
+      ["acme.graph", "enterprise.saveToken", {}],
+      [42, "enterprise.saveToken"],
+    ]) {
+      const { answer, local } = split(CHANNELS.PLUGIN_INVOKE, args);
+      await expect(answer).resolves.toBe("host");
+      expect(local).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gives a host with no Enterprise server this computer's, and leaves a set one alone", async () => {
+    const status = (host: string | null) => ({ host, hasToken: false, staleTokenHost: null });
+    const run = async (here: string | null, there: string | null) => {
+      const local = vi.fn(async () => status(here));
+      const remote = vi.fn(async (_channel?: string, replacement?: unknown[]) =>
+        replacement?.[1] === "enterprise.status" ? status(there) : { ok: true, host: here }
+      );
+      const answer = await (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+        hostId: "studio",
+        webContentsId: REMOTE_SENDER,
+        args: ["daintree.github", "enterprise.status", {}],
+        local,
+        remote,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const setHost = remote.mock.calls.filter(([, r]) => r?.[1] === "enterprise.setHost");
+      return { answer, setHost };
+    };
+
+    const unsynced = await run("ghe.acme.test", null);
+    expect(unsynced.answer).toEqual(status("ghe.acme.test"));
+    expect(unsynced.setHost).toEqual([
+      [
+        CHANNELS.PLUGIN_INVOKE,
+        ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
+      ],
+    ]);
+    expect((await run("ghe.acme.test", "ghe.acme.test")).setHost).toEqual([]);
+    // A read never changes a server the host already has, nor clears one.
+    expect((await run("ghe.acme.test", "ghe.other.test")).setHost).toEqual([]);
+    expect((await run(null, "ghe.other.test")).setHost).toEqual([]);
+  });
+
+  it("answers the status without waiting on the host", async () => {
+    const remote = vi.fn(() => new Promise(() => {}));
+    await expect(
+      (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+        hostId: "studio",
+        webContentsId: REMOTE_SENDER,
+        args: ["daintree.github", "enterprise.status", {}],
+        local: async () => ({ host: "ghe.acme.test" }),
+        remote,
+      })
+    ).resolves.toEqual({ host: "ghe.acme.test" });
+  });
+
+  it.each([
+    [
+      "enterprise.saveToken",
+      { token: "secret", host: "ghe.acme.test" },
+      { valid: true },
+      { valid: false },
+    ],
+    [
+      "enterprise.commitImport",
+      { account: "octo", host: "ghe.acme.test" },
+      { ok: true },
+      { ok: false },
+    ],
+  ])(
+    "sets the server of a token %s stored here on the host before answering, never the token",
+    async (channel, payload, stored, refused) => {
+      const save = async (result: unknown) => {
+        let finishHost!: () => void;
+        const remote = vi.fn(
+          () => new Promise((resolve) => (finishHost = () => resolve({ ok: true })))
+        );
+        let answered = false;
+        const reply = (HYBRID_SPLITS[CHANNELS.PLUGIN_INVOKE] as HybridSplit)({
+          hostId: "studio",
+          webContentsId: REMOTE_SENDER,
+          args: ["daintree.github", channel, payload],
+          local: async () => result,
+          remote,
+        }).then((answer) => {
+          answered = true;
+          return answer;
+        });
+        return { reply, remote, finishHost: () => finishHost(), answered: () => answered };
+      };
+
+      const saved = await save(stored);
+      await vi.waitFor(() => expect(saved.remote).toHaveBeenCalled());
+      expect(saved.answered()).toBe(false);
+      expect(saved.remote.mock.calls).toEqual([
+        [
+          CHANNELS.PLUGIN_INVOKE,
+          ["daintree.github", "enterprise.setHost", { host: "ghe.acme.test" }],
+        ],
+      ]);
+      saved.finishHost();
+      await expect(saved.reply).resolves.toEqual(stored);
+
+      const failed = await save(refused);
+      await expect(failed.reply).resolves.toEqual(refused);
+      expect(failed.remote).not.toHaveBeenCalled();
+    }
+  );
+
+  it("sets the Enterprise server on both machines, answering with this one's result", async () => {
+    const { answer, local, remote } = split(CHANNELS.PLUGIN_INVOKE, [
+      "daintree.github",
+      "enterprise.setHost",
+      { host: "ghe.acme.test" },
+    ]);
+    await expect(answer).resolves.toBe("here");
+    expect(local).toHaveBeenCalledTimes(1);
+    expect(remote).toHaveBeenCalledTimes(1);
+  });
+});

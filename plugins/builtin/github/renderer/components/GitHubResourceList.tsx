@@ -42,7 +42,6 @@ import {
 } from "../stores/githubFilterStore";
 import { useGitHubConfigStore } from "../stores/githubConfigStore";
 import { hasAnyGitHubToken } from "../../shared/enterprise.js";
-import { forgeNotConnectedLabel, useRemoteHostName } from "@/hooks/useSettingsOwner";
 import type { Issue, PR } from "@shared/types/forge";
 import type { Worktree } from "@shared/types/worktree";
 import type { GitHubSortOrder } from "../../shared/types.js";
@@ -298,7 +297,6 @@ export function GitHubResourceList({
   const githubConfig = useGitHubConfigStore((s) => s.config);
   const showNoTokenEmptyState =
     githubConfigInitialized && githubConfig !== null && !hasAnyGitHubToken(githubConfig);
-  const remoteHostName = useRemoteHostName();
 
   // Self-init the GitHub config store so the no-token empty state can render
   // before any other code path has triggered initialization. This mirrors the
@@ -1193,11 +1191,7 @@ export function GitHubResourceList({
           variant="zero-data"
           scale="canvas"
           icon={<GitHubIcon />}
-          title={
-            remoteHostName === null
-              ? "GitHub not connected"
-              : forgeNotConnectedLabel("GitHub", remoteHostName)
-          }
+          title="GitHub not connected"
           description="Add a personal access token to browse issues and pull requests for this project."
           action={
             <Button variant="outline" size="sm" onClick={handleOpenGitHubSettings} icon="settings">

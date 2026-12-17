@@ -50,6 +50,10 @@ import { sshTargetOf } from "../client/connection.js";
 import { expectAccountSignIn } from "../plugins/accountSignIn.js";
 import { wslUncPath } from "../../../shared/utils/wslPath.js";
 import {
+  BUILTIN_GITHUB_PROVIDER_ID,
+  normalizeProviderId,
+} from "../../../shared/utils/forgeProviderIds.js";
+import {
   pluginBrowseCatalog,
   pluginInstallFromCatalog,
   pluginPreviewFromCatalog,
@@ -550,6 +554,116 @@ const openForgePage: HybridSplit = async ({ hostId, remote }) => {
   return undefined;
 };
 
+/** A credential call's provider id: its first argument, or the `providerId` of its payload. */
+function credentialProviderId(args: readonly unknown[]): string | null {
+  const first = args[0];
+  if (typeof first === "string") return normalizeProviderId(first);
+  if (first && typeof first === "object") {
+    return normalizeProviderId((first as { providerId?: unknown }).providerId);
+  }
+  return null;
+}
+
+/**
+ * GitHub's credential is this machine's: a host's projects make their GitHub
+ * requests through this Shell with it (#18513), so a remote window shows,
+ * saves, imports, tests and reports the health of the one here. Every other
+ * provider's credential stays the host's.
+ */
+const githubCredentialHere: HybridSplit = ({ args, local, remote }) =>
+  credentialProviderId(args) === BUILTIN_GITHUB_PROVIDER_ID ? local() : remote();
+
+/** The built-in GitHub plugin and its Enterprise Server account channels (plugins/builtin/github/shared/enterprise.ts). */
+const GITHUB_PLUGIN_ID = "daintree.github";
+const ENTERPRISE_SET_HOST = "enterprise.setHost";
+const ENTERPRISE_CREDENTIAL_CHANNELS: ReadonlySet<string> = new Set([
+  "enterprise.testToken",
+  "enterprise.saveToken",
+  "enterprise.clearToken",
+  "enterprise.previewImport",
+  "enterprise.commitImport",
+]);
+
+const ENTERPRISE_STATUS = "enterprise.status";
+const ENTERPRISE_SAVE_TOKEN = "enterprise.saveToken";
+const ENTERPRISE_COMMIT_IMPORT = "enterprise.commitImport";
+
+function enterpriseServer(status: unknown): string | null | undefined {
+  if (!status || typeof status !== "object") return undefined;
+  const host = (status as { host?: unknown }).host;
+  return typeof host === "string" || host === null ? host : undefined;
+}
+
+/**
+ * The host recognises an Enterprise Server's remotes only by the server's
+ * name. A host with none is given this computer's when the account is shown,
+ * in the background so the answer never waits on the host; a server the host
+ * already has is changed only by setting one, never by a read.
+ */
+function fillEnterpriseServer(status: unknown, remote: Parameters<HybridSplit>[0]["remote"]): void {
+  const server = enterpriseServer(status);
+  if (typeof server !== "string") return;
+  void (async () => {
+    const hosts = await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_STATUS, {}]);
+    if (enterpriseServer(hosts) !== null) return;
+    await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
+  })().catch(() => {
+    // The host is given it the next time the account is shown.
+  });
+}
+
+function savedCredential(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const answer = result as { valid?: unknown; ok?: unknown };
+  return answer.valid === true || answer.ok === true;
+}
+
+/**
+ * A saved or imported token's server, set on the host too so its remotes
+ * resolve before the next refresh.
+ */
+async function setEnterpriseServerForSave(
+  args: readonly unknown[],
+  result: unknown,
+  remote: Parameters<HybridSplit>[0]["remote"]
+): Promise<void> {
+  if (!savedCredential(result)) return;
+  const server = (args[2] as { host?: unknown } | undefined)?.host;
+  if (typeof server !== "string") return;
+  try {
+    await remote(CHANNELS.PLUGIN_INVOKE, [GITHUB_PLUGIN_ID, ENTERPRISE_SET_HOST, { host: server }]);
+  } catch {
+    // Saved here either way; showing the account fills an empty host later.
+  }
+}
+
+/**
+ * A plugin call runs on the host, except the GitHub Enterprise Server account:
+ * its token is this machine's like github.com's (#18513), so it is tested,
+ * saved, imported and reported here. The server's name is set on both
+ * machines: this one makes the requests, and the host has to recognise the
+ * server's remotes to send them here. Its token never goes to the host.
+ */
+const pluginInvoke: HybridSplit = async ({ args, local, remote }) => {
+  const [pluginId, channel] = args;
+  if (pluginId !== GITHUB_PLUGIN_ID || typeof channel !== "string") return remote();
+  if (channel === ENTERPRISE_STATUS) {
+    const status = await local();
+    fillEnterpriseServer(status, remote);
+    return status;
+  }
+  if (channel === ENTERPRISE_SAVE_TOKEN || channel === ENTERPRISE_COMMIT_IMPORT) {
+    const result = await local();
+    await setEnterpriseServerForSave(args, result, remote);
+    return result;
+  }
+  if (ENTERPRISE_CREDENTIAL_CHANNELS.has(channel)) return local();
+  if (channel !== ENTERPRISE_SET_HOST) return remote();
+  const result = await local();
+  await remote();
+  return result;
+};
+
 const refuseOpenOnHost = refuse(
   (host) => `This file is on ${host}, not this computer. Use Copy host path instead.`
 );
@@ -633,6 +747,14 @@ export const HYBRID_SPLITS: Readonly<Record<string, HybridSplit>> = {
   [CHANNELS.FORGE_OPEN_ISSUES]: openForgePage,
   [CHANNELS.FORGE_OPEN_COMMITS]: openForgePage,
   [CHANNELS.FORGE_OPEN_REPO]: openForgePage,
+  [CHANNELS.FORGE_GET_CREDENTIAL_STATUS]: githubCredentialHere,
+  [CHANNELS.FORGE_SET_CREDENTIAL]: githubCredentialHere,
+  [CHANNELS.FORGE_CLEAR_CREDENTIAL]: githubCredentialHere,
+  [CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT]: githubCredentialHere,
+  [CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT]: githubCredentialHere,
+  [CHANNELS.FORGE_VALIDATE_TOKEN]: githubCredentialHere,
+  [CHANNELS.FORGE_GET_TOKEN_HEALTH]: githubCredentialHere,
+  [CHANNELS.PLUGIN_INVOKE]: pluginInvoke,
   [CHANNELS.SYSTEM_OPEN_IN_EDITOR]: openInEditor,
   [CHANNELS.SYSTEM_OPEN_PATH]: openOnHost,
   [CHANNELS.SYSTEM_SHOW_ITEM_IN_FOLDER]: copyHostPath,
@@ -711,4 +833,14 @@ export const HYBRID_HOST_LEGS: readonly string[] = [
   CHANNELS.FORGE_OPEN_ISSUES,
   CHANNELS.FORGE_OPEN_COMMITS,
   CHANNELS.FORGE_OPEN_REPO,
+  // Every provider's credential but GitHub's, which the Shell keeps (#18513).
+  CHANNELS.FORGE_GET_CREDENTIAL_STATUS,
+  CHANNELS.FORGE_SET_CREDENTIAL,
+  CHANNELS.FORGE_CLEAR_CREDENTIAL,
+  CHANNELS.FORGE_PREVIEW_CREDENTIAL_IMPORT,
+  CHANNELS.FORGE_COMMIT_CREDENTIAL_IMPORT,
+  CHANNELS.FORGE_VALIDATE_TOKEN,
+  CHANNELS.FORGE_GET_TOKEN_HEALTH,
+  // Every plugin call but the GitHub Enterprise account's (#18513).
+  CHANNELS.PLUGIN_INVOKE,
 ];

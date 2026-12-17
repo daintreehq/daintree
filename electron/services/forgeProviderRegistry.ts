@@ -345,9 +345,47 @@ export function getForgeProviderBaseImpl(namespacedId: string): ForgeProviderBas
   return lookupImpl(namespacedId);
 }
 
-function lookupImpl(namespacedId: string): AnyForgeProviderImpl | undefined {
+/**
+ * Decides where a provider's operations run. Host mode installs one so a
+ * project driven from another machine has its GitHub requests made by that
+ * machine, with its credential (#18513); with none installed every lookup
+ * returns the impl as the plugin bound it.
+ */
+export interface ForgeProviderImplRouter {
+  /** The impl a lookup returns: `impl` itself, or one that routes some calls elsewhere. */
+  route(namespacedId: string, impl: AnyForgeProviderImpl): AnyForgeProviderImpl;
+  /** Whether `repo`'s operations for this provider run on another machine right now. */
+  runsElsewhere(namespacedId: string, repo: RepoRef): Promise<boolean>;
+}
+
+let implRouter: ForgeProviderImplRouter | null = null;
+
+export function setForgeProviderImplRouter(router: ForgeProviderImplRouter): () => void {
+  implRouter = router;
+  return () => {
+    if (implRouter === router) implRouter = null;
+  };
+}
+
+/**
+ * Whether a provider's operations for `repo` are made by another machine, so
+ * a missing credential here says nothing about whether they can run.
+ */
+export function forgeProviderRunsElsewhere(namespacedId: string, repo: RepoRef): Promise<boolean> {
+  return implRouter ? implRouter.runsElsewhere(namespacedId, repo) : Promise.resolve(false);
+}
+
+/** The impl exactly as its plugin bound it, for the machine answering another's routed call. */
+export function getUnroutedForgeProviderImpl(
+  namespacedId: string
+): AnyForgeProviderImpl | undefined {
   if (typeof namespacedId !== "string" || namespacedId.length === 0) return undefined;
   return PLUGIN_FORGE_PROVIDER_IMPLS.get(namespacedId);
+}
+
+function lookupImpl(namespacedId: string): AnyForgeProviderImpl | undefined {
+  const impl = getUnroutedForgeProviderImpl(namespacedId);
+  return impl && implRouter ? implRouter.route(namespacedId, impl) : impl;
 }
 
 function findContribution(namespacedId: string): ForgeProviderContribution | undefined {

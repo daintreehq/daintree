@@ -32,6 +32,25 @@ export function observeForwardedInvokes(observer: (call: ForwardedInvoke) => voi
   return () => forwardObservers.delete(observer);
 }
 
+/** Runs as a forwarded call leaves; the function it returns runs once the call settles. */
+export type ForwardInterceptor = (call: {
+  hostId: HostId;
+  webContentsId: number;
+  channel: string;
+}) => (() => void) | undefined;
+
+const forwardInterceptors = new Set<ForwardInterceptor>();
+
+/**
+ * Note each call this Shell forwards for as long as it is in flight, for
+ * Shell-side answers a host may only get while one of this machine's views is
+ * asking it for something (a GitHub write made with this machine's credential).
+ */
+export function interceptForwardedInvokes(interceptor: ForwardInterceptor): () => void {
+  forwardInterceptors.add(interceptor);
+  return () => forwardInterceptors.delete(interceptor);
+}
+
 export interface SenderLookup {
   /** The view's host-scoped project key, or null for a view with no project. */
   projectKeyFor(webContentsId: number): string | null;
@@ -102,9 +121,23 @@ export class RemoteRouterImpl implements RemoteRouter {
       return Promise.resolve(hostDisconnectedEnvelope(`host ${hostId} is not connected`));
     }
     const hostProjectId = this.hostProjectId(webContentsId);
-    const call = connection
+    const releases: Array<() => void> = [];
+    for (const interceptor of forwardInterceptors) {
+      try {
+        const release = interceptor({ hostId, webContentsId, channel });
+        if (release) releases.push(release);
+      } catch {
+        // An interceptor must never stop the call.
+      }
+    }
+    let call = connection
       .invoke(webContentsId, hostProjectId, channel, args)
       .then((envelope) => acceptForwardedSnapshots(channel, envelope));
+    if (releases.length > 0) {
+      call = call.finally(() => {
+        for (const release of releases) release();
+      });
+    }
     if (forwardObservers.size === 0) return call;
     return call.then((envelope) => {
       if (!envelope.ok) return envelope;
