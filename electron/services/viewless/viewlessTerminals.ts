@@ -666,7 +666,7 @@ export async function runTerminalInterrupt(
   // A refusal says why nothing was written, and is not worth retrying as is.
   if (!assessment.eligible) return failure("VALIDATION_ERROR", assessment.reason);
 
-  deps.send(project.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [[terminalId]]);
+  deps.send(project.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [[terminalId], request.inputWriter]);
   return success({
     terminalId,
     agentId: assessment.agentId,
@@ -713,7 +713,11 @@ export async function runTerminalSendKeys(
   // One write per key, spaced out, as the view's action writes them.
   for (const [index, key] of keys.entries()) {
     if (index > 0) await deps.sleep(SEND_KEYS_GAP_MS);
-    deps.send(project.id, CHANNELS.TERMINAL_INPUT, [terminalId, keySequence(key)]);
+    deps.send(project.id, CHANNELS.TERMINAL_INPUT, [
+      terminalId,
+      keySequence(key),
+      request.inputWriter,
+    ]);
   }
   await deps.sleep(SEND_KEYS_SETTLE_MS);
   const screen = await readScreen(SEND_KEYS_SCREEN_LINES).catch(() => null);

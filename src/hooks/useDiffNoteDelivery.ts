@@ -16,6 +16,7 @@ import {
   type DiffNote,
 } from "@/components/Worktree/diffNotes";
 import { isAgentPasteTarget } from "@/components/Worktree/diffNoteAgentTarget";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 export interface DiffNoteTarget {
   id: string;
@@ -120,7 +121,11 @@ export function deliverDiffNotes(
   }
   const prompt = formatDiffNotesPromptForCwd(ordered, panel.cwd);
   try {
-    terminalClient.write(targetId, formatForTerminalPaste(prompt, { bracketedPasteMode: true }));
+    terminalClient.write(
+      targetId,
+      formatForTerminalPaste(prompt, { bracketedPasteMode: true }),
+      PERSON_WRITER
+    );
   } catch (error) {
     return { ok: false, message: formatErrorMessage(error, "The paste couldn't be written.") };
   }

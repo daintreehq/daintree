@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { TerminalInputWriter } from "../../../../shared/types/terminalInputWriter.js";
+import { assistantInputWriter } from "../../pty/terminalInputFeed.js";
 import type { TerminalHandback } from "../../../../shared/types/handback.js";
 import {
   NOTIFY_LIMIT_REACHED,
@@ -69,6 +71,8 @@ interface Submitted {
 class FakePtyClient implements TerminalNotifyPtyClient {
   terminals = new Map<string, NotifyTerminalInfo>();
   submitted: Submitted[] = [];
+  /** Who each submitted line was sent as, in step with `submitted` (#18528). */
+  writers: Array<TerminalInputWriter | undefined> = [];
   /** Per-token records; a token not listed reads as written just now. */
   records = new Map<string, Omit<TerminalSubmissionRecord, "token">>();
   /** Phase a delivered line's record reports when not listed in `records`. */
@@ -101,8 +105,10 @@ class FakePtyClient implements TerminalNotifyPtyClient {
     imagePaths?: readonly string[],
     promptAsWritten?: string | null,
     _handbackInstruction?: "run",
-    promptOwner?: string
+    promptOwner?: string,
+    writer?: TerminalInputWriter
   ) {
+    this.writers.push(writer);
     this.submitted.push({
       id,
       text,
@@ -3804,6 +3810,25 @@ describe("held prompts on a worker's line (#16187)", () => {
       },
     ]);
     expect(notice.outcomes).toEqual([{ kind: "delivered" }]);
+  });
+
+  it("sends a held prompt as its assistant's, and a line that also carries a notice as Daintree's", async () => {
+    const alone = setup();
+    atWorkerPrompt(alone);
+    const held = steerWake("held-1", { text: "Rebase", promptAsWritten: "Rebase" });
+    alone.service.enqueueWake(PANE, PROJECT, held.wake);
+    await flushWake();
+
+    const mixed = setup();
+    atWorkerPrompt(mixed);
+    const behind = steerWake("held-1", { text: "Rebase", promptAsWritten: "Rebase" });
+    mixed.service.enqueueWake(PANE, PROJECT, behind.wake);
+    mixed.service.enqueueWake(PANE, PROJECT, fakeWake("retired-1").wake);
+    await flushWake();
+
+    // The owner names the assistant; a line with no sender would name nobody.
+    expect(alone.client.writers).toEqual([assistantInputWriter("principal-assistant")]);
+    expect(mixed.client.writers).toEqual([{ source: "daintree" }]);
   });
 
   it("puts one held prompt on a line, leaving another for a later one", async () => {

@@ -15,6 +15,7 @@ import { isIpcEnvelope } from "../shared/types/ipc/errors.js";
 import { deserializeError } from "../shared/utils/ipcErrorSerialization.js";
 import type { AppErrorCode } from "../shared/types/appError.js";
 import type { PanelTitleMode } from "../shared/types/panel.js";
+import type { TerminalInputWriter } from "../shared/types/terminalInputWriter.js";
 import type { HostMemoryPauseSnapshot } from "../shared/types/pty-host.js";
 import type {
   SerializeReadOptions,
@@ -1008,7 +1009,10 @@ function buildElectronApi(): ElectronAPI {
     terminal: {
       spawn: (options: TerminalSpawnOptions) => _unwrappingInvoke(CHANNELS.TERMINAL_SPAWN, options),
 
-      write: (id: string, data: string) => ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data),
+      write: (id: string, data: string, writer?: TerminalInputWriter) =>
+        writer === undefined
+          ? ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data)
+          : ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data, writer),
 
       submit: (
         id: string,
@@ -1016,9 +1020,10 @@ function buildElectronApi(): ElectronAPI {
         submissionToken?: string,
         handbackCode?: string,
         imagePaths?: string[],
-        guard?: "no-choice-dialog"
+        guard?: "no-choice-dialog",
+        writer?: TerminalInputWriter
       ) =>
-        guard !== undefined
+        guard !== undefined || writer !== undefined
           ? _unwrappingInvoke(
               CHANNELS.TERMINAL_SUBMIT,
               id,
@@ -1026,7 +1031,8 @@ function buildElectronApi(): ElectronAPI {
               submissionToken,
               handbackCode,
               imagePaths,
-              guard
+              guard,
+              writer
             )
           : imagePaths === undefined
             ? _unwrappingInvoke(CHANNELS.TERMINAL_SUBMIT, id, text, submissionToken, handbackCode)
@@ -1223,13 +1229,25 @@ function buildElectronApi(): ElectronAPI {
       onBackendReady: (callback: () => void): (() => void) =>
         _eventBusOn("terminal:backend-ready", () => callback()),
 
-      sendKey: (id: string, key: string) => ipcRenderer.send(CHANNELS.TERMINAL_SEND_KEY, id, key),
+      sendKey: (id: string, key: string, writer?: TerminalInputWriter) =>
+        ipcRenderer.send(CHANNELS.TERMINAL_SEND_KEY, id, key, writer),
 
-      batchDoubleEscape: (ids: string[]) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ids),
+      batchDoubleEscape: (ids: string[], writer?: TerminalInputWriter) =>
+        ipcRenderer.send(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ids, writer),
 
-      broadcastWrite: (ids: string[], data: string, reportSuccess?: boolean) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_BROADCAST_WRITE, ids, data, reportSuccess === true),
+      broadcastWrite: (
+        ids: string[],
+        data: string,
+        reportSuccess?: boolean,
+        writer?: TerminalInputWriter
+      ) =>
+        ipcRenderer.send(
+          CHANNELS.TERMINAL_BROADCAST_WRITE,
+          ids,
+          data,
+          reportSuccess === true,
+          writer
+        ),
 
       onBroadcastWriteResult: (callback: (data: BroadcastWriteResultPayload) => void) =>
         _typedOn(CHANNELS.TERMINAL_BROADCAST_WRITE_RESULT, callback),

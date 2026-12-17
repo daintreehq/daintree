@@ -70,6 +70,7 @@ import {
   type CanopyTerminalMenuHandle,
 } from "./CanopyTerminalMenu";
 import { gridRise, lastKeptRow } from "./canopyGridRise";
+import { trackTypedInput } from "@/services/terminal/typedInputWriter";
 
 const SCROLLBACK = 2_000;
 /** The smallest grid worth handing an agent; a smaller measure is a pane mid-layout. */
@@ -715,7 +716,8 @@ export function CanopyTerminal({
     };
     frame.addEventListener("mousedown", claimOnPress, true);
     const joinSurrogatePairs = createSurrogatePairJoiner();
-    const forwardInput = (data: string) => {
+    const typedInput = trackTypedInput(terminal);
+    const forwardInput = (data: string, typed: boolean) => {
       const watchId = stream.watchId;
       // A reply to the program's own query, or a focus change, can fall
       // inside a gesture: the terminal's own pane answers those, and focus
@@ -724,7 +726,7 @@ export function CanopyTerminal({
         return;
       }
       if (!isMouseReport(data)) claimSize();
-      api.terminalInput(watchId, data).then(
+      api.terminalInput(watchId, data, typed).then(
         () => {
           if (isTerminalSubmission(data)) onSubmittedRef.current?.();
         },
@@ -732,11 +734,12 @@ export function CanopyTerminal({
       );
     };
     const input = terminal.onData((data) => {
+      const typed = typedInput.take() !== undefined;
       if (!gesture || stream.watchId === null || reconnectingRef.current) {
         joinSurrogatePairs.reset();
         return;
       }
-      for (const chunk of joinSurrogatePairs.join(data)) forwardInput(chunk);
+      for (const chunk of joinSurrogatePairs.join(data)) forwardInput(chunk, typed);
     });
 
     // The link under the pointer when the menu opened: the hover ends as the pointer reaches it.
@@ -781,7 +784,7 @@ export function CanopyTerminal({
               bracketedPasteMode: terminal.modes.bracketedPasteMode,
             });
             claimSize();
-            return api.terminalInput(watchId, data);
+            return api.terminalInput(watchId, data, true);
           })
           .catch((error: unknown) => logWarn("[Canopy] paste refused", { error }));
       },
@@ -956,6 +959,7 @@ export function CanopyTerminal({
       offResync();
       offData();
       input.dispose();
+      typedInput.dispose();
       if (menuRef.current === menu) menuRef.current = null;
       disposeTerminalLinkProviders(linkSlots);
       hideTerminalLinkTooltip(terminal);

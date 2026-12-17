@@ -1459,6 +1459,7 @@ export function useMcpBridge(): void {
         actionsListWalk,
         confirmationCondition,
         callerOrigin,
+        inputPrincipal,
       }) => {
         // Who asked, for a plugin action's handler (#16751, #18153): the
         // project's Assistant by its session, or this machine's global
@@ -2150,6 +2151,7 @@ export function useMcpBridge(): void {
                 // counts: a grant or Never ask arrives confirmed and shows no one
                 // anything.
                 ...(hostCallerOrigin !== undefined ? { hostCallerOrigin } : {}),
+                ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
                 ...(confirmationDecision === "approved" ? { hostPersonApproved: true } : {}),
                 // An approval's run budget replaces the deadline main first
                 // sent; a dispatch nobody was asked about keeps that one. An

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterAll, beforeEach, afterEach, vi } from "vitest";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
 import type { PtyPanelData } from "@shared/types/panel";
 import type { ActionDefinition, ActionId } from "@shared/types/actions";
 
@@ -137,7 +138,7 @@ async function run(
   registry: ActionRegistry,
   id: string,
   args?: unknown,
-  ctx: { dispatchSource?: string } = {}
+  ctx: { dispatchSource?: string; inputWriter?: TerminalInputWriter } = {}
 ): Promise<void> {
   const factory = registry.get(id);
   if (!factory) throw new Error(`action ${id} not registered`);
@@ -194,8 +195,11 @@ describe("fleet actions — threshold confirmation", () => {
     seedPanels([makeAgent("a"), makeAgent("b")]);
     useFleetArmingStore.getState().armIds(["a", "b"]);
     const registry = await buildRegistry();
-    await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b"]);
+    await run(registry, "fleet.interrupt", undefined, { inputWriter: { source: "person" } });
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b"], {
+      source: "person",
+      broadcast: true,
+    });
     expect(useFleetPendingActionStore.getState().pending).toBeNull();
   });
 
@@ -218,7 +222,7 @@ describe("fleet actions — threshold confirmation", () => {
     });
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt", { confirmed: true });
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"], undefined);
     expect(useFleetPendingActionStore.getState().pending).toBeNull();
   });
 
@@ -281,11 +285,13 @@ describe("fleet actions — threshold confirmation", () => {
     ]);
     useFleetArmingStore.getState().armIds(["a", "b", "c"]);
     const registry = await buildRegistry();
-    await run(registry, "fleet.accept");
+    await run(registry, "fleet.accept", undefined, { inputWriter: { source: "person" } });
     const write = terminalClient.write as ReturnType<typeof vi.fn>;
     const calls = write.mock.calls;
     expect(calls.map((c) => c[0]).sort()).toEqual(["a", "c"]);
-    for (const c of calls) expect(c[1]).toBe("y\r");
+    for (const c of calls) {
+      expect(c.slice(1)).toEqual(["y\r", { source: "person", broadcast: true }]);
+    }
   });
 
   it("fleet.accept skips waiting observational shells even if stale-armed", async () => {
@@ -325,7 +331,7 @@ describe("fleet actions — threshold confirmation", () => {
     useFleetArmingStore.getState().armIds(["a", "locked"]);
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"], undefined);
   });
 
   it("fleet.accept drops terminals that are no longer eligible at dispatch time", async () => {
@@ -349,10 +355,12 @@ describe("fleet actions — threshold confirmation", () => {
     seedPanels(agents);
     useFleetArmingStore.getState().armIds(agents.map((a) => a.id));
     const registry = await buildRegistry();
-    await run(registry, "fleet.reject");
+    await run(registry, "fleet.reject", undefined, { inputWriter: { source: "assistant" } });
     const write = terminalClient.write as ReturnType<typeof vi.fn>;
     expect(write.mock.calls.length).toBe(4);
-    for (const c of write.mock.calls) expect(c[1]).toBe("n\r");
+    for (const c of write.mock.calls) {
+      expect(c.slice(1)).toEqual(["n\r", { source: "assistant", broadcast: true }]);
+    }
     expect(useFleetPendingActionStore.getState().pending).toBeNull();
   });
 
@@ -404,7 +412,7 @@ describe("fleet actions — threshold confirmation", () => {
     expect(pending?.targetCount).toBe(3);
     // Confirm and verify only the right subset is interrupted
     await run(registry, "fleet.interrupt", { confirmed: true });
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a", "b", "c"], undefined);
   });
 
   it("fleet.interrupt skips working observational shells", async () => {
@@ -419,7 +427,7 @@ describe("fleet actions — threshold confirmation", () => {
     useFleetArmingStore.getState().armIds(["full", "observed"]);
     const registry = await buildRegistry();
     await run(registry, "fleet.interrupt");
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["full"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["full"], undefined);
   });
 });
 
@@ -514,7 +522,10 @@ describe("fleet actions never arm action.repeatLast (#17205)", () => {
   it("fleet.accept isn't replayed into whichever agents are waiting later", async () => {
     armAgents("a", 1, "waiting");
     await actionService.dispatch("fleet.accept" as ActionId, undefined, { source: "keybinding" });
-    expect(terminalClient.write).toHaveBeenCalledWith("a0", "y\r");
+    expect(terminalClient.write).toHaveBeenCalledWith("a0", "y\r", {
+      source: "person",
+      broadcast: true,
+    });
 
     armAgents("b", 2, "waiting");
     vi.clearAllMocks();

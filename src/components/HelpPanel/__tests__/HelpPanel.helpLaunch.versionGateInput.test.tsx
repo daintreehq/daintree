@@ -1100,7 +1100,14 @@ describe("HelpPanel — HybridInputBar wiring (issue #8185)", () => {
     });
 
     expect(mockNotifyUserInput).toHaveBeenCalledWith("term-1");
-    expect(mockTerminalSubmit).toHaveBeenCalledWith("term-1", "hello");
+    expect(mockTerminalSubmit).toHaveBeenCalledWith(
+      "term-1",
+      "hello",
+      undefined,
+      undefined,
+      undefined,
+      { source: "person" }
+    );
     // Order matters (lesson #2187): notifyUserInput must precede submit.
     expect(mockNotifyUserInput.mock.invocationCallOrder?.[0] ?? 0).toBeLessThan(
       mockTerminalSubmit.mock.invocationCallOrder?.[0] ?? 0
@@ -1123,7 +1130,7 @@ describe("HelpPanel — HybridInputBar wiring (issue #8185)", () => {
     // must not re-enter it through notifyUserInput.
     expect(mockNotifyUserInput).not.toHaveBeenCalled();
     expect(mockClearDirectingState).toHaveBeenCalledWith("term-1", "escape-key");
-    expect(mockTerminalSendKey).toHaveBeenCalledWith("term-1", "escape");
+    expect(mockTerminalSendKey).toHaveBeenCalledWith("term-1", "escape", { source: "person" });
     expect(mockClearDirectingState.mock.invocationCallOrder?.[0] ?? 0).toBeLessThan(
       mockTerminalSendKey.mock.invocationCallOrder?.[0] ?? 0
     );
@@ -1155,7 +1162,14 @@ describe("HelpPanel — HybridInputBar wiring (issue #8185)", () => {
     const submitText = composerProps.submitText!;
 
     await expect(submitText("hello", [])).resolves.toBe(true);
-    expect(mockTerminalSubmit).toHaveBeenCalledWith("term-1", "hello");
+    expect(mockTerminalSubmit).toHaveBeenCalledWith(
+      "term-1",
+      "hello",
+      undefined,
+      undefined,
+      undefined,
+      { source: "person" }
+    );
 
     mockTerminalSubmit.mockRejectedValueOnce(new Error("pty gone"));
     await expect(submitText("again", [])).resolves.toBe(false);

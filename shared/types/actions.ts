@@ -5,6 +5,7 @@ import type { CopyTreeRunSource } from "./ipc/copyTreeHistory.js";
 import type { GitPushReview } from "./git.js";
 import type { ScheduledRunRef } from "./scheduledRunRef.js";
 import type { HostApprovedPluginPresetLaunch } from "../utils/agentPresetLaunchConsent.js";
+import type { TerminalInputWriter } from "./terminalInputWriter.js";
 
 export type ActionSource = "user" | "keybinding" | "menu" | "agent" | "context-menu" | "plugin";
 
@@ -239,6 +240,13 @@ export interface ActionContext {
    * grant or the skip preference), and it is written as planned.
    */
   hostApprovedPresetWrite?: string;
+  /**
+   * Who an action that writes to a terminal names as the sender (#18528),
+   * worked out by `ActionService.dispatch` from the dispatch source alone and
+   * stamped over whatever a `contextOverride` claimed. Absent when the caller
+   * named no source, so nobody is taken for a person by default.
+   */
+  inputWriter?: TerminalInputWriter;
   /**
    * Main offered this unconfirmed preset restart under the assistant's
    * next-fallback tick (#17917). Set by `ActionService.dispatch` from
@@ -781,6 +789,11 @@ export interface ActionDispatchOptions {
   ownFallbackStep?: boolean;
   /** See {@link ActionContext.callerReportsFailure}. */
   callerReportsFailure?: boolean;
+  /**
+   * The opaque name main gives the MCP session that asked, for
+   * {@link ActionContext.inputWriter}. Set only by the MCP renderer bridge.
+   */
+  inputPrincipal?: string;
   /**
    * The MCP session's origin as main resolved it — NOT a client-supplied
    * value. See {@link ActionContext.hostCallerOrigin}. Set only by the MCP

@@ -306,7 +306,8 @@ export function registerTerminalInputActions(
           targetId,
           formatForTerminalPaste(text, {
             bracketedPasteMode: managed.terminal.modes.bracketedPasteMode,
-          })
+          }),
+          ctx?.inputWriter
         );
         // An agent can dispatch this too, and only a person moves a Canopy hold.
         peekTerminalService()?.notifyUserInput(targetId, "", {
@@ -345,7 +346,7 @@ export function registerTerminalInputActions(
     }),
     resultSchema: TerminalInterruptResultSchema,
     mcpOutputSchema: true,
-    run: async (args: { terminalId: string }) => {
+    run: async (args: { terminalId: string }, ctx) => {
       const { terminalId } = args;
       const state = usePanelStore.getState();
       // `Object.hasOwn` rather than a truthiness read: `panelsById` is a plain
@@ -363,7 +364,7 @@ export function registerTerminalInputActions(
       // Snapshot before the write and return exactly what was true then — the
       // transport is one-way `ipcRenderer.send`, so there is no later moment
       // that knows more than this one does.
-      terminalClient.batchDoubleEscape([terminalId]);
+      terminalClient.batchDoubleEscape([terminalId], ctx?.inputWriter);
       return {
         terminalId,
         agentId: assessment.agentId,
@@ -430,9 +431,9 @@ export function registerTerminalInputActions(
     palette: { mode: "hidden" },
     argsSchema: SendKeysArgsSchema,
     resultSchema: SendKeysResultSchema,
-    run: async (args: z.infer<typeof SendKeysArgsSchema>) => {
+    run: async (args: z.infer<typeof SendKeysArgsSchema>, ctx) => {
       const { runTerminalSendKeys } = await import("./terminalInputActions.impl");
-      return runTerminalSendKeys(args);
+      return runTerminalSendKeys(args, ctx?.inputWriter);
     },
   }));
 

@@ -24,7 +24,9 @@ import {
 import { sendDraftToFleet, tryFleetBroadcastFromEditor } from "../fleetEnterBroadcast";
 import { FLEET_SAFE_RETRY_MS } from "@shared/config/fleetSubmitRetention";
 
-const localSubmit = vi.hoisted(() => vi.fn<(id: string, text: string) => Promise<void>>());
+const localSubmit = vi.hoisted(() =>
+  vi.fn<(id: string, text: string, writer?: unknown) => Promise<void>>()
+);
 const notifyUserInput = vi.hoisted(() => vi.fn());
 const notifyEnterPressed = vi.hoisted(() => vi.fn());
 const clearDirectingState = vi.hoisted(() => vi.fn());
@@ -57,7 +59,13 @@ beforeAll(async () => {
 
 const submitFleet =
   vi.fn<
-    (payload: { hostId: string; terminalId: string; text: string; opId?: string }) => Promise<void>
+    (payload: {
+      hostId: string;
+      terminalId: string;
+      text: string;
+      opId?: string;
+      writer?: unknown;
+    }) => Promise<void>
   >();
 
 function agent(id: string): PtyPanelData {
@@ -306,6 +314,8 @@ describe("cross-host fleet targets", () => {
     useFleetArmingStore.getState().disarmId("local-1");
     expect(await sendDraftToFleet("ship it")).toBe(true);
     expect(submitFleet.mock.calls.map(([p]) => p.hostId)).toEqual(["studio-01", "studio-02"]);
+    const sender = { source: "person", broadcast: true };
+    expect(submitFleet.mock.calls.map(([p]) => p.writer)).toEqual([sender, sender]);
     expect(localSubmit).not.toHaveBeenCalled();
   });
 

@@ -8,6 +8,7 @@ import {
 import { markPerformance } from "../../utils/performance.js";
 import { PortBatcher, type PortBatcherFailedBatch } from "../index.js";
 import type { PtyHostDriveLease } from "../../../shared/types/pty-host.js";
+import { terminalInputWriterOf } from "../../../shared/utils/terminalInputWriter.js";
 import type { HandlerMap, HostContext } from "./types.js";
 import { createTypingNotifier } from "../typingNotice.js";
 
@@ -234,7 +235,13 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
             typeof portMsg.data === "string"
           ) {
             if (!ptyManager.mayDriveFrom(portMsg.id, windowId, leaseStamp(portMsg))) return;
-            ptyManager.write(portMsg.id, portMsg.data, portMsg.traceId);
+            ptyManager.write(
+              portMsg.id,
+              portMsg.data,
+              portMsg.traceId,
+              undefined,
+              terminalInputWriterOf(portMsg.writer)
+            );
             noteTypedInput(portMsg.id, portMsg.data);
             // PERF-120 T2 attribution mark (no-op unless DAINTREE_PERF_CAPTURE):
             // paired with terminal_interactive_echo_dispatched to expose the
@@ -540,6 +547,10 @@ export function createConnectionHandlers(ctx: HostContext): HandlerMap {
         return;
       }
       ptyManager.setDriveLeases(leases);
+    },
+
+    "set-input-observed": (msg) => {
+      ptyManager.setInputObserved(msg.observed === true);
     },
 
     "disconnect-port": (msg) => {

@@ -237,6 +237,8 @@ export class WorkspaceDomain {
       }),
     "terminal-lifecycle": async (_msg, push) =>
       this.ctx.host.onDidChangeTerminalLifecycle((event) => push(event)),
+    "terminal-input": async (_msg, push) =>
+      this.ctx.host.onDidReceiveTerminalInput((event) => push(event)),
     "all-agents": async (msg, push) =>
       this.ctx.host.onDidChangeAllAgents((snapshot) => push(snapshot), {
         debounceMs: msg.debounceMs,

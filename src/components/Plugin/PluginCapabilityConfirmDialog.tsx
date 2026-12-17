@@ -415,6 +415,8 @@ export function capabilityAction(capability: BuiltInPluginCapability): string {
       return "make git changes";
     case "terminal:read":
       return "read what your terminals show";
+    case "terminal:input-provenance":
+      return "see who sends your terminals input";
     default:
       return `use the '${capability}' capability`;
   }

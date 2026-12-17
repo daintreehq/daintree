@@ -238,6 +238,11 @@ export interface WorkspaceDispatchOptions {
    */
   callerOrigin?: "global-assistant";
   /**
+   * The calling session's opaque name (#18528), for who an action that writes
+   * to a terminal is reported as. Set by main, never from a call's arguments.
+   */
+  inputPrincipal?: string;
+  /**
    * Asked as a person's approval is about to run the action (#18255): why it
    * may no longer, or null. Set by the bridge itself, never by a caller.
    */

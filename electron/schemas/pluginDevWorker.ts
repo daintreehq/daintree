@@ -158,6 +158,7 @@ const SUBSCRIPTION_KINDS = {
   account: true,
   "agent-state": true,
   "terminal-lifecycle": true,
+  "terminal-input": true,
   "all-agents": true,
   "focused-panel": true,
   "project-presence": true,

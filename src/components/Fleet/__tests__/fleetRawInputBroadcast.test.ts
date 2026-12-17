@@ -105,9 +105,12 @@ describe("broadcastFleetRawInput", () => {
     seedPanels([makeTerminal("t1"), makeTerminal("t2"), makeTerminal("t3")]);
     useFleetArmingStore.getState().armIds(["t2", "t1", "t3"]);
 
-    expect(broadcastFleetRawInput("t1", "npm test\r")).toBe(true);
+    expect(broadcastFleetRawInput("t1", "npm test\r", { source: "person" })).toBe(true);
 
-    expect(broadcastMock).toHaveBeenCalledWith(["t2", "t1", "t3"], "npm test\r", false);
+    expect(broadcastMock).toHaveBeenCalledWith(["t2", "t1", "t3"], "npm test\r", false, {
+      source: "person",
+      broadcast: true,
+    });
   });
 
   it("asks for successes only while a failure chip is showing", () => {
@@ -115,15 +118,15 @@ describe("broadcastFleetRawInput", () => {
     useFleetArmingStore.getState().armIds(["t1", "t2"]);
 
     broadcastFleetRawInput("t1", "a");
-    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "a", false);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "a", false, undefined);
 
     useFleetFailureStore.getState().recordFailure(null, ["t2"]);
     broadcastFleetRawInput("t1", "b");
-    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "b", true);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "b", true, undefined);
 
     applyFleetBroadcastResult({ results: [{ id: "t2", ok: true }] });
     broadcastFleetRawInput("t1", "c");
-    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "c", false);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "c", false, undefined);
   });
 
   it("asks for successes while a structured broadcast could still record a chip", () => {
@@ -132,11 +135,11 @@ describe("broadcastFleetRawInput", () => {
 
     useFleetBroadcastProgressStore.getState().init(2);
     broadcastFleetRawInput("t1", "a");
-    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "a", true);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "a", true, undefined);
 
     useFleetBroadcastProgressStore.getState().finish();
     broadcastFleetRawInput("t1", "b");
-    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "b", false);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["t1", "t2"], "b", false, undefined);
   });
 
   it("returns false when the origin is not armed", () => {
@@ -172,7 +175,7 @@ describe("broadcastFleetRawInput", () => {
 
     expect(broadcastFleetRawInput("grid-a", "ls\r")).toBe(true);
 
-    expect(broadcastMock).toHaveBeenCalledWith(["grid-a", "grid-b"], "ls\r", false);
+    expect(broadcastMock).toHaveBeenCalledWith(["grid-a", "grid-b"], "ls\r", false, undefined);
   });
 
   it("leaves a locked armed pane out of raw input and restores it once unlocked (#14964)", () => {
@@ -180,14 +183,14 @@ describe("broadcastFleetRawInput", () => {
     useFleetArmingStore.getState().armIds(["a", "b", "c"]);
 
     expect(broadcastFleetRawInput("a", "x")).toBe(true);
-    expect(broadcastMock).toHaveBeenLastCalledWith(["a", "b"], "x", false);
-    expect(notifyUserInputMock).not.toHaveBeenCalledWith("c", "x");
+    expect(broadcastMock).toHaveBeenLastCalledWith(["a", "b"], "x", false, undefined);
+    expect(notifyUserInputMock.mock.calls.map(([id]) => id)).not.toContain("c");
 
     usePanelStore.setState((s) => ({
       panelsById: { ...s.panelsById, c: makeTerminal("c", { isInputLocked: false }) },
     }));
     expect(broadcastFleetRawInput("a", "y")).toBe(true);
-    expect(broadcastMock).toHaveBeenLastCalledWith(["a", "b", "c"], "y", false);
+    expect(broadcastMock).toHaveBeenLastCalledWith(["a", "b", "c"], "y", false, undefined);
   });
 
   it("never fans out raw input from a locked origin", () => {
@@ -219,7 +222,7 @@ describe("broadcastFleetRawInput", () => {
 
     expect(broadcastFleetRawInput("t1", "\r")).toBe(true);
 
-    expect(broadcastMock.mock.calls).toEqual([[["t1", "t2"], "\r", false]]);
+    expect(broadcastMock.mock.calls).toEqual([[["t1", "t2"], "\r", false, undefined]]);
     expect(notifyUserInputMock.mock.calls.map(([id]) => id)).toEqual(["t2"]);
     expect(notifyEnterPressedMock.mock.calls.map(([id]) => id)).toEqual(["t1", "t2"]);
   });
@@ -336,7 +339,7 @@ describe("broadcastFleetRawInput", () => {
     expect(broadcastFleetRawInput("t1", "ls\r")).toBe(true);
 
     // The write still goes out to every target...
-    expect(broadcastMock).toHaveBeenCalledWith(["t1", "t2"], "ls\r", false);
+    expect(broadcastMock).toHaveBeenCalledWith(["t1", "t2"], "ls\r", false, undefined);
     // ...but the layout is left untouched.
     expect(useWorktreeSelectionStore.getState().isFleetScopeActive).toBe(false);
   });
@@ -349,7 +352,7 @@ describe("broadcastFleetRawInput", () => {
 
     // The actual write still goes out — adding the notifyEnterPressed call
     // must not gate or short-circuit the broadcast.
-    expect(broadcastMock).toHaveBeenCalledWith(["t1", "t2", "t3"], "\r", false);
+    expect(broadcastMock).toHaveBeenCalledWith(["t1", "t2", "t3"], "\r", false, undefined);
     expect(notifyEnterPressedMock.mock.calls.map(([id]) => id).sort()).toEqual(["t1", "t2", "t3"]);
   });
 });

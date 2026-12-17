@@ -306,7 +306,10 @@ describe("agents a Shell plugin launched on a host (#16767)", () => {
 
     const answer = await h.control.agentInput(CALLER, input());
     expect(answer.status).toBe("sent");
-    expect(h.pty.batchDoubleEscape).toHaveBeenCalledWith(["remote-1"]);
+    expect(h.pty.batchDoubleEscape).toHaveBeenCalledWith(["remote-1"], undefined, {
+      source: "plugin",
+      principal: "acme.beads",
+    });
   });
 
   it("refuses another plugin, another Shell's same plugin, and an agent nobody launched through here", async () => {
@@ -366,7 +369,19 @@ describe("agents a Shell plugin launched on a host (#16767)", () => {
       await h.control.agentInput(CALLER, input({ input: { op: "submit", text: "/compact" } }))
     ).toEqual({ status: "sent" });
     expect(h.pty.write).toHaveBeenCalledTimes(1);
-    expect(h.pty.submit).toHaveBeenCalledWith("remote-1", "/compact");
+    expect(h.pty.write.mock.calls[0]?.[4]).toEqual({ source: "plugin", principal: "acme.beads" });
+    expect(h.pty.submit).toHaveBeenCalledWith(
+      "remote-1",
+      "/compact",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme.beads" }
+    );
   });
 });
 

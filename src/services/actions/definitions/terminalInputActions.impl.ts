@@ -19,8 +19,12 @@ import {
 } from "@shared/utils/terminalKeys";
 import { UnactionableTargetError } from "@/services/actions/unactionableTarget";
 import { getTerminalInputBlock, getTerminalInputBlockMessage } from "@/services/terminal/inputGate";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
 
-export async function runTerminalSendKeys(args: z.infer<typeof SendKeysArgsSchema>) {
+export async function runTerminalSendKeys(
+  args: z.infer<typeof SendKeysArgsSchema>,
+  writer?: TerminalInputWriter
+) {
   const { terminalId, choose } = args;
   const state = usePanelStore.getState();
   const panel = Object.hasOwn(state.panelsById, terminalId)
@@ -83,7 +87,7 @@ export async function runTerminalSendKeys(args: z.infer<typeof SendKeysArgsSchem
           : `${why} ${pressed.length} of ${keys.length} keys were sent (${pressed.join(", ")}); the rest weren't. Read the screen before pressing more, and never resend the whole sequence.`
       );
     }
-    terminalClient.write(terminalId, keySequence(key));
+    terminalClient.write(terminalId, keySequence(key), writer);
     pressed.push(key);
   }
   // A wrong key on a dialog (Quit instead of Continue) shows up here, a

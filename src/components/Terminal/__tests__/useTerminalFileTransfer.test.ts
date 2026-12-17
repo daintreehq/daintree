@@ -372,7 +372,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/tmp/daintree-clipboard/clipboard-123-abc.png")} `
+      `${quoteLaunchArgOptional("/tmp/daintree-clipboard/clipboard-123-abc.png")} `,
+      { source: "person" }
     );
     // Lands on its own once saved, like a drop, so it can't make another
     // transfer still landing here look overtaken by the user.
@@ -441,7 +442,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/tmp/daintree clipboard/my screenshot.png")} `
+      `${quoteLaunchArgOptional("/tmp/daintree clipboard/my screenshot.png")} `,
+      { source: "person" }
     );
   });
 
@@ -451,7 +453,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${formatAtFileToken("/tmp/daintree-clipboard/clipboard-123-abc.png")} `
+      `${formatAtFileToken("/tmp/daintree-clipboard/clipboard-123-abc.png")} `,
+      { source: "person" }
     );
   });
 
@@ -551,7 +554,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/Users/test/document.pdf")} ${quoteLaunchArgOptional("/Users/test/script.sh")} `
+      `${quoteLaunchArgOptional("/Users/test/document.pdf")} ${quoteLaunchArgOptional("/Users/test/script.sh")} `,
+      { source: "person" }
     );
     // A drop landing on its own is activity, not the user changing the input.
     expect(terminalInstanceService.notifyUserInput).toHaveBeenCalledWith("term-1", "", {
@@ -566,7 +570,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/Users/test/my file.pdf")} `
+      `${quoteLaunchArgOptional("/Users/test/my file.pdf")} `,
+      { source: "person" }
     );
   });
 
@@ -576,7 +581,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/Users/test/resolved.pdf")} `
+      `${quoteLaunchArgOptional("/Users/test/resolved.pdf")} `,
+      { source: "person" }
     );
   });
 
@@ -621,7 +627,8 @@ describe("useTerminalFileTransfer hook", () => {
 
       expect(terminalClient.write).toHaveBeenCalledWith(
         "term-1",
-        `${formatAtFileToken("/Users/test/src/App.tsx")} `
+        `${formatAtFileToken("/Users/test/src/App.tsx")} `,
+        { source: "person" }
       );
     }
   );
@@ -637,7 +644,8 @@ describe("useTerminalFileTransfer hook", () => {
 
     expect(terminalClient.write).toHaveBeenCalledWith(
       "term-1",
-      `${quoteLaunchArgOptional("/Users/test/src/App.tsx")} `
+      `${quoteLaunchArgOptional("/Users/test/src/App.tsx")} `,
+      { source: "person" }
     );
   });
 
@@ -2747,7 +2755,8 @@ describe("useTerminalFileTransfer hook", () => {
       expect(window.electron.clipboard.saveImage).toHaveBeenCalledTimes(1);
       expect(terminalClient.write).toHaveBeenCalledWith(
         "term-1",
-        `${quoteLaunchArgOptional("/tmp/daintree-clipboard/clipboard-123-abc.png")} `
+        `${quoteLaunchArgOptional("/tmp/daintree-clipboard/clipboard-123-abc.png")} `,
+        { source: "person" }
       );
     });
 

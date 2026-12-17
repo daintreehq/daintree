@@ -140,6 +140,22 @@ describe("voiceInput.stopAndSend (#14920)", () => {
   });
 });
 
+describe("voiceInput.stopAndSend from anything but a person (#18528)", () => {
+  it.each(["agent", "plugin", undefined] as const)("sends nothing for %s", async (source) => {
+    const actions: ActionRegistry = new Map();
+    registerVoiceActions(actions);
+    stopAndSend.mockClear();
+    const definition = actions.get("voiceInput.stopAndSend")!();
+
+    await expect(
+      definition.run(undefined, { dispatchSource: source } as ActionContext)
+    ).rejects.toThrow("Only a person can send a dictated prompt");
+
+    expect(stopAndSend).not.toHaveBeenCalled();
+    expect(definition.denyPluginDispatch).toBe(true);
+  });
+});
+
 describe("dictation locks and recalls only a pane with a composer (#14955)", () => {
   beforeEach(() => {
     dictatable.clear();

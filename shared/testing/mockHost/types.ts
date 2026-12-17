@@ -56,6 +56,7 @@ import type {
   PluginWorktreeSetupStepHandler,
   PluginWorktreesResult,
   PluginAgentSnapshot,
+  PluginTerminalInputEvent,
   PluginTerminalLifecycleEvent,
   PluginAgentPane,
   PluginAllAgentsSnapshot,
@@ -550,6 +551,14 @@ export interface MockHostState {
    * host does — and, failing closed, events with no `workspaceId` at all.
    */
   simulateTerminalLifecycleChange(event: PluginTerminalLifecycleEvent): void;
+
+  /**
+   * Push one write's sender to every `onDidReceiveTerminalInput` subscriber,
+   * frozen and re-projected through the production allowlist: a source it
+   * doesn't recognise arrives as `unknown`. A project plugin's mock drops input
+   * to any other workspace's terminals, and input with no `workspaceId`.
+   */
+  simulateTerminalInput(event: PluginTerminalInputEvent): void;
 
   /**
    * Push a panel lifecycle transition to every `onDidChangePanelLifecycle`

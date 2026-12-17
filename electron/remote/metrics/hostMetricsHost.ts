@@ -32,6 +32,7 @@ import { agentWaitingOf } from "./agentWaiting.js";
 import { agentStopChangeOf, type AgentStopChange } from "./agentStops.js";
 import { createLogger } from "../../utils/logger.js";
 import { createKeyedLogLimiter } from "../../utils/keyedLogLimiter.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 
 const logger = createLogger("main:hostMetricsHost");
 const logLimiter = createKeyedLogLimiter();
@@ -73,7 +74,8 @@ export interface MetricsHostDeps {
     terminalId: string,
     text: string,
     caller: FleetCaller,
-    opId: string | null
+    opId: string | null,
+    writer?: TerminalInputWriter
   ): Promise<void>;
   listWorktrees(): Promise<HostWorktreeReport>;
   /** This host's terminals and running operations: what a restart would end here. */
@@ -289,8 +291,14 @@ export function installHostMetricsHostWith(
     session.registerCallHandler(
       MetricsLinkMethod.SUBMIT_FLEET,
       SubmitFleetPayloadSchema,
-      async ({ terminalId, text, opId }) => {
-        await deps.submitFleet(terminalId, text, { kind: "remote", sessionId }, opId ?? null);
+      async ({ terminalId, text, opId, writer }) => {
+        await deps.submitFleet(
+          terminalId,
+          text,
+          { kind: "remote", sessionId },
+          opId ?? null,
+          writer
+        );
         return null;
       }
     );

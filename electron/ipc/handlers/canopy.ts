@@ -149,6 +149,7 @@ import { getDefaultPanelTitle } from "../../../shared/config/panelKindRegistry.j
 import type { FleetRunRow } from "../../../shared/types/ipc/fleet.js";
 import type { PanelLocation } from "../../../shared/types/panel.js";
 import { CANOPY_TRASH_LIMIT, TRASH_TTL_MS } from "../../../shared/config/trash.js";
+import { PERSON_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 
 const MAX_INPUT_LENGTH = 64_000;
 const MAX_SUBMIT_LENGTH = 100_000;
@@ -1846,12 +1847,20 @@ function assertSubmission(ctx: IpcContext, text: unknown, imagePaths: unknown): 
   }
 }
 
+/** Only a person's own message in a Canopy composer comes through here. */
 function submitTo(runId: string, text: string, imagePaths: string[] | undefined): void {
-  if (imagePaths !== undefined && imagePaths.length > 0) {
-    requirePtyClient().submit(runId, text, undefined, undefined, undefined, imagePaths);
-  } else {
-    requirePtyClient().submit(runId, text);
-  }
+  requirePtyClient().submit(
+    runId,
+    text,
+    undefined,
+    undefined,
+    undefined,
+    imagePaths !== undefined && imagePaths.length > 0 ? imagePaths : undefined,
+    undefined,
+    undefined,
+    undefined,
+    PERSON_WRITER
+  );
 }
 
 function assertDrivesRun(ctx: IpcContext, runId: string): void {
@@ -2223,17 +2232,27 @@ export const canopyNamespace = defineIpcNamespace({
       });
     }),
 
-    /** Raw keystrokes from the live view, for the terminal it is streaming. */
+    /**
+     * Raw keystrokes from the live view, for the terminal it is streaming.
+     * `typed` says a person typed or pasted them (#18528); a view that doesn't
+     * say leaves them nobody's.
+     */
     terminalInput: op(
       CANOPY_METHOD_CHANNELS.terminalInput,
-      async (ctx, watchId: number, data: string): Promise<void> => {
+      async (ctx, watchId: number, data: string, typed?: boolean): Promise<void> => {
         if (typeof data !== "string" || data.length === 0 || data.length > MAX_INPUT_LENGTH) {
           throw new Error("Invalid input");
         }
         const watched = requireWatched(ctx.webContentsId, watchId);
         assertMayType(watched);
         assertDrivesRun(ctx, watched.runId);
-        requirePtyClient().write(watched.runId, data);
+        requirePtyClient().write(
+          watched.runId,
+          data,
+          undefined,
+          undefined,
+          typed === true ? PERSON_WRITER : undefined
+        );
         // Return submits a line: the user has answered what the screen showed.
         if (!watched.assistant && terminalAnswerOf(data) === "submit") {
           service?.noteUserSent(watched.runId, watched.spawnedAt);
@@ -2295,7 +2314,7 @@ export const canopyNamespace = defineIpcNamespace({
         assertMayType(watched);
         assertDrivesRun(ctx, watched.runId);
         claimWatchedSize(ctx.webContentsId, watchId);
-        requirePtyClient().sendKey(watched.runId, key);
+        requirePtyClient().sendKey(watched.runId, key, PERSON_WRITER);
         if (!watched.assistant && key === "enter") {
           service?.noteUserSent(watched.runId, watched.spawnedAt);
           service?.markHandled(watched.runId, watched.spawnedAt);

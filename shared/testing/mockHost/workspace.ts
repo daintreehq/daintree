@@ -15,6 +15,7 @@ import {
 } from "../../utils/pluginProjectAgentsSnapshot.js";
 import { pluginFocusedPanelEquals, toPluginFocusedPanel } from "../../utils/pluginFocusedPanel.js";
 import { toPluginProjectPresence } from "../../utils/pluginProjectPresence.js";
+import { toPluginTerminalInputEvent } from "../../utils/pluginTerminalInput.js";
 import { toPluginTerminalLifecycleEvent } from "../../utils/pluginTerminalLifecycle.js";
 import { isProjectWorkspaceId } from "../../utils/workspaceIds.js";
 import {
@@ -29,6 +30,7 @@ import type {
   PluginWorktreesChange,
   PluginWorktreesResult,
   PluginAgentSnapshot,
+  PluginTerminalInputEvent,
   PluginTerminalLifecycleEvent,
   PluginAgentPane,
   PluginAgentPaneObservation,
@@ -77,6 +79,7 @@ export type WorkspaceMembers = Pick<
   | "runRecipe"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -93,6 +96,7 @@ export type WorkspaceMembers = Pick<
   | "simulateWorktreesResult"
   | "simulateAgentStateChange"
   | "simulateTerminalLifecycleChange"
+  | "simulateTerminalInput"
   | "simulatePanelLifecycleChange"
   | "simulateSystemWake"
   | "simulateAgentsChange"
@@ -262,6 +266,7 @@ export function createWorkspaceFacet(
 
   let lastAgentSnapshot: PluginAgentSnapshot | null = null;
   const agentStateSubs = new Set<(snapshot: PluginAgentSnapshot) => void>();
+  const terminalInputSubs = new Set<(event: PluginTerminalInputEvent) => void>();
   const terminalLifecycleSubs = new Set<(event: PluginTerminalLifecycleEvent) => void>();
   const panelLifecycleSubs = new Set<(event: PluginPanelLifecycleEvent) => void>();
   const systemWakeSubs = new Set<(event: PluginSystemWakeEvent) => void>();
@@ -725,6 +730,18 @@ export function createWorkspaceFacet(
       };
       return Promise.resolve(dispose);
     },
+    onDidReceiveTerminalInput(callback) {
+      if (!capabilities.has("terminal:input-provenance")) {
+        throw new Error(
+          `PERMISSION_REQUIRED: onDidReceiveTerminalInput requires "terminal:input-provenance", which is not declared in manifest.capabilities`
+        );
+      }
+      const subscription = (event: PluginTerminalInputEvent) => callback(event);
+      terminalInputSubs.add(subscription);
+      return Promise.resolve(() => {
+        terminalInputSubs.delete(subscription);
+      });
+    },
     onDidChangeAllAgents(callback, subscribeOptions) {
       assertMockCanReadAllAgents("onDidChangeAllAgents");
       subscriptionOptions.push({
@@ -890,6 +907,14 @@ export function createWorkspaceFacet(
       }
       if (mockProjectId !== null && projected.workspaceId !== mockProjectId) return;
       for (const cb of [...terminalLifecycleSubs]) cb(projected);
+    },
+    simulateTerminalInput(event) {
+      const projected = toPluginTerminalInputEvent(event);
+      if (projected === null) {
+        throw new Error("simulateTerminalInput: not a well-formed terminal input event");
+      }
+      if (mockProjectId !== null && projected.workspaceId !== mockProjectId) return;
+      for (const cb of [...terminalInputSubs]) cb(projected);
     },
     simulatePanelLifecycleChange(event) {
       // Frozen like production delivery, so a plugin that mutates the event

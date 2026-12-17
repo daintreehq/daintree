@@ -230,6 +230,8 @@ describe("rendererBridge — drive target and no-frontend dispatch", () => {
         args: {},
         confirmed: false,
         sessionOrigin: "external",
+        // Whatever it writes to a terminal is the assistant's (#18528).
+        inputWriter: { source: "assistant" },
         context,
         // In Host mode the lease hears of each change it makes (#15918).
         checkWrite: expect.any(Function),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TerminalInputWriterFieldSchema } from "../../schemas/terminalInputWriter.js";
 import { MAX_TERMINAL_GRID_DIMENSION } from "../../../shared/types/terminal.js";
 
 /**
@@ -25,6 +26,8 @@ export const TerminalInPortMessageSchema = z.discriminatedUnion("type", [
     id: terminalId,
     data: z.string().max(4 * 1024 * 1024),
     traceId: z.string().max(256).optional(),
+    /** Who sent it (#18528). A host that predates it drops it, and names nobody. */
+    writer: TerminalInputWriterFieldSchema,
   }),
   z.object({
     type: z.literal("resize"),

@@ -275,7 +275,9 @@ describe("getTerminalWhenDone live wiring", () => {
       undefined,
       undefined,
       null,
-      "run"
+      "run",
+      undefined,
+      { source: "daintree" }
     );
     expect(state.broadcast).toHaveBeenCalledWith(PROJECT, CHANNELS.TERMINAL_WHEN_DONE_CHANGED, {
       terminalId: TERMINAL,

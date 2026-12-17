@@ -41,6 +41,7 @@ import {
 import type { LocalRestartTerminals } from "./hostMetricsHost.js";
 import type { HostRestartProject } from "../../../shared/types/ipc/remoteHosts.js";
 import { getOperationRegistry } from "../../services/operations/index.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 
 /**
  * Who is asking to submit: a Shell attached over a link, known by the session
@@ -229,10 +230,11 @@ export function submitLocalFleet(
   terminalId: string,
   text: string,
   caller: FleetCaller,
-  opId: string | null = null
+  opId: string | null = null,
+  writer?: TerminalInputWriter
 ): Promise<void> {
   const id = normalizeFleetOpId(opId);
-  const work = () => submitNow(terminalId, text, caller);
+  const work = () => submitNow(terminalId, text, caller, writer);
   return id === null ? work() : ledger.run(id, terminalId, text, work);
 }
 
@@ -251,7 +253,12 @@ export function callerDrives(
     : isSessionEndpoint(caller.sessionId, holder.endpointId);
 }
 
-async function submitNow(terminalId: string, text: string, caller: FleetCaller): Promise<void> {
+async function submitNow(
+  terminalId: string,
+  text: string,
+  caller: FleetCaller,
+  writer: TerminalInputWriter | undefined
+): Promise<void> {
   if (text.length === 0 || text.length > MAX_FLEET_SUBMIT_CHARS) {
     throw refuse("VALIDATION", "Fleet prompt is empty or too large");
   }
@@ -277,7 +284,18 @@ async function submitNow(terminalId: string, text: string, caller: FleetCaller):
       `That project is being driven from ${holder.clientName}.`
     );
   }
-  pty.submit(terminalId, text);
+  pty.submit(
+    terminalId,
+    text,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    writer
+  );
 }
 
 function observationOf(run: HostWorktreeRun | undefined): HostWorktreeObservation | null {

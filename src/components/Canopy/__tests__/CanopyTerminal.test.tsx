@@ -32,7 +32,8 @@ const xterm = vi.hoisted(() => ({
     /** The Unicode version each write landed under. */
     widths: string[];
     resizes: Array<[number, number]>;
-    emitData: (data: string) => void;
+    /** `typed` when xterm's own user-input event comes before it, as for a keystroke. */
+    emitData: (data: string, typed?: boolean) => void;
     options: Record<string, unknown>;
     /** What the program has drawn: the shown screen's text from its top row, and the cursor's row. */
     draw: (screen: string[], cursorRow: number, cursorShown?: boolean) => void;
@@ -62,6 +63,15 @@ vi.mock("@xterm/xterm", () => ({
       },
     };
     private onDataListener: ((data: string) => void) | null = null;
+    private userInputListener: (() => void) | null = null;
+    _core = {
+      coreService: {
+        onUserInput: (listener: () => void) => {
+          this.userInputListener = listener;
+          return { dispose: () => (this.userInputListener = null) };
+        },
+      },
+    };
     private renderListeners = new Set<(rows: { start: number; end: number }) => void>();
     private bufferListeners = new Set<(buffer: { type: "normal" | "alternate" }) => void>();
     private dimensionListeners = new Set<() => void>();
@@ -87,7 +97,10 @@ vi.mock("@xterm/xterm", () => ({
         writes: [],
         widths: [],
         resizes: [],
-        emitData: (data) => this.onDataListener?.(data),
+        emitData: (data, typed = false) => {
+          if (typed) this.userInputListener?.();
+          this.onDataListener?.(data);
+        },
         options: this.options,
         draw: (screen, cursorRow, cursorShown = true) => {
           this.screen = screen;
@@ -382,7 +395,7 @@ describe("CanopyTerminal", () => {
 
     fireEvent.keyDown(frame, { key: "y" });
     xterm.current!.emitData("y");
-    expect(terminalInput).toHaveBeenCalledWith(7, "y");
+    expect(terminalInput).toHaveBeenCalledWith(7, "y", false);
   });
 
   it("takes text an input method composes, which xterm sends a task after the composition ends", async () => {
@@ -390,9 +403,9 @@ describe("CanopyTerminal", () => {
     await open({ watchId: 7, snapshot: { data: "", cols: 80, rows: 24 } });
     fireEvent.compositionEnd(frame, { data: "é" });
     // xterm's own composition timer, queued after the gesture's.
-    setTimeout(() => xterm.current!.emitData("é"), 0);
+    setTimeout(() => xterm.current!.emitData("é", true), 0);
     await act(() => new Promise((resolve) => setTimeout(resolve, COMPOSITION_SENT_MS)));
-    expect(terminalInput).toHaveBeenCalledWith(7, "é");
+    expect(terminalInput).toHaveBeenCalledWith(7, "é", true);
   });
 
   it("never sends the terminal's own replies, even inside a gesture", async () => {
@@ -401,11 +414,11 @@ describe("CanopyTerminal", () => {
     fireEvent.keyDown(frame, { key: "y" });
     // A cursor-position report parsed while the key was going in.
     xterm.current!.emitData("\x1b[24;1R");
-    xterm.current!.emitData("y");
+    xterm.current!.emitData("y", true);
     // Focusing the view tells the agent nothing.
     fireEvent.mouseDown(frame);
     xterm.current!.emitData("\x1b[I");
-    expect(terminalInput.mock.calls).toEqual([[7, "y"]]);
+    expect(terminalInput.mock.calls).toEqual([[7, "y", true]]);
   });
 
   describe("a drag the program reports", () => {
@@ -480,9 +493,9 @@ describe("CanopyTerminal", () => {
       fireEvent.mouseUp(document.body, { button: 0, buttons: 0 });
 
       expect(terminalInput.mock.calls).toEqual([
-        [7, PRESS],
-        [7, MOTION],
-        [7, RELEASE],
+        [7, PRESS, false],
+        [7, MOTION, false],
+        [7, RELEASE, false],
       ]);
     });
 
@@ -496,10 +509,10 @@ describe("CanopyTerminal", () => {
       fireEvent.mouseUp(document.body, { button: 1, buttons: 0 });
 
       expect(terminalInput.mock.calls).toEqual([
-        [7, PRESS],
-        [7, RELEASE],
-        [7, MIDDLE_MOTION],
-        [7, RELEASE],
+        [7, PRESS, false],
+        [7, RELEASE, false],
+        [7, MIDDLE_MOTION, false],
+        [7, RELEASE, false],
       ]);
     });
 
@@ -509,7 +522,7 @@ describe("CanopyTerminal", () => {
       fireEvent.mouseMove(document.body, { buttons: 1 });
       fireEvent.mouseUp(document.body, { button: 0, buttons: 0 });
       await nextTask();
-      expect(terminalInput.mock.calls.at(-1)).toEqual([7, RELEASE]);
+      expect(terminalInput.mock.calls.at(-1)).toEqual([7, RELEASE, false]);
       terminalInput.mockClear();
 
       fireEvent.mouseMove(document.body, { buttons: 1 });
@@ -520,8 +533,8 @@ describe("CanopyTerminal", () => {
       await pressIn(inner);
       fireEvent.mouseMove(document.body, { buttons: 1 });
       expect(terminalInput.mock.calls).toEqual([
-        [7, PRESS],
-        [7, MOTION],
+        [7, PRESS, false],
+        [7, MOTION, false],
       ]);
     });
 
@@ -530,7 +543,7 @@ describe("CanopyTerminal", () => {
       await pressIn(inner);
       fireEvent.mouseMove(document.body, { buttons: 1 });
       await nextTask();
-      expect(terminalInput.mock.calls.at(-1)).toEqual([7, MOTION]);
+      expect(terminalInput.mock.calls.at(-1)).toEqual([7, MOTION, false]);
       terminalInput.mockClear();
 
       // The move that notices the button is up opens no gesture of its own.
@@ -546,7 +559,7 @@ describe("CanopyTerminal", () => {
 
       await pressIn(inner);
       fireEvent.mouseMove(document.body, { buttons: 1 });
-      expect(terminalInput.mock.calls.at(-1)).toEqual([7, MOTION]);
+      expect(terminalInput.mock.calls.at(-1)).toEqual([7, MOTION, false]);
     });
 
     it("sends nothing from a drag begun elsewhere that crosses the view", async () => {
@@ -581,7 +594,7 @@ describe("CanopyTerminal", () => {
       await nextTask();
       fireEvent.mouseMove(document.body, { buttons: 0 });
       xterm.current!.emitData(HOVER);
-      expect(terminalInput.mock.calls).toEqual([[7, HOVER]]);
+      expect(terminalInput.mock.calls).toEqual([[7, HOVER, false]]);
     });
 
     it("never sends the terminal's own replies in the middle of a drag", async () => {
@@ -596,8 +609,8 @@ describe("CanopyTerminal", () => {
       fireEvent.mouseMove(document.body, { buttons: 1 });
       document.removeEventListener("mousemove", replies);
       expect(terminalInput.mock.calls).toEqual([
-        [7, PRESS],
-        [7, MOTION],
+        [7, PRESS, false],
+        [7, MOTION, false],
       ]);
     });
 
@@ -627,9 +640,9 @@ describe("CanopyTerminal", () => {
     const { frame } = mount();
     await open({ watchId: 7, snapshot: { data: "", cols: 80, rows: 24 } });
     fireEvent.keyDown(frame, { key: "Process", keyCode: 229 });
-    setTimeout(() => xterm.current!.emitData("あ"), 0);
+    setTimeout(() => xterm.current!.emitData("あ", true), 0);
     await act(() => new Promise((resolve) => setTimeout(resolve, COMPOSITION_SENT_MS)));
-    expect(terminalInput).toHaveBeenCalledWith(7, "あ");
+    expect(terminalInput).toHaveBeenCalledWith(7, "あ", true);
   });
 
   it("opens a stream at once, but waits out a burst of selections for the one that settles", () => {
@@ -834,7 +847,7 @@ describe("CanopyTerminal", () => {
         // Hovering over a program that asks for every motion goes out as input.
         fireEvent.mouseMove(view.frame, { buttons: 0 });
         xterm.current!.emitData("\x1b[<35;14;5M");
-        expect(terminalInput).toHaveBeenCalledWith(7, "\x1b[<35;14;5M");
+        expect(terminalInput).toHaveBeenCalledWith(7, "\x1b[<35;14;5M", false);
         expect(terminalClaimSize).not.toHaveBeenCalled();
 
         fireEvent.keyDown(view.frame, { key: "y" });
@@ -1749,7 +1762,7 @@ describe("CanopyTerminal links, as the run's grid pane opens them (#15332)", () 
     await open({ watchId: 7, snapshot: { data: "", cols: 80, rows: 24 } });
     openMenu(frame);
     await act(async () => screen.getByText("Paste").click());
-    expect(terminalInput).toHaveBeenCalledWith(7, "ls");
+    expect(terminalInput).toHaveBeenCalledWith(7, "ls", true);
   });
 
   it("takes the size back for what it pastes from its menu (#16333)", async () => {
@@ -1765,7 +1778,7 @@ describe("CanopyTerminal links, as the run's grid pane opens them (#15332)", () 
     openMenu(frame);
     await act(async () => screen.getByText("Paste").click());
     expect(terminalClaimSize).toHaveBeenCalledWith(7);
-    expect(terminalInput).toHaveBeenCalledWith(7, "ls");
+    expect(terminalInput).toHaveBeenCalledWith(7, "ls", true);
   });
 
   it("answers Find itself, with a search of its own terminal, and sends the key nowhere", async () => {

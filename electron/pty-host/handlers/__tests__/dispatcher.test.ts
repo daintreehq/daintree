@@ -131,9 +131,10 @@ describe("createPtyHostMessageDispatcher", () => {
     const ctx = makeCtx();
     const dispatch = createPtyHostMessageDispatcher(ctx);
 
-    dispatch({ type: "write", id: "term-1", data: "hello", traceId: "t-1" });
+    const writer = { source: "assistant", principal: "abc" } as const;
+    dispatch({ type: "write", id: "term-1", data: "hello", traceId: "t-1", writer });
 
-    expect(ctx.ptyManager.write).toHaveBeenCalledWith("term-1", "hello", "t-1", undefined);
+    expect(ctx.ptyManager.write).toHaveBeenCalledWith("term-1", "hello", "t-1", undefined, writer);
   });
 
   it("forwards whose input a write from main is, and only a non-empty owner (#16094)", () => {
@@ -147,11 +148,11 @@ describe("createPtyHostMessageDispatcher", () => {
     }
 
     expect(vi.mocked(ctx.ptyManager.write).mock.calls).toEqual([
-      ["term-1", "\x1b", undefined, "principal-a"],
-      ["term-1", "\x1b", undefined, "principal-b"],
-      ["term-1", "\x1b", undefined, undefined],
-      ["term-1", "\x1b", undefined, undefined],
-      ["term-1", "\x1b", undefined, undefined],
+      ["term-1", "\x1b", undefined, "principal-a", undefined],
+      ["term-1", "\x1b", undefined, "principal-b", undefined],
+      ["term-1", "\x1b", undefined, undefined, undefined],
+      ["term-1", "\x1b", undefined, undefined, undefined],
+      ["term-1", "\x1b", undefined, undefined, undefined],
     ]);
   });
 

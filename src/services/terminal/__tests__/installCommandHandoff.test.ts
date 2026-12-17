@@ -242,7 +242,7 @@ describe("openInstallCommandInTerminal", () => {
     await vi.advanceTimersByTimeAsync(300);
 
     expect(await opened).toBe("t1");
-    expect(client.write).toHaveBeenCalledWith("t1", REQUEST.line);
+    expect(client.write).toHaveBeenCalledWith("t1", REQUEST.line, { source: "daintree" });
   });
 
   it("doesn't type into a prompt still being drawn", async () => {
@@ -384,7 +384,8 @@ describe("re-checking after the command runs", () => {
     expect(opened).toBe("t1");
     expect(client.write).toHaveBeenCalledWith(
       "t1",
-      formatForTerminalPaste("agent37 ssh setup", { bracketedPasteMode: true })
+      formatForTerminalPaste("agent37 ssh setup", { bracketedPasteMode: true }),
+      { source: "daintree" }
     );
     expect(__testing.watchCount()).toBe(0);
     await runCommand();

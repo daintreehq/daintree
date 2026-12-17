@@ -14,7 +14,9 @@ import {
   launchedAgentProject,
   type LaunchedAgentPty,
   sendKeysToLaunchedAgent,
+  submitFromPlugin,
   submitToLaunchedAgent,
+  pluginInputWriter,
   validateLaunchedAgentId,
   validateSendKeysCall,
 } from "./pluginLaunchedAgents.js";
@@ -103,6 +105,8 @@ import {
 } from "./pluginHostDeps.js";
 import type { PluginEventScope } from "./pluginEventScope.js";
 import type { PluginRendererDispatcher } from "./PluginRendererDispatcher.js";
+import { pluginTerminalInputEventOf } from "../../../shared/utils/pluginTerminalInput.js";
+import { observeTerminalInput } from "../pty/terminalInputFeed.js";
 
 const SEND_TO_AGENT_REFUSAL_REASON_SET = new Set<string>(SEND_TO_AGENT_REFUSAL_REASONS);
 
@@ -337,6 +341,7 @@ export function buildObservationHostApi(
   | "onDidChangeWorktrees"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -606,9 +611,9 @@ export function buildObservationHostApi(
       // submit defaults to false — stage-only (no Enter) is the default-safe
       // mode per #10558. submit:true appends Enter and runs the text.
       if (options?.submit === true) {
-        ptyClient.submit(terminalId, text);
+        submitFromPlugin(ptyClient, pluginId, terminalId, text);
       } else {
-        ptyClient.stage(terminalId, text);
+        ptyClient.stage(terminalId, text, pluginInputWriter(pluginId));
       }
     },
     // NOT revoke-guarded, like getAgentState: plugins list agents from command
@@ -740,7 +745,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("interrupt", id, (pty, admitWrite) =>
-          interruptLaunchedAgent(pty, id, admitWrite)
+          interruptLaunchedAgent(pty, pluginId, id, admitWrite)
         );
       },
       sendKeys: async (terminalId, input, options) => {
@@ -756,7 +761,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("sendKeys", id, (pty, admitWrite) =>
-          sendKeysToLaunchedAgent(pty, id, keys, admitWrite)
+          sendKeysToLaunchedAgent(pty, pluginId, id, keys, admitWrite)
         );
       },
       submit: async (terminalId, text, options) => {
@@ -778,7 +783,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("submit", id, (pty, admitWrite) =>
-          submitToLaunchedAgent(pty, id, text, admitWrite)
+          submitToLaunchedAgent(pty, pluginId, id, text, admitWrite)
         );
       },
     },
@@ -1095,6 +1100,39 @@ export function buildObservationHostApi(
         );
       };
       const unsub = events.on("terminal:lifecycle", handler);
+      const dispose = trackPluginDisposer(deps.pluginEventCleanups, pluginId, () => {
+        active = false;
+        unsub();
+      });
+      return Promise.resolve(dispose);
+    },
+    onDidReceiveTerminalInput: (callback) => {
+      if (isRevoked()) {
+        throw new Error(
+          `Plugin "${pluginId}" host revoked: onDidReceiveTerminalInput called after activate() returned or timed out`
+        );
+      }
+      if (!deps.declaredCapabilities(pluginId).has("terminal:input-provenance")) {
+        throw new Error(
+          `PERMISSION_REQUIRED: plugin "${pluginId}" onDidReceiveTerminalInput requires "terminal:input-provenance", which is not declared in manifest.capabilities`
+        );
+      }
+      // Each write is its own fact, so none is coalesced away.
+      const failures = createListenerFailureState();
+      let active = true;
+      const unsub = observeTerminalInput(({ terminalId, projectId, input }) => {
+        if (!active || !isBound()) return;
+        if (!isAgentEventForBoundProject(projectId)) return;
+        const event = pluginTerminalInputEventOf(input, { terminalId, workspaceId: projectId });
+        if (event === null) return;
+        invokeTrackedListener(
+          failures,
+          pluginId,
+          "onDidReceiveTerminalInput",
+          () => callback(event),
+          () => dispose()
+        );
+      });
       const dispose = trackPluginDisposer(deps.pluginEventCleanups, pluginId, () => {
         active = false;
         unsub();

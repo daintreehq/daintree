@@ -2,6 +2,7 @@ import { planChoice, type ChoicePlan } from "../../shared/utils/terminalChoice.j
 import { AppError } from "../utils/errorTypes.js";
 import { readPluginTerminalScreen } from "./plugin/pluginTerminalScreenRead.js";
 import type { PtyClient } from "./PtyClient.js";
+import { PERSON_WRITER } from "../../shared/utils/terminalInputWriter.js";
 
 export const MAX_ANSWER_LABEL_LENGTH = 200;
 /** Rows read to find the option being chosen; dialogs sit at the bottom. */
@@ -183,7 +184,8 @@ export async function answerRunByLabel(options: {
       }
       const refusal = stillAllowed();
       if (refusal !== null) throw answerRefused(refusal);
-      pty.write(runId, ANSWER_KEY_SEQUENCES[key] ?? key);
+      // The option was picked by a person, here or on their own device.
+      pty.write(runId, ANSWER_KEY_SEQUENCES[key] ?? key, undefined, undefined, PERSON_WRITER);
     }
   } finally {
     answering.delete(runId);

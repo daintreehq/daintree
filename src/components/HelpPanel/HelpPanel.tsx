@@ -110,6 +110,7 @@ import {
   useProjectAssistantIdentity,
 } from "@/store/assistantIdentityStore";
 import { displayIdentityName } from "@shared/utils/displayIdentity";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 // Only a window another device has taken control from shows it.
 const LazyHelpPanelControlBanner = lazy(() =>
@@ -1617,7 +1618,7 @@ export function HelpPanel({
                         );
                       }
                       if (key === "enter") reportCanopySent(terminalId);
-                      terminalClient.sendKey(terminalId, key);
+                      terminalClient.sendKey(terminalId, key, PERSON_WRITER);
                     }}
                   />
                 </Suspense>

@@ -580,7 +580,6 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `voiceInput.openRecentDictations` | Recover a recent dictation | safe | — |
 | `voiceInput.recallRecentTarget` | Toggle voice dictation on recent target | safe | `panelId` |
 | `voiceInput.rewriteSelection` | Rewrite selection by voice | safe | — |
-| `voiceInput.stopAndSend` | Stop voice dictation and send | safe | — |
 | `voiceInput.toggle` | Toggle voice dictation | safe | — |
 | `voiceInput.toggleAssistant` | Toggle voice dictation in assistant | safe | — |
 | `voiceInput.togglePause` | Pause or resume voice dictation | safe | — |

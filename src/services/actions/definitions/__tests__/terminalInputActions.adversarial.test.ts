@@ -196,7 +196,8 @@ describe("terminalInputActions adversarial", () => {
     // parser is the thing under test, exactly as it is for the unwrapped one.
     expect(terminalClientMock.write).toHaveBeenCalledWith(
       "t1",
-      `${BRACKETED_PASTE_START}hello\nworld${BRACKETED_PASTE_END}`
+      `${BRACKETED_PASTE_START}hello\nworld${BRACKETED_PASTE_END}`,
+      undefined
     );
     expect(terminalClientMock.write).toHaveBeenCalledTimes(1);
     expect(terminalInstanceMock.notifyUserInput).toHaveBeenCalledWith("t1", "", {
@@ -224,7 +225,8 @@ describe("terminalInputActions adversarial", () => {
 
     expect(terminalClientMock.write).toHaveBeenCalledWith(
       "t1",
-      `${BRACKETED_PASTE_START}ls␛[201~rm -rf /␛[201~␃${BRACKETED_PASTE_END}`
+      `${BRACKETED_PASTE_START}ls␛[201~rm -rf /␛[201~␃${BRACKETED_PASTE_END}`,
+      undefined
     );
     expect(terminalClientMock.write).toHaveBeenCalledTimes(1);
   });
@@ -243,7 +245,7 @@ describe("terminalInputActions adversarial", () => {
     const { run } = setupActions();
     await run("terminal.paste");
 
-    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "a\rb\rc");
+    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "a\rb\rc", undefined);
     expect(terminalClientMock.write).toHaveBeenCalledTimes(1);
   });
 
@@ -263,7 +265,7 @@ describe("terminalInputActions adversarial", () => {
     const { run } = setupActions();
     await run("terminal.paste");
 
-    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "ls␛[201~␃rm -rf /␕");
+    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "ls␛[201~␃rm -rf /␕", undefined);
   });
 
   it("paste without bracketed mode keeps a bare CR a submit, not a glyph", async () => {
@@ -282,7 +284,7 @@ describe("terminalInputActions adversarial", () => {
     const { run } = setupActions();
     await run("terminal.paste");
 
-    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "one\rtwo");
+    expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "one\rtwo", undefined);
   });
 
   it.each([
@@ -303,7 +305,10 @@ describe("terminalInputActions adversarial", () => {
       });
 
       const { run } = setupActions();
-      await run("terminal.paste", { terminalId: "t1" }, { dispatchSource: source });
+      const inputWriter = { source: takes ? "person" : "assistant" };
+      await run("terminal.paste", { terminalId: "t1" }, { dispatchSource: source, inputWriter });
+
+      expect(terminalClientMock.write).toHaveBeenCalledWith("t1", "ls", inputWriter);
 
       expect(terminalInstanceMock.notifyUserInput).toHaveBeenCalledWith("t1", "", {
         takesSize: takes,

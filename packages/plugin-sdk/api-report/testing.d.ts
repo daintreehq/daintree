@@ -2758,7 +2758,7 @@ interface PluginPanelActivity {
 }
 /** Value a plugin publishes to `when` clauses via {@link PluginHostApi.setContext}. */
 type PluginContextValue = boolean | string;
-declare const BUILT_IN_PLUGIN_CAPABILITIES: readonly ["fs:project-read", "fs:project-write", "fs:user-data-read", "fs:user-data-write", "network:fetch", "agent:invoke", "agent:read", "agent:register", "agent:input", "agent:launch-preset", "terminal:read", "git:read", "git:write", "clipboard:read", "clipboard:write", "shell:exec", "socket:connect", "mcp:expose", "project:dispatch", "host:dispatch", "panel:focus-read", "notification:os", "artifact:store", "preview:inspect"];
+declare const BUILT_IN_PLUGIN_CAPABILITIES: readonly ["fs:project-read", "fs:project-write", "fs:user-data-read", "fs:user-data-write", "network:fetch", "agent:invoke", "agent:read", "agent:register", "agent:input", "agent:launch-preset", "terminal:read", "terminal:input-provenance", "git:read", "git:write", "clipboard:read", "clipboard:write", "shell:exec", "socket:connect", "mcp:expose", "project:dispatch", "host:dispatch", "panel:focus-read", "notification:os", "artifact:store", "preview:inspect"];
 type BuiltInPluginCapability = (typeof BUILT_IN_PLUGIN_CAPABILITIES)[number];
 /** Third argument to {@link PluginHostApi.dispatch} (#13119). */
 interface PluginDispatchOptions {
@@ -3902,6 +3902,57 @@ interface PluginAgentSnapshot {
     /** Cumulative session token count; present only on `completed`/`exited` transitions. */
     readonly sessionTokens?: number;
     /** Unix timestamp in milliseconds when the transition was committed. */
+    readonly timestamp: number;
+}
+/**
+ * What reached a terminal, as {@link PluginTerminalInputEvent.kind} reports it:
+ *
+ * - `submit`: the write held an Enter outside a bracketed paste, whatever it
+ *   was pressed on. Choosing an option in a dialog with Enter is one, and so is
+ *   a paste of several lines into a program that takes no bracketed paste.
+ * - `paste`: text written whole, with no Enter after it: a paste, a dropped
+ *   file, or the body of a message just before the Enter that sends it.
+ * - `keys`: anything else, as it was pressed.
+ */
+type PluginTerminalInputKind = "keys" | "paste" | "submit";
+/**
+ * Who sent a terminal its input, as {@link PluginTerminalInputEvent.source}
+ * reports it. This is whose action wrote it, not who composed the words:
+ *
+ * - `person`: someone typed, pasted, or pressed a control that sends it.
+ * - `assistant`: an agent or MCP client sent it through Daintree's tools, the
+ *   Daintree Assistant included, whatever the text looks like.
+ * - `plugin`: a plugin sent it through the host API.
+ * - `daintree`: Daintree sent it by itself, such as a notice to a waiting agent.
+ * - `unknown`: the host can't say. Never read it as a person.
+ */
+type PluginTerminalInputSource = "person" | "assistant" | "plugin" | "daintree" | "unknown";
+/**
+ * One write a terminal took, as
+ * {@link PluginActivationApi.onDidReceiveTerminalInput} reports it. Frozen.
+ *
+ * Metadata only, and an explicit allowlist: never the text, its length, or
+ * which keys were pressed.
+ */
+interface PluginTerminalInputEvent {
+    /** The terminal's id, as {@link PluginTerminalLifecycleEventBase.terminalId}. */
+    readonly terminalId: string;
+    /**
+     * The workspace (project or scratch) that owns the terminal. Opaque: compare
+     * it, don't parse it. Absent for a terminal that belongs to no workspace.
+     */
+    readonly workspaceId?: string;
+    readonly kind: PluginTerminalInputKind;
+    readonly source: PluginTerminalInputSource;
+    /**
+     * Which assistant or plugin sent it: a plugin's id, or an opaque name that
+     * stays the same for one assistant session. Compare an assistant's, don't
+     * parse it. Absent when there is none to give, and always for a person.
+     */
+    readonly principal?: string;
+    /** Sent to several terminals at once, each of which reports its own event. */
+    readonly broadcast?: true;
+    /** Unix timestamp in milliseconds when the terminal took the input. */
     readonly timestamp: number;
 }
 /**
@@ -6107,6 +6158,35 @@ interface PluginActivationApi {
      */
     onDidChangeTerminalLifecycle(callback: (event: PluginTerminalLifecycleEvent) => void): Promise<() => void>;
     /**
+     * Hear who sends input to the terminals the plugin can see: a person, an
+     * assistant, a plugin or Daintree itself. The callback receives one frozen
+     * {@link PluginTerminalInputEvent} per write, in the order each terminal took
+     * them, with nothing coalesced. It never carries the text. Gated on
+     * `terminal:input-provenance`. A project plugin hears only its own project's
+     * terminals. Resolves to a disposer; calling it more than once is a no-op.
+     * Disposed automatically when the plugin is unloaded.
+     *
+     * A message is usually two events from one sender, its body as `paste` and
+     * then the Enter as `submit`; count `submit` events to count messages. Text a
+     * plugin or an assistant left in a terminal for a person to send is its own
+     * `paste`, and the person's Enter is a `submit` from `person`.
+     *
+     * Live only. Nothing is replayed on subscribe, and input is missed, never
+     * misattributed, in the instant before the subscription reaches the terminal
+     * host and while that host restarts. Replies a terminal gives a program by
+     * itself, focus changes and mouse reports are not input.
+     *
+     * Subscribing is revoke-guarded — call it during `activate()`. The callback
+     * itself fires for the plugin's whole lifetime.
+     *
+     * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare the
+     *   `terminal:input-provenance` capability, or if called after activation
+     *   resolves or times out (the host is revoked). In a worker only the revoke
+     *   check throws: a missing capability resolves to a disposer whose callback
+     *   never fires, and the refusal is logged in main.
+     */
+    onDidReceiveTerminalInput(callback: (event: PluginTerminalInputEvent) => void): Promise<() => void>;
+    /**
      * Subscribe to changes in the app-wide agent list that
      * {@link PluginAgentsApi.listAll} returns: a run added or removed, or one's
      * observed state, title or worktree changing, in any open project or scratch.
@@ -7655,6 +7735,13 @@ interface MockHostState {
      * host does — and, failing closed, events with no `workspaceId` at all.
      */
     simulateTerminalLifecycleChange(event: PluginTerminalLifecycleEvent): void;
+    /**
+     * Push one write's sender to every `onDidReceiveTerminalInput` subscriber,
+     * frozen and re-projected through the production allowlist: a source it
+     * doesn't recognise arrives as `unknown`. A project plugin's mock drops input
+     * to any other workspace's terminals, and input with no `workspaceId`.
+     */
+    simulateTerminalInput(event: PluginTerminalInputEvent): void;
     /**
      * Push a panel lifecycle transition to every `onDidChangePanelLifecycle`
      * subscriber. Use it to prove a plugin releases durable resources on

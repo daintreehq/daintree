@@ -11,6 +11,7 @@ import type {
   PluginPanelLifecycleEvent,
   PluginSystemWakeEvent,
 } from "../../../shared/types/plugin.js";
+import { toPluginTerminalInputEvent } from "../../../shared/utils/pluginTerminalInput.js";
 import { toPluginTerminalLifecycleEvent } from "../../../shared/utils/pluginTerminalLifecycle.js";
 import { toPluginFocusedPanel } from "../../../shared/utils/pluginFocusedPanel.js";
 import { toPluginProjectPresence } from "../../../shared/utils/pluginProjectPresence.js";
@@ -48,6 +49,7 @@ export type ObservationHostApi = Pick<
   | "getAgentState"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -283,6 +285,15 @@ export class PluginDevWorkerObservationFacet {
         // async listener's rejection, as it does for every sibling.
         const dispose = this.rpc.subscribe("terminal-lifecycle", (payload) => {
           const event = toPluginTerminalLifecycleEvent(payload);
+          return event === null ? undefined : callback(event);
+        });
+        return Promise.resolve(dispose);
+      },
+      onDidReceiveTerminalInput: (callback) => {
+        this.assertActivationOpen("onDidReceiveTerminalInput");
+        // Re-projected on arrival, as onDidChangeTerminalLifecycle is.
+        const dispose = this.rpc.subscribe("terminal-input", (payload) => {
+          const event = toPluginTerminalInputEvent(payload);
           return event === null ? undefined : callback(event);
         });
         return Promise.resolve(dispose);

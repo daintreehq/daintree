@@ -115,7 +115,7 @@ describe("send to agent, target without bracketed paste", () => {
     // included — none of it may reach the target's parser as bytes.
     sendFromSourceToTarget("ls\x1b[201~\x03rm -rf /\x15");
 
-    expect(writeMock).toHaveBeenCalledWith("b", "ls␛[201~␃rm -rf /␕");
+    expect(writeMock).toHaveBeenCalledWith("b", "ls␛[201~␃rm -rf /␕", { source: "person" });
     // Exactly one write: a raw send alongside the formatted one would satisfy
     // the assertion above, and at a parser boundary every write counts.
     expect(writeMock).toHaveBeenCalledTimes(1);
@@ -125,7 +125,7 @@ describe("send to agent, target without bracketed paste", () => {
   it("still submits each line, CRLF and bare CR alike", () => {
     sendFromSourceToTarget("one\r\ntwo\rthree\nfour");
 
-    expect(writeMock).toHaveBeenCalledWith("b", "one\rtwo\rthree\rfour");
+    expect(writeMock).toHaveBeenCalledWith("b", "one\rtwo\rthree\rfour", { source: "person" });
     expect(writeMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -162,7 +162,8 @@ describe("send to agent, wrapped and unreadable targets", () => {
 
     expect(writeMock).toHaveBeenCalledWith(
       "b",
-      `${BRACKETED_PASTE_START}one\r\ntwo\rthree␛[201~␃${BRACKETED_PASTE_END}`
+      `${BRACKETED_PASTE_START}one\r\ntwo\rthree␛[201~␃${BRACKETED_PASTE_END}`,
+      { source: "person" }
     );
     expect(writeMock).toHaveBeenCalledTimes(1);
     expect(notifyUserInputMock).toHaveBeenCalledWith("b");
@@ -176,7 +177,8 @@ describe("send to agent, wrapped and unreadable targets", () => {
 
     expect(writeMock).toHaveBeenCalledWith(
       "b",
-      `${BRACKETED_PASTE_START}ls␛[201~␃${BRACKETED_PASTE_END}`
+      `${BRACKETED_PASTE_START}ls␛[201~␃${BRACKETED_PASTE_END}`,
+      { source: "person" }
     );
     expect(writeMock).toHaveBeenCalledTimes(1);
     expect(notifyUserInputMock).not.toHaveBeenCalled();
@@ -195,7 +197,8 @@ describe("send to agent, wrapped and unreadable targets", () => {
 
       expect(writeMock).toHaveBeenCalledWith(
         "b",
-        `${BRACKETED_PASTE_START}ls␛[201~${BRACKETED_PASTE_END}`
+        `${BRACKETED_PASTE_START}ls␛[201~${BRACKETED_PASTE_END}`,
+        { source: "person" }
       );
       expect(writeMock).toHaveBeenCalledTimes(1);
       expect(notifyUserInputMock).not.toHaveBeenCalled();
