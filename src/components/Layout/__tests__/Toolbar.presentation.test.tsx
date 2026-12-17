@@ -36,6 +36,7 @@ function Harness() {
       onLaunchAgent={noop}
       onSettings={noop}
       hasWorkspace
+      hasSidebar
       agentAvailability={{} as CliAvailability}
       projectSwitcherPalette={projectSwitcherPalette}
     />

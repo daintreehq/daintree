@@ -19,7 +19,11 @@ import { logDebug } from "@/utils/logger";
 import { noteViewSwitch } from "@/utils/switchTrace";
 import { PERF_MARKS } from "@shared/perf/marks";
 import { isRendererPerfCaptureEnabled, markRendererPerformance } from "@/utils/performance";
-import { getFleetArmedIds, getFleetLastArmedId } from "./storeAccessors";
+import {
+  getFleetArmedIds,
+  getFleetLastArmedId,
+  isCurrentProjectAwaitingClone,
+} from "./storeAccessors";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { pathComparisonKey } from "@shared/utils/path";
 import { isHostWindows } from "@/hooks/useHostPlatform";
@@ -30,6 +34,25 @@ import {
 } from "@/store/persistence/hostOwnedWrites";
 
 let createDialogOpenings = 0;
+
+/**
+ * Restore the worktree sidebar (only) before opening a dialog that needs it
+ * visible. The assistant gesture is left alone: dialogs don't depend on the
+ * assistant. The sidebar's xterm resize suppression is handled by a window event
+ * so the renderer side can call into sidebarToggle without forcing a circular
+ * import (sidebarToggle reads worktree state, which would otherwise require this
+ * store to depend on the lib).
+ */
+function restoreSidebarForDialog(): void {
+  if (!useFocusStore.getState().gestureSidebarHidden) return;
+  // No sidebar shows until the clone lands, so clearing the flag would only drop
+  // the user's choice to keep it hidden (#18532).
+  if (isCurrentProjectAwaitingClone()) return;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
+  }
+  useFocusStore.getState().clearSidebarGesture();
+}
 
 interface CreateDialogState {
   isOpen: boolean;
@@ -1295,18 +1318,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     }),
 
   openCreateDialog: (initialIssue = null, options) => {
-    // Restore the worktree sidebar (only) before opening a dialog that needs
-    // it visible. The assistant gesture is left alone — dialogs don't depend
-    // on the assistant. The sidebar's xterm resize suppression is handled by
-    // a window event so the renderer side can call into sidebarToggle without
-    // forcing a circular import (sidebarToggle reads worktree state, which
-    // would otherwise require this store to depend on the lib).
-    if (useFocusStore.getState().gestureSidebarHidden) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
-      }
-      useFocusStore.getState().clearSidebarGesture();
-    }
+    restoreSidebarForDialog();
     set({
       createDialog: {
         isOpen: true,
@@ -1339,18 +1351,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     })),
 
   openCreateDialogForPR: (pr) => {
-    // Restore the worktree sidebar (only) before opening a dialog that needs
-    // it visible. The assistant gesture is left alone — dialogs don't depend
-    // on the assistant. The sidebar's xterm resize suppression is handled by
-    // a window event so the renderer side can call into sidebarToggle without
-    // forcing a circular import (sidebarToggle reads worktree state, which
-    // would otherwise require this store to depend on the lib).
-    if (useFocusStore.getState().gestureSidebarHidden) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
-      }
-      useFocusStore.getState().clearSidebarGesture();
-    }
+    restoreSidebarForDialog();
     set({
       createDialog: {
         isOpen: true,
@@ -1376,18 +1377,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     }),
 
   openBulkCreateDialog: (selectedIssues, onComplete) => {
-    // Restore the worktree sidebar (only) before opening a dialog that needs
-    // it visible. The assistant gesture is left alone — dialogs don't depend
-    // on the assistant. The sidebar's xterm resize suppression is handled by
-    // a window event so the renderer side can call into sidebarToggle without
-    // forcing a circular import (sidebarToggle reads worktree state, which
-    // would otherwise require this store to depend on the lib).
-    if (useFocusStore.getState().gestureSidebarHidden) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
-      }
-      useFocusStore.getState().clearSidebarGesture();
-    }
+    restoreSidebarForDialog();
     set({
       bulkCreateDialog: {
         isOpen: true,
@@ -1400,18 +1390,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
   },
 
   openBulkCreateDialogForPRs: (selectedPRs, onComplete) => {
-    // Restore the worktree sidebar (only) before opening a dialog that needs
-    // it visible. The assistant gesture is left alone — dialogs don't depend
-    // on the assistant. The sidebar's xterm resize suppression is handled by
-    // a window event so the renderer side can call into sidebarToggle without
-    // forcing a circular import (sidebarToggle reads worktree state, which
-    // would otherwise require this store to depend on the lib).
-    if (useFocusStore.getState().gestureSidebarHidden) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
-      }
-      useFocusStore.getState().clearSidebarGesture();
-    }
+    restoreSidebarForDialog();
     set({
       bulkCreateDialog: {
         isOpen: true,
@@ -1429,18 +1408,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     })),
 
   openQuickCreate: (context) => {
-    // Restore the worktree sidebar (only) before opening a dialog that needs
-    // it visible. The assistant gesture is left alone — dialogs don't depend
-    // on the assistant. The sidebar's xterm resize suppression is handled by
-    // a window event so the renderer side can call into sidebarToggle without
-    // forcing a circular import (sidebarToggle reads worktree state, which
-    // would otherwise require this store to depend on the lib).
-    if (useFocusStore.getState().gestureSidebarHidden) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("daintree:suppress-sidebar-resizes"));
-      }
-      useFocusStore.getState().clearSidebarGesture();
-    }
+    restoreSidebarForDialog();
     set({
       quickCreate: {
         isOpen: true,

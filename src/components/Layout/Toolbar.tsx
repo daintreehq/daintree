@@ -173,11 +173,14 @@ interface ToolbarProps {
   onToggleProblems?: () => void;
   isFocusMode?: boolean;
   onToggleFocusMode?: () => void;
-  /**
-   * Whether this view owns a workspace of any kind. The sidebar toggle degrades
-   * to disabled without one — there is no slot for it to reveal (#11499).
-   */
+  /** Whether this view owns a workspace of any kind. */
   hasWorkspace: boolean;
+  /**
+   * Whether this view has a sidebar at all, shown or hidden. The sidebar toggle
+   * degrades to disabled without one: no workspace (#11499), or a project whose
+   * clone hasn't landed (#18532).
+   */
+  hasSidebar: boolean;
   agentAvailability?: CliAvailability;
   projectSwitcherPalette: UseProjectSwitcherPaletteReturn;
 }
@@ -191,6 +194,7 @@ export function Toolbar({
   isFocusMode = false,
   onToggleFocusMode,
   hasWorkspace,
+  hasSidebar,
   agentAvailability,
   projectSwitcherPalette,
 }: ToolbarProps) {
@@ -678,10 +682,10 @@ export function Toolbar({
     Record<string, { render: () => React.ReactNode; isAvailable: boolean }>
   >(
     () => ({
-      // Degraded rather than removed when there is no workspace: the welcome
-      // screen has no sidebar slot to reveal, so an enabled toggle would flip
-      // its own icon and aria-pressed over nothing (#11499). `aria-disabled`
-      // rather than `disabled` so the tooltip carrying the reason still opens
+      // Degraded rather than removed when there is no sidebar: the welcome
+      // screen and a cloning project have no slot to reveal, so an enabled toggle
+      // would flip its own icon and aria-pressed over nothing (#11499).
+      // `aria-disabled` rather than `disabled` so the tooltip carrying the reason still opens
       // — a browser drops pointer events on a disabled button. Label is
       // unchanged; only the tooltip explains.
       "sidebar-toggle": {
@@ -689,13 +693,13 @@ export function Toolbar({
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                {...(hasWorkspace ? sidebarHintHover : {})}
+                {...(hasSidebar ? sidebarHintHover : {})}
                 variant="ghost"
                 size="icon"
                 data-toolbar-item=""
                 data-sidebar-toggle=""
-                onClick={hasWorkspace ? onToggleFocusMode : undefined}
-                aria-disabled={!hasWorkspace || undefined}
+                onClick={hasSidebar ? onToggleFocusMode : undefined}
+                aria-disabled={!hasSidebar || undefined}
                 className={cn(
                   toolbarIconButtonClass,
                   "aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
@@ -708,12 +712,14 @@ export function Toolbar({
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              {hasWorkspace
+              {hasSidebar
                 ? createTooltipContent(
                     isFocusMode ? "Show sidebar" : "Hide sidebar",
                     sidebarShortcut
                   )
-                : "Open a project or scratch to use the sidebar"}
+                : hasWorkspace
+                  ? "Finish cloning the project to use the sidebar"
+                  : "Open a project or scratch to use the sidebar"}
             </TooltipContent>
           </Tooltip>
         ),
@@ -1020,6 +1026,7 @@ export function Toolbar({
       isFocusMode,
       onToggleFocusMode,
       hasWorkspace,
+      hasSidebar,
       agentAvailability,
       agentPins,
       onLaunchAgent,

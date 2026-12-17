@@ -33,7 +33,7 @@ vi.mock("@/store/viewWorkspaceId", () => ({
   getViewWorkspaceId: () => getViewWorkspaceId(),
 }));
 
-const { useWorkspaceRoot, getWorkspaceRoot } = await import("../useWorkspaceRoot");
+const { useWorkspaceRoot, useHasSidebar, getWorkspaceRoot } = await import("../useWorkspaceRoot");
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
@@ -177,6 +177,58 @@ describe("useWorkspaceRoot", () => {
     const { result } = renderHook(() => useWorkspaceRoot());
 
     expect(result.current?.id).toBe("proj-bg");
+  });
+});
+
+describe("useHasSidebar", () => {
+  const hasSidebar = () => renderHook(() => useHasSidebar()).result.current;
+
+  it("has none with no workspace", () => {
+    expect(hasSidebar()).toBe(false);
+  });
+
+  it("has one for a ready project and for a scratch", () => {
+    projectSlice = { projects: [], currentProject: makeProject() };
+    expect(hasSidebar()).toBe(true);
+
+    projectSlice = { projects: [], currentProject: null };
+    scratchSlice = { scratches: [], currentScratch: makeScratch() };
+    expect(hasSidebar()).toBe(true);
+  });
+
+  it.each(["cloning", "failed", "cancelled"] as const)(
+    "has none while the project's clone is %s, though the workspace resolves (#18532)",
+    (cloneState) => {
+      projectSlice = {
+        projects: [],
+        currentProject: makeProject({ cloneState }),
+      };
+
+      expect(hasSidebar()).toBe(false);
+      expect(renderHook(() => useWorkspaceRoot()).result.current).not.toBeNull();
+    }
+  );
+
+  it("answers for the view's own project, not one cloning in another window", () => {
+    const own = makeProject({ id: "proj-own" });
+    const cloning = makeProject({ id: "proj-cloning", cloneState: "cloning" });
+    getViewWorkspaceId.mockReturnValue("proj-own");
+    projectSlice = { projects: [own, cloning], currentProject: cloning };
+    expect(hasSidebar()).toBe(true);
+
+    getViewWorkspaceId.mockReturnValue("proj-cloning");
+    projectSlice = { projects: [own, cloning], currentProject: own };
+    expect(hasSidebar()).toBe(false);
+  });
+});
+
+describe("useHasSidebar between the checkout and the reload", () => {
+  it("has none while the canvas's copy of the project still shows the clone", () => {
+    const cloning = makeProject({ cloneState: "cloning" });
+    getViewWorkspaceId.mockReturnValue(cloning.id);
+    projectSlice = { projects: [makeProject()], currentProject: cloning };
+
+    expect(renderHook(() => useHasSidebar()).result.current).toBe(false);
   });
 });
 

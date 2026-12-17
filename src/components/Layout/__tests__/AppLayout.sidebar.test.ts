@@ -16,10 +16,10 @@ describe("AppLayout sidebar visibility — issue #5023 hide on welcome screen", 
     source = await fs.readFile(APP_LAYOUT_PATH, "utf-8");
   });
 
-  it("derives showSidebar from gestureSidebarHidden and the resolved workspace (issues #6659, #11499)", () => {
-    expect(source).toContain("const showSidebar = !layout.gestureSidebarHidden && hasWorkspace");
-    // Issue #11499: the gate is "is there a workspace", not "is there a
-    // project". A scratch has no Project row, so gating on `currentProject`
+  it("derives showSidebar from gestureSidebarHidden and whether the view has a sidebar (issues #6659, #11499, #18532)", () => {
+    expect(source).toContain("const showSidebar = !layout.gestureSidebarHidden && hasSidebar");
+    // Issue #11499: the gate starts from "is there a workspace", not "is
+    // there a project". A scratch has no Project row, so gating on `currentProject`
     // left the toolbar toggle and Cmd+B flipping aria-pressed over a slot that
     // could never mount. Any re-narrowing to the project alone is that bug.
     expect(source).not.toContain(
@@ -30,20 +30,22 @@ describe("AppLayout sidebar visibility — issue #5023 hide on welcome screen", 
     expect(source).not.toContain("const showSidebar = !layout.isFocusMode && currentProject");
   });
 
-  it("resolves the mount gate from the workspace, not the project (issue #11499)", () => {
+  it("resolves the workspace gate from the workspace, not the project (issue #11499)", () => {
     // `useWorkspaceRoot` answers for all three workspace kinds — git project,
     // folder opened without git, scratch — and returns null only on the welcome
     // screen, which is what still keeps the sidebar off there (#5023). Reading
     // any narrower store here is how the scratch case regresses.
     expect(source).toContain("const hasWorkspace = useWorkspaceRoot() !== null");
+    // `useHasSidebar` narrows that only by a clone that hasn't landed (#18532).
+    expect(source).toContain("const hasSidebar = useHasSidebar()");
   });
 
-  it("mounts the sidebar whenever a workspace is active so the width transition can run", () => {
+  it("mounts the sidebar whenever the view has one so the width transition can run", () => {
     // Issue #5697: the sidebar stays mounted in focus mode (width=0) so the
     // CSS width transition runs instead of an abrupt unmount. The render guard
-    // is `hasWorkspace`; visibility is driven by width via
+    // is `hasSidebar`; visibility is driven by width via
     // effectiveSidebarWidth and by macro focus via setVisibility(showSidebar).
-    expect(source).toMatch(/\{hasWorkspace && \(\s*\n\s*<ErrorBoundary[^>]*Sidebar/);
+    expect(source).toMatch(/\{hasSidebar && \(\s*\n\s*<ErrorBoundary[^>]*Sidebar/);
     // The mount gate must stay a distinct boolean from the visibility one —
     // collapsing them is exactly the #5697 unmount-in-focus-mode regression.
     expect(source).not.toMatch(/\{showSidebar && \(\s*\n\s*<ErrorBoundary[^>]*Sidebar/);
@@ -63,15 +65,15 @@ describe("AppLayout sidebar visibility — issue #5023 hide on welcome screen", 
       source.indexOf("const handleToggleSidebarRef")
     );
     expect(handler).not.toBe("");
-    expect(handler).toMatch(/if \(!hasWorkspace\) return;[\s\S]*setSidebarGestureHidden/);
+    expect(handler).toMatch(/if \(!hasSidebar\) return;[\s\S]*setSidebarGestureHidden/);
     // Stale-closure guard: without the dep the callback keeps an old answer.
-    expect(handler).toMatch(/\}, \[hasWorkspace,/);
+    expect(handler).toMatch(/\}, \[hasSidebar,/);
   });
 
-  it("tells the Toolbar whether a workspace exists so the toggle can degrade (issue #11499)", () => {
+  it("tells the Toolbar whether the view has a sidebar so the toggle can degrade (issue #11499)", () => {
     // Degrade, don't delete: the button stays put and explains itself in its
     // tooltip rather than vanishing from the toolbar.
-    expect(source).toContain("hasWorkspace={hasWorkspace}");
+    expect(source).toContain("hasSidebar={hasSidebar}");
   });
 
   it("mounts the project dialogs beside the toolbar, not inside the sidebar (issue #13773)", () => {
