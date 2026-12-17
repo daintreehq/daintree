@@ -148,6 +148,25 @@ describe("tour scenes", () => {
     }
   });
 
+  // Menus and dialogs stay mounted while hidden, so an anchor can be rendered
+  // and still be invisible when the pointer presses it.
+  it("files: every click lands on something showing", () => {
+    const chapter = TOUR_CHAPTERS.find((c) => c.id === "files")!;
+    const { cues } = resolveChapterTiming(chapter);
+    for (const step of FILES_CURSOR) {
+      if (!step.click || !("anchor" in step.at)) continue;
+      const t = cues[step.cue]! + (step.offset ?? 0) + 0.02;
+      const canvas = sceneAt("files", t);
+      const el = canvas.querySelector(`[data-tour-anchor="${step.at.anchor}"]`);
+      expect(el, `files@${t.toFixed(2)}: "${step.at.anchor}" exists`).not.toBeNull();
+      expect(
+        el!.closest(".opacity-0"),
+        `files@${t.toFixed(2)}: "${step.at.anchor}" is hidden when clicked`
+      ).toBeNull();
+      cleanup();
+    }
+  });
+
   // The toolbar's project pill names the selected worktree's branch; a frame
   // where they disagree teaches the wrong model of what a worktree is.
   it.each(APP_CHAPTERS)("%s: the toolbar branch is the selected worktree's branch", (id) => {

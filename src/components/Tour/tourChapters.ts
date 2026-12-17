@@ -64,9 +64,9 @@ export const TOUR_CHAPTERS: readonly TourChapter[] = [
     id: "files",
     title: "Your code, beside your agents",
     summary:
-      "Browse files opens the worktree's files beside your agents; drag one onto an agent to reference it. Copy context copies the whole worktree for a web chat.",
+      "Browse files opens the worktree's files beside your agents; drag one onto an agent to reference it. To copy the whole tree for another chat, open File tree options, then Copy context, then Copy full context.",
     narration:
-      "You don't need to leave Daintree to look at the code. [[open]] Browse files in the toolbar opens the current worktree's files in a panel, right beside your agents. [[pick]] Click any file to view its source, then [[ref]] drag it onto an agent's panel, and a [[drop]] reference to that file drops into the prompt bar, ready to send. And when you want a web chat like ChatGPT or Claude to see the whole codebase, click [[copy]] Copy context in the toolbar and choose [[full]] Copy full context. The entire worktree goes to your [[clipboard]] clipboard, ready to [[paste]] paste wherever you like.",
+      "You don't need to leave Daintree to look at the code. [[open]] Browse files in the toolbar opens the current worktree's files in a panel, right beside your agents. [[pick]] Click any file to view its source, then [[ref]] drag it onto an agent's panel, and a [[drop]] reference to that file drops into the prompt bar, ready to send. To copy the tree for another chat, open [[options]] File tree options in the file browser, choose [[copy]] Copy context, then [[full]] Copy full context. It goes to your [[clipboard]] clipboard, ready to [[paste]] paste wherever you like.",
   },
   {
     id: "preview",
