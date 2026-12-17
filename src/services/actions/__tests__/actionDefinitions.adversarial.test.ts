@@ -1354,9 +1354,19 @@ describe("worktree cycling respects sidebar order", () => {
 
   // The quick-state buckets read each agent's fleet run, joined by panel id.
   function seedWorkingRun(runId: string): void {
+    seedWorkingRuns(runId);
+  }
+
+  function seedWorkingRuns(...runIds: string[]): void {
     useFleetSnapshotStore.setState({
       snapshot: {
-        runs: [{ runId, workspaceId: "p1", spawnedAt: 0, cwd: "/repo", agentState: "working" }],
+        runs: runIds.map((runId) => ({
+          runId,
+          workspaceId: "p1",
+          spawnedAt: 0,
+          cwd: "/repo",
+          agentState: "working" as const,
+        })),
         changedAt: 0,
         degraded: false,
         lastSuccessfulAt: 0,
@@ -1509,8 +1519,9 @@ describe("worktree cycling respects sidebar order", () => {
     await actions.get("worktree.previous")!().run(undefined, {} as never);
     await actions.get("worktree.up")!().run(undefined, {} as never);
 
-    // Visible list: [main, wt-working]. Both actions must pick the same entry
-    // (last visible → wt-working) so cycle and directional navigation agree.
+    // Visible list: [wt-working] (idle main is hidden by the segment, as on the
+    // sidebar). Both actions must pick the same entry (last visible →
+    // wt-working) so cycle and directional navigation agree.
     expect(select.mock.calls[0]![0]).toBe("wt-working");
     expect(select.mock.calls[1]![0]).toBe("wt-working");
   });
@@ -1523,6 +1534,12 @@ describe("worktree cycling respects sidebar order", () => {
     ]);
     usePanelStore.setState({
       panelsById: {
+        "term-main": createTerminal({
+          id: "term-main",
+          worktreeId: "main",
+          agentState: "working",
+          detectedAgentId: "claude",
+        }),
         "term-working": createTerminal({
           id: "term-working",
           worktreeId: "wt-working",
@@ -1530,10 +1547,10 @@ describe("worktree cycling respects sidebar order", () => {
           detectedAgentId: "claude",
         }),
       },
-      panelIds: ["term-working"],
-      panelIdsByWorktreeId: { "wt-working": ["term-working"] },
+      panelIds: ["term-main", "term-working"],
+      panelIdsByWorktreeId: { main: ["term-main"], "wt-working": ["term-working"] },
     });
-    seedWorkingRun("term-working");
+    seedWorkingRuns("term-main", "term-working");
     useWorktreeFilterStore.setState({
       orderBy: "alpha",
       quickStateFilter: "working",
@@ -1542,7 +1559,8 @@ describe("worktree cycling respects sidebar order", () => {
     const select = spySelectWorktree();
 
     // wt-idle is the active worktree but is filtered out (quickStateFilter=working,
-    // alwaysShowActive=false). Visible list is [main, wt-working].
+    // alwaysShowActive=false). Visible list is [main, wt-working]: main has a
+    // working agent too, so the segment keeps it, as it keeps main's card.
     const actions = buildRegistry(registerWorktreeActions, {
       getActiveWorktreeId: () => "wt-idle",
     });
@@ -1585,8 +1603,8 @@ describe("worktree cycling respects sidebar order", () => {
     const actions = buildRegistry(registerWorktreeActions, {
       getActiveWorktreeId: () => "main",
     });
-    // Visible list with quickStateFilter=working: [main, wt-working] (main always shown,
-    // wt-idle filtered out). Forward from main selects wt-working.
+    // Visible list with quickStateFilter=working: [wt-working] (idle main and
+    // wt-idle filtered out, as on the sidebar). Forward from main selects wt-working.
     await actions.get("worktree.next")!().run(undefined, {} as never);
 
     expect(select).toHaveBeenCalledWith("wt-working");

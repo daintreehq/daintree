@@ -34,12 +34,19 @@ export type WorktreeHeadline = ComputedWorktreeHeadline & {
  * name when there is no branch to show. Returned raw: callers that need a
  * non-empty string supply their own fallback, because inventing one here would
  * put words in the mouth of every caller that renders this verbatim.
+ *
+ * `projectName` is the view's own project name (#18533), which a caller that
+ * names main by its project passes so main's fallback is the project rather
+ * than its folder. Ignored for every other worktree.
  */
-export function getWorktreeBranchLabel(worktree: Worktree | WorktreeState): string {
+export function getWorktreeBranchLabel(
+  worktree: Worktree | WorktreeState,
+  projectName?: string
+): string {
   // Detached HEAD keeps the pre-detach branch on the snapshot — a name the
   // worktree no longer has checked out — so main falls back to its own name.
-  if (worktree.isMainWorktree && (!worktree.branch || worktree.isDetached)) {
-    return worktree.name;
+  if (isMainWorktreeWithoutBranch(worktree)) {
+    return projectName || worktree.name;
   }
   return worktree.branch ?? worktree.name;
 }
@@ -63,6 +70,14 @@ export function getWorktreeQualifier(
   }
   if (worktree.branch && worktree.branch !== title) return worktree.branch;
   return worktree.name && worktree.name !== title ? worktree.name : null;
+}
+
+/**
+ * Main with no branch to show: none checked out, or a detached HEAD. Its row
+ * is then named rather than branched — by its folder, or by its project.
+ */
+export function isMainWorktreeWithoutBranch(worktree: Worktree | WorktreeState): boolean {
+  return !!(worktree.isMainWorktree && (!worktree.branch || worktree.isDetached));
 }
 
 /**
@@ -90,17 +105,27 @@ export function isMainWorktreeOnStandardBranch(worktree: Worktree | WorktreeStat
 /**
  * The title is passed in rather than read from the filter store, so this stays
  * pure and a caller with no title to hand gets the computed headline.
+ *
+ * `projectName` opts a surface into naming main by the view's project (#18533)
+ * wherever it would name it by its folder: a standard branch, no branch, or a
+ * detached HEAD. Main named that way is a `main` headline, so a caller sets it
+ * as a name rather than as a branch. A branch, issue or PR headline is left
+ * alone, and a caller that passes nothing keeps the folder.
  */
 export function getWorktreeHeadline(
   worktree: Worktree | WorktreeState,
-  customTitle?: string | null
+  customTitle?: string | null,
+  projectName?: string
 ): WorktreeHeadline {
-  const computed = getComputedWorktreeHeadline(worktree);
+  const computed = getComputedWorktreeHeadline(worktree, projectName);
   if (!customTitle) return computed;
   return { ...computed, label: customTitle, customTitle, computedLabel: computed.label };
 }
 
-function getComputedWorktreeHeadline(worktree: Worktree | WorktreeState): ComputedWorktreeHeadline {
+function getComputedWorktreeHeadline(
+  worktree: Worktree | WorktreeState,
+  projectName: string | undefined
+): ComputedWorktreeHeadline {
   // PR-originated worktrees (created from the PR dropdown, #8888) invert the
   // default issue-first headline. `sourcePrNumber` is the in-memory
   // discriminator seeded at creation time, and the headline renders even before
@@ -130,7 +155,11 @@ function getComputedWorktreeHeadline(worktree: Worktree | WorktreeState): Comput
   }
 
   if (isMainWorktreeOnStandardBranch(worktree)) {
-    return { kind: "main", label: worktree.name };
+    return { kind: "main", label: projectName || worktree.name };
+  }
+
+  if (projectName && isMainWorktreeWithoutBranch(worktree)) {
+    return { kind: "main", label: projectName };
   }
 
   return {

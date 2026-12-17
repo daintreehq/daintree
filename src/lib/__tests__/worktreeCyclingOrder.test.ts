@@ -263,8 +263,8 @@ describe("getVisibleWorktreesForCycling", () => {
     const ids = getVisibleWorktreesForCycling().map((w) => w.id);
     expect(ids).toContain("wt-working");
     expect(ids).not.toContain("wt-idle");
-    // main is always at the top, unaffected by quickStateFilter
-    expect(ids[0]).toBe("main");
+    // Main takes the segment as its sidebar card does: idle, it is hidden.
+    expect(ids).not.toContain("main");
   });
 
   it("applies the live text query filter to the main and scrollable worktrees", () => {
