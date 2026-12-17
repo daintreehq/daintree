@@ -18,7 +18,7 @@ beforeEach(() => {
   (window as SeededWindow).__DAINTREE_INITIAL_PROJECT__ = { id: mine.id };
   // A second window switched to its project: `currentProject` is broadcast to
   // every view, this one included.
-  useProjectStore.setState({ projects: [mine, theirs], currentProject: theirs });
+  useProjectStore.setState({ projects: [theirs, mine], currentProject: theirs });
 });
 
 afterEach(() => {
