@@ -3,6 +3,8 @@ import {
   canSelectAgentModel,
   getAgentDisplayTitle,
   getAgentPromptForm,
+  promptLaunchMode,
+  promptModeDeclinedMessage,
   getEffectiveAgentConfig,
   isRetiredAgentModel,
   PROMPT_FORM_PLACEHOLDER,
@@ -1167,10 +1169,18 @@ export function generateAgentCommand(
 
   const prompt = options?.initialPrompt?.trim();
   if (prompt) {
-    const form = getAgentPromptForm(
-      agentId,
-      (options?.interactive ?? true) ? "interactive" : "headless"
-    );
+    const form = getAgentPromptForm(agentId, promptLaunchMode(options?.interactive));
+    // Every launch builds its command here, so a declined mode is refused
+    // even on a path with no refusal of its own: dropping the prompt would
+    // open a pane that never gets the task.
+    if (!form) {
+      throw new Error(
+        promptModeDeclinedMessage(agentId ?? "", {
+          interactive: options?.interactive,
+          prompt,
+        })
+      );
+    }
     appendPromptForm(parts, registryArgsEnd, form, quoteLaunchPrompt(prompt));
   }
 

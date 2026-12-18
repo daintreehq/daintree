@@ -768,12 +768,34 @@ export interface AgentPromptForm {
    * Omitted means no limitation is recorded, not that the form was verified.
    */
   caveat?: "may-be-ignored" | "exits-after-reply";
+  /** Optional and changes nothing: only {@link AgentPromptFormDeclined}'s `false` declines. */
+  supported?: true;
 }
+
+/**
+ * A launch mode that takes no first prompt (#18536): a launch in it with a
+ * nonblank prompt is refused before a terminal opens, while one without a
+ * prompt launches as usual. Only the literal `false` declines, so a misspelt
+ * or omitted mode is never read as one.
+ */
+export interface AgentPromptFormDeclined {
+  supported: false;
+}
+
+/** One launch mode's entry in {@link AgentInitialPromptForm}. */
+export type AgentPromptModeForm = AgentPromptForm | AgentPromptFormDeclined;
 
 /** An agent's {@link AgentPromptForm} for each launch mode. */
 export interface AgentInitialPromptForm {
-  interactive: AgentPromptForm;
-  headless: AgentPromptForm;
+  interactive: AgentPromptModeForm;
+  headless: AgentPromptModeForm;
+}
+
+export type AgentPromptLaunchMode = "interactive" | "headless";
+
+/** Whether a mode's entry declines first prompts rather than giving a form. */
+export function isPromptFormDeclined(form: AgentPromptModeForm): form is AgentPromptFormDeclined {
+  return form.supported === false;
 }
 
 const POSITIONAL_PROMPT_FORM: AgentPromptForm = Object.freeze({
@@ -781,16 +803,73 @@ const POSITIONAL_PROMPT_FORM: AgentPromptForm = Object.freeze({
 });
 
 /**
+ * A declaration's form for `mode`: the declared form, a bare positional
+ * argument when nothing is declared, or `null` for a declined mode.
+ */
+function promptFormFor(
+  declared: AgentInitialPromptForm | undefined,
+  mode: AgentPromptLaunchMode
+): AgentPromptForm | null {
+  const form = declared?.[mode];
+  if (!form) return POSITIONAL_PROMPT_FORM;
+  return isPromptFormDeclined(form) ? null : form;
+}
+
+/**
  * How `agentId` takes a launch prompt in the given mode: its declared
- * {@link AgentConfig.initialPromptForm}, or a bare positional argument for an
- * agent that declares none.
+ * {@link AgentConfig.initialPromptForm}, a bare positional argument for an
+ * agent that declares none, or `null` for a mode the agent declines.
  */
 export function getAgentPromptForm(
   agentId: string | undefined,
-  mode: "interactive" | "headless"
-): AgentPromptForm {
-  const declared = agentId ? getEffectiveAgentConfig(agentId)?.initialPromptForm : undefined;
-  return declared?.[mode] ?? POSITIONAL_PROMPT_FORM;
+  mode: AgentPromptLaunchMode
+): AgentPromptForm | null {
+  return promptFormFor(
+    agentId ? getEffectiveAgentConfig(agentId)?.initialPromptForm : undefined,
+    mode
+  );
+}
+
+/** The launch mode a launch's `interactive` option selects, interactive when unset. */
+export function promptLaunchMode(interactive: boolean | undefined): AgentPromptLaunchMode {
+  return (interactive ?? true) ? "interactive" : "headless";
+}
+
+/**
+ * The refusal for a launch that carries a nonblank first prompt in a mode the
+ * agent declines (#18536), or `undefined` when the launch can go ahead. Names
+ * the agent id and the mode so a caller can choose a route the agent takes.
+ */
+export function promptModeDeclinedMessage(
+  agentId: string,
+  launch: { interactive?: boolean; prompt?: string }
+): string | undefined {
+  return declaredPromptModeRefusal(
+    agentId,
+    launch,
+    getEffectiveAgentConfig(agentId)?.initialPromptForm
+  );
+}
+
+/**
+ * {@link promptModeDeclinedMessage} against a declaration the caller read
+ * itself (main's catalog, where a view's copy can be missing or stale).
+ */
+export function declaredPromptModeRefusal(
+  agentId: string,
+  launch: { interactive?: boolean; prompt?: string },
+  declared: AgentInitialPromptForm | undefined
+): string | undefined {
+  if (!launch.prompt?.trim()) return undefined;
+  const mode = promptLaunchMode(launch.interactive);
+  if (promptFormFor(declared, mode) !== null) return undefined;
+  const other: AgentPromptLaunchMode = mode === "interactive" ? "headless" : "interactive";
+  return (
+    `Agent '${agentId}' takes no first prompt in ${mode} mode. ` +
+    (promptFormFor(declared, other) !== null
+      ? `Launch it with interactive: ${other === "interactive"} to send the prompt, or launch without a prompt.`
+      : `Launch it without a prompt.`)
+  );
 }
 
 /**

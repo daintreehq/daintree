@@ -12,6 +12,7 @@ import {
   canSelectAgentModel,
   getAgentPromptForm,
   getEffectiveAgentConfig,
+  promptModeDeclinedMessage,
 } from "../config/agentRegistry.js";
 import { assignmentReopensSession } from "../types/agentSettings.js";
 
@@ -114,6 +115,19 @@ export function launchModelRefusal(
 }
 
 /**
+ * Why a launch's first prompt can't be sent in its mode, or `undefined` when it
+ * can (#18536): the agent declared `{ supported: false }` for that mode. Only a
+ * nonblank prompt is refused, so a blank launch opens as before, and the
+ * launch never moves to the other mode on the caller's behalf.
+ */
+export function launchPromptModeRefusal(
+  agentId: string,
+  launch: { interactive?: boolean; prompt?: string }
+): string | undefined {
+  return promptModeDeclinedMessage(agentId, launch);
+}
+
+/**
  * Why a launch's verbatim flags would reach the agent as prompt text, or
  * `undefined` when they wouldn't (#18469). Caller flags join the command after
  * the prompt form, so behind a form's `--` the CLI reads them as positional
@@ -132,7 +146,7 @@ export function launchPromptFormRefusal(
   if (!launch.prompt?.trim()) return undefined;
   if (!launch.agentLaunchFlags?.some(Boolean)) return undefined;
   const mode = (launch.interactive ?? true) ? "interactive" : "headless";
-  if (!getAgentPromptForm(agentId, mode).args.includes("--")) return undefined;
+  if (!getAgentPromptForm(agentId, mode)?.args.includes("--")) return undefined;
   const name = getEffectiveAgentConfig(agentId)?.name ?? agentId;
   return `${name}'s ${mode} prompt form holds "--", and agentLaunchFlags follow the form, so the agent would read them as prompt text. Launch without the prompt, then send it with terminal.sendCommand.`;
 }

@@ -43,6 +43,7 @@ import {
   launchConversationSelectorRefusal,
   launchModelRefusal,
   launchPromptFormRefusal,
+  launchPromptModeRefusal,
   unknownAgentIdMessage,
 } from "@/utils/agentLaunchValidation";
 import { isAgentInstalled } from "@shared/utils/agentAvailability";
@@ -504,6 +505,8 @@ export const agentActionRuns = {
       agentLaunchFlags,
     });
     if (modelRefusal) throw new UnactionableTargetError(modelRefusal);
+    const promptModeRefusal = launchPromptModeRefusal(agentId, { interactive, prompt });
+    if (promptModeRefusal) throw new UnactionableTargetError(promptModeRefusal);
     const promptFormRefusal = launchPromptFormRefusal(agentId, {
       interactive,
       prompt,

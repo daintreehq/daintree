@@ -37,7 +37,8 @@ export async function refuseUnsupportedLaunchVersion(
     if (flagAt === -1) return;
     // A one-shot (`run <prompt>`) carries no inline flag, so one after its
     // subcommand is the prompt's own text.
-    const oneShot = config.initialPromptForm?.headless.args.find(
+    const headless = config.initialPromptForm?.headless;
+    const oneShot = (headless && "args" in headless ? headless.args : undefined)?.find(
       (arg) => arg !== PROMPT_FORM_PLACEHOLDER && !arg.startsWith("-")
     );
     if (oneShot !== undefined && launch.args.slice(0, flagAt).includes(oneShot)) return;

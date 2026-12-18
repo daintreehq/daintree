@@ -2451,10 +2451,19 @@ Declare it only when every CLI version you support takes the flag, because a ver
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `interactive` / `headless` | yes | The form for each launch mode. Declare both, and use `["{prompt}"]` for a mode that takes the prompt positionally. Recipe steps and launch entries launch interactively; `headless` is read by an `agent.launch` with `interactive: false`. |
+| `interactive` / `headless` | yes | The form for each launch mode, or `{ "supported": false }` for a mode your CLI can't take a first prompt in. Declare both, and use `["{prompt}"]` for a mode that takes the prompt positionally. Recipe steps and launch entries launch interactively; `headless` is read by an `agent.launch` with `interactive: false`. |
 | `args` | yes | Added after the arguments Daintree builds from the agent's `args`, preset and settings, only when the launch has a prompt. 1–20 entries, each 1–256 characters with no control characters. Exactly one entry is `{prompt}`, standing alone: the prompt replaces it, quoted as one argument, so `--task={prompt}` is rejected. No `{sessionId}` or `${…}` template; a value from your settings belongs in the agent's `args`. |
 | `subcommand` | no | `{ "name": "run", "replaces": "chat" }`. A launch with a prompt runs `name` in place of the first `replaces` among the agent's own `args`, which is the word an earlier option's value would be if it spelled the same, or straight after the command when they don't hold it. Both are single words of letters, digits, `.`, `_` or `-`, starting with a letter or digit. |
 | `caveat` | no | What the CLI does in this mode, as you observed it: `may-be-ignored` when it can start without acting on the prompt, `exits-after-reply` when it answers and exits. It changes nothing about the launch. |
+
+**Declining a mode** (#18536). `{ "supported": false }` (exactly that, with no other key) says a mode takes no first prompt. An `agent.launch` or recipe step that carries a nonblank prompt in that mode is refused before any terminal opens, with an error naming the agent id and the mode, so the caller can choose the other mode or launch without a prompt; Daintree never switches modes for it or types the prompt into the pane afterwards. A launch with no prompt (or a blank one) opens as usual. Declining both modes is how a CLI that takes no first prompt at all says so. A left-out or misspelt mode is still a validation error, never an opt-out, and a form may carry `"supported": true`, which changes nothing.
+
+```json
+"initialPromptForm": {
+  "interactive": { "args": ["--", "{prompt}"] },
+  "headless": { "supported": false }
+}
+```
 
 Without the field the prompt stays positional in both modes, and a launch with no prompt adds nothing from the form either way. Quoting keeps the prompt one argument, but whether your CLI reads one starting with `-` as an option is up to its parser. `["--", "{prompt}"]` protects a positional prompt on a CLI that honours `--`, but anything added after the form lands behind it: flags an `agent.launch` caller passes would reach your CLI as positional arguments, so a launch that carries both a prompt and caller flags is refused for a mode whose form holds `--` (#18469): the caller launches without the prompt and sends it with `terminal.sendCommand`. A `launchMcp` format that adds flags is refused beside a `--`, since the agent would lose its tools. The formats that use an environment variable (`gemini-system-defaults`, `opencode-config-content`, `vibe-mcp-servers-env`) add none.
 

@@ -5405,6 +5405,125 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
     it("launches with a positional prompt when the agent declares nothing", async () => {
       await expect(launchedCommand()).resolves.toBe("mini 'Review Invoice 42'");
     });
+
+    it("launches interactively with the prompt when only headless is declined (#18536)", async () => {
+      await expect(
+        launchedCommand({
+          interactive: { args: ["--task", "{prompt}"] },
+          headless: { supported: false },
+        })
+      ).resolves.toBe("mini --task 'Review Invoice 42'");
+    });
+  });
+
+  describe("a plugin agent that declines interactive first prompts (#18536)", () => {
+    const electronWindow = (
+      globalThis as unknown as { window: { electron: Record<string, unknown> } }
+    ).window;
+    const getAgentsMock = vi.fn();
+
+    beforeEach(() => {
+      getAgentsMock.mockReset().mockResolvedValue({});
+      electronWindow.electron.plugin = { getAgents: getAgentsMock };
+    });
+    afterEach(() => {
+      clearPluginAgentRegistryForTests();
+      delete electronWindow.electron.plugin;
+    });
+
+    const DECLINED = {
+      interactive: { supported: false },
+      headless: { args: ["--print", "{prompt}"] },
+    } as const;
+    const TASK_FORM = {
+      interactive: { args: ["--task", "{prompt}"] },
+      headless: { args: ["--print", "{prompt}"] },
+    } as const;
+    const agent = (
+      id: string,
+      initialPromptForm?: PluginAgentContribution["initialPromptForm"]
+    ): PluginAgentContribution => ({
+      id,
+      name: id,
+      command: id,
+      color: "#3366ff",
+      iconId: "claude",
+      ...(initialPromptForm ? { initialPromptForm } : {}),
+    });
+    const prompted = (...types: string[]) =>
+      run(
+        { terminals: types.map((type) => ({ type, initialPrompt: "Review {{plugin.record}}" })) },
+        { record: "Invoice 42" }
+      );
+
+    it("fails the prompted step before any panel opens, as this view reads the agent", async () => {
+      registerPluginAgents("acme.tools", [agent("mini", DECLINED)]);
+      const results = await prompted("mini");
+      expect(addTerminalMock).not.toHaveBeenCalled();
+      expect(results.spawned).toEqual([]);
+      expect(results.failed).toHaveLength(1);
+      expect(results.failed[0]?.error).toContain("'mini'");
+      expect(results.failed[0]?.error).toContain("interactive mode");
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
+    it("still launches a step whose prompt resolves blank, without reading main's catalog", async () => {
+      const results = await run(
+        { terminals: [{ type: "mini", initialPrompt: "{{plugin.record}}" }, { type: "maxi" }] },
+        { record: "   " }
+      );
+      expect(results.failed).toEqual([]);
+      expect(addTerminalMock).toHaveBeenCalledTimes(2);
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
+    it("reads main's catalog once per run for agents this view hasn't mirrored", async () => {
+      getAgentsMock.mockResolvedValue({
+        mini: { ...agent("mini"), initialPromptForm: DECLINED },
+        maxi: { ...agent("maxi"), initialPromptForm: DECLINED },
+      });
+      const results = await prompted("mini", "maxi");
+      expect(addTerminalMock).not.toHaveBeenCalled();
+      expect(results.failed).toEqual([
+        { index: 0, error: expect.stringContaining("'mini'") },
+        { index: 1, error: expect.stringContaining("'maxi'") },
+      ]);
+      expect(getAgentsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("checks a mirrored agent as this view reads it, a user's own agent included", async () => {
+      registerPluginAgents("acme.tools", [agent("mini", TASK_FORM)]);
+      getAgentsMock.mockResolvedValue({ mini: { ...agent("mini"), initialPromptForm: DECLINED } });
+      const results = await prompted("mini");
+      expect(results.failed).toEqual([]);
+      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini --task 'Review Invoice 42'");
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
+    it("launches as before when main's catalog answers without the agent", async () => {
+      const results = await prompted("mini");
+      expect(results.failed).toEqual([]);
+      // Positional: no form is known, and the harness resolves no executable.
+      expect(addTerminalMock.mock.calls[0]?.[0].command.trim()).toBe("'Review Invoice 42'");
+    });
+
+    it.each([
+      ["rejects", () => getAgentsMock.mockRejectedValue(new Error("no catalog"))],
+      ["is missing", () => delete electronWindow.electron.plugin],
+    ])(
+      "refuses an unmirrored agent's prompt when main's catalog read %s",
+      async (_name, breakRead) => {
+        breakRead();
+        const results = await prompted("mini");
+        expect(addTerminalMock).not.toHaveBeenCalled();
+        expect(results.failed[0]?.error).toContain("Couldn't read how agent 'mini'");
+      }
+    );
+
+    it("never reads main's catalog for a built-in agent", async () => {
+      await prompted("claude");
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
   });
 
   it("records the agent's first turn with its line breaks, and none for a step without one (#14592)", async () => {

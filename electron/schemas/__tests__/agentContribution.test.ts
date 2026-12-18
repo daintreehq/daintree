@@ -66,6 +66,21 @@ describe("a prompt form's -- beside launchMcp (#16404)", () => {
     ).toEqual([]);
   });
 
+  it("passes over a declined mode (#18536)", () => {
+    expect(
+      issues({
+        launchMcp: { format: "claude-mcp-config" },
+        initialPromptForm: { interactive: { supported: false }, headless: terminated },
+      })
+    ).toEqual(["contributes.agents.0.initialPromptForm.headless.args"]);
+    expect(
+      issues({
+        launchMcp: { format: "claude-mcp-config" },
+        initialPromptForm: { interactive: flagged, headless: { supported: false } },
+      })
+    ).toEqual([]);
+  });
+
   it("allows it without launchMcp, and any other form with it", () => {
     expect(
       issues({ initialPromptForm: { interactive: terminated, headless: terminated } })
@@ -249,6 +264,60 @@ describe("AgentContributionSchema (issue #9560)", () => {
       expect(parse({ interactive: FORM }).success).toBe(false);
       expect(parse({ headless: FORM }).success).toBe(false);
       expect(parse({}).success).toBe(false);
+    });
+
+    describe("declining a mode (#18536)", () => {
+      const DECLINED = { supported: false };
+      const MODE_MESSAGE = `A prompt mode is a form with "args", or { "supported": false } when the CLI takes no first prompt in that mode`;
+
+      it.each([
+        ["interactive", { interactive: DECLINED, headless: FORM }],
+        ["headless", { interactive: FORM, headless: DECLINED }],
+        ["both modes", { interactive: DECLINED, headless: DECLINED }],
+      ])("accepts { supported: false } for %s and keeps it", (_mode, declared) => {
+        const result = parse(declared);
+        expect(result.success).toBe(true);
+        expect(result.data?.initialPromptForm).toEqual(declared);
+      });
+
+      it("still treats a left-out mode as an error, saying how to decline it", () => {
+        const issue = parse({ interactive: FORM }).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "headless"]);
+        expect(issue?.message).toBe(MODE_MESSAGE);
+      });
+
+      it.each([
+        ["supported: true", { supported: true }, ["args"]],
+        ["an empty object", {}, ["args"]],
+        ["a misspelt key", { suported: false }, ["args"]],
+      ])("reads %s as a form missing its args, never an opt-out", (_name, mode, path) => {
+        const issue = withInteractive(mode).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", ...path]);
+        expect(issue?.message).toContain("expected array");
+      });
+
+      it("names both shapes for a supported value that is neither", () => {
+        const issue = withInteractive({ supported: "false" }).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", "supported"]);
+        expect(issue?.message).toBe(MODE_MESSAGE);
+      });
+
+      it("rejects an opt-out that also carries a form's field", () => {
+        expect(message(withInteractive({ ...DECLINED, args: ["{prompt}"] }))).toContain('"args"');
+        expect(message(withInteractive({ ...DECLINED, caveat: "may-be-ignored" }))).toContain(
+          '"caveat"'
+        );
+      });
+
+      it("accepts a form that says supported: true", () => {
+        expect(withInteractive({ ...FORM, supported: true }).success).toBe(true);
+      });
+
+      it("keeps a form's own error when the form is close", () => {
+        expect(message(withInteractive({ args: ["--task"] }))).toBe(
+          "A prompt form's args must contain {prompt} exactly once, as a whole arg"
+        );
+      });
     });
 
     it.each([

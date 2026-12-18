@@ -35,6 +35,7 @@ import {
   launchConversationSelectorRefusal,
   launchModelRefusal,
   launchPromptFormRefusal,
+  launchPromptModeRefusal,
   resolveAgentLaunchKind,
   unknownAgentIdMessage,
 } from "../../../shared/utils/agentLaunchValidation.js";
@@ -298,6 +299,11 @@ export async function runAgentLaunch(
     agentLaunchFlags: args.agentLaunchFlags,
   });
   if (modelRefusal) return failure("VALIDATION_ERROR", modelRefusal);
+  const promptModeRefusal = launchPromptModeRefusal(agentId, {
+    interactive: args.interactive,
+    prompt: args.prompt,
+  });
+  if (promptModeRefusal) return failure("VALIDATION_ERROR", promptModeRefusal);
   const promptFormRefusal = launchPromptFormRefusal(agentId, {
     interactive: args.interactive,
     prompt: args.prompt,

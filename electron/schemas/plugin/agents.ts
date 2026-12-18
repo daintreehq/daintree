@@ -679,6 +679,32 @@ const AgentPromptFormSchema = z
   .strict();
 
 /**
+ * A launch mode that takes no first prompt (#18536). Only the literal `false`,
+ * strict, so a stray key beside it is still an error.
+ */
+const AgentPromptFormDeclinedSchema = z.object({ supported: z.literal(false) }).strict();
+
+/**
+ * A mode's form, or its opt-out, told apart by `supported` so a form's own
+ * issue keeps its path: a plain union reports only "Invalid input" once both
+ * options fail. A form may say `supported: true`, which changes nothing. A
+ * left-out mode gets the message naming both shapes.
+ */
+const AgentPromptModeSchema = z.discriminatedUnion(
+  "supported",
+  [
+    AgentPromptFormSchema.extend({ supported: z.literal(true).optional() }).strict(),
+    AgentPromptFormDeclinedSchema,
+  ],
+  {
+    error: (issue) =>
+      issue.code === "invalid_union" || (issue.code === "invalid_type" && issue.input === undefined)
+        ? `A prompt mode is a form with "args", or { "supported": false } when the CLI takes no first prompt in that mode`
+        : undefined,
+  }
+);
+
+/**
  * Variables a plugin agent's `env` can't name (#18449), compared ignoring case
  * since Windows does. The search, loader and shell-startup variables would
  * change what runs rather than configure it (the zsh/bash launch wrapper reads
@@ -778,8 +804,11 @@ export const AgentContributionSchema = z
     detection: AgentDetectionConfigSchema.optional(),
     resume: AgentResumeConfigSchema.optional(),
     // Both modes, as a built-in agent declares them: a launch reads its own.
+    // A mode the CLI can't take a first prompt in says so with the literal
+    // `{ supported: false }` (#18536), never by being left out; declining both
+    // is how a CLI that takes no first prompt at all says so.
     initialPromptForm: z
-      .object({ interactive: AgentPromptFormSchema, headless: AgentPromptFormSchema })
+      .object({ interactive: AgentPromptModeSchema, headless: AgentPromptModeSchema })
       .strict()
       .optional(),
     launchMcp: z

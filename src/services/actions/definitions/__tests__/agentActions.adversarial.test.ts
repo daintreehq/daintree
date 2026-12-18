@@ -656,6 +656,56 @@ describe("agentActions adversarial", () => {
     });
   });
 
+  describe("a plugin agent that declines a mode's first prompt (#18536)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { supported: false },
+            headless: { args: ["--print", "{prompt}"] },
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    it.each([
+      ["the mode unset", {}],
+      ["interactive: true", { interactive: true }],
+    ])(
+      "agent.launch refuses an interactive prompt with %s and no flags, before launching",
+      async (_label, mode) => {
+        const callbacks = makeCallbacks();
+        const actions = setupActions(callbacks);
+
+        const launch = callAction(actions, "agent.launch", {
+          agentId: "oneway",
+          prompt: "Fix it",
+          ...mode,
+        });
+        await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+        await expect(launch).rejects.toThrow(/'oneway'.*interactive mode.*interactive: false/);
+        expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ["a headless prompt", { prompt: "Fix it", interactive: false }],
+      ["an interactive launch with a blank prompt", { prompt: "  ", interactive: true }],
+    ])("agent.launch launches %s", async (_label, args) => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", { agentId: "oneway", ...args });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith("oneway", expect.objectContaining(args));
+    });
+  });
+
   describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
     beforeEach(() =>
       registerPluginAgents("acme.pi", [
