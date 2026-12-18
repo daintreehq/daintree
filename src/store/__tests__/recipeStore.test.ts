@@ -5417,8 +5417,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
   });
 
   describe("a plugin agent that declines interactive first prompts (#18536)", () => {
-    const electronWindow = (globalThis as { window: { electron: Record<string, unknown> } })
-      .window;
+    const electronWindow = (globalThis as { window: { electron: Record<string, unknown> } }).window;
     const getAgentsMock = vi.fn();
 
     beforeEach(() => {

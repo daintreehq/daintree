@@ -523,9 +523,7 @@ describe("agent.launch with no frontend", () => {
         request("agent.launch", { agentId: "oneway", ...args }),
         deps
       );
-      const didSpawn = invoke.mock.calls.some(
-        ([, channel]) => channel === CHANNELS.TERMINAL_SPAWN
-      );
+      const didSpawn = invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN);
       return { result, didSpawn, invoke };
     };
 

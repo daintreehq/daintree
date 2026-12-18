@@ -1440,9 +1440,9 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     // hasn't mirrored. An unreadable catalog declines nothing, as before.
     let pluginAgentCatalog: Promise<Record<string, AgentConfig>> | undefined;
     const readPluginAgentCatalog = () =>
-      (pluginAgentCatalog ??= (
-        window.electron?.plugin?.getAgents() ?? Promise.resolve({})
-      ).catch((): Record<string, AgentConfig> => ({})));
+      (pluginAgentCatalog ??= (window.electron?.plugin?.getAgents() ?? Promise.resolve({})).catch(
+        (): Record<string, AgentConfig> => ({})
+      ));
     const spawnBatch =
       requestedSpawnBatch &&
       requestedSpawnBatch.size >= ptySpawnCount &&

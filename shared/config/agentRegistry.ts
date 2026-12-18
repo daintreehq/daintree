@@ -843,8 +843,7 @@ export function promptLaunchMode(interactive: boolean | undefined): AgentPromptL
 export function promptModeDeclinedMessage(
   agentId: string,
   launch: { interactive?: boolean; prompt?: string },
-  declared: AgentInitialPromptForm | undefined = getEffectiveAgentConfig(agentId)
-    ?.initialPromptForm
+  declared: AgentInitialPromptForm | undefined = getEffectiveAgentConfig(agentId)?.initialPromptForm
 ): string | undefined {
   if (!launch.prompt?.trim()) return undefined;
   const mode = promptLaunchMode(launch.interactive);
