@@ -980,19 +980,33 @@ The current focus is delivered once just after subscribing, then every change. D
 A listener that runs late, such as a worker draining a queue, can't tell from the value alone whether focus moved before or after something it timestamped. The second argument, a frozen `PluginFocusedPanelObservation`, says when the host saw the delivered value begin:
 
 ```ts
+const focusLog: Array<{ focus: PluginFocusedPanel; observedAt: number | null }> = [];
 await host.onDidChangeFocusedPanel(
-  (focus, { initial, observedAt }) => focusLog.push({ focus, initial, observedAt }),
+  (focus, { observedAt }) => focusLog.push({ focus, observedAt }),
   { debounceMs: 0 }
 );
-// later: the worktree an input stamped `at = Date.now()` landed in
-const before = focusLog.filter((e) => e.observedAt !== null && e.observedAt < at).at(-1);
+
+// Later: the focus the host had seen when an input was stamped `at`, or
+// "unknown" when the observations can't settle it.
+function focusAt(at: number): PluginFocusedPanel | "unknown" {
+  let found: PluginFocusedPanel | "unknown" = "unknown";
+  for (const { focus, observedAt } of focusLog) {
+    if (observedAt === null) found = focus; // began at an unknown time, before what follows
+    else if (observedAt === at) return "unknown"; // a tie
+    else if (observedAt < at) found = focus;
+    else break;
+  }
+  return found;
+}
 ```
 
-- `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when the change was committed and before any listener ran. It is the clock `Date.now()` reads in your worker, and the one an [`onDidReceiveTerminalInput`](#ondidreceiveterminalinput) event's `timestamp` is on. For a view on a remote Shell it is when the report reached this machine, not when the person there acted.
+That is the focused panel's worktree, which is not always where the input went: a targeted or broadcast write reaches terminals that don't have focus.
+
+- `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when it committed the change and before any listener ran. It is the clock `Date.now()` reads in your worker, and the one an [`onDidReceiveTerminalInput`](#ondidreceiveterminalinput) event's `timestamp` is on. For a view on a remote Shell it is when this machine committed the change (usually as the report arrived, or later when focus falls back to it), not when the person there acted.
 - Treat an equal time, a `null` time, or a clock that was adjusted in between as **order unknown**. The time is when the host learned of the change, not when the OS delivered the click or key that caused it.
-- `initial` is `true` on the subscription's first delivery. That delivery's `observedAt` is `null` when it is the focus found already there: it says nothing about when focus arrived, so don't read it as focus beginning at subscription. If focus changed between subscribing and that first delivery, the change's time is kept.
-- With the default window, a burst delivers only where focus settled, stamped with when it settled there; the values in between are gone. Subscribe with `debounceMs: 0` to receive every change with its own time.
-- For a project plugin, changes outside its project are masked before the time is taken: moving between other projects delivers nothing and stamps nothing, and leaving its project is one change to `kind: null`.
+- `initial` is `true` on the subscription's first delivery. That delivery's `observedAt` is `null` when it is the focus found already there: it says nothing about when focus arrived, so don't read it as focus beginning at subscription. If focus changed between subscribing and that first delivery, that change is the first delivery and keeps its time.
+- With the default window, each flush delivers the latest value with when it began, and the values in between are gone; a burst that never goes quiet still flushes every `4 × debounceMs`. Subscribe with `debounceMs: 0` to receive every change with its own time.
+- For a project plugin, focus outside its project reads as `kind: null`, and the subscription keeps a time only when what it sees changes: moving between other projects delivers nothing, keeps the earlier time and doesn't postpone a pending delivery, and leaving its project is one change to `kind: null`.
 
 ## `onDidChangeProjectPresence`
 
@@ -3016,7 +3030,7 @@ Calls that fail validation, and prompts or `sendToAgent` calls whose signal was 
 | `simulateAgentsChange(panes)` | Replaces what `agents.list()` returns. |
 | `simulateAllAgentsChange(snapshot)` | Replaces what `agents.listAll()` returns and notifies `onDidChangeAllAgents` at once, ignoring its window. |
 | `simulateProjectAgentsChange(snapshot)` | Replaces what `agents.snapshot()` returns, independently of the panes `agents.list()` returns; an `unavailable` answer lists nothing. |
-| `simulateFocusedPanelChange(focus, observedAt?)` | Moves focus and notifies `onDidChangeFocusedPanel` at once, ignoring its window, with `observedAt` (default `Date.now()`) as the observation's time; the replay on subscribe carries `null`. A value equal to the one a subscriber last received is not repeated, as in production. The deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or not at all after one. |
+| `simulateFocusedPanelChange(focus, observedAt?)` | Moves focus and notifies `onDidChangeFocusedPanel` at once, ignoring its window, with `observedAt` (default `Date.now()`) as the observation's time; the focus found at subscribe is replayed with `null`, and simulating the current focus again changes nothing. A value equal to the one a subscriber last received is not repeated, as in production. The deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or not at all after one. |
 | `simulateProjectPresenceChange(presence)` | Moves one project and notifies `onDidChangeProjectPresence` at once, ignoring its window; a project plugin hears only its own project. `"closed"` drops it from later replays. A state equal to the last one delivered for that project is not repeated, and an installed plugin is not told a project it never saw open has closed, as in production. |
 | `simulateTerminalScreen(terminalId, screen \| null)` | Sets what `terminals.readScreen(terminalId)` finds; `null` forgets the terminal, so it reads `not-found`. Every call that passes validation lands in `readScreenCalls` as `{ terminalId, lines, result }`. |
 | `simulateSendToAgentPick(terminalId \| null)` | What the picker "chooses" when `sendToAgent` has no `terminalId`; `null` (the default) cancels. A pane with `canDraft: false` refuses with its `draftRefusal`, an unknown one with `unknown-terminal`. |

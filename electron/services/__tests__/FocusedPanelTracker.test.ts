@@ -208,4 +208,31 @@ describe("FocusedPanelTracker", () => {
       expect(kindOf(tracker)).toBe("terminal");
     });
   });
+
+  it("hands every listener each change in commit order, with its own time, when a listener moves focus", () => {
+    vi.useFakeTimers();
+    try {
+      const tracker = new FocusedPanelTracker();
+      tracker.setFocusedWindow(W1);
+      vi.setSystemTime(40);
+      let moved = false;
+      tracker.subscribe(() => {
+        if (moved) return;
+        moved = true;
+        vi.setSystemTime(60);
+        tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "c" });
+      });
+      const later: Array<[string | null, number]> = [];
+      tracker.subscribe((state, changedAt) => later.push([state.panel.worktreeId, changedAt]));
+
+      tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "b" });
+
+      expect(later).toEqual([
+        ["b", 40],
+        ["c", 60],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

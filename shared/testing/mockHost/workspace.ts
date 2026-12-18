@@ -947,7 +947,11 @@ export function createWorkspaceFacet(
       projectAgents = snapshot;
     },
     simulateFocusedPanelChange(focus, observedAt = Date.now()) {
-      focusedPanel = toPluginFocusedPanel(focus);
+      const next = toPluginFocusedPanel(focus);
+      // Production's tracker commits nothing for an unchanged focus, so a
+      // pending replay still finds it with no time.
+      if (pluginFocusedPanelEquals(next, focusedPanel)) return;
+      focusedPanel = next;
       for (const cb of [...focusedPanelSubs]) cb(focusedPanel, observedAt);
     },
     simulateProjectPresenceChange(change) {

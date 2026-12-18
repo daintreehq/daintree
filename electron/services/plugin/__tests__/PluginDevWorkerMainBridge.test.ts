@@ -3355,19 +3355,25 @@ describe("PluginDevWorkerMainBridge focused-panel subscription", () => {
       type: "subscribe",
       subscriptionId: "s-focus",
       kind: "focused-panel",
+      debounceMs: 0,
     });
     await flush();
 
     expect((host as any).onDidChangeFocusedPanel).toHaveBeenCalledWith(expect.any(Function), {
-      debounceMs: undefined,
+      debounceMs: 0,
     });
+    const found = { kind: "terminal", agent: true, worktreeId: "wt-0" };
     const focus = { kind: "diff", agent: false, worktreeId: "wt-1" };
     const observation = { initial: false, observedAt: 1_700_000_000_040 };
+    deliver?.(found, { initial: true, observedAt: null });
     deliver?.(focus, observation);
-    const evt = workerHost.sent.find(
+    const events = workerHost.sent.filter(
       (m: any) => m.type === "subscription-event" && m.subscriptionId === "s-focus"
     );
-    expect(evt.payload).toEqual({ focus, observation });
+    expect(events.map((e: any) => e.payload)).toEqual([
+      { focus: found, observation: { initial: true, observedAt: null } },
+      { focus, observation },
+    ]);
   });
 });
 

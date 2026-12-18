@@ -5936,13 +5936,18 @@ export interface PluginFocusedPanel {
  * to an input it timestamped itself.
  */
 export interface PluginFocusedPanelObservation {
-  /** This is the subscription's first delivery: the focus it found, not a change. */
+  /**
+   * This is the subscription's first delivery. Usually the focus it found
+   * (`observedAt: null`), but a change seen between subscribing and that
+   * first delivery is delivered in its place with its time.
+   */
   readonly initial: boolean;
   /**
    * When this machine's main process saw focus change to the delivered value,
    * in whole milliseconds since the Unix epoch on its wall clock (the clock
    * `Date.now()` reads in a worker on the same machine). For a view on a
-   * remote Shell it is when the report reached this machine. `null` when the
+   * remote Shell it is when this machine committed the change, not when the
+   * person there acted. `null` when the
    * host did not see the value begin: always so for an initial delivery that
    * found focus already there, which says nothing about when focus arrived.
    */

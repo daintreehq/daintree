@@ -925,11 +925,28 @@ describe("focused panel", () => {
         });
         vi.setSystemTime(1_010);
         tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "diff", worktreeId: "w" });
+        // The raw delivery runs at once, ahead of the queued replay.
+        expect(seen).toEqual([{ initial: true, observedAt: 1_010 }]);
         await subscribed;
         await Promise.resolve();
 
-        // The raw delivery ran first; the replay then has nothing new to say.
+        // The replay then has nothing new to say.
         expect(seen).toEqual([{ initial: true, observedAt: 1_010 }]);
+      });
+
+      it("replays a change seen before the first delivery with its time under the default window", async () => {
+        vi.setSystemTime(1_000);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        const subscribed = host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+        vi.setSystemTime(1_010);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "diff", worktreeId: "w" });
+        await subscribed;
+        await Promise.resolve();
+        vi.advanceTimersByTime(1_000);
+
+        expect(seen).toEqual([["diff", { initial: true, observedAt: 1_010 }]]);
       });
 
       it("stamps a coalesced delivery with when focus settled", async () => {

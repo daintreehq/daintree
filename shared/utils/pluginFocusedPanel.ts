@@ -77,8 +77,9 @@ export function toPluginFocusedPanelObservation(value: unknown): PluginFocusedPa
     observedAt?: unknown;
   };
   const observedAt = raw.observedAt;
+  if (typeof raw.initial !== "boolean") return Object.freeze({ initial: true, observedAt: null });
   return Object.freeze({
-    initial: raw.initial !== false,
+    initial: raw.initial,
     observedAt: Number.isSafeInteger(observedAt) ? (observedAt as number) : null,
   });
 }
