@@ -1361,6 +1361,8 @@ describe("HostServer disconnecting one Shell", () => {
     server.onSession((ctx) => seen.push(ctx));
     const direct = createDirectTransport({ discoveryPath: location.discoveryPath });
     let opens = 0;
+    // Dials past the gate: one held there has counted in `opens` already.
+    let through = 0;
     let gate: Promise<void> = Promise.resolve();
     let openGate = () => {};
     const transport: LinkTransport = {
@@ -1368,6 +1370,7 @@ describe("HostServer disconnecting one Shell", () => {
       open: async (...args) => {
         opens++;
         await gate;
+        through++;
         return direct.open(...args);
       },
     };
@@ -1396,9 +1399,9 @@ describe("HostServer disconnecting one Shell", () => {
     await closedSocket(alias.socket);
 
     // The Shell's next automatic dial no longer carries the old ask.
-    const held = opens;
+    const passed = through;
     openGate();
-    await waitFor(() => opens > held);
+    await waitFor(() => through > passed);
     await waitFor(() => {
       const state = client.getState();
       return state.status === "unreachable" && state.blocker?.kind === "host-disconnected";
