@@ -279,6 +279,32 @@ describe("who sent a terminal its input (#18528)", () => {
       ]);
     });
 
+    it("hands a held approval to the state service alone, flushing nothing and ending no stop", () => {
+      const terminal = createAgentTerminal("claude");
+      const internals = terminal as unknown as {
+        terminalInfo: { spawnedAt: number };
+        deps: { agentStateService: { handleActivityState: (...args: unknown[]) => void } };
+        flushAgentOutput(): void;
+        noteCodexStopState(): void;
+        handleAnalysisActivityState(spawnedAt: number, state: "idle", metadata: object): void;
+      };
+      const handled = vi.spyOn(internals.deps.agentStateService, "handleActivityState");
+      const flushed = vi.spyOn(internals, "flushAgentOutput");
+      const stops = vi.spyOn(internals, "noteCodexStopState");
+      const held = { trigger: "pattern", approvalHeld: true };
+
+      internals.handleAnalysisActivityState(internals.terminalInfo.spawnedAt, "idle", held);
+      expect(handled).toHaveBeenCalledWith(expect.anything(), "idle", held);
+      expect(flushed).not.toHaveBeenCalled();
+      expect(stops).not.toHaveBeenCalled();
+
+      internals.handleAnalysisActivityState(internals.terminalInfo.spawnedAt, "idle", {
+        trigger: "pattern",
+      });
+      expect(flushed).toHaveBeenCalledTimes(1);
+      expect(stops).toHaveBeenCalledTimes(1);
+    });
+
     it("says it only of an Enter", () => {
       const terminal = createAgentTerminal("claude");
       Object.assign(info(terminal), AT_APPROVAL);

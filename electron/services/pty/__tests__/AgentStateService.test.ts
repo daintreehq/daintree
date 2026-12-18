@@ -2511,6 +2511,12 @@ describe("AgentStateService and an approval held over a draft (#18538)", () => {
     expect(service.updateWaitingReason(moved, "prompt", 2_000)).toBe(true);
     expect(moved.approvalHeld).toBeUndefined();
 
+    const again = createTerminal({ agentState: "waiting", waitingReason: "approval" });
+    service.handleActivityState(again, "idle", HELD);
+    // The same reading again changes nothing else, but it is a dialog read.
+    expect(service.updateWaitingReason(again, "approval", 3_000)).toBe(false);
+    expect(again.approvalHeld).toBeUndefined();
+
     const busy = createTerminal({ agentState: "waiting", waitingReason: "approval" });
     service.handleActivityState(busy, "idle", HELD);
     service.updateAgentState(busy, { type: "busy" });

@@ -997,6 +997,11 @@ export class TerminalProcess {
       );
       return;
     }
+    // Only input provenance reads it (#18538): no output or stop is news here.
+    if (metadata?.approvalHeld !== undefined) {
+      this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
+      return;
+    }
     this.flushAgentOutput();
     this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
     this.noteCodexStopState();

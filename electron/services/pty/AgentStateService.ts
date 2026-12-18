@@ -560,6 +560,9 @@ export class AgentStateService {
     acceptTie = false
   ): boolean {
     if (terminal.agentState !== "waiting") return false;
+    // A dialog read again, even one dropped below as no news, is a dialog
+    // (#18538): a monitor rebuilt since the hold never knew of it.
+    if (waitingReason === "approval") delete terminal.approvalHeld;
     const kind = waitingReason === "approval" ? approvalKind : undefined;
     const firstSight = seesPromptFirst(terminal, waitingReason, promptDrawnAt);
     if (terminal.waitingReason === waitingReason && terminal.approvalKind === kind && !firstSight) {
