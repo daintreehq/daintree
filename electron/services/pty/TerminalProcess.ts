@@ -1128,12 +1128,12 @@ export class TerminalProcess {
       onViewport: (lines) => this.noteOutputProgress(lines),
       // An approval the old monitor read is no dialog the new one has seen
       // (#18538): an Enter is a dialog's again once it reads one itself.
-      onMonitorReseeded: () => {
+      onMonitorReseeded: (since) => {
         if (
           this.terminalInfo.agentState === "waiting" &&
           this.terminalInfo.waitingReason === "approval"
         ) {
-          this.terminalInfo.approvalHeldSince = Date.now();
+          this.terminalInfo.approvalHeldSince = since;
         }
       },
     };

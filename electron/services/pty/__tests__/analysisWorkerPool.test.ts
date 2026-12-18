@@ -328,7 +328,9 @@ describe("AnalysisWorkerPool", () => {
     await vi.advanceTimersByTimeAsync(600);
     const replacement = workers[1];
     const epoch = replacement.messagesOfType("create")[0].epoch as number;
+    const [[rebuiltAt]] = delegate.onMonitorReseeded.mock.calls;
     delegate.onMonitorReseeded.mockClear();
+    await vi.advanceTimersByTimeAsync(1_000);
     const send = (metadata: ActivityStateMetadata, at: number) =>
       replacement.emit("message", {
         type: "activity-state",
@@ -359,7 +361,11 @@ describe("AnalysisWorkerPool", () => {
     // Delivered, so sends stay held off the selector, then held again.
     send(reread, epoch - 1);
     expect(delivered()).toEqual([prompt, reread]);
-    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
+    // After the reread lands, and dated from the rebuild, not from now.
+    expect(delegate.onMonitorReseeded.mock.calls).toEqual([[rebuiltAt]]);
+    expect(delegate.onMonitorReseeded.mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(delegate.onActivityState).mock.invocationCallOrder[1]!
+    );
 
     send(gone, epoch);
     send(reread, epoch);

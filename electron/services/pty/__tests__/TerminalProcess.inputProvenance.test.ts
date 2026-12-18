@@ -309,18 +309,18 @@ describe("who sent a terminal its input (#18528)", () => {
       const terminal = createAgentTerminal("claude");
       const delegate = (
         terminal as unknown as {
-          createWorkerAnalysisDelegate(): { onMonitorReseeded?(): void };
+          createWorkerAnalysisDelegate(): { onMonitorReseeded?(since: number): void };
         }
       ).createWorkerAnalysisDelegate();
       Object.assign(info(terminal), AT_PROMPT);
-      delegate.onMonitorReseeded?.();
+      delegate.onMonitorReseeded?.(42);
       expect(info(terminal).approvalHeldSince).toBeUndefined();
 
       Object.assign(info(terminal), AT_APPROVAL);
-      delegate.onMonitorReseeded?.();
+      delegate.onMonitorReseeded?.(42);
       terminal.write("\r", undefined, undefined, PERSON);
 
-      expect(info(terminal).approvalHeldSince).toBe(Date.now());
+      expect(info(terminal).approvalHeldSince).toBe(42);
       expect(heard).toEqual([{ kind: "submit", writer: PERSON, at: Date.now() }]);
     });
 

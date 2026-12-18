@@ -91,10 +91,11 @@ export interface WorkerAnalysisDelegate {
   /** The mirror's non-empty viewport lines, from each throttled digest (#12428). */
   onViewport(lines: string[]): void;
   /**
-   * A fresh monitor now watches a slot rebuilt under the host's record: what
-   * the record says it read, no monitor running now has seen (#18538).
+   * A fresh monitor now watches a slot rebuilt at `since` under the host's
+   * record: what the record says it read, no monitor running now has seen
+   * (#18538). Only a read after `since` is the fresh monitor's own.
    */
-  onMonitorReseeded?(): void;
+  onMonitorReseeded?(since: number): void;
 }
 
 export interface WorkerBackendSpec {
@@ -182,6 +183,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // loss, feed overflow); stamped on create/data and echoed in data-ack so a
   // late ack from a superseded generation can't debit the fresh ledger.
   private feedEpoch = 0;
+  // When this slot was last rebuilt, so every hold it puts on the record dates from then (#18538).
+  private reseededAt = 0;
   // A geometry post that never reached the worker leaves its mirror on a grid
   // the host cannot account for. Set until a geometry-bearing post lands, so
   // the next re-assert repairs instead of short-circuiting (#11719).
@@ -722,7 +725,9 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
         const superseded = msg.epoch !== undefined && msg.epoch !== this.feedEpoch;
         if (superseded && msg.metadata?.approvalHeld !== undefined) return;
         this.delegate.onActivityState(msg.spawnedAt, msg.state, msg.metadata);
-        if (superseded && readsDialog(msg.metadata)) this.delegate.onMonitorReseeded?.();
+        if (superseded && readsDialog(msg.metadata)) {
+          this.delegate.onMonitorReseeded?.(this.reseededAt);
+        }
         return;
       }
       case "waiting-timeout":
@@ -876,7 +881,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       // The fresh session starts from its own default, not what the old one held.
       this.lastPushedProcessState = null;
       this.pushProcessState();
-      this.delegate.onMonitorReseeded?.();
+      this.reseededAt = Date.now();
+      this.delegate.onMonitorReseeded?.(this.reseededAt);
     }
   }
 
