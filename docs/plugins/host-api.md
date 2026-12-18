@@ -981,7 +981,6 @@ A listener that runs late, such as a worker draining a queue, can't tell from th
 
 ```ts
 const focusLog: Array<{ focus: PluginFocusedPanel; observedAt: number | null }> = [];
-const subscribedAt = Date.now();
 await host.onDidChangeFocusedPanel(
   (focus, { observedAt }) => focusLog.push({ focus, observedAt }),
   { debounceMs: 0 }
@@ -990,16 +989,12 @@ await host.onDidChangeFocusedPanel(
 // Later: the focus the host had seen when an input was stamped `at`, or
 // "unknown" when the observations can't settle it.
 function focusAt(at: number): PluginFocusedPanel | "unknown" {
-  // The log says nothing about focus before it began.
-  if (at <= subscribedAt) return "unknown";
   let found: PluginFocusedPanel | "unknown" = "unknown";
   let previous = -Infinity;
   for (const { focus, observedAt } of focusLog) {
-    // The focus found at subscribe: it held from then until the next change.
-    if (observedAt === null) {
-      found = focus;
-      continue;
-    }
+    // The focus found at subscribe began at a time nobody saw, so it can't
+    // place anything; only timed changes count.
+    if (observedAt === null) continue;
     if (observedAt < previous) return "unknown"; // the clock went back
     previous = observedAt;
     if (observedAt === at) return "unknown"; // a tie
