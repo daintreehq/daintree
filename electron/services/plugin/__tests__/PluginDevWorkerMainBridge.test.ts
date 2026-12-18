@@ -3344,10 +3344,10 @@ describe("PluginDevWorkerMainBridge app-wide agent list (#13154)", () => {
 });
 
 describe("PluginDevWorkerMainBridge focused-panel subscription", () => {
-  it("subscribes focused-panel through the host and pushes each focus", async () => {
+  it("subscribes focused-panel through the host and pushes each focus with its observation", async () => {
     const { host, workerHost } = makeBridge({ capabilities: ["panel:focus-read"] });
-    let deliver: ((focus: unknown) => void) | undefined;
-    (host as any).onDidChangeFocusedPanel = vi.fn(async (cb: (focus: unknown) => void) => {
+    let deliver: ((focus: unknown, observation: unknown) => void) | undefined;
+    (host as any).onDidChangeFocusedPanel = vi.fn(async (cb: typeof deliver) => {
       deliver = cb;
       return vi.fn();
     });
@@ -3362,11 +3362,12 @@ describe("PluginDevWorkerMainBridge focused-panel subscription", () => {
       debounceMs: undefined,
     });
     const focus = { kind: "diff", agent: false, worktreeId: "wt-1" };
-    deliver?.(focus);
+    const observation = { initial: false, observedAt: 1_700_000_000_040 };
+    deliver?.(focus, observation);
     const evt = workerHost.sent.find(
       (m: any) => m.type === "subscription-event" && m.subscriptionId === "s-focus"
     );
-    expect(evt.payload).toEqual(focus);
+    expect(evt.payload).toEqual({ focus, observation });
   });
 });
 

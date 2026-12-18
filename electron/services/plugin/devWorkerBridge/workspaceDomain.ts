@@ -15,6 +15,7 @@ import type {
   PluginHostCallMethod,
   PluginHostNotifyMethod,
   PluginWorkerSubscriptionKind,
+  PluginWorkerFocusedPanelEvent,
   PluginWorkerWorktreesEvent,
   ReloadPanelParams,
   RunRecipeParams,
@@ -244,7 +245,10 @@ export class WorkspaceDomain {
         debounceMs: msg.debounceMs,
       }),
     "focused-panel": async (msg, push) =>
-      this.ctx.host.onDidChangeFocusedPanel((focus) => push(focus), {
+      this.ctx.host.onDidChangeFocusedPanel(
+        (focus, observation) =>
+          push({ focus, observation } satisfies PluginWorkerFocusedPanelEvent),
+        {
         debounceMs: msg.debounceMs,
       }),
     "project-presence": async (msg, push) =>

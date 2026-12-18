@@ -59,7 +59,7 @@ export class FocusedPanelTracker {
   /** When this machine's own screen last gained focus or reported a panel, on the shared `seq` clock. */
   private localActivitySeq = 0;
   private current: FocusedPanelState = NO_FOCUSED_PANEL_STATE;
-  private readonly listeners = new Set<(state: FocusedPanelState) => void>();
+  private readonly listeners = new Set<(state: FocusedPanelState, changedAt: number) => void>();
   private checks: Partial<FocusedPanelSenderChecks>;
 
   constructor(checks: Partial<FocusedPanelSenderChecks> = {}) {
@@ -81,8 +81,12 @@ export class FocusedPanelTracker {
     return this.current;
   }
 
-  subscribe(listener: (state: FocusedPanelState) => void): () => void {
-    const entry = (state: FocusedPanelState) => listener(state);
+  /**
+   * `changedAt` is when the change was committed (`Date.now()`), read once
+   * before any listener runs so a slow earlier listener can't move it.
+   */
+  subscribe(listener: (state: FocusedPanelState, changedAt: number) => void): () => void {
+    const entry = (state: FocusedPanelState, changedAt: number) => listener(state, changedAt);
     this.listeners.add(entry);
     return () => {
       this.listeners.delete(entry);
@@ -217,9 +221,10 @@ export class FocusedPanelTracker {
       return;
     }
     this.current = Object.freeze(next);
+    const changedAt = Date.now();
     for (const listener of [...this.listeners]) {
       try {
-        listener(this.current);
+        listener(this.current, changedAt);
       } catch (err) {
         console.error("[FocusedPanelTracker] listener failed:", err);
       }

@@ -75,6 +75,7 @@ import {
   type PluginAllAgentsSnapshot,
   type PluginDatabaseContribution,
   type PluginFocusedPanel,
+  type PluginFocusedPanelObservation,
   type PluginHostBinding,
   type PluginMcpCaller,
   type PluginMcpToolDefinition,
@@ -862,6 +863,132 @@ describe("focused panel", () => {
 
       expect(seen).toHaveLength(1);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    describe("observation time (#18537)", () => {
+      type Received = { worktreeId: string | null; observation: PluginFocusedPanelObservation };
+
+      // A worker that queues each callback and drains them all at once later,
+      // after both the focus change and an independent input stamped at 50ms.
+      async function delayedTrace(focusChangeAt: number): Promise<Received[]> {
+        vi.setSystemTime(0);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", agent: true, worktreeId: "A" });
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const queue: Received[] = [];
+        await host.onDidChangeFocusedPanel(
+          (focus, observation) => queue.push({ worktreeId: focus.worktreeId, observation }),
+          { debounceMs: 0 }
+        );
+        vi.setSystemTime(focusChangeAt);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", agent: true, worktreeId: "B" });
+        vi.setSystemTime(100);
+        return queue;
+      }
+
+      it("lets a delayed consumer place the change on either side of an input", async () => {
+        const inputAt = 50;
+        const early = await delayedTrace(40);
+        tracker.removeSender(VIEW);
+        const late = await delayedTrace(60);
+        tracker.removeSender(VIEW);
+        const tie = await delayedTrace(50);
+
+        for (const trace of [early, late, tie]) {
+          expect(trace.map((r) => r.worktreeId)).toEqual(["A", "B"]);
+          expect(trace[0].observation).toEqual({ initial: true, observedAt: null });
+          expect(trace[1].observation.initial).toBe(false);
+          expect(Object.isFrozen(trace[1].observation)).toBe(true);
+        }
+        expect(early[1].observation.observedAt).toBeLessThan(inputAt);
+        expect(late[1].observation.observedAt).toBeGreaterThan(inputAt);
+        // A tie is visible as a tie, for the consumer to treat as unknown.
+        expect(tie[1].observation.observedAt).toBe(inputAt);
+      });
+
+      it("keeps the time of a change that lands before the first delivery", async () => {
+        vi.setSystemTime(1_000);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        const subscribed = host.onDidChangeFocusedPanel((_f, o) => seen.push(o), {
+          debounceMs: 0,
+        });
+        vi.setSystemTime(1_010);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "diff", worktreeId: "w" });
+        await subscribed;
+        await Promise.resolve();
+
+        // The raw delivery ran first; the replay then has nothing new to say.
+        expect(seen).toEqual([{ initial: true, observedAt: 1_010 }]);
+      });
+
+      it("stamps a coalesced delivery with when focus settled", async () => {
+        vi.setSystemTime(0);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        await host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+        vi.advanceTimersByTime(10);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "browser", worktreeId: "w" });
+        vi.advanceTimersByTime(10);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "file", worktreeId: "w" });
+        vi.advanceTimersByTime(250);
+
+        expect(seen).toEqual([
+          [null, { initial: true, observedAt: null }],
+          ["file", { initial: false, observedAt: 20 }],
+        ]);
+      });
+
+      it("takes the time before any listener runs, so a slow one can't move it", async () => {
+        vi.setSystemTime(0);
+        tracker.subscribe(() => vi.setSystemTime(Date.now() + 30));
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        await host.onDidChangeFocusedPanel((_f, o) => seen.push(o), { debounceMs: 0 });
+        vi.setSystemTime(5);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "review", worktreeId: "w" });
+
+        expect(seen.at(-1)).toEqual({ initial: false, observedAt: 5 });
+      });
+
+      it("masks another project's churn: no delivery, no new time, no postponed callback", async () => {
+        vi.setSystemTime(0);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "file", worktreeId: "w" });
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        await host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+
+        vi.setSystemTime(100);
+        tracker.report(VIEW + 1, WINDOW, OTHER_PROJECT_ID, { kind: "diff", worktreeId: "x" });
+        vi.advanceTimersByTime(200);
+        tracker.report(VIEW + 1, WINDOW, OTHER_PROJECT_ID, { kind: "browser", worktreeId: "y" });
+        vi.advanceTimersByTime(50);
+
+        expect(seen).toEqual([
+          ["file", { initial: true, observedAt: null }],
+          [null, { initial: false, observedAt: 100 }],
+        ]);
+        vi.advanceTimersByTime(1_000);
+        expect(seen).toHaveLength(2);
+      });
+
+      it("keeps the default A to B to A burst silent", async () => {
+        vi.setSystemTime(0);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "A" });
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        await host.onDidChangeFocusedPanel((_f, o) => seen.push(o));
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "B" });
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "A" });
+        vi.advanceTimersByTime(1_000);
+
+        expect(seen).toEqual([{ initial: true, observedAt: null }]);
+      });
     });
 
     it("survives a listener that throws on the replay", async () => {

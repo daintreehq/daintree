@@ -245,7 +245,9 @@ export function createWorkspaceFacet(
       ? { coverage: "complete", agents: [] }
       : options.projectAgents;
   let focusedPanel: PluginFocusedPanel = toPluginFocusedPanel(options.focusedPanel);
-  const focusedPanelSubs = new Set<(focus: PluginFocusedPanel) => void>();
+  const focusedPanelSubs = new Set<
+    (focus: PluginFocusedPanel, observedAt: number | null) => void
+  >();
   let sendToAgentPick: string | null = null;
   const readScreenCalls: ReadScreenRecord[] = [];
   const agentInputCalls: AgentInputRecord[] = [];
@@ -776,15 +778,16 @@ export function createWorkspaceFacet(
       let delivered: PluginFocusedPanel | null = null;
       let disposed = false;
       // A project plugin's simulated focus is taken to be inside its own project.
-      const subscription = (focus: PluginFocusedPanel) => {
+      const subscription = (focus: PluginFocusedPanel, observedAt: number | null) => {
         if (disposed) return;
         if (delivered !== null && pluginFocusedPanelEquals(delivered, focus)) return;
+        const observation = Object.freeze({ initial: delivered === null, observedAt });
         delivered = focus;
         // Logged and swallowed, sync or async, as the host does for a listener.
         const report = (err: unknown) =>
           console.error("[createMockHost] onDidChangeFocusedPanel callback failed:", err);
         try {
-          const result: unknown = callback(focus);
+          const result: unknown = callback(focus, observation);
           if (result instanceof Promise) result.catch(report);
         } catch (err) {
           report(err);
@@ -792,7 +795,8 @@ export function createWorkspaceFacet(
       };
       focusedPanelSubs.add(subscription);
       // The current focus is replayed, asynchronously like production.
-      queueMicrotask(() => subscription(focusedPanel));
+      // The time focus began is unknown to a subscriber that found it there.
+      queueMicrotask(() => subscription(focusedPanel, null));
       const dispose = () => {
         if (disposed) return;
         disposed = true;
@@ -942,9 +946,9 @@ export function createWorkspaceFacet(
     simulateProjectAgentsChange(snapshot) {
       projectAgents = snapshot;
     },
-    simulateFocusedPanelChange(focus) {
+    simulateFocusedPanelChange(focus, observedAt = Date.now()) {
       focusedPanel = toPluginFocusedPanel(focus);
-      for (const cb of [...focusedPanelSubs]) cb(focusedPanel);
+      for (const cb of [...focusedPanelSubs]) cb(focusedPanel, observedAt);
     },
     simulateProjectPresenceChange(change) {
       const presence = toPluginProjectPresence(change);

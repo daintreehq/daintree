@@ -1,5 +1,9 @@
 import type { BuiltInPanelKind } from "../config/panelKindRegistry.js";
-import type { PluginFocusedPanel, PluginFocusedPanelKind } from "../types/plugin.js";
+import type {
+  PluginFocusedPanel,
+  PluginFocusedPanelKind,
+  PluginFocusedPanelObservation,
+} from "../types/plugin.js";
 
 /** Nothing that is a panel has focus, or Daintree is not the foreground window. */
 export const NO_FOCUSED_PANEL: PluginFocusedPanel = Object.freeze({
@@ -60,4 +64,21 @@ export function toPluginFocusedPanel(value: unknown): PluginFocusedPanel {
 
 export function pluginFocusedPanelEquals(a: PluginFocusedPanel, b: PluginFocusedPanel): boolean {
   return a.kind === b.kind && a.agent === b.agent && a.worktreeId === b.worktreeId;
+}
+
+/**
+ * Build a frozen {@link PluginFocusedPanelObservation} from an untrusted value
+ * (the worker port's structured clone). Anything unreadable is an initial
+ * delivery with no observed time: the reading that claims the least.
+ */
+export function toPluginFocusedPanelObservation(value: unknown): PluginFocusedPanelObservation {
+  const raw = (value && typeof value === "object" ? value : {}) as {
+    initial?: unknown;
+    observedAt?: unknown;
+  };
+  const observedAt = raw.observedAt;
+  return Object.freeze({
+    initial: raw.initial !== false,
+    observedAt: Number.isSafeInteger(observedAt) ? (observedAt as number) : null,
+  });
 }

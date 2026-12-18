@@ -756,12 +756,28 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
     proxy.handleMessage({
       type: "subscription-event",
       subscriptionId: sub.subscriptionId,
-      payload: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+      payload: {
+        focus: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+        observation: { initial: false, observedAt: 1_700_000_000_040, extra: "x" },
+      },
+    });
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: "diff", agent: false, worktreeId: null },
+        observation: { initial: false, observedAt: 12.5 },
+      },
     });
 
-    const focus = callback.mock.calls[0][0];
+    const [focus, observation] = callback.mock.calls[0];
     expect(focus).toStrictEqual({ kind: "terminal", agent: true, worktreeId: "wt-1" });
     expect(Object.isFrozen(focus)).toBe(true);
+    // The host's time survives the port, however late the worker drains it.
+    expect(observation).toStrictEqual({ initial: false, observedAt: 1_700_000_000_040 });
+    expect(Object.isFrozen(observation)).toBe(true);
+    // A time that isn't whole milliseconds is not the host's: order unknown.
+    expect(callback.mock.calls[1][1]).toStrictEqual({ initial: false, observedAt: null });
   });
 
   it("subscribes project-presence, rebuilds each change frozen and drops a malformed one", async () => {

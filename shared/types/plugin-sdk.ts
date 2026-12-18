@@ -94,7 +94,11 @@ export type {
 
 // ── Focused panel (worker-facing) ───────────────────────────────────
 
-export type { PluginFocusedPanel, PluginFocusedPanelKind } from "./plugin.js";
+export type {
+  PluginFocusedPanel,
+  PluginFocusedPanelKind,
+  PluginFocusedPanelObservation,
+} from "./plugin.js";
 
 // ── Project presence (worker-facing) ────────────────────────────────
 

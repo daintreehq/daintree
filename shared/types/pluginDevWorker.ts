@@ -60,6 +60,8 @@ import type {
   PluginWorktreeSnapshot,
   PluginWorktreesChange,
   PluginWorktreeSetupStepContext,
+  PluginFocusedPanel,
+  PluginFocusedPanelObservation,
 } from "./plugin.js";
 import type { PluginServiceCaller } from "./pluginServices.js";
 import type { CloudProviderMethod } from "./pluginCloudProvider.js";
@@ -990,6 +992,12 @@ export interface FsWalkParams {
 export interface PluginWorkerWorktreesEvent {
   snapshots: PluginWorktreeSnapshot[];
   change: PluginWorktreesChange;
+}
+
+/** Payload of a `focused-panel` `subscription-event`: both callback arguments. */
+export interface PluginWorkerFocusedPanelEvent {
+  focus: PluginFocusedPanel;
+  observation: PluginFocusedPanelObservation;
 }
 
 /** Params for `fs.writeFile` (`host-call`). */

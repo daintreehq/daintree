@@ -87,6 +87,7 @@ import type {
   PluginAgentKeysResult,
   PluginAgentSnapshot,
   PluginFocusedPanel,
+  PluginFocusedPanelObservation,
   PluginProjectAgentRun,
   PluginProjectAgentsSnapshot,
   PluginProjectPresence,
@@ -1208,6 +1209,9 @@ export function buildObservationHostApi(
           : NO_FOCUSED_PANEL;
       const failures = createListenerFailureState();
       let latest: PluginFocusedPanel = project(tracker.getCurrent());
+      // When `latest` began as this plugin sees it. Null for the focus found at
+      // subscribe, which began at a time the host never saw.
+      let latestObservedAt: number | null = null;
       let delivered: PluginFocusedPanel | null = null;
       let active = true;
       // The issue asks for a 250–500ms trailing window: focus flips in bursts
@@ -1220,19 +1224,29 @@ export function buildObservationHostApi(
         if (!active || !isBound()) return;
         const value = latest;
         if (delivered !== null && pluginFocusedPanelEquals(delivered, value)) return;
+        const initial = delivered === null;
         delivered = value;
+        const observation: PluginFocusedPanelObservation = Object.freeze({
+          initial,
+          observedAt: latestObservedAt,
+        });
         invokeTrackedListener(
           failures,
           pluginId,
           "onDidChangeFocusedPanel",
-          () => callback(value),
+          () => callback(value, observation),
           () => dispose()
         );
       };
       const coalescer = createSubscriptionCoalescer(debounceMs, deliver);
-      const unsub = tracker.subscribe((state) => {
+      const unsub = tracker.subscribe((state, changedAt) => {
         if (!active || !isBound()) return;
-        latest = project(state);
+        const next = project(state);
+        // Stamped on the projected value, so a change the mask hides (one
+        // other project to another) neither delivers nor moves the time.
+        if (pluginFocusedPanelEquals(next, latest)) return;
+        latest = next;
+        latestObservedAt = changedAt;
         coalescer.push();
       });
       const dispose = trackPluginDisposer(deps.pluginEventCleanups, pluginId, () => {
