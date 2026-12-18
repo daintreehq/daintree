@@ -85,6 +85,11 @@ export interface WorkerAnalysisDelegate {
   onMirrorGeometry(cols: number, rows: number, replayInFlight: boolean): void;
   /** The mirror's non-empty viewport lines, from each throttled digest (#12428). */
   onViewport(lines: string[]): void;
+  /**
+   * A fresh monitor now watches a slot rebuilt under the host's record: what
+   * the record says it read, no monitor running now has seen (#18538).
+   */
+  onMonitorReseeded?(): void;
 }
 
 export interface WorkerBackendSpec {
@@ -859,6 +864,7 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       // The fresh session starts from its own default, not what the old one held.
       this.lastPushedProcessState = null;
       this.pushProcessState();
+      this.delegate.onMonitorReseeded?.();
     }
   }
 

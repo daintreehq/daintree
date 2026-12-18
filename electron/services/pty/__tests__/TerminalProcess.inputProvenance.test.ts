@@ -305,6 +305,25 @@ describe("who sent a terminal its input (#18528)", () => {
       expect(stops).toHaveBeenCalledTimes(1);
     });
 
+    it("leaves it unsaid after a rebuilt monitor inherits an approval it never read", () => {
+      const terminal = createAgentTerminal("claude");
+      const delegate = (
+        terminal as unknown as {
+          createWorkerAnalysisDelegate(): { onMonitorReseeded?(): void };
+        }
+      ).createWorkerAnalysisDelegate();
+      Object.assign(info(terminal), AT_PROMPT);
+      delegate.onMonitorReseeded?.();
+      expect(info(terminal).approvalHeld).toBeUndefined();
+
+      Object.assign(info(terminal), AT_APPROVAL);
+      delegate.onMonitorReseeded?.();
+      terminal.write("\r", undefined, undefined, PERSON);
+
+      expect(info(terminal).approvalHeld).toBe(true);
+      expect(heard).toEqual([{ kind: "submit", writer: PERSON, at: Date.now() }]);
+    });
+
     it("says it only of an Enter", () => {
       const terminal = createAgentTerminal("claude");
       Object.assign(info(terminal), AT_APPROVAL);

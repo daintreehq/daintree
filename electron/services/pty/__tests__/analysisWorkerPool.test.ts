@@ -303,6 +303,21 @@ describe("AnalysisWorkerPool", () => {
     localPool.dispose();
   });
 
+  it("tells the host a fresh monitor now watches its record (#18538)", async () => {
+    vi.useFakeTimers();
+    const delegate = { ...makeDelegate(), onMonitorReseeded: vi.fn() };
+    const backend = pool.createBackend(makeSpec("t1"), delegate)!;
+    backend.startMonitor({ agentId: "claude", initialState: "idle", skipInitialStateEmit: false });
+    expect(delegate.onMonitorReseeded).not.toHaveBeenCalled();
+
+    workers[0].emit("exit", 1);
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(workers[1].messagesOfType("monitor-start")).toHaveLength(1);
+    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it("seeds the respawned monitor busy when the host FSM is mid-work", async () => {
     vi.useFakeTimers();
     const delegate = makeDelegate();
