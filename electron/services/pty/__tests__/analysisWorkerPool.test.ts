@@ -319,15 +319,16 @@ describe("AnalysisWorkerPool", () => {
     vi.useRealTimers();
   });
 
-  it("lets no superseded generation's read end an approval hold, and passes the rest (#18538)", async () => {
+  it("lets no superseded generation's read end an approval hold, and still holds sends on it (#18538)", async () => {
     vi.useFakeTimers();
-    const delegate = makeDelegate();
+    const delegate = { ...makeDelegate(), onMonitorReseeded: vi.fn() };
     const backend = pool.createBackend(makeSpec("t1"), delegate)!;
     backend.startMonitor({ agentId: "claude", initialState: "idle", skipInitialStateEmit: false });
     workers[0].emit("exit", 1);
     await vi.advanceTimersByTimeAsync(600);
     const replacement = workers[1];
     const epoch = replacement.messagesOfType("create")[0].epoch as number;
+    delegate.onMonitorReseeded.mockClear();
     const send = (metadata: ActivityStateMetadata, at: number) =>
       replacement.emit("message", {
         type: "activity-state",
@@ -348,18 +349,22 @@ describe("AnalysisWorkerPool", () => {
       waitingReason: "prompt",
       rereadAt: 5,
     };
+    const delivered = () => vi.mocked(delegate.onActivityState).mock.calls.map((call) => call[2]);
 
     send(gone, epoch - 1);
-    send(reread, epoch - 1);
     send(prompt, epoch - 1);
+    expect(delivered()).toEqual([prompt]);
+    expect(delegate.onMonitorReseeded).not.toHaveBeenCalled();
+
+    // Delivered, so sends stay held off the selector, then held again.
+    send(reread, epoch - 1);
+    expect(delivered()).toEqual([prompt, reread]);
+    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
+
     send(gone, epoch);
     send(reread, epoch);
-
-    expect(vi.mocked(delegate.onActivityState).mock.calls.map((call) => call[2])).toEqual([
-      prompt,
-      gone,
-      reread,
-    ]);
+    expect(delivered()).toEqual([prompt, reread, gone, reread]);
+    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 

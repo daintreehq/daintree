@@ -54,12 +54,9 @@ function asSnapshot(result: AnalysisRequestResult): SerializedTerminalSnapshot |
   return result;
 }
 
-/** A read that can end an approval hold: one of a dialog, or of whether it's gone. */
-function endsApprovalHold(metadata: ActivityStateMetadata | undefined): boolean {
-  return (
-    metadata?.approvalHeld !== undefined ||
-    (metadata?.rereadAt !== undefined && metadata.waitingReason === "approval")
-  );
+/** A reread of an approval dialog, which ends an approval hold. */
+function readsDialog(metadata: ActivityStateMetadata | undefined): boolean {
+  return metadata?.rereadAt !== undefined && metadata.waitingReason === "approval";
 }
 
 function asFinalSnapshot(result: AnalysisRequestResult): AnalysisFinalSnapshot | null {
@@ -718,18 +715,16 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       case "data-ack":
         this.handleDataAck(msg.epoch, msg.bytes);
         return;
-      case "activity-state":
-        // A superseded generation's read of a dialog can't end the hold the
-        // rebuild put on the record (#18538): its mirror isn't the screen now.
-        if (
-          msg.epoch !== undefined &&
-          msg.epoch !== this.feedEpoch &&
-          endsApprovalHold(msg.metadata)
-        ) {
-          return;
-        }
+      case "activity-state": {
+        // A superseded generation's mirror isn't the screen now (#18538): what
+        // it says only of a dialog is dropped, and its dialog reading still
+        // holds sends but can't end the hold the rebuild put on the record.
+        const superseded = msg.epoch !== undefined && msg.epoch !== this.feedEpoch;
+        if (superseded && msg.metadata?.approvalHeld !== undefined) return;
         this.delegate.onActivityState(msg.spawnedAt, msg.state, msg.metadata);
+        if (superseded && readsDialog(msg.metadata)) this.delegate.onMonitorReseeded?.();
         return;
+      }
       case "waiting-timeout":
         this.delegate.onWaitingTimeout(msg.spawnedAt);
         return;
