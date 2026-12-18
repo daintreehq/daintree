@@ -2358,6 +2358,8 @@ interface AgentPromptForm {
      * Omitted means no limitation is recorded, not that the form was verified.
      */
     caveat?: "may-be-ignored" | "exits-after-reply";
+    /** Optional and changes nothing: only {@link AgentPromptFormDeclined}'s `false` declines. */
+    supported?: true;
 }
 /**
  * A launch mode that takes no first prompt (#18536): a launch in it with a

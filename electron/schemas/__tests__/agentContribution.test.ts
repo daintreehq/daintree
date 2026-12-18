@@ -287,21 +287,30 @@ describe("AgentContributionSchema (issue #9560)", () => {
       });
 
       it.each([
-        ["supported: true", { supported: true }],
-        ["a string false", { supported: "false" }],
-        ["an empty object", {}],
-      ])("reads %s as no opt-out", (_name, mode) => {
+        ["supported: true", { supported: true }, ["args"]],
+        ["an empty object", {}, ["args"]],
+        ["a misspelt key", { suported: false }, ["args"]],
+      ])("reads %s as a form missing its args, never an opt-out", (_name, mode, path) => {
         const issue = withInteractive(mode).error?.issues[0];
-        expect(issue?.path).toEqual(["initialPromptForm", "interactive"]);
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", ...path]);
+        expect(issue?.message).toContain("expected array");
+      });
+
+      it("names both shapes for a supported value that is neither", () => {
+        const issue = withInteractive({ supported: "false" }).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", "supported"]);
         expect(issue?.message).toBe(MODE_MESSAGE);
       });
 
-      it("rejects an opt-out that also carries a form or a misspelt key", () => {
-        expect(message(withInteractive({ ...DECLINED, args: ["{prompt}"] }))).toContain("args");
+      it("rejects an opt-out that also carries a form's field", () => {
+        expect(message(withInteractive({ ...DECLINED, args: ["{prompt}"] }))).toContain('"args"');
         expect(message(withInteractive({ ...DECLINED, caveat: "may-be-ignored" }))).toContain(
-          "caveat"
+          '"caveat"'
         );
-        expect(message(withInteractive({ suported: false }))).toBe(MODE_MESSAGE);
+      });
+
+      it("accepts a form that says supported: true", () => {
+        expect(withInteractive({ ...FORM, supported: true }).success).toBe(true);
       });
 
       it("keeps a form's own error when the form is close", () => {

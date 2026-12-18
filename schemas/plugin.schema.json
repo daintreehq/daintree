@@ -2576,7 +2576,7 @@
                 "type": "object",
                 "properties": {
                   "interactive": {
-                    "anyOf": [
+                    "oneOf": [
                       {
                         "type": "object",
                         "properties": {
@@ -2618,6 +2618,10 @@
                               "may-be-ignored",
                               "exits-after-reply"
                             ]
+                          },
+                          "supported": {
+                            "type": "boolean",
+                            "const": true
                           }
                         },
                         "required": [
@@ -2641,7 +2645,7 @@
                     ]
                   },
                   "headless": {
-                    "anyOf": [
+                    "oneOf": [
                       {
                         "type": "object",
                         "properties": {
@@ -2683,6 +2687,10 @@
                               "may-be-ignored",
                               "exits-after-reply"
                             ]
+                          },
+                          "supported": {
+                            "type": "boolean",
+                            "const": true
                           }
                         },
                         "required": [

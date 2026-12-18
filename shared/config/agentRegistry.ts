@@ -768,6 +768,8 @@ export interface AgentPromptForm {
    * Omitted means no limitation is recorded, not that the form was verified.
    */
   caveat?: "may-be-ignored" | "exits-after-reply";
+  /** Optional and changes nothing: only {@link AgentPromptFormDeclined}'s `false` declines. */
+  supported?: true;
 }
 
 /**
@@ -793,7 +795,7 @@ export type AgentPromptLaunchMode = "interactive" | "headless";
 
 /** Whether a mode's entry declines first prompts rather than giving a form. */
 export function isPromptFormDeclined(form: AgentPromptModeForm): form is AgentPromptFormDeclined {
-  return "supported" in form && form.supported === false;
+  return form.supported === false;
 }
 
 const POSITIONAL_PROMPT_FORM: AgentPromptForm = Object.freeze({
