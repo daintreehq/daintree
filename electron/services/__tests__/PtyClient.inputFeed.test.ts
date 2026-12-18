@@ -147,6 +147,31 @@ describe("PtyClient terminal input feed (#18528)", () => {
     stop();
   });
 
+  it("carries the dialog an Enter met, and leaves an older host's write without it (#18538)", () => {
+    ready();
+    const listener = vi.fn();
+    const stop = feed.observeTerminalInput(listener);
+    const marked = { kind: "submit", writer: { source: "person" }, dialogBeforeWrite: true, at: 4 };
+    const older = { kind: "submit", writer: { source: "person" }, at: 5 };
+
+    for (const input of [marked, older]) {
+      mockChild.emit("message", { type: "input-written", id: "t1", projectId: "p1", input });
+    }
+
+    const person = { source: "person" };
+    expect(listener.mock.calls).toEqual([
+      [
+        {
+          terminalId: "t1",
+          projectId: "p1",
+          input: { kind: "submit", writer: person, dialogBeforeWrite: true, at: 4 },
+        },
+      ],
+      [{ terminalId: "t1", projectId: "p1", input: { kind: "submit", writer: person, at: 5 } }],
+    ]);
+    stop();
+  });
+
   it("names an owned write's assistant, a composer's person, and nobody otherwise", () => {
     ready();
     client.spawn("t1", { cwd: "/repo", cols: 80, rows: 24 });

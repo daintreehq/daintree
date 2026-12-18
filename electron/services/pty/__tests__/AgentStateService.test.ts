@@ -2458,3 +2458,75 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
     expect(evaluateWakeGate(snapshot(), queued)).toEqual({ kind: "ready" });
   });
 });
+
+describe("AgentStateService and an approval held over a draft (#18538)", () => {
+  afterEach(() => {
+    events.removeAllListeners();
+  });
+
+  const held = (readAt: number, approvalHeld = true) =>
+    ({ trigger: "pattern", approvalHeld, readAt }) as const;
+  const atApproval = () =>
+    createTerminal({ agentState: "waiting", waitingReason: "approval", lastStateChange: 1_000 });
+
+  it("marks a held approval from its read, without moving the state or the reading", () => {
+    const service = new AgentStateService();
+    const terminal = atApproval();
+    const changes: string[] = [];
+    events.on("agent:state-changed", (payload) => changes.push(payload.state));
+
+    service.handleActivityState(terminal, "idle", held(5_000));
+    service.handleActivityState(terminal, "idle", held(6_000));
+
+    expect(terminal.approvalHeldSince).toBe(5_000);
+    expect(terminal.waitingReason).toBe("approval");
+    expect(terminal.lastStateChange).toBe(1_000);
+    expect(changes).toEqual([]);
+  });
+
+  it("ends the hold only on a dialog read after it", () => {
+    const service = new AgentStateService();
+    const terminal = atApproval();
+    service.handleActivityState(terminal, "idle", held(5_000));
+
+    // Queued from a slot since replaced: read before the hold.
+    service.handleActivityState(terminal, "idle", held(4_000, false));
+    expect(service.updateWaitingReason(terminal, "approval", 4_500)).toBe(false);
+    expect(terminal.approvalHeldSince).toBe(5_000);
+
+    service.handleActivityState(terminal, "idle", held(5_001, false));
+    expect(terminal.approvalHeldSince).toBeUndefined();
+
+    service.handleActivityState(terminal, "idle", held(6_000));
+    // The same reading again changes nothing else, but it is a dialog read.
+    expect(service.updateWaitingReason(terminal, "approval", 6_001)).toBe(false);
+    expect(terminal.approvalHeldSince).toBeUndefined();
+  });
+
+  it.each([{ agentState: "waiting", waitingReason: "prompt" }, { agentState: "working" }] as const)(
+    "ignores it on %j",
+    (state) => {
+      const service = new AgentStateService();
+      const terminal = createTerminal(state);
+
+      service.handleActivityState(terminal, "idle", held(5_000));
+
+      expect(terminal.approvalHeldSince).toBeUndefined();
+      expect(terminal.agentState).toBe(state.agentState);
+    }
+  );
+
+  it("drops the mark when the reading or the state moves", () => {
+    const service = new AgentStateService();
+    const moved = atApproval();
+    service.handleActivityState(moved, "idle", held(1_500));
+    expect(service.updateWaitingReason(moved, "prompt", 2_000)).toBe(true);
+    expect(moved.approvalHeldSince).toBeUndefined();
+
+    const busy = atApproval();
+    service.handleActivityState(busy, "idle", held(1_500));
+    service.updateAgentState(busy, { type: "busy" });
+    expect(busy.agentState).toBe("working");
+    expect(busy.approvalHeldSince).toBeUndefined();
+  });
+});

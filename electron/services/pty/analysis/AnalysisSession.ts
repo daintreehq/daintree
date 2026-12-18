@@ -368,6 +368,7 @@ export class AnalysisSession {
           spawnedAt: cbSpawnedAt,
           state,
           metadata,
+          epoch: this.epoch,
         });
       },
       {

@@ -765,7 +765,17 @@ describe("plugin-sdk boundary", () => {
 
     it("exposes who sent terminal input, and nothing of what it said (#18528)", () => {
       expectTypeOf<keyof PluginTerminalInputEvent>().toEqualTypeOf<
-        "terminalId" | "workspaceId" | "kind" | "source" | "principal" | "broadcast" | "timestamp"
+        | "terminalId"
+        | "workspaceId"
+        | "kind"
+        | "source"
+        | "principal"
+        | "broadcast"
+        | "dialogBeforeWrite"
+        | "timestamp"
+      >();
+      expectTypeOf<PluginTerminalInputEvent["dialogBeforeWrite"]>().toEqualTypeOf<
+        true | undefined
       >();
       expectTypeOf<PluginTerminalInputSource>().toEqualTypeOf<
         "person" | "assistant" | "plugin" | "daintree" | "unknown"

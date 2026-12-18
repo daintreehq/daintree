@@ -33,5 +33,11 @@ export interface TerminalInputWritten {
   kind: TerminalInputKind;
   /** Absent when nothing named the sender. */
   writer?: TerminalInputWriter;
+  /**
+   * On a `submit` only (#18538): the reading just before the write was an
+   * approval dialog or a menu over the turn, where Enter would pick an option.
+   * Absent means any other reading, or a host too old to say: never a prompt.
+   */
+  dialogBeforeWrite?: true;
   at: number;
 }

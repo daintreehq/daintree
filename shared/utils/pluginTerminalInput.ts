@@ -10,6 +10,11 @@ export interface PluginTerminalInputContext {
   terminalId: string;
   /** Owning workspace of the terminal; `null` when it has none. */
   workspaceId: string | null;
+  /**
+   * Whether the plugin may also read agent state (`agent:read`), which an
+   * Enter on a dialog reports (#18538). Absent, the event never carries it.
+   */
+  readsAgentState?: boolean;
 }
 
 const KINDS: ReadonlySet<string> = new Set<PluginTerminalInputKind>(["keys", "paste", "submit"]);
@@ -32,9 +37,19 @@ function project(fields: {
   source: unknown;
   principal: unknown;
   broadcast: unknown;
+  dialogBeforeWrite: unknown;
   timestamp: unknown;
 }): PluginTerminalInputEvent | null {
-  const { terminalId, workspaceId, kind, source, principal, broadcast, timestamp } = fields;
+  const {
+    terminalId,
+    workspaceId,
+    kind,
+    source,
+    principal,
+    broadcast,
+    dialogBeforeWrite,
+    timestamp,
+  } = fields;
   if (!isNonEmptyString(terminalId)) return null;
   if (typeof kind !== "string" || !KINDS.has(kind)) return null;
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return null;
@@ -47,6 +62,10 @@ function project(fields: {
     source: known ? (source as PluginTerminalInputSource) : "unknown",
     ...(isNamedInputSource(source) && isNonEmptyString(principal) ? { principal } : {}),
     ...(known && broadcast === true ? { broadcast: true as const } : {}),
+    // Only ever a reading that keys went to a dialog: anything else is unknown.
+    ...(kind === "submit" && dialogBeforeWrite === true
+      ? { dialogBeforeWrite: true as const }
+      : {}),
     timestamp,
   });
 }
@@ -61,7 +80,7 @@ export function pluginTerminalInputEventOf(
   context: PluginTerminalInputContext
 ): PluginTerminalInputEvent | null {
   if (!input || typeof input !== "object") return null;
-  const { kind, writer, at } = input as Record<string, unknown>;
+  const { kind, writer, dialogBeforeWrite, at } = input as Record<string, unknown>;
   const sender = (writer && typeof writer === "object" ? writer : {}) as Record<string, unknown>;
   return project({
     terminalId: context.terminalId,
@@ -70,6 +89,7 @@ export function pluginTerminalInputEventOf(
     source: sender.source,
     principal: sender.principal,
     broadcast: sender.broadcast,
+    dialogBeforeWrite: context.readsAgentState === true ? dialogBeforeWrite : undefined,
     timestamp: at,
   });
 }
@@ -85,6 +105,7 @@ export function toPluginTerminalInputEvent(value: unknown): PluginTerminalInputE
     source: raw.source,
     principal: raw.principal,
     broadcast: raw.broadcast,
+    dialogBeforeWrite: raw.dialogBeforeWrite,
     timestamp: raw.timestamp,
   });
 }

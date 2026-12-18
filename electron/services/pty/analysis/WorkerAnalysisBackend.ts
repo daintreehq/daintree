@@ -54,6 +54,11 @@ function asSnapshot(result: AnalysisRequestResult): SerializedTerminalSnapshot |
   return result;
 }
 
+/** A reread of an approval dialog, which ends an approval hold. */
+function readsDialog(metadata: ActivityStateMetadata | undefined): boolean {
+  return metadata?.rereadAt !== undefined && metadata.waitingReason === "approval";
+}
+
 function asFinalSnapshot(result: AnalysisRequestResult): AnalysisFinalSnapshot | null {
   if (result === null || typeof result !== "object" || !("snapshot" in result)) return null;
   return result;
@@ -85,6 +90,12 @@ export interface WorkerAnalysisDelegate {
   onMirrorGeometry(cols: number, rows: number, replayInFlight: boolean): void;
   /** The mirror's non-empty viewport lines, from each throttled digest (#12428). */
   onViewport(lines: string[]): void;
+  /**
+   * A fresh monitor now watches a slot rebuilt at `since` under the host's
+   * record: what the record says it read, no monitor running now has seen
+   * (#18538). Only a read after `since` is the fresh monitor's own.
+   */
+  onMonitorReseeded?(since: number): void;
 }
 
 export interface WorkerBackendSpec {
@@ -172,6 +183,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
   // loss, feed overflow); stamped on create/data and echoed in data-ack so a
   // late ack from a superseded generation can't debit the fresh ledger.
   private feedEpoch = 0;
+  // When this slot was last rebuilt, so every hold it puts on the record dates from then (#18538).
+  private reseededAt = 0;
   // A geometry post that never reached the worker leaves its mirror on a grid
   // the host cannot account for. Set until a geometry-bearing post lands, so
   // the next re-assert repairs instead of short-circuiting (#11719).
@@ -705,9 +718,18 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       case "data-ack":
         this.handleDataAck(msg.epoch, msg.bytes);
         return;
-      case "activity-state":
+      case "activity-state": {
+        // A superseded generation's mirror isn't the screen now (#18538): what
+        // it says only of a dialog is dropped, and its dialog reading still
+        // holds sends but can't end the hold the rebuild put on the record.
+        const superseded = msg.epoch !== undefined && msg.epoch !== this.feedEpoch;
+        if (superseded && msg.metadata?.approvalHeld !== undefined) return;
         this.delegate.onActivityState(msg.spawnedAt, msg.state, msg.metadata);
+        if (superseded && readsDialog(msg.metadata)) {
+          this.delegate.onMonitorReseeded?.(this.reseededAt);
+        }
         return;
+      }
       case "waiting-timeout":
         this.delegate.onWaitingTimeout(msg.spawnedAt);
         return;
@@ -859,6 +881,8 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
       // The fresh session starts from its own default, not what the old one held.
       this.lastPushedProcessState = null;
       this.pushProcessState();
+      this.reseededAt = Date.now();
+      this.delegate.onMonitorReseeded?.(this.reseededAt);
     }
   }
 

@@ -218,6 +218,8 @@ export type WorkerToHostMessage =
       spawnedAt: number;
       state: "busy" | "idle" | "completed";
       metadata?: ActivityStateMetadata;
+      /** The slot generation whose mirror the monitor read (#18538). */
+      epoch?: number;
     }
   | { type: "waiting-timeout"; terminalId: string; spawnedAt: number }
   | { type: "boot-complete"; terminalId: string; spawnedAt: number; timestamp: number }

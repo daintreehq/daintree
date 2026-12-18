@@ -913,7 +913,10 @@ export function createWorkspaceFacet(
       for (const cb of [...terminalLifecycleSubs]) cb(projected);
     },
     simulateTerminalInput(event) {
-      const projected = toPluginTerminalInputEvent(event);
+      // As production: an Enter on a dialog is told only to a plugin with `agent:read`.
+      const projected = toPluginTerminalInputEvent(
+        capabilities.has("agent:read") ? event : { ...event, dialogBeforeWrite: undefined }
+      );
       if (projected === null) {
         throw new Error("simulateTerminalInput: not a well-formed terminal input event");
       }

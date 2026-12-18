@@ -1720,6 +1720,31 @@ describe("createHost onDidReceiveTerminalInput (#18528)", () => {
     expect(callback).toHaveBeenCalledTimes(1);
   });
 
+  it("says an Enter met a dialog only to a plugin that may also read agent state (#18538)", async () => {
+    const h = makeInputHarness();
+    let capabilities = new Set<string>([CAPABILITY, "agent:read"]);
+    h.deps.declaredCapabilities = () => capabilities as never;
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const received: PluginTerminalInputEvent[] = [];
+    const dispose = await host.onDidReceiveTerminalInput((event) => received.push(event));
+    const onDialog = input({
+      input: { kind: "submit", writer: { source: "person" }, dialogBeforeWrite: true, at: 1 },
+    });
+
+    publishTerminalInput(onDialog);
+    publishTerminalInput(input());
+    capabilities = new Set([CAPABILITY]);
+    publishTerminalInput(onDialog);
+    dispose();
+
+    const base = { terminalId: "term-a", workspaceId: PROJECT_A, kind: "submit", source: "person" };
+    expect(received).toEqual([
+      { ...base, dialogBeforeWrite: true, timestamp: 1 },
+      { ...base, timestamp: 1 },
+      { ...base, timestamp: 1 },
+    ]);
+  });
+
   it("is not opened by agent:read or terminal:read", () => {
     const h = makeHarness();
     h.deps.declaredCapabilities = () => new Set(["agent:read", "terminal:read"]);

@@ -555,7 +555,8 @@ export interface MockHostState {
   /**
    * Push one write's sender to every `onDidReceiveTerminalInput` subscriber,
    * frozen and re-projected through the production allowlist: a source it
-   * doesn't recognise arrives as `unknown`. A project plugin's mock drops input
+   * doesn't recognise arrives as `unknown`, and `dialogBeforeWrite` reaches only a
+   * plugin that declares `agent:read`. A project plugin's mock drops input
    * to any other workspace's terminals, and input with no `workspaceId`.
    */
   simulateTerminalInput(event: PluginTerminalInputEvent): void;

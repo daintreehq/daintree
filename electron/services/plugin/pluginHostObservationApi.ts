@@ -1124,7 +1124,12 @@ export function buildObservationHostApi(
       const unsub = observeTerminalInput(({ terminalId, projectId, input }) => {
         if (!active || !isBound()) return;
         if (!isAgentEventForBoundProject(projectId)) return;
-        const event = pluginTerminalInputEventOf(input, { terminalId, workspaceId: projectId });
+        // Read per write, so a grant gone since subscribing gives nothing more.
+        const event = pluginTerminalInputEventOf(input, {
+          terminalId,
+          workspaceId: projectId,
+          readsAgentState: deps.declaredCapabilities(pluginId).has("agent:read"),
+        });
         if (event === null) return;
         invokeTrackedListener(
           failures,

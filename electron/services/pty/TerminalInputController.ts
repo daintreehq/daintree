@@ -304,6 +304,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     if (traceId !== undefined) {
       terminal.traceId = traceId || undefined;
     }
@@ -319,7 +320,7 @@ export class TerminalInputController {
       terminal.ptyProcess.write(data);
       const pastes = this.carriesPaste(data);
       const submits = this.noteTypedSubmit(data, reachesPrompt);
-      this.reportWritten(data, submits, pastes, writer);
+      this.reportWritten(data, submits, pastes, writer, onDialog);
       return { ok: true };
     } catch (error) {
       this.host.logWriteError(error, { operation: "tryWrite", traceId });
@@ -390,6 +391,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     // `rethrow` is the submit lane's own body and Enter, which leave the
     // composer empty once the Enter lands; only raw input can leave a draft.
     if (!rethrow && !isTerminalReportOnly(data)) {
@@ -476,7 +478,7 @@ export class TerminalInputController {
         return false;
       }
       const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
-      this.reportWritten(data, submits, true, writer);
+      this.reportWritten(data, submits, true, writer, onDialog);
       return true;
     }
 
@@ -496,7 +498,7 @@ export class TerminalInputController {
     // are the other way a prompt reaches the agent.
     const pastes = this.carriesPaste(data, whole);
     const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
-    this.reportWritten(data, submits, pastes, writer);
+    this.reportWritten(data, submits, pastes, writer, onDialog);
     return true;
   }
 
@@ -512,18 +514,23 @@ export class TerminalInputController {
 
   /**
    * Tell whoever observes input that the pty took a write (#18528), and who
-   * sent it: never what it said. A terminal's own reports aren't input.
+   * sent it: never what it said. A terminal's own reports aren't input. An
+   * Enter on a dialog says so (#18538), from the reading `onDialog` took
+   * before the analysis heard the keys: never an approval held over a screen
+   * that no longer reads as one.
    */
   private reportWritten(
     data: string,
     submits: boolean,
     pastes: boolean,
-    writer: TerminalInputWriter | undefined
+    writer: TerminalInputWriter | undefined,
+    onDialog: boolean
   ): void {
     if (this.host.isInputObserved?.() !== true || isTerminalReportOnly(data)) return;
     this.host.onInputWritten?.({
       kind: submits ? "submit" : pastes ? "paste" : "keys",
       ...(writer !== undefined ? { writer } : {}),
+      ...(submits && onDialog ? { dialogBeforeWrite: true as const } : {}),
       at: Date.now(),
     });
   }

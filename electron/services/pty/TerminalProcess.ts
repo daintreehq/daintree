@@ -997,6 +997,11 @@ export class TerminalProcess {
       );
       return;
     }
+    // Only input provenance reads it (#18538): no output or stop is news here.
+    if (metadata?.approvalHeld !== undefined) {
+      this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
+      return;
+    }
     this.flushAgentOutput();
     this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
     this.noteCodexStopState();
@@ -1121,6 +1126,16 @@ export class TerminalProcess {
       onMirrorGeometry: (cols, rows, replayInFlight) =>
         this.checkMirrorGeometry(cols, rows, replayInFlight),
       onViewport: (lines) => this.noteOutputProgress(lines),
+      // An approval the old monitor read is no dialog the new one has seen
+      // (#18538): an Enter is a dialog's again once it reads one itself.
+      onMonitorReseeded: (since) => {
+        if (
+          this.terminalInfo.agentState === "waiting" &&
+          this.terminalInfo.waitingReason === "approval"
+        ) {
+          this.terminalInfo.approvalHeldSince = since;
+        }
+      },
     };
   }
 
