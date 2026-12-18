@@ -500,6 +500,41 @@ describe("runLaunchInNewWorktree (#15738)", () => {
       }
     });
 
+    it("refuses a prompt the agent declines in its mode before anything is created (#18536)", async () => {
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["{prompt}"] },
+            headless: { supported: false },
+          },
+        },
+      ]);
+      try {
+        const runner = run();
+        const refused = runLaunchInNewWorktree(
+          { source: SOURCE, agentId: "oneway", prompt: "Fix it", interactive: false },
+          { callTool: runner.callTool, signal: live() }
+        );
+        await expect(refused).rejects.toThrow(/'oneway'.*headless mode.*at 'prompt'/);
+        await expect(refused).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+        expect(runner.callTool).not.toHaveBeenCalled();
+
+        const blank = steps({});
+        await runLaunchInNewWorktree(
+          { source: SOURCE, agentId: "oneway", prompt: " ", interactive: false },
+          { callTool: blank.callTool, signal: live() }
+        ).catch(() => undefined);
+        expect(blank.callTool).toHaveBeenCalled();
+      } finally {
+        clearPluginAgentRegistryForTests();
+      }
+    });
+
     it("holds setup and reply waits to 1800 s together, and only with waitForReply", async () => {
       const accepts = async (extra: Record<string, unknown>) => {
         const runner = steps({

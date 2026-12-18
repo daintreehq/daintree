@@ -546,7 +546,7 @@ describe("agent.launch with no frontend", () => {
 
       const blank = await launch({ prompt: "   ", interactive: false });
       expect(blank.result).toMatchObject({ ok: true });
-      expect(blank.didSpawn).toBe(true);
+      expect(spawned(blank.invoke).command).toBe("oneway");
     });
   });
 

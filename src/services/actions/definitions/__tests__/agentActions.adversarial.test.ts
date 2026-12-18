@@ -686,13 +686,13 @@ describe("agentActions adversarial", () => {
 
     it.each([
       ["a headless prompt", { prompt: "Fix it", interactive: false }],
-      ["an interactive launch without a prompt", { prompt: "  " }],
+      ["an interactive launch with a blank prompt", { prompt: "  ", interactive: true }],
     ])("agent.launch launches %s", async (_label, args) => {
       const callbacks = makeCallbacks();
       const actions = setupActions(callbacks);
 
       await callAction(actions, "agent.launch", { agentId: "oneway", ...args });
-      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith("oneway", expect.anything());
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith("oneway", expect.objectContaining(args));
     });
   });
 

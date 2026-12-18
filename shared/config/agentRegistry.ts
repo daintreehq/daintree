@@ -839,13 +839,26 @@ export function promptLaunchMode(interactive: boolean | undefined): AgentPromptL
  * The refusal for a launch that carries a nonblank first prompt in a mode the
  * agent declines (#18536), or `undefined` when the launch can go ahead. Names
  * the agent id and the mode so a caller can choose a route the agent takes.
- * `declared` stands in for the registry's declaration where a caller read it
- * elsewhere (a renderer whose registry hasn't hydrated yet).
  */
 export function promptModeDeclinedMessage(
   agentId: string,
+  launch: { interactive?: boolean; prompt?: string }
+): string | undefined {
+  return declaredPromptModeRefusal(
+    agentId,
+    launch,
+    getEffectiveAgentConfig(agentId)?.initialPromptForm
+  );
+}
+
+/**
+ * {@link promptModeDeclinedMessage} against a declaration the caller read
+ * itself (main's catalog, where a view's copy can be missing or stale).
+ */
+export function declaredPromptModeRefusal(
+  agentId: string,
   launch: { interactive?: boolean; prompt?: string },
-  declared: AgentInitialPromptForm | undefined = getEffectiveAgentConfig(agentId)?.initialPromptForm
+  declared: AgentInitialPromptForm | undefined
 ): string | undefined {
   if (!launch.prompt?.trim()) return undefined;
   const mode = promptLaunchMode(launch.interactive);
