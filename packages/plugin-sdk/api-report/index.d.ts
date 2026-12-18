@@ -2359,10 +2359,21 @@ interface AgentPromptForm {
      */
     caveat?: "may-be-ignored" | "exits-after-reply";
 }
+/**
+ * A launch mode that takes no first prompt (#18536): a launch in it with a
+ * nonblank prompt is refused before a terminal opens, while one without a
+ * prompt launches as usual. Only the literal `false` declines, so a misspelt
+ * or omitted mode is never read as one.
+ */
+interface AgentPromptFormDeclined {
+    supported: false;
+}
+/** One launch mode's entry in {@link AgentInitialPromptForm}. */
+type AgentPromptModeForm = AgentPromptForm | AgentPromptFormDeclined;
 /** An agent's {@link AgentPromptForm} for each launch mode. */
 interface AgentInitialPromptForm {
-    interactive: AgentPromptForm;
-    headless: AgentPromptForm;
+    interactive: AgentPromptModeForm;
+    headless: AgentPromptModeForm;
 }
 
 type ActionSource = "user" | "keybinding" | "menu" | "agent" | "context-menu" | "plugin";
