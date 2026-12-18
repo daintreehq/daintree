@@ -318,6 +318,42 @@ describe("AnalysisWorkerPool", () => {
     vi.useRealTimers();
   });
 
+  it("lets no superseded generation's read end an approval hold, and passes the rest (#18538)", async () => {
+    vi.useFakeTimers();
+    const delegate = makeDelegate();
+    const backend = pool.createBackend(makeSpec("t1"), delegate)!;
+    backend.startMonitor({ agentId: "claude", initialState: "idle", skipInitialStateEmit: false });
+    workers[0].emit("exit", 1);
+    await vi.advanceTimersByTimeAsync(600);
+    const replacement = workers[1];
+    const epoch = replacement.messagesOfType("create")[0].epoch as number;
+    const send = (metadata: object, at: number) =>
+      replacement.emit("message", {
+        type: "activity-state",
+        terminalId: "t1",
+        spawnedAt: 1000,
+        state: "idle",
+        metadata,
+        epoch: at,
+      });
+    const gone = { trigger: "pattern", approvalHeld: false, readAt: 5 };
+    const reread = { trigger: "pattern", waitingReason: "approval", rereadAt: 5 };
+    const prompt = { trigger: "pattern", waitingReason: "prompt", rereadAt: 5 };
+
+    send(gone, epoch - 1);
+    send(reread, epoch - 1);
+    send(prompt, epoch - 1);
+    send(gone, epoch);
+    send(reread, epoch);
+
+    expect(vi.mocked(delegate.onActivityState).mock.calls.map((call) => call[2])).toEqual([
+      prompt,
+      gone,
+      reread,
+    ]);
+    vi.useRealTimers();
+  });
+
   it("seeds the respawned monitor busy when the host FSM is mid-work", async () => {
     vi.useFakeTimers();
     const delegate = makeDelegate();

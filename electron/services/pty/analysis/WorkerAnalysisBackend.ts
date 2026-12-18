@@ -54,6 +54,14 @@ function asSnapshot(result: AnalysisRequestResult): SerializedTerminalSnapshot |
   return result;
 }
 
+/** A read that can end an approval hold: one of a dialog, or of whether it's gone. */
+function endsApprovalHold(metadata: ActivityStateMetadata | undefined): boolean {
+  return (
+    metadata?.approvalHeld !== undefined ||
+    (metadata?.rereadAt !== undefined && metadata.waitingReason === "approval")
+  );
+}
+
 function asFinalSnapshot(result: AnalysisRequestResult): AnalysisFinalSnapshot | null {
   if (result === null || typeof result !== "object" || !("snapshot" in result)) return null;
   return result;
@@ -711,6 +719,15 @@ export class WorkerAnalysisBackend implements AnalysisBackend {
         this.handleDataAck(msg.epoch, msg.bytes);
         return;
       case "activity-state":
+        // A superseded generation's read of a dialog can't end the hold the
+        // rebuild put on the record (#18538): its mirror isn't the screen now.
+        if (
+          msg.epoch !== undefined &&
+          msg.epoch !== this.feedEpoch &&
+          endsApprovalHold(msg.metadata)
+        ) {
+          return;
+        }
         this.delegate.onActivityState(msg.spawnedAt, msg.state, msg.metadata);
         return;
       case "waiting-timeout":
