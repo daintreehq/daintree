@@ -304,7 +304,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
-    const onDialog = !reachesPrompt && terminal.approvalHeld !== true;
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     if (traceId !== undefined) {
       terminal.traceId = traceId || undefined;
     }
@@ -391,7 +391,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
-    const onDialog = !reachesPrompt && terminal.approvalHeld !== true;
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     // `rethrow` is the submit lane's own body and Enter, which leave the
     // composer empty once the Enter lands; only raw input can leave a draft.
     if (!rethrow && !isTerminalReportOnly(data)) {

@@ -842,7 +842,7 @@ describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
     pane.show([...TRANSCRIPT, ...SWITCH_MODEL]);
     vi.advanceTimersByTime(8200);
     expect(pane.terminal.waitingReason).toBe("approval");
-    expect(pane.terminal.approvalHeld).toBeUndefined();
+    expect(pane.terminal.approvalHeldSince).toBeUndefined();
 
     pane.type("\x1b");
     pane.monitor.onData("selector closed");
@@ -851,24 +851,24 @@ describe("ActivityMonitor and Codex's unframed input row (#18502)", () => {
     // The send gate still holds the draft at approval.
     expect(pane.terminal.waitingReason).toBe("approval");
     expect(pane.send()).toEqual({ kind: "blocked", reason: "approval" });
-    expect(pane.terminal.approvalHeld).toBe(true);
+    expect(pane.terminal.approvalHeldSince).toBeTypeOf("number");
 
     pane.monitor.onData("selector again");
     pane.show([...TRANSCRIPT, ...SWITCH_MODEL]);
     vi.advanceTimersByTime(5000);
     expect(pane.terminal.waitingReason).toBe("approval");
-    expect(pane.terminal.approvalHeld).toBeUndefined();
+    expect(pane.terminal.approvalHeldSince).toBeUndefined();
 
     pane.monitor.onData("selector closed");
     pane.show([...TRANSCRIPT, ...band("› fix the flaky test")]);
     vi.advanceTimersByTime(5000);
-    expect(pane.terminal.approvalHeld).toBe(true);
+    expect(pane.terminal.approvalHeldSince).toBeTypeOf("number");
     pane.type("\x15");
     pane.monitor.onData("cleared");
     pane.show([...TRANSCRIPT, ...band()]);
     vi.advanceTimersByTime(5000);
     expect(pane.terminal.waitingReason).toBe("prompt");
-    expect(pane.terminal.approvalHeld).toBeUndefined();
+    expect(pane.terminal.approvalHeldSince).toBeUndefined();
   });
 
   it("keeps sends refused when a word erased off a draft leaves the placeholder's words", () => {

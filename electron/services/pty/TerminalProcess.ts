@@ -1133,7 +1133,7 @@ export class TerminalProcess {
           this.terminalInfo.agentState === "waiting" &&
           this.terminalInfo.waitingReason === "approval"
         ) {
-          this.terminalInfo.approvalHeld = true;
+          this.terminalInfo.approvalHeldSince = Date.now();
         }
       },
     };

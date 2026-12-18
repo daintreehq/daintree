@@ -1344,6 +1344,7 @@ export class ActivityMonitor {
         this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
           trigger: "pattern",
           approvalHeld: held,
+          readAt: now,
         });
       }
     }

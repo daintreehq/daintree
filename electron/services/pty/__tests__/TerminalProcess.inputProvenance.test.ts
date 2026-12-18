@@ -42,7 +42,7 @@ interface Internals {
     waitingReason?: string;
     workingDialogVisible?: boolean;
     lastHandback?: unknown;
-    approvalHeld?: true;
+    approvalHeldSince?: number;
   };
 }
 
@@ -268,7 +268,7 @@ describe("who sent a terminal its input (#18528)", () => {
 
     it("leaves it unsaid for an approval held over a screen that no longer reads as one", () => {
       const terminal = createAgentTerminal("claude");
-      Object.assign(info(terminal), AT_APPROVAL, { approvalHeld: true });
+      Object.assign(info(terminal), AT_APPROVAL, { approvalHeldSince: 1 });
 
       terminal.write("\r", undefined, undefined, PERSON);
       expect(terminal.tryWrite("\r", undefined, PERSON)).toEqual({ ok: true });
@@ -314,13 +314,13 @@ describe("who sent a terminal its input (#18528)", () => {
       ).createWorkerAnalysisDelegate();
       Object.assign(info(terminal), AT_PROMPT);
       delegate.onMonitorReseeded?.();
-      expect(info(terminal).approvalHeld).toBeUndefined();
+      expect(info(terminal).approvalHeldSince).toBeUndefined();
 
       Object.assign(info(terminal), AT_APPROVAL);
       delegate.onMonitorReseeded?.();
       terminal.write("\r", undefined, undefined, PERSON);
 
-      expect(info(terminal).approvalHeld).toBe(true);
+      expect(info(terminal).approvalHeldSince).toBe(Date.now());
       expect(heard).toEqual([{ kind: "submit", writer: PERSON, at: Date.now() }]);
     });
 
