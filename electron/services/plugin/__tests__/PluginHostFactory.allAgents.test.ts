@@ -872,7 +872,11 @@ describe("focused panel", () => {
       // after both the focus change and an independent input stamped at 50ms.
       async function delayedTrace(focusChangeAt: number): Promise<Received[]> {
         vi.setSystemTime(0);
-        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", agent: true, worktreeId: "A" });
+        tracker.report(VIEW, WINDOW, PROJECT_ID, {
+          kind: "terminal",
+          agent: true,
+          worktreeId: "A",
+        });
         const h = makeHarness();
         const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
         const queue: Received[] = [];
@@ -881,7 +885,11 @@ describe("focused panel", () => {
           { debounceMs: 0 }
         );
         vi.setSystemTime(focusChangeAt);
-        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", agent: true, worktreeId: "B" });
+        tracker.report(VIEW, WINDOW, PROJECT_ID, {
+          kind: "terminal",
+          agent: true,
+          worktreeId: "B",
+        });
         vi.setSystemTime(100);
         return queue;
       }

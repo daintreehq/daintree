@@ -249,8 +249,9 @@ export class WorkspaceDomain {
         (focus, observation) =>
           push({ focus, observation } satisfies PluginWorkerFocusedPanelEvent),
         {
-        debounceMs: msg.debounceMs,
-      }),
+          debounceMs: msg.debounceMs,
+        }
+      ),
     "project-presence": async (msg, push) =>
       this.ctx.host.onDidChangeProjectPresence((presence) => push(presence), {
         debounceMs: msg.debounceMs,
