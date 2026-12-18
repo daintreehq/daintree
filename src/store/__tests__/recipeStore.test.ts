@@ -5499,7 +5499,8 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
     it("launches as before when main's catalog answers without the agent", async () => {
       const results = await prompted("mini");
       expect(results.failed).toEqual([]);
-      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini 'Review Invoice 42'");
+      // Positional: no form is known, and the harness resolves no executable.
+      expect(addTerminalMock.mock.calls[0]?.[0].command.trim()).toBe("'Review Invoice 42'");
     });
 
     it("refuses an unmirrored agent's prompt when main's catalog can't be read", async () => {

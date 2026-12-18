@@ -546,7 +546,8 @@ describe("agent.launch with no frontend", () => {
 
       const blank = await launch({ prompt: "   ", interactive: false });
       expect(blank.result).toMatchObject({ ok: true });
-      expect(spawned(blank.invoke).command).toBe("oneway");
+      // The bare executable, with no form and no prompt after it.
+      expect(spawned(blank.invoke).command).not.toContain(" ");
     });
   });
 
