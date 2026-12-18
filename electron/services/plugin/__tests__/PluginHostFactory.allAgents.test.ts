@@ -880,7 +880,7 @@ describe("focused panel", () => {
         const h = makeHarness();
         const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
         const queue: Received[] = [];
-        await host.onDidChangeFocusedPanel(
+        const dispose = await host.onDidChangeFocusedPanel(
           (focus, observation) => queue.push({ worktreeId: focus.worktreeId, observation }),
           { debounceMs: 0 }
         );
@@ -891,6 +891,7 @@ describe("focused panel", () => {
           worktreeId: "B",
         });
         vi.setSystemTime(100);
+        dispose();
         return queue;
       }
 
