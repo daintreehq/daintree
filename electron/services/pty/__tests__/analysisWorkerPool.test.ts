@@ -7,6 +7,7 @@ import {
 } from "../analysis/WorkerAnalysisBackend.js";
 import { AnalysisWorkerRuntime } from "../analysis/AnalysisWorkerRuntime.js";
 import type { HostToWorkerMessage, WorkerToHostMessage } from "../analysisWorkerProtocol.js";
+import type { ActivityStateMetadata } from "../../ActivityMonitor.js";
 
 class FakeWorker implements WorkerLike {
   posted: HostToWorkerMessage[] = [];
@@ -327,7 +328,7 @@ describe("AnalysisWorkerPool", () => {
     await vi.advanceTimersByTimeAsync(600);
     const replacement = workers[1];
     const epoch = replacement.messagesOfType("create")[0].epoch as number;
-    const send = (metadata: object, at: number) =>
+    const send = (metadata: ActivityStateMetadata, at: number) =>
       replacement.emit("message", {
         type: "activity-state",
         terminalId: "t1",
@@ -336,9 +337,17 @@ describe("AnalysisWorkerPool", () => {
         metadata,
         epoch: at,
       });
-    const gone = { trigger: "pattern", approvalHeld: false, readAt: 5 };
-    const reread = { trigger: "pattern", waitingReason: "approval", rereadAt: 5 };
-    const prompt = { trigger: "pattern", waitingReason: "prompt", rereadAt: 5 };
+    const gone: ActivityStateMetadata = { trigger: "pattern", approvalHeld: false, readAt: 5 };
+    const reread: ActivityStateMetadata = {
+      trigger: "pattern",
+      waitingReason: "approval",
+      rereadAt: 5,
+    };
+    const prompt: ActivityStateMetadata = {
+      trigger: "pattern",
+      waitingReason: "prompt",
+      rereadAt: 5,
+    };
 
     send(gone, epoch - 1);
     send(reread, epoch - 1);
