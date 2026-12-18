@@ -61,7 +61,11 @@ export class FocusedPanelTracker {
   private current: FocusedPanelState = NO_FOCUSED_PANEL_STATE;
   private readonly listeners = new Set<(state: FocusedPanelState, changedAt: number) => void>();
   private checks: Partial<FocusedPanelSenderChecks>;
-  private readonly pendingChanges: Array<[FocusedPanelState, number]> = [];
+  private readonly pendingChanges: Array<{
+    state: FocusedPanelState;
+    changedAt: number;
+    listeners: ReadonlyArray<(state: FocusedPanelState, changedAt: number) => void>;
+  }> = [];
   private dispatching = false;
 
   constructor(checks: Partial<FocusedPanelSenderChecks> = {}) {
@@ -223,15 +227,22 @@ export class FocusedPanelTracker {
       return;
     }
     this.current = Object.freeze(next);
-    this.pendingChanges.push([this.current, Date.now()]);
+    // The listeners are the ones subscribed at commit, so one added while an
+    // earlier change is still being dispatched doesn't hear this one late.
+    this.pendingChanges.push({
+      state: this.current,
+      changedAt: Date.now(),
+      listeners: [...this.listeners],
+    });
     // A listener that moves focus itself queues the next change behind this
     // one, so every listener hears each commit, with its own time, in order.
     if (this.dispatching) return;
     this.dispatching = true;
     try {
       for (let change = this.pendingChanges.shift(); change; change = this.pendingChanges.shift()) {
-        const [state, changedAt] = change;
-        for (const listener of [...this.listeners]) {
+        const { state, changedAt, listeners } = change;
+        for (const listener of listeners) {
+          if (!this.listeners.has(listener)) continue;
           try {
             listener(state, changedAt);
           } catch (err) {

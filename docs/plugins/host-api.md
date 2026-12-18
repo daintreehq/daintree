@@ -981,6 +981,7 @@ A listener that runs late, such as a worker draining a queue, can't tell from th
 
 ```ts
 const focusLog: Array<{ focus: PluginFocusedPanel; observedAt: number | null }> = [];
+const subscribedAt = Date.now();
 await host.onDidChangeFocusedPanel(
   (focus, { observedAt }) => focusLog.push({ focus, observedAt }),
   { debounceMs: 0 }
@@ -989,12 +990,20 @@ await host.onDidChangeFocusedPanel(
 // Later: the focus the host had seen when an input was stamped `at`, or
 // "unknown" when the observations can't settle it.
 function focusAt(at: number): PluginFocusedPanel | "unknown" {
+  // The log says nothing about focus before it began.
+  if (at <= subscribedAt) return "unknown";
   let found: PluginFocusedPanel | "unknown" = "unknown";
+  let previous = -Infinity;
   for (const { focus, observedAt } of focusLog) {
-    if (observedAt === null) found = focus; // began at an unknown time, before what follows
-    else if (observedAt === at) return "unknown"; // a tie
-    else if (observedAt < at) found = focus;
-    else break;
+    // The focus found at subscribe: it held from then until the next change.
+    if (observedAt === null) {
+      found = focus;
+      continue;
+    }
+    if (observedAt < previous) return "unknown"; // the clock went back
+    previous = observedAt;
+    if (observedAt === at) return "unknown"; // a tie
+    if (observedAt < at) found = focus;
   }
   return found;
 }
@@ -1005,7 +1014,7 @@ That is the focused panel's worktree, which is not always where the input went: 
 - `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when it committed the change and before any listener ran. It is the clock `Date.now()` reads in your worker, and the one an [`onDidReceiveTerminalInput`](#ondidreceiveterminalinput) event's `timestamp` is on. For a view on a remote Shell it is when this machine committed the change (usually as the report arrived, or later when focus falls back to it), not when the person there acted.
 - Treat an equal time, a `null` time, or a clock that was adjusted in between as **order unknown**. The time is when the host learned of the change, not when the OS delivered the click or key that caused it.
 - `initial` is `true` on the subscription's first delivery. That delivery's `observedAt` is `null` when it is the focus found already there: it says nothing about when focus arrived, so don't read it as focus beginning at subscription. If focus changed between subscribing and that first delivery, that change is the first delivery and keeps its time.
-- With the default window, each flush delivers the latest value with when it began, and the values in between are gone; a burst that never goes quiet still flushes every `4 × debounceMs`. Subscribe with `debounceMs: 0` to receive every change with its own time.
+- With the default window, a flush delivers the latest value with when it began, unless that is the value last delivered, and the values in between are gone; a burst that never goes quiet still flushes at least every `4 × debounceMs`. Subscribe with `debounceMs: 0` to receive every change with its own time.
 - For a project plugin, focus outside its project reads as `kind: null`, and the subscription keeps a time only when what it sees changes: moving between other projects delivers nothing, keeps the earlier time and doesn't postpone a pending delivery, and leaving its project is one change to `kind: null`.
 
 ## `onDidChangeProjectPresence`
