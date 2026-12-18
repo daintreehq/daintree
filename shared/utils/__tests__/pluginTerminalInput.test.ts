@@ -116,7 +116,10 @@ describe("an Enter on a dialog (#18538)", () => {
 
   it("survives the worker port, and nothing else does", () => {
     const event = pluginTerminalInputEventOf(ON_DIALOG, { ...CONTEXT, readsAgentState: true });
-    expect(toPluginTerminalInputEvent(structuredClone(event))).toEqual(event);
+    expect(event).toHaveProperty("dialogBeforeWrite", true);
+    expect(toPluginTerminalInputEvent({ ...structuredClone(event), text: "secret" })).toEqual(
+      event
+    );
     expect(
       toPluginTerminalInputEvent({
         terminalId: "t1",

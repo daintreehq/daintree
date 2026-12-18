@@ -774,6 +774,9 @@ describe("plugin-sdk boundary", () => {
         | "dialogBeforeWrite"
         | "timestamp"
       >();
+      expectTypeOf<PluginTerminalInputEvent["dialogBeforeWrite"]>().toEqualTypeOf<
+        true | undefined
+      >();
       expectTypeOf<PluginTerminalInputSource>().toEqualTypeOf<
         "person" | "assistant" | "plugin" | "daintree" | "unknown"
       >();

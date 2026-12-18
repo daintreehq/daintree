@@ -243,6 +243,7 @@ describe("who sent a terminal its input (#18528)", () => {
       ["a prompt", AT_PROMPT, undefined],
       ["an approval dialog", AT_APPROVAL, true],
       ["a menu over the turn", OVER_TURN, true],
+      ["a turn with no menu", { agentState: "working" }, undefined],
     ])("says whether the Enter on %s met a dialog", (_label, state, dialogBeforeWrite) => {
       const terminal = createAgentTerminal("claude");
       Object.assign(info(terminal), state);
@@ -271,11 +272,13 @@ describe("who sent a terminal its input (#18528)", () => {
       terminal.write("2", undefined, undefined, PERSON);
       terminal.write("\x1b[200~a\rb\x1b[201~", undefined, undefined, PERSON);
       terminal.write("\x1b\r", undefined, undefined, PERSON);
+      terminal.write("\x1b[200~a\x1b[201~\r", undefined, undefined, PERSON);
 
-      expect(heard.map((input) => input.dialogBeforeWrite)).toEqual([
-        undefined,
-        undefined,
-        undefined,
+      expect(heard.map(({ kind, dialogBeforeWrite }) => [kind, dialogBeforeWrite])).toEqual([
+        ["keys", undefined],
+        ["paste", undefined],
+        ["keys", undefined],
+        ["submit", true],
       ]);
     });
 
@@ -339,8 +342,9 @@ describe("who sent a terminal its input (#18528)", () => {
       });
 
       terminal.write("\r", undefined, undefined, PERSON);
-      terminal.tryWrite("\r", undefined, PERSON);
+      expect(terminal.tryWrite("\r", undefined, PERSON)).toMatchObject({ ok: false });
 
+      expect(ptyWriteMock).toHaveBeenCalledTimes(2);
       expect(heard).toEqual([]);
     });
   });

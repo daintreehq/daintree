@@ -158,9 +158,16 @@ describe("PtyClient terminal input feed (#18528)", () => {
       mockChild.emit("message", { type: "input-written", id: "t1", projectId: "p1", input });
     }
 
+    const person = { source: "person" };
     expect(listener.mock.calls).toEqual([
-      [{ terminalId: "t1", projectId: "p1", input: marked }],
-      [{ terminalId: "t1", projectId: "p1", input: older }],
+      [
+        {
+          terminalId: "t1",
+          projectId: "p1",
+          input: { kind: "submit", writer: person, dialogBeforeWrite: true, at: 4 },
+        },
+      ],
+      [{ terminalId: "t1", projectId: "p1", input: { kind: "submit", writer: person, at: 5 } }],
     ]);
     stop();
   });
