@@ -319,7 +319,7 @@ export class TerminalInputController {
       terminal.ptyProcess.write(data);
       const pastes = this.carriesPaste(data);
       const submits = this.noteTypedSubmit(data, reachesPrompt);
-      this.reportWritten(data, submits, pastes, writer);
+      this.reportWritten(data, submits, pastes, writer, reachesPrompt);
       return { ok: true };
     } catch (error) {
       this.host.logWriteError(error, { operation: "tryWrite", traceId });
@@ -476,7 +476,7 @@ export class TerminalInputController {
         return false;
       }
       const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
-      this.reportWritten(data, submits, true, writer);
+      this.reportWritten(data, submits, true, writer, reachesPrompt);
       return true;
     }
 
@@ -496,7 +496,7 @@ export class TerminalInputController {
     // are the other way a prompt reaches the agent.
     const pastes = this.carriesPaste(data, whole);
     const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
-    this.reportWritten(data, submits, pastes, writer);
+    this.reportWritten(data, submits, pastes, writer, reachesPrompt);
     return true;
   }
 
@@ -512,18 +512,22 @@ export class TerminalInputController {
 
   /**
    * Tell whoever observes input that the pty took a write (#18528), and who
-   * sent it: never what it said. A terminal's own reports aren't input.
+   * sent it: never what it said. A terminal's own reports aren't input. An
+   * Enter on a dialog says so (#18538), from the reading `reachesPrompt` took
+   * before the analysis heard the keys.
    */
   private reportWritten(
     data: string,
     submits: boolean,
     pastes: boolean,
-    writer: TerminalInputWriter | undefined
+    writer: TerminalInputWriter | undefined,
+    reachesPrompt: boolean
   ): void {
     if (this.host.isInputObserved?.() !== true || isTerminalReportOnly(data)) return;
     this.host.onInputWritten?.({
       kind: submits ? "submit" : pastes ? "paste" : "keys",
       ...(writer !== undefined ? { writer } : {}),
+      ...(submits && !reachesPrompt ? { dialogBeforeWrite: true as const } : {}),
       at: Date.now(),
     });
   }

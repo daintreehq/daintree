@@ -83,3 +83,47 @@ describe("toPluginTerminalInputEvent (#18528)", () => {
     expect(toPluginTerminalInputEvent({ kind: "keys", source: "person", timestamp: 1 })).toBeNull();
   });
 });
+
+describe("an Enter on a dialog (#18538)", () => {
+  const ON_DIALOG = {
+    kind: "submit",
+    at: 5,
+    writer: { source: "person" },
+    dialogBeforeWrite: true,
+  };
+
+  it("tells a plugin that may read agent state", () => {
+    expect(
+      pluginTerminalInputEventOf(ON_DIALOG, { ...CONTEXT, readsAgentState: true })
+    ).toMatchObject({ kind: "submit", source: "person", dialogBeforeWrite: true });
+  });
+
+  it.each([undefined, false])("tells nothing more to one whose agent:read is %j", (granted) => {
+    const event = pluginTerminalInputEventOf(ON_DIALOG, { ...CONTEXT, readsAgentState: granted });
+    expect(event).toMatchObject({ kind: "submit", source: "person" });
+    expect(event).not.toHaveProperty("dialogBeforeWrite");
+  });
+
+  it.each([
+    ["a sender that never says", { kind: "submit", at: 5 }],
+    ["a value that isn't true", { kind: "submit", at: 5, dialogBeforeWrite: "yes" }],
+    ["a write that held no Enter", { kind: "keys", at: 5, dialogBeforeWrite: true }],
+  ])("leaves it unknown for %s", (_label, input) => {
+    const event = pluginTerminalInputEventOf(input, { ...CONTEXT, readsAgentState: true });
+    expect(event).not.toBeNull();
+    expect(event).not.toHaveProperty("dialogBeforeWrite");
+  });
+
+  it("survives the worker port, and nothing else does", () => {
+    const event = pluginTerminalInputEventOf(ON_DIALOG, { ...CONTEXT, readsAgentState: true });
+    expect(toPluginTerminalInputEvent(structuredClone(event))).toEqual(event);
+    expect(
+      toPluginTerminalInputEvent({
+        terminalId: "t1",
+        kind: "paste",
+        dialogBeforeWrite: true,
+        timestamp: 1,
+      })
+    ).not.toHaveProperty("dialogBeforeWrite");
+  });
+});

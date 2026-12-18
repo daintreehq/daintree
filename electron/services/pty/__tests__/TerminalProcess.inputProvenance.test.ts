@@ -38,6 +38,10 @@ interface Internals {
   terminalInfo: {
     detectedAgentId?: string;
     isExited?: boolean;
+    agentState?: string;
+    waitingReason?: string;
+    workingDialogVisible?: boolean;
+    lastHandback?: unknown;
   };
 }
 
@@ -228,6 +232,117 @@ describe("who sent a terminal its input (#18528)", () => {
     terminal.write("x", undefined, undefined, PERSON);
 
     expect(heard).toEqual([]);
+  });
+
+  describe("an Enter on a dialog (#18538)", () => {
+    const AT_PROMPT = { agentState: "waiting", waitingReason: "prompt" };
+    const AT_APPROVAL = { agentState: "waiting", waitingReason: "approval" };
+    const OVER_TURN = { agentState: "working", workingDialogVisible: true };
+
+    it.each([
+      ["a prompt", AT_PROMPT, undefined],
+      ["an approval dialog", AT_APPROVAL, true],
+      ["a menu over the turn", OVER_TURN, true],
+    ])("says whether the Enter on %s met a dialog", (_label, state, dialogBeforeWrite) => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), state);
+
+      const handback = { message: null, report: "needs-you", observedAt: 1, truncated: false };
+      info(terminal).lastHandback = handback;
+
+      terminal.write("\r", undefined, undefined, PERSON);
+      // Only an Enter that reaches the prompt drops the handback, as before.
+      expect(info(terminal).lastHandback).toBe(dialogBeforeWrite ? handback : undefined);
+      expect(terminal.tryWrite("\r", undefined, PERSON)).toEqual({ ok: true });
+
+      const submit = {
+        kind: "submit",
+        writer: PERSON,
+        ...(dialogBeforeWrite ? { dialogBeforeWrite } : {}),
+        at: Date.now(),
+      };
+      expect(heard).toEqual([submit, submit]);
+    });
+
+    it("says it only of an Enter", () => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), AT_APPROVAL);
+
+      terminal.write("2", undefined, undefined, PERSON);
+      terminal.write("\x1b[200~a\rb\x1b[201~", undefined, undefined, PERSON);
+      terminal.write("\x1b\r", undefined, undefined, PERSON);
+
+      expect(heard.map((input) => input.dialogBeforeWrite)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("goes by what the host read before the analysis heard the keys", () => {
+      const terminal = createAgentTerminal("claude");
+      const analysis = (
+        terminal as unknown as {
+          inputController: {
+            host: { analysis: { hasMonitor(): boolean; notifyInput(data: string): void } };
+          };
+        }
+      ).inputController.host.analysis;
+      let next: Record<string, unknown> = AT_PROMPT;
+      // In-thread, the analysis can move the state on before the write returns.
+      vi.spyOn(analysis, "hasMonitor").mockReturnValue(true);
+      vi.spyOn(analysis, "notifyInput").mockImplementation(() => {
+        Object.assign(info(terminal), next);
+      });
+
+      Object.assign(info(terminal), AT_APPROVAL);
+      terminal.write("\r", undefined, undefined, PERSON);
+      Object.assign(info(terminal), AT_APPROVAL);
+      terminal.tryWrite("\r", undefined, PERSON);
+      next = AT_APPROVAL;
+      Object.assign(info(terminal), AT_PROMPT);
+      terminal.write("\r", undefined, undefined, PERSON);
+
+      expect(heard.map((input) => input.dialogBeforeWrite)).toEqual([true, true, undefined]);
+    });
+
+    it("marks the submit lane's Enter by the same reading", async () => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), AT_APPROVAL);
+
+      submit(terminal, "2", PERSON);
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect(writes()).toEqual(["2", "\r"]);
+      expect(heard.map(({ kind, dialogBeforeWrite }) => [kind, dialogBeforeWrite])).toEqual([
+        ["paste", undefined],
+        ["submit", true],
+      ]);
+    });
+
+    it("marks a large write sent the long way round", () => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), AT_APPROVAL);
+
+      expect(terminal.tryWrite(`${"x".repeat(600)}\r`, undefined, PERSON)).toEqual({ ok: true });
+
+      expect(heard).toEqual([
+        { kind: "submit", writer: PERSON, dialogBeforeWrite: true, at: Date.now() },
+      ]);
+    });
+
+    it("reports nothing when the pty refused the Enter", () => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), AT_APPROVAL);
+      ptyWriteMock.mockImplementation(() => {
+        throw new Error("EIO");
+      });
+
+      terminal.write("\r", undefined, undefined, PERSON);
+      terminal.tryWrite("\r", undefined, PERSON);
+
+      expect(heard).toEqual([]);
+    });
   });
 
   it("works nothing out while nobody observes", async () => {

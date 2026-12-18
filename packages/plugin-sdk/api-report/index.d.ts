@@ -6906,6 +6906,14 @@ interface PluginTerminalInputEvent {
     readonly principal?: string;
     /** Sent to several terminals at once, each of which reports its own event. */
     readonly broadcast?: true;
+    /**
+     * On a `submit` only: just before the write, the host saw an approval dialog,
+     * or a menu the agent's CLI opened over its turn, that takes Enter as a
+     * choice rather than a prompt. Which dialog, option or answer is never said.
+     * Absent means the host saw no dialog or can't say, never that a prompt was
+     * sent or accepted. Given only to a plugin that also declares `agent:read`.
+     */
+    readonly dialogBeforeWrite?: true;
     /** Unix timestamp in milliseconds when the terminal took the input. */
     readonly timestamp: number;
 }
@@ -9217,7 +9225,8 @@ interface PluginActivationApi {
      * Disposed automatically when the plugin is unloaded.
      *
      * A message is usually two events from one sender, its body as `paste` and
-     * then the Enter as `submit`; count `submit` events to count messages. Text a
+     * then the Enter as `submit`; count `submit` events to count messages, leaving
+     * out one marked {@link PluginTerminalInputEvent.dialogBeforeWrite}. Text a
      * plugin or an assistant left in a terminal for a person to send is its own
      * `paste`, and the person's Enter is a `submit` from `person`.
      *

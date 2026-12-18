@@ -1050,6 +1050,22 @@ describe("createMockHost", () => {
       expect(cb).toHaveBeenCalledTimes(1);
     });
 
+    it("says an Enter met a dialog only with agent:read too (#18538)", async () => {
+      const onDialog = { ...typed, dialogBeforeWrite: true as const };
+      const both = createMockHost({ capabilities: [...capabilities, "agent:read"] });
+      const alone = createMockHost({ capabilities });
+      const told = vi.fn();
+      const untold = vi.fn();
+      await both.onDidReceiveTerminalInput(told);
+      await alone.onDidReceiveTerminalInput(untold);
+
+      both.simulateTerminalInput(onDialog);
+      alone.simulateTerminalInput(onDialog);
+
+      expect(told.mock.calls).toEqual([[onDialog]]);
+      expect(untold.mock.calls).toEqual([[typed]]);
+    });
+
     it("needs its own capability", () => {
       const host = createMockHost({ capabilities: ["agent:read", "terminal:read"] });
       expect(() => host.onDidReceiveTerminalInput(vi.fn())).toThrow(/PERMISSION_REQUIRED/);

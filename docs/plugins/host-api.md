@@ -440,7 +440,7 @@ A capability is declared in `manifest.capabilities` and checked on every call �
 | `agent:input` | `sendToActiveAgent`, `sendToAgent`, `agents.interrupt`, `agents.sendKeys`, `agents.submit` | First use |
 | `agent:launch-preset` | `dispatch("agent.launch", { agentId, presetId })` with no other launch configuration | First use of each preset, and again whenever it or one of its fallbacks changes. A denial rejects with `PERMISSION_REQUIRED:`. Not available in Host mode, where the prompt can't be shown. |
 | `terminal:read` | `terminals.readScreen` | First use. Not granted by `agent:read`. |
-| `terminal:input-provenance` | `onDidReceiveTerminalInput` | — Not granted by `agent:read` or `terminal:read`. |
+| `terminal:input-provenance` | `onDidReceiveTerminalInput` (its `dialogBeforeWrite` needs `agent:read` too) | — Not granted by `agent:read` or `terminal:read`. |
 | `fs:project-read`, `fs:user-data-read` | `fs` reads, `readdir`, `stat`, `watch`; `renderPdf`'s `htmlPath`; `system.*` (read or write of the root class) | — |
 | `fs:project-write`, `fs:user-data-write` | `fs.writeFile`, `appendFile`, `mkdir`; `renderPdf`'s output; `db` handle `backup` destination | First write. The prompt is keyed on the strongest write capability you declare (`fs:project-write` when declared, else `fs:user-data-write`), not on the target's root class, so one grant covers writes to every root, your data directory included. |
 | `fs:project-write` | A `location: "project"` database — required by the manifest check, which also limits it to `"scope": "project"` plugins | The first writable `db.open` / `db.resolve`: the same grant as `fs.writeFile`. A `"local"` database and a `readonly` open need none. |
@@ -938,6 +938,7 @@ Each event is a frozen `PluginTerminalInputEvent`, one per write a terminal took
 | `source` | `person`, `assistant`, `plugin`, `daintree` or `unknown`, below. |
 | `principal` | Which assistant or plugin sent it. A plugin's id, or an opaque name that stays the same for one assistant session: compare it, don't parse it. Absent when there is none to give, and always for a person. |
 | `broadcast` | `true` when the input was sent to the fleet, even one with a single terminal in it. Each terminal reports its own event. |
+| `dialogBeforeWrite` | `true` on a `submit` when, just before the write, Daintree saw an approval dialog or a menu the agent's CLI opened over its turn, both of which take Enter as a choice: leave it out of a count of prompts. It says what Daintree saw, not what the keys did, and never which dialog, option or answer. Only for a plugin that also declares `agent:read`; absent otherwise, and absent whenever Daintree saw no dialog or can't say, so its absence never means a prompt was sent or accepted. |
 | `timestamp` | Epoch milliseconds when the terminal took the input. |
 
 | `source` | Who sent it |

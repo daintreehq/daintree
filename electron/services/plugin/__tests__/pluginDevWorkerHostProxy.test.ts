@@ -1346,10 +1346,32 @@ describe("PluginDevWorkerHostProxy terminal input (#18528)", () => {
     deliver({ terminalId: "t1", kind: "submit", source: "person", timestamp: 7, text: "secret" });
     deliver({ terminalId: "t1", kind: "submit", source: "human", timestamp: 8 });
     deliver({ kind: "submit", source: "person", timestamp: 9 });
+    deliver({
+      terminalId: "t1",
+      kind: "submit",
+      source: "person",
+      dialogBeforeWrite: true,
+      timestamp: 10,
+    });
+    deliver({
+      terminalId: "t1",
+      kind: "submit",
+      source: "person",
+      dialogBeforeWrite: 1,
+      timestamp: 11,
+    });
 
     expect(received).toEqual([
       { terminalId: "t1", kind: "submit", source: "person", timestamp: 7 },
       { terminalId: "t1", kind: "submit", source: "unknown", timestamp: 8 },
+      {
+        terminalId: "t1",
+        kind: "submit",
+        source: "person",
+        dialogBeforeWrite: true,
+        timestamp: 10,
+      },
+      { terminalId: "t1", kind: "submit", source: "person", timestamp: 11 },
     ]);
     expect(received.every((event) => Object.isFrozen(event))).toBe(true);
 
