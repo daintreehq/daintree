@@ -7,6 +7,7 @@ import type { PluginAgentContribution } from "../../types/plugin.js";
 import {
   launchConversationSelectorRefusal,
   launchPromptFormRefusal,
+  launchPromptModeRefusal,
 } from "../agentLaunchValidation.js";
 
 function register(initialPromptForm?: PluginAgentContribution["initialPromptForm"]) {
@@ -222,6 +223,66 @@ describe("launchConversationSelectorRefusal (#18512)", () => {
       launchConversationSelectorRefusal("claude", {
         agentLaunchFlags: ["--continue", "--fork-session"],
       })
+    ).toBeUndefined();
+  });
+});
+
+describe("launchPromptModeRefusal (#18536)", () => {
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  const FORM = { args: ["--task", "{prompt}"] };
+
+  it("refuses a prompt in a declined interactive mode and lets headless take it", () => {
+    register({ interactive: { supported: false }, headless: FORM });
+    for (const launch of [{ prompt: "Fix it" }, { prompt: "Fix it", interactive: true }]) {
+      const refusal = launchPromptModeRefusal("hermes", launch);
+      expect(refusal).toContain("'hermes'");
+      expect(refusal).toContain("interactive mode");
+      expect(refusal).toContain("interactive: false");
+    }
+    expect(
+      launchPromptModeRefusal("hermes", { prompt: "Fix it", interactive: false })
+    ).toBeUndefined();
+  });
+
+  it("refuses a prompt in a declined headless mode and lets interactive take it", () => {
+    register({ interactive: FORM, headless: { supported: false } });
+    const refusal = launchPromptModeRefusal("hermes", { prompt: "Fix it", interactive: false });
+    expect(refusal).toContain("'hermes'");
+    expect(refusal).toContain("headless mode");
+    expect(refusal).toContain("interactive: true");
+    expect(launchPromptModeRefusal("hermes", { prompt: "Fix it" })).toBeUndefined();
+  });
+
+  it("offers no other mode when both are declined", () => {
+    register({ interactive: { supported: false }, headless: { supported: false } });
+    for (const interactive of [true, false]) {
+      const refusal = launchPromptModeRefusal("hermes", { prompt: "Fix it", interactive });
+      expect(refusal).toContain("without a prompt");
+      expect(refusal).not.toContain("interactive:");
+    }
+  });
+
+  it("lets a launch with a blank prompt through in a declined mode", () => {
+    register({ interactive: { supported: false }, headless: { supported: false } });
+    for (const prompt of [undefined, "", "  \n "]) {
+      expect(launchPromptModeRefusal("hermes", { prompt })).toBeUndefined();
+      expect(launchPromptModeRefusal("hermes", { prompt, interactive: false })).toBeUndefined();
+    }
+  });
+
+  it("refuses nothing for an agent that declares no prompt form, or a built-in", () => {
+    register();
+    for (const interactive of [true, false]) {
+      expect(launchPromptModeRefusal("hermes", { prompt: "Fix it", interactive })).toBeUndefined();
+      expect(launchPromptModeRefusal("claude", { prompt: "Fix it", interactive })).toBeUndefined();
+    }
+  });
+
+  it("leaves the -- refusal to a declined mode's launch alone", () => {
+    register({ interactive: { supported: false }, headless: FORM });
+    expect(
+      launchPromptFormRefusal("hermes", { prompt: "READY", agentLaunchFlags: FLAGS })
     ).toBeUndefined();
   });
 });

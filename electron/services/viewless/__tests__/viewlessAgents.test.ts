@@ -500,6 +500,58 @@ describe("agent.launch with no frontend", () => {
     expect(spawned(invoke).command).toMatch(/ --query 'READY' --thinking high$/);
   });
 
+  describe("a plugin agent that declines a mode's first prompt (#18536)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["--", "{prompt}"] },
+            headless: { supported: false },
+          },
+        },
+      ])
+    );
+
+    const launch = async (args: Record<string, unknown>) => {
+      const { deps, invoke } = launchDeps();
+      const result = await executeViewlessAction(
+        request("agent.launch", { agentId: "oneway", ...args }),
+        deps
+      );
+      const didSpawn = invoke.mock.calls.some(
+        ([, channel]) => channel === CHANNELS.TERMINAL_SPAWN
+      );
+      return { result, didSpawn, invoke };
+    };
+
+    it("refuses a prompted headless launch with no flags, spawning nothing", async () => {
+      const { result, didSpawn } = await launch({ prompt: "Fix it", interactive: false });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: expect.stringMatching(/'oneway'.*headless mode.*interactive: true/),
+        },
+      });
+      expect(didSpawn).toBe(false);
+    });
+
+    it("launches the prompt interactively and a blank headless launch", async () => {
+      const interactive = await launch({ prompt: "Fix it" });
+      expect(interactive.result).toMatchObject({ ok: true });
+      expect(spawned(interactive.invoke).command).toMatch(/ -- 'Fix it'$/);
+
+      const blank = await launch({ prompt: "   ", interactive: false });
+      expect(blank.result).toMatchObject({ ok: true });
+      expect(blank.didSpawn).toBe(true);
+    });
+  });
+
   describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
     beforeEach(() =>
       registerPluginAgents("acme.pi", [

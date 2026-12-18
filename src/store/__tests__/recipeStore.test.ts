@@ -5405,6 +5405,91 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
     it("launches with a positional prompt when the agent declares nothing", async () => {
       await expect(launchedCommand()).resolves.toBe("mini 'Review Invoice 42'");
     });
+
+    it("launches interactively with the prompt when only headless is declined (#18536)", async () => {
+      await expect(
+        launchedCommand({
+          interactive: { args: ["--task", "{prompt}"] },
+          headless: { supported: false },
+        })
+      ).resolves.toBe("mini --task 'Review Invoice 42'");
+    });
+  });
+
+  describe("a plugin agent that declines interactive first prompts (#18536)", () => {
+    const electronWindow = (globalThis as { window: { electron: Record<string, unknown> } })
+      .window;
+    const getAgentsMock = vi.fn();
+
+    beforeEach(() => {
+      getAgentsMock.mockReset().mockResolvedValue({});
+      electronWindow.electron.plugin = { getAgents: getAgentsMock };
+    });
+    afterEach(() => {
+      clearPluginAgentRegistryForTests();
+      delete electronWindow.electron.plugin;
+    });
+
+    const DECLINED = {
+      interactive: { supported: false },
+      headless: { args: ["--print", "{prompt}"] },
+    } as const;
+    const mini = {
+      id: "mini",
+      name: "Mini",
+      command: "mini",
+      color: "#3366ff",
+      iconId: "claude",
+      initialPromptForm: DECLINED,
+    };
+
+    it("fails the prompted step before any panel opens", async () => {
+      registerPluginAgents("acme.tools", [mini]);
+      const results = await run(
+        { terminals: [{ type: "mini", initialPrompt: "Review {{plugin.record}}" }] },
+        { record: "Invoice 42" }
+      );
+      expect(addTerminalMock).not.toHaveBeenCalled();
+      expect(results.spawned).toEqual([]);
+      expect(results.failed).toHaveLength(1);
+      expect(results.failed[0]?.error).toContain("'mini'");
+      expect(results.failed[0]?.error).toContain("interactive mode");
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
+    it("still launches a step without a prompt", async () => {
+      registerPluginAgents("acme.tools", [mini]);
+      const results = await run({ terminals: [{ type: "mini" }] });
+      expect(results.failed).toEqual([]);
+      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini");
+    });
+
+    it("reads main's catalog when this view hasn't mirrored the agent yet", async () => {
+      getAgentsMock.mockResolvedValue({ mini: { ...mini, initialPromptForm: DECLINED } });
+      const results = await run(
+        {
+          terminals: [
+            { type: "mini", initialPrompt: "Review {{plugin.record}}" },
+            { type: "mini", initialPrompt: "Check {{plugin.record}}" },
+          ],
+        },
+        { record: "Invoice 42" }
+      );
+      expect(addTerminalMock).not.toHaveBeenCalled();
+      expect(results.failed.map((failure) => failure.index)).toEqual([0, 1]);
+      expect(results.failed[0]?.error).toContain("'mini'");
+      expect(getAgentsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("launches as before when main's catalog can't be read", async () => {
+      getAgentsMock.mockRejectedValue(new Error("no catalog"));
+      const results = await run(
+        { terminals: [{ type: "mini", initialPrompt: "Review {{plugin.record}}" }] },
+        { record: "Invoice 42" }
+      );
+      expect(results.failed).toEqual([]);
+      expect(addTerminalMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("records the agent's first turn with its line breaks, and none for a step without one (#14592)", async () => {

@@ -33,6 +33,7 @@ import {
 } from "@/clients";
 import { getAgentConfig, getMergedPreset } from "@/config/agents";
 import { isRetiredAgentId } from "@shared/config/agentIds";
+import { promptModeDeclinedMessage, type AgentConfig } from "@shared/config/agentRegistry";
 import {
   generateAgentCommand,
   mintAssignedSessionId,
@@ -1435,6 +1436,13 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     ).length;
     const requestedSpawnBatch = options?.spawnBatch;
     const launchCliDetails = new Map<string, Promise<AgentCliDetail | undefined>>();
+    // Read once per run, and only by a prompted step for an agent this view
+    // hasn't mirrored. An unreadable catalog declines nothing, as before.
+    let pluginAgentCatalog: Promise<Record<string, AgentConfig>> | undefined;
+    const readPluginAgentCatalog = () =>
+      (pluginAgentCatalog ??= (
+        window.electron?.plugin?.getAgents() ?? Promise.resolve({})
+      ).catch((): Record<string, AgentConfig> => ({})));
     const spawnBatch =
       requestedSpawnBatch &&
       requestedSpawnBatch.size >= ptySpawnCount &&
@@ -1505,6 +1513,24 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               );
             }
             const agentConfig = getAgentConfig(agentId);
+            const resolvedContext: RecipeContext = { ...context, worktreePath };
+            const step = resolveRecipeAgentStep(recipe, terminal, agentId, resolvedContext);
+            if (!step.ok) throw new Error(step.reason);
+            const { initialPrompt } = step;
+            // A recipe launches interactively. Checked before the CLI probe, and
+            // against main's catalog when this view hasn't mirrored the agent
+            // yet, where the builder would take the prompt as positional
+            // (#18536).
+            const declinedPrompt = agentConfig
+              ? promptModeDeclinedMessage(agentId, { prompt: initialPrompt })
+              : initialPrompt?.trim()
+                ? promptModeDeclinedMessage(
+                    agentId,
+                    { prompt: initialPrompt },
+                    (await readPluginAgentCatalog())[agentId]?.initialPromptForm
+                  )
+                : undefined;
+            if (declinedPrompt) throw new Error(declinedPrompt);
             let launchCliDetail = launchCliDetails.get(agentId);
             if (!launchCliDetail) {
               launchCliDetail = getCurrentLaunchCliDetail(agentId, true);
@@ -1517,10 +1543,6 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               agentConfig?.command ?? "",
               cliDetail
             );
-            const resolvedContext: RecipeContext = { ...context, worktreePath };
-            const step = resolveRecipeAgentStep(recipe, terminal, agentId, resolvedContext);
-            if (!step.ok) throw new Error(step.reason);
-            const { initialPrompt } = step;
             const systemPromptArgs =
               step.systemPromptArgs.length > 0
                 ? step.systemPromptArgs

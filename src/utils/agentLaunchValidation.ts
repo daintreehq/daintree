@@ -5,4 +5,5 @@ export {
   launchConversationSelectorRefusal,
   launchModelRefusal,
   launchPromptFormRefusal,
+  launchPromptModeRefusal,
 } from "@shared/utils/agentLaunchValidation";

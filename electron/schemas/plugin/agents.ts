@@ -679,6 +679,24 @@ const AgentPromptFormSchema = z
   .strict();
 
 /**
+ * A launch mode that takes no first prompt (#18536). Only the literal `false`,
+ * strict, so `{ "supported": true }` or a stray key is still an error.
+ */
+const AgentPromptFormDeclinedSchema = z.object({ supported: z.literal(false) }).strict();
+
+/**
+ * A mode's form, or its opt-out. Zod reports the closer option's own issue; the
+ * message here covers input neither option comes close to, a missing mode
+ * included.
+ */
+const AgentPromptModeSchema = z.union([AgentPromptFormSchema, AgentPromptFormDeclinedSchema], {
+  error: (issue) =>
+    issue.code === "invalid_union"
+      ? `A prompt mode is a form with "args", or { "supported": false } when the CLI takes no first prompt in that mode`
+      : undefined,
+});
+
+/**
  * Variables a plugin agent's `env` can't name (#18449), compared ignoring case
  * since Windows does. The search, loader and shell-startup variables would
  * change what runs rather than configure it (the zsh/bash launch wrapper reads
@@ -778,8 +796,11 @@ export const AgentContributionSchema = z
     detection: AgentDetectionConfigSchema.optional(),
     resume: AgentResumeConfigSchema.optional(),
     // Both modes, as a built-in agent declares them: a launch reads its own.
+    // A mode the CLI can't take a first prompt in says so with the literal
+    // `{ supported: false }` (#18536), never by being left out; declining both
+    // is how a CLI that takes no first prompt at all says so.
     initialPromptForm: z
-      .object({ interactive: AgentPromptFormSchema, headless: AgentPromptFormSchema })
+      .object({ interactive: AgentPromptModeSchema, headless: AgentPromptModeSchema })
       .strict()
       .optional(),
     launchMcp: z

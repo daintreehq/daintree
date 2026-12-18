@@ -5,6 +5,7 @@ import {
   AGENT_REGISTRY,
   PROMPT_FORM_PLACEHOLDER,
   getAgentPromptForm,
+  isPromptFormDeclined,
   setUserRegistry,
 } from "../../config/agentRegistry.js";
 import type { AgentConfig, AgentPromptForm } from "../../config/agentRegistry.js";
@@ -421,7 +422,10 @@ describe("built-in prompt form declarations", () => {
   it("carry the prompt as exactly one whole argument in every declared form", () => {
     for (const config of Object.values(AGENT_REGISTRY)) {
       const declared = config.initialPromptForm;
-      const forms: AgentPromptForm[] = declared ? [declared.interactive, declared.headless] : [];
+      const modes = declared ? [declared.interactive, declared.headless] : [];
+      // A built-in agent declares a form for each mode it has: none declines.
+      expect(modes.filter(isPromptFormDeclined)).toEqual([]);
+      const forms = modes.filter((mode): mode is AgentPromptForm => !isPromptFormDeclined(mode));
       for (const form of forms) {
         const whole = form.args.filter((arg) => arg === PROMPT_FORM_PLACEHOLDER);
         const embedded = form.args.filter(
@@ -639,6 +643,50 @@ describe("a declared prompt form", () => {
       args: [PROMPT_FORM_PLACEHOLDER],
     });
     expect(getAgentPromptForm(undefined, "headless")).toEqual({ args: [PROMPT_FORM_PLACEHOLDER] });
+  });
+
+  describe("with a mode declined (#18536)", () => {
+    const form: AgentPromptForm = { args: ["--task", PROMPT_FORM_PLACEHOLDER] };
+
+    it.each([
+      ["interactive", { interactive: { supported: false as const }, headless: form }, true],
+      ["headless", { interactive: form, headless: { supported: false as const } }, false],
+    ])(
+      "refuses a prompted %s launch and builds the other mode's form",
+      (mode, initialPromptForm, interactive) => {
+        declare({ initialPromptForm });
+        expect(getAgentPromptForm("task", mode as "interactive" | "headless")).toBeNull();
+        expect(() =>
+          generateAgentCommand("task", {}, "task", { interactive, initialPrompt: "Fix it" })
+        ).toThrow(`Agent 'task' takes no first prompt in ${mode} mode.`);
+        expect(
+          generateAgentCommand("task", {}, "task", {
+            interactive: !interactive,
+            initialPrompt: "Fix it",
+          })
+        ).toBe("task --task 'Fix it'");
+      }
+    );
+
+    it("reads an unset mode as interactive", () => {
+      declare({ initialPromptForm: { interactive: { supported: false }, headless: form } });
+      expect(() => generateAgentCommand("task", {}, "task", { initialPrompt: "Fix it" })).toThrow(
+        "interactive mode"
+      );
+    });
+
+    it("launches without a prompt in a declined mode, blank prompts included", () => {
+      declare({
+        initialPromptForm: { interactive: { supported: false }, headless: { supported: false } },
+      });
+      for (const interactive of [true, false]) {
+        for (const initialPrompt of [undefined, "", "  \n "]) {
+          expect(generateAgentCommand("task", {}, "task", { interactive, initialPrompt })).toBe(
+            "task"
+          );
+        }
+      }
+    });
   });
 
   it("quotes a declared word the shell would split, keeping the prompt one argument", () => {

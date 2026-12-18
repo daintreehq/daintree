@@ -206,8 +206,8 @@ export function validateAgentPermissionBypass(
         ["resume", "resumeLatestArgs"],
         agent.resume?.kind === "session-id" ? agent.resume.resumeLatestArgs : undefined,
       ],
-      [["initialPromptForm", "interactive", "args"], agent.initialPromptForm?.interactive.args],
-      [["initialPromptForm", "headless", "args"], agent.initialPromptForm?.headless.args],
+      [["initialPromptForm", "interactive", "args"], promptFormArgs(agent, "interactive")],
+      [["initialPromptForm", "headless", "args"], promptFormArgs(agent, "headless")],
     ];
     for (const [field, args] of carriers) {
       if (!args) continue;
@@ -296,7 +296,7 @@ export function validateAgentPromptFormTerminator(
     const { initialPromptForm: form, launchMcp } = agent;
     if (!form || !launchMcp || LAUNCH_MCP_ENV_ONLY_FORMATS.has(launchMcp.format)) return;
     for (const mode of ["interactive", "headless"] as const) {
-      if (!form[mode].args.includes("--")) continue;
+      if (!promptFormArgs(agent, mode)?.includes("--")) continue;
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["contributes", "agents", index, "initialPromptForm", mode, "args"],
@@ -305,6 +305,15 @@ export function validateAgentPromptFormTerminator(
       });
     }
   });
+}
+
+/** A mode's prompt-form args, or `undefined` when the agent declares no form or declines the mode. */
+function promptFormArgs(
+  agent: ParsedPluginManifest["contributes"]["agents"][number],
+  mode: "interactive" | "headless"
+): readonly string[] | undefined {
+  const form = agent.initialPromptForm?.[mode];
+  return form && "args" in form ? form.args : undefined;
 }
 
 /** Pairs each option with the non-option value after it, as a launch reads bypass args. */
