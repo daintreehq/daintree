@@ -4291,6 +4291,25 @@ interface PluginFocusedPanel {
     readonly worktreeId: string | null;
 }
 /**
+ * When the host saw the delivered {@link PluginFocusedPanel} begin, passed as
+ * the second argument of {@link PluginActivationApi.onDidChangeFocusedPanel}'s
+ * callback, so a consumer that runs later can still place the change relative
+ * to an input it timestamped itself.
+ */
+interface PluginFocusedPanelObservation {
+    /** This is the subscription's first delivery: the focus it found, not a change. */
+    readonly initial: boolean;
+    /**
+     * When this machine's main process saw focus change to the delivered value,
+     * in whole milliseconds since the Unix epoch on its wall clock (the clock
+     * `Date.now()` reads in a worker on the same machine). For a view on a
+     * remote Shell it is when the report reached this machine. `null` when the
+     * host did not see the value begin: always so for an initial delivery that
+     * found focus already there, which says nothing about when focus arrived.
+     */
+    readonly observedAt: number | null;
+}
+/**
  * Where a project is, as {@link PluginActivationApi.onDidChangeProjectPresence}
  * reports it: `"foreground"` while it is the project some window shows (or a
  * remote Shell shows from this machine), `"background"` while it is open but
@@ -6221,12 +6240,19 @@ interface PluginActivationApi {
      * more than once is a no-op. Disposed automatically when the plugin is
      * unloaded.
      *
+     * The second argument, a frozen {@link PluginFocusedPanelObservation}, says
+     * when the host saw the delivered value begin, so a listener that runs late
+     * (a worker draining a queue) can still order it against an input it
+     * timestamped with `Date.now()`. Equal times, a `null` time, or a clock that
+     * moved in between leave the order unknown. To place every change rather
+     * than where a burst settled, subscribe with `debounceMs: 0`.
+     *
      * Subscribing is revoke-guarded — call it during `activate()`.
      *
      * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
      *   `panel:focus-read`, or the host is revoked.
      */
-    onDidChangeFocusedPanel(callback: (focus: PluginFocusedPanel) => void, options?: PluginHostSubscriptionOptions): Promise<() => void>;
+    onDidChangeFocusedPanel(callback: (focus: PluginFocusedPanel, observation: PluginFocusedPanelObservation) => void, options?: PluginHostSubscriptionOptions): Promise<() => void>;
     /**
      * Subscribe to where projects are (#13813): `"foreground"` while a window
      * shows the project, `"background"` while it is open behind another one, and
@@ -7867,9 +7893,10 @@ interface MockHostState {
      * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
      * the one a subscriber last received is not repeated, as in production. The
      * deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or
-     * not at all after one.
+     * not at all after one. Subscribers receive `observedAt` (default
+     * `Date.now()`) as the change's observation time.
      */
-    simulateFocusedPanelChange(focus: PluginFocusedPanel): void;
+    simulateFocusedPanelChange(focus: PluginFocusedPanel, observedAt?: number): void;
     /**
      * Move a project and push it, frozen, to every `onDidChangeProjectPresence`
      * subscriber that sees it — a project plugin only its own project. `"closed"`
