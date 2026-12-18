@@ -2354,6 +2354,54 @@ describe("createMockHost production-parity validation (#10617)", () => {
       expect(received).toHaveLength(2);
     });
 
+    it("onDidChangeFocusedPanel passes the observation like production", async () => {
+      const host = createMockHost({
+        capabilities: ["panel:focus-read"],
+        focusedPanel: { kind: "diff", agent: false, worktreeId: "wt-1" },
+      });
+      const received: unknown[] = [];
+      await host.onDidChangeFocusedPanel((_f, o) => received.push(o));
+      await Promise.resolve();
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 40);
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 60);
+
+      expect(received).toEqual([
+        { initial: true, observedAt: null },
+        { initial: false, observedAt: 40 },
+      ]);
+      expect(Object.isFrozen(received[1])).toBe(true);
+    });
+
+    it("onDidChangeFocusedPanel replays the found focus with no time when the same focus is simulated first", async () => {
+      const host = createMockHost({
+        capabilities: ["panel:focus-read"],
+        focusedPanel: { kind: "diff", agent: false, worktreeId: "wt-1" },
+      });
+      const received: unknown[] = [];
+      const subscribed = host.onDidChangeFocusedPanel((f, o) => received.push([f, o]));
+      host.simulateFocusedPanelChange({ kind: "diff", agent: false, worktreeId: "wt-1" }, 40);
+      await subscribed;
+      await Promise.resolve();
+
+      expect(received).toEqual([
+        [
+          { kind: "diff", agent: false, worktreeId: "wt-1" },
+          { initial: true, observedAt: null },
+        ],
+      ]);
+    });
+
+    it("onDidChangeFocusedPanel delivers a change simulated before the replay as the first, timed delivery", async () => {
+      const host = createMockHost({ capabilities: ["panel:focus-read"] });
+      const received: unknown[] = [];
+      const subscribed = host.onDidChangeFocusedPanel((f, o) => received.push([f.kind, o]));
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 40);
+      await subscribed;
+      await Promise.resolve();
+
+      expect(received).toEqual([["file", { initial: true, observedAt: 40 }]]);
+    });
+
     it("onDidChangeFocusedPanel never delivers the retired portal kind to an installed plugin", async () => {
       const host = createMockHost({
         capabilities: ["panel:focus-read"],

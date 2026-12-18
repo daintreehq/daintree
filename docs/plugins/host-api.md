@@ -32,7 +32,8 @@ Every callback a plugin hands the host has a fixed shape, and the one for `regis
 | `registerHandler(channel, schema, handler, options?)` (typed) | `(ctx, args)` | Same order; `args` is the single, schema-parsed payload. `options.timeoutMs` sets the invoke deadline for either overload ([Deadlines and size limits](#deadlines-and-size-limits)). |
 | `postToPanel(channel, payload)` | view: `on(pluginId, channel, cb)` receives `payload` | Broadcast. Subscriptions are keyed by plugin and channel only, so it reaches every `on` subscriber your plugin has on that channel, across all of its panel kinds. `usePluginEvent` in a view. |
 | `postToPanel(channel, payload, panelId)` | view: `onPanel(pluginId, channel, panelId, cb)` receives `payload` | One instance only, disjoint from the broadcast. `usePluginPanelEvent` in a view. |
-| `onDidChangeActiveWorktree`, `onDidChangeAgentState`, `onDidChangeAllAgents`, `onDidChangeFocusedPanel`, `onDidChangeProjectPresence`, `onDidChangeTerminalLifecycle`, `onDidReceiveTerminalInput`, `onDidChangePanelLifecycle`, `onDidWake`, `settings.onDidChange`, `storage.onDidChange` | `(event)` | One argument — for `settings.onDidChange` and `storage.onDidChange`, registered as `(key, callback, scope?)`, it is the new value rather than an event object. A listener that throws is logged; see [Disposables](#disposables) for which ones are unsubscribed after three failures in a row. The first five coalesce bursts by default ([`PluginHostSubscriptionOptions`](#pluginhostapi)). |
+| `onDidChangeActiveWorktree`, `onDidChangeAgentState`, `onDidChangeAllAgents`, `onDidChangeProjectPresence`, `onDidChangeTerminalLifecycle`, `onDidReceiveTerminalInput`, `onDidChangePanelLifecycle`, `onDidWake`, `settings.onDidChange`, `storage.onDidChange` | `(event)` | One argument — for `settings.onDidChange` and `storage.onDidChange`, registered as `(key, callback, scope?)`, it is the new value rather than an event object. A listener that throws is logged; see [Disposables](#disposables) for which ones are unsubscribed after three failures in a row. The first four coalesce bursts by default ([`PluginHostSubscriptionOptions`](#pluginhostapi)). |
+| `onDidChangeFocusedPanel` | `(focus, observation)` | The focused panel, then `{ initial, observedAt }`: when the host saw that value begin. See [`onDidChangeFocusedPanel`](#ondidchangefocusedpanel). Coalesced by default. |
 | `onDidChangeWorktrees` | `(snapshots, change)` | The full list, then `{ added, removed, changed }` snapshot ids since this subscription's previous delivery. Coalesced by default. |
 | `onDidChangeListeners(channel, cb)` | `(hasListeners)` | A boolean. Returns its disposer synchronously. |
 | `db` handle `onDidChange(cb)` | `({ origin })` | Frozen, and at most one per 50 ms window. Returns its disposer synchronously, not a Promise. |
@@ -153,7 +154,10 @@ interface PluginHostApi {
   ): Promise<() => void>;
   // Which kind of panel has focus — `panel:focus-read`; replays on subscribe, 250ms default window
   onDidChangeFocusedPanel(
-    callback: (focus: PluginFocusedPanel) => void, // { kind, agent, worktreeId }, never ids or content
+    callback: (
+      focus: PluginFocusedPanel, // { kind, agent, worktreeId }, never ids or content
+      observation: PluginFocusedPanelObservation // { initial, observedAt }
+    ) => void,
     options?: PluginHostSubscriptionOptions
   ): Promise<() => void>;
   // Where projects are: foreground / background / closed — no capability; replays on subscribe
@@ -970,6 +974,26 @@ await host.onDidChangeFocusedPanel(({ kind, agent, worktreeId }) => {
 Each delivery is a frozen `PluginFocusedPanel`: `{ kind, agent, worktreeId }` and nothing else — never a panel's id, title, URL, cwd or content. `kind` is a built-in panel kind (`terminal`, `browser`, `dev-preview`, `review`, `file`, `file-browser`, `diff`), `"plugin"` for every plugin panel (your own included), or `null` when Daintree is not the foreground window or focus is on something that is not a panel (the sidebar, an app dialog, the assistant). `agent` is `true` only for a terminal running an agent. `worktreeId` is the focused panel's worktree, or `null` when it has none. `"portal"` is deprecated and never reported: it was the Portal (web chat) dock, which Daintree no longer has, and it stays in `PluginFocusedPanelKind` only so a plugin that still compares against it keeps compiling.
 
 The current focus is delivered once just after subscribing, then every change. Deliveries coalesce to the latest value with a 250 ms default window ([`PluginHostSubscriptionOptions`](#pluginhostapi)), and a value equal to the last one delivered is never repeated. A project plugin sees focus only inside its own project; anywhere else reads as `kind: null`. An installed plugin sees whichever project has focus. Subscribing is revoke-guarded — subscribe during `activate()`.
+
+### Ordering focus against your own events
+
+A listener that runs late, such as a worker draining a queue, can't tell from the value alone whether focus moved before or after something it timestamped. The second argument, a frozen `PluginFocusedPanelObservation`, says when the host saw the delivered value begin:
+
+```ts
+const focusLog: Array<{ focus: PluginFocusedPanel; observedAt: number | null }> = [];
+await host.onDidChangeFocusedPanel(
+  (focus, { observedAt }) => focusLog.push({ focus, observedAt }),
+  { debounceMs: 0 }
+);
+```
+
+To place an input stamped `at`, the focus the host had seen is the latest logged change with `observedAt < at`. Changes arrive in the order the host observed them, so that answer is settled only once a change stamped after `at` has arrived; until then, a change from before `at` may still be on its way. Before the first timed change there is no answer: the focus found at subscribe began at a time the host never saw. The answer is the focused panel's worktree, which is not always where the input went: a targeted or broadcast write reaches terminals that don't have focus.
+
+- `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when it committed the change and before any listener ran. It is the clock `Date.now()` reads in your worker, and the one an [`onDidReceiveTerminalInput`](#ondidreceiveterminalinput) event's `timestamp` is on. For a view on a remote Shell it is when this machine committed the change (usually as the report arrived, or later when focus falls back to it), not when the person there acted.
+- Treat an equal time, a `null` time, or a clock that was adjusted in between as **order unknown**. The host can't tell you the clock moved: a log from a run where it did can be identical to one where it didn't. The time is when the host learned of the change, not when the OS delivered the click or key that caused it.
+- `initial` is `true` on the subscription's first delivery. That delivery's `observedAt` is `null` when it is the focus found already there: it says nothing about when focus arrived, so don't read it as focus beginning at subscription. If focus changed between subscribing and that first delivery, that change is the first delivery and keeps its time.
+- With the default window, a flush delivers the latest value with when it began, unless that is the value last delivered, and the values in between are gone; a burst that never goes quiet still flushes at least every `4 × debounceMs`. Subscribe with `debounceMs: 0` to receive every change with its own time.
+- For a project plugin, focus outside its project reads as `kind: null`, and the subscription keeps a time only when what it sees changes: moving between other projects delivers nothing, keeps the earlier time and doesn't postpone a pending delivery, and leaving its project is one change to `kind: null`.
 
 ## `onDidChangeProjectPresence`
 
@@ -2993,7 +3017,7 @@ Calls that fail validation, and prompts or `sendToAgent` calls whose signal was 
 | `simulateAgentsChange(panes)` | Replaces what `agents.list()` returns. |
 | `simulateAllAgentsChange(snapshot)` | Replaces what `agents.listAll()` returns and notifies `onDidChangeAllAgents` at once, ignoring its window. |
 | `simulateProjectAgentsChange(snapshot)` | Replaces what `agents.snapshot()` returns, independently of the panes `agents.list()` returns; an `unavailable` answer lists nothing. |
-| `simulateFocusedPanelChange(focus)` | Moves focus and notifies `onDidChangeFocusedPanel` at once, ignoring its window. A value equal to the one a subscriber last received is not repeated, as in production. The deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or not at all after one. |
+| `simulateFocusedPanelChange(focus, observedAt?)` | Moves focus and notifies `onDidChangeFocusedPanel` at once, ignoring its window, with `observedAt` (default `Date.now()`) as the observation's time; the focus found at subscribe is replayed with `null`, and simulating the current focus again changes nothing. A value equal to the one a subscriber last received is not repeated, as in production. The deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or not at all after one. |
 | `simulateProjectPresenceChange(presence)` | Moves one project and notifies `onDidChangeProjectPresence` at once, ignoring its window; a project plugin hears only its own project. `"closed"` drops it from later replays. A state equal to the last one delivered for that project is not repeated, and an installed plugin is not told a project it never saw open has closed, as in production. |
 | `simulateTerminalScreen(terminalId, screen \| null)` | Sets what `terminals.readScreen(terminalId)` finds; `null` forgets the terminal, so it reads `not-found`. Every call that passes validation lands in `readScreenCalls` as `{ terminalId, lines, result }`. |
 | `simulateSendToAgentPick(terminalId \| null)` | What the picker "chooses" when `sendToAgent` has no `terminalId`; `null` (the default) cancels. A pane with `canDraft: false` refuses with its `draftRefusal`, an unknown one with `unknown-terminal`. |

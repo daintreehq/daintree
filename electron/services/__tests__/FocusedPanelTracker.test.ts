@@ -208,4 +208,61 @@ describe("FocusedPanelTracker", () => {
       expect(kindOf(tracker)).toBe("terminal");
     });
   });
+
+  it("hands every listener each change in commit order, with its own time, when a listener moves focus", () => {
+    vi.useFakeTimers();
+    try {
+      const tracker = new FocusedPanelTracker();
+      tracker.setFocusedWindow(W1);
+      vi.setSystemTime(40);
+      let moved = false;
+      tracker.subscribe(() => {
+        if (moved) return;
+        moved = true;
+        vi.setSystemTime(60);
+        tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "c" });
+      });
+      const later: Array<[string | null, number]> = [];
+      tracker.subscribe((state, changedAt) => later.push([state.panel.worktreeId, changedAt]));
+
+      tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "b" });
+
+      expect(later).toEqual([
+        ["b", 40],
+        ["c", 60],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't hand a listener added mid-dispatch a change committed before it subscribed", () => {
+    const tracker = new FocusedPanelTracker();
+    tracker.setFocusedWindow(W1);
+    const late: Array<string | null> = [];
+    let stage = 0;
+    tracker.subscribe(() => {
+      if (stage++ !== 0) return;
+      tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "c" });
+      tracker.subscribe((state) => late.push(state.panel.worktreeId));
+      tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "d" });
+    });
+
+    tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "b" });
+
+    expect(late).toEqual(["d"]);
+  });
+
+  it("skips a listener unsubscribed while an earlier one runs", () => {
+    const tracker = new FocusedPanelTracker();
+    tracker.setFocusedWindow(W1);
+    const heard: Array<string | null> = [];
+    let dispose = () => {};
+    tracker.subscribe(() => dispose());
+    dispose = tracker.subscribe((state) => heard.push(state.panel.worktreeId));
+
+    tracker.report(10, W1, "p1", { kind: "diff", worktreeId: "b" });
+
+    expect(heard).toEqual([]);
+  });
 });

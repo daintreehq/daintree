@@ -59,8 +59,14 @@ export class FocusedPanelTracker {
   /** When this machine's own screen last gained focus or reported a panel, on the shared `seq` clock. */
   private localActivitySeq = 0;
   private current: FocusedPanelState = NO_FOCUSED_PANEL_STATE;
-  private readonly listeners = new Set<(state: FocusedPanelState) => void>();
+  private readonly listeners = new Set<(state: FocusedPanelState, changedAt: number) => void>();
   private checks: Partial<FocusedPanelSenderChecks>;
+  private readonly pendingChanges: Array<{
+    state: FocusedPanelState;
+    changedAt: number;
+    listeners: ReadonlyArray<(state: FocusedPanelState, changedAt: number) => void>;
+  }> = [];
+  private dispatching = false;
 
   constructor(checks: Partial<FocusedPanelSenderChecks> = {}) {
     this.checks = checks;
@@ -81,8 +87,12 @@ export class FocusedPanelTracker {
     return this.current;
   }
 
-  subscribe(listener: (state: FocusedPanelState) => void): () => void {
-    const entry = (state: FocusedPanelState) => listener(state);
+  /**
+   * `changedAt` is when the change was committed (`Date.now()`), read once
+   * before any listener runs so a slow earlier listener can't move it.
+   */
+  subscribe(listener: (state: FocusedPanelState, changedAt: number) => void): () => void {
+    const entry = (state: FocusedPanelState, changedAt: number) => listener(state, changedAt);
     this.listeners.add(entry);
     return () => {
       this.listeners.delete(entry);
@@ -217,12 +227,31 @@ export class FocusedPanelTracker {
       return;
     }
     this.current = Object.freeze(next);
-    for (const listener of [...this.listeners]) {
-      try {
-        listener(this.current);
-      } catch (err) {
-        console.error("[FocusedPanelTracker] listener failed:", err);
+    // The listeners are the ones subscribed at commit, so one added while an
+    // earlier change is still being dispatched doesn't hear this one late.
+    this.pendingChanges.push({
+      state: this.current,
+      changedAt: Date.now(),
+      listeners: [...this.listeners],
+    });
+    // A listener that moves focus itself queues the next change behind this
+    // one, so every listener hears each commit, with its own time, in order.
+    if (this.dispatching) return;
+    this.dispatching = true;
+    try {
+      for (let change = this.pendingChanges.shift(); change; change = this.pendingChanges.shift()) {
+        const { state, changedAt, listeners } = change;
+        for (const listener of listeners) {
+          if (!this.listeners.has(listener)) continue;
+          try {
+            listener(state, changedAt);
+          } catch (err) {
+            console.error("[FocusedPanelTracker] listener failed:", err);
+          }
+        }
       }
+    } finally {
+      this.dispatching = false;
     }
   }
 }

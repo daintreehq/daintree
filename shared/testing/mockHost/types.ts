@@ -694,9 +694,10 @@ export interface MockHostState {
    * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
    * the one a subscriber last received is not repeated, as in production. The
    * deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or
-   * not at all after one.
+   * not at all after one. Subscribers receive `observedAt` (default
+   * `Date.now()`) as the change's observation time.
    */
-  simulateFocusedPanelChange(focus: PluginFocusedPanel): void;
+  simulateFocusedPanelChange(focus: PluginFocusedPanel, observedAt?: number): void;
   /**
    * Move a project and push it, frozen, to every `onDidChangeProjectPresence`
    * subscriber that sees it — a project plugin only its own project. `"closed"`

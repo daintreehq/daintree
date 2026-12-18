@@ -749,19 +749,55 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
   it("subscribes focused-panel and rebuilds each focus to the allowlist, frozen", async () => {
     const { proxy, sent } = makeProxy();
     const callback = vi.fn();
-    await proxy.host.onDidChangeFocusedPanel(callback, { debounceMs: 300 });
+    await proxy.host.onDidChangeFocusedPanel(callback, { debounceMs: 0 });
     const sub = sent.find((m) => m.type === "subscribe" && m.kind === "focused-panel");
-    expect(sub).toMatchObject({ debounceMs: 300 });
+    expect(sub).toMatchObject({ debounceMs: 0 });
 
     proxy.handleMessage({
       type: "subscription-event",
       subscriptionId: sub.subscriptionId,
-      payload: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+      payload: {
+        focus: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+        observation: { initial: false, observedAt: 1_700_000_000_040, extra: "x" },
+      },
+    });
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: "diff", agent: false, worktreeId: null },
+        observation: { initial: false, observedAt: 12.5 },
+      },
     });
 
-    const focus = callback.mock.calls[0][0];
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: null, agent: false, worktreeId: null },
+        observation: { initial: true, observedAt: null },
+      },
+    });
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: "file", agent: false, worktreeId: null },
+        observation: { initial: "false", observedAt: 40 },
+      },
+    });
+
+    const [focus, observation] = callback.mock.calls[0];
     expect(focus).toStrictEqual({ kind: "terminal", agent: true, worktreeId: "wt-1" });
     expect(Object.isFrozen(focus)).toBe(true);
+    // The host's time survives the port, however late the worker drains it.
+    expect(observation).toStrictEqual({ initial: false, observedAt: 1_700_000_000_040 });
+    expect(Object.isFrozen(observation)).toBe(true);
+    // A time that isn't whole milliseconds is not the host's: order unknown.
+    expect(callback.mock.calls[1][1]).toStrictEqual({ initial: false, observedAt: null });
+    expect(callback.mock.calls[2][1]).toStrictEqual({ initial: true, observedAt: null });
+    // An unreadable observation claims nothing, its time included.
+    expect(callback.mock.calls[3][1]).toStrictEqual({ initial: true, observedAt: null });
   });
 
   it("subscribes project-presence, rebuilds each change frozen and drops a malformed one", async () => {
