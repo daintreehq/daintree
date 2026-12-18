@@ -5456,7 +5456,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         { record: "Invoice 42" }
       );
 
-    it("fails the prompted step before any panel opens", async () => {
+    it("fails the prompted step before any panel opens, as this view reads the agent", async () => {
       registerPluginAgents("acme.tools", [agent("mini", DECLINED)]);
       const results = await prompted("mini");
       expect(addTerminalMock).not.toHaveBeenCalled();
@@ -5464,13 +5464,16 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       expect(results.failed).toHaveLength(1);
       expect(results.failed[0]?.error).toContain("'mini'");
       expect(results.failed[0]?.error).toContain("interactive mode");
+      expect(getAgentsMock).not.toHaveBeenCalled();
     });
 
-    it("still launches a step without a prompt, without reading main's catalog", async () => {
-      registerPluginAgents("acme.tools", [agent("mini", DECLINED)]);
-      const results = await run({ terminals: [{ type: "mini" }] });
+    it("still launches a step whose prompt resolves blank, without reading main's catalog", async () => {
+      const results = await run(
+        { terminals: [{ type: "mini", initialPrompt: "{{plugin.record}}" }, { type: "maxi" }] },
+        { record: "   " }
+      );
       expect(results.failed).toEqual([]);
-      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini");
+      expect(addTerminalMock).toHaveBeenCalledTimes(2);
       expect(getAgentsMock).not.toHaveBeenCalled();
     });
 
@@ -5481,19 +5484,20 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       });
       const results = await prompted("mini", "maxi");
       expect(addTerminalMock).not.toHaveBeenCalled();
-      expect(results.failed.map((failure) => failure.error)).toEqual([
-        expect.stringContaining("'mini'"),
-        expect.stringContaining("'maxi'"),
+      expect(results.failed).toEqual([
+        { index: 0, error: expect.stringContaining("'mini'") },
+        { index: 1, error: expect.stringContaining("'maxi'") },
       ]);
       expect(getAgentsMock).toHaveBeenCalledTimes(1);
     });
 
-    it("takes main's declaration over a copy this view still has from before an update", async () => {
+    it("checks a mirrored agent as this view reads it, a user's own agent included", async () => {
       registerPluginAgents("acme.tools", [agent("mini", TASK_FORM)]);
       getAgentsMock.mockResolvedValue({ mini: { ...agent("mini"), initialPromptForm: DECLINED } });
       const results = await prompted("mini");
-      expect(addTerminalMock).not.toHaveBeenCalled();
-      expect(results.failed[0]?.error).toContain("interactive mode");
+      expect(results.failed).toEqual([]);
+      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini --task 'Review Invoice 42'");
+      expect(getAgentsMock).not.toHaveBeenCalled();
     });
 
     it("launches as before when main's catalog answers without the agent", async () => {
@@ -5503,20 +5507,18 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       expect(addTerminalMock.mock.calls[0]?.[0].command.trim()).toBe("'Review Invoice 42'");
     });
 
-    it("refuses an unmirrored agent's prompt when main's catalog can't be read", async () => {
-      getAgentsMock.mockRejectedValue(new Error("no catalog"));
-      const results = await prompted("mini");
-      expect(addTerminalMock).not.toHaveBeenCalled();
-      expect(results.failed[0]?.error).toContain("Couldn't read how agent 'mini'");
-    });
-
-    it("uses this view's declaration when main's catalog can't be read", async () => {
-      registerPluginAgents("acme.tools", [agent("mini", TASK_FORM)]);
-      getAgentsMock.mockRejectedValue(new Error("no catalog"));
-      const results = await prompted("mini");
-      expect(results.failed).toEqual([]);
-      expect(addTerminalMock.mock.calls[0]?.[0].command).toBe("mini --task 'Review Invoice 42'");
-    });
+    it.each([
+      ["rejects", () => getAgentsMock.mockRejectedValue(new Error("no catalog"))],
+      ["is missing", () => delete electronWindow.electron.plugin],
+    ])(
+      "refuses an unmirrored agent's prompt when main's catalog read %s",
+      async (_name, breakRead) => {
+        breakRead();
+        const results = await prompted("mini");
+        expect(addTerminalMock).not.toHaveBeenCalled();
+        expect(results.failed[0]?.error).toContain("Couldn't read how agent 'mini'");
+      }
+    );
 
     it("never reads main's catalog for a built-in agent", async () => {
       await prompted("claude");

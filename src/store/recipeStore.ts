@@ -33,7 +33,11 @@ import {
 } from "@/clients";
 import { getAgentConfig, getMergedPreset } from "@/config/agents";
 import { isBuiltInAgentId, isRetiredAgentId } from "@shared/config/agentIds";
-import { declaredPromptModeRefusal, type AgentConfig } from "@shared/config/agentRegistry";
+import {
+  declaredPromptModeRefusal,
+  promptModeDeclinedMessage,
+  type AgentConfig,
+} from "@shared/config/agentRegistry";
 import {
   generateAgentCommand,
   mintAssignedSessionId,
@@ -1459,9 +1463,9 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     ).length;
     const requestedSpawnBatch = options?.spawnBatch;
     const launchCliDetails = new Map<string, Promise<AgentCliDetail | undefined>>();
-    // Read once per run, by prompted plugin-agent steps only. `null` when the
-    // read failed or outlasted its budget: main waits for its catalog with no
-    // deadline of its own.
+    // Read once per run, by prompted steps for agents this view hasn't
+    // mirrored. `null` when the read failed or outlasted its budget: main
+    // waits for its catalog with no deadline of its own.
     let pluginAgentCatalog: Promise<Record<string, AgentConfig> | null> | undefined;
     const readPluginAgentCatalog = () =>
       (pluginAgentCatalog ??= readPluginAgentCatalogWithin(PLUGIN_AGENT_CATALOG_WAIT_MS));
@@ -1551,26 +1555,28 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const step = resolveRecipeAgentStep(recipe, terminal, agentId, resolvedContext);
             if (!step.ok) throw new Error(step.reason);
             const { initialPrompt } = step;
-            // A recipe launches interactively (#18536). A plugin agent's
-            // declaration is main's: this view's copy can be missing or a
-            // version behind, and either would let the builder send a prompt
-            // the agent declines.
-            if (initialPrompt?.trim() && !isBuiltInAgentId(agentId)) {
-              const catalog = await readPluginAgentCatalog();
-              if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
-              const declared = catalog?.[agentId] ?? agentConfig;
-              // A catalog that answered without the agent knows of no
-              // declaration; one that never answered can't vouch for any.
-              if (!declared && catalog === null) {
-                throw new Error(
-                  `Couldn't read how agent '${agentId}' takes a first prompt, so this step wasn't launched. Run the recipe again, or remove the step's prompt.`
+            // A recipe launches interactively (#18536). An agent this view has
+            // mirrored is checked as the builder will read it. One it hasn't
+            // yet would reach the builder as positional, so main says how it
+            // takes a prompt; a read that never answers can't vouch for any.
+            if (initialPrompt?.trim()) {
+              let declined: string | undefined;
+              if (agentConfig || isBuiltInAgentId(agentId)) {
+                declined = promptModeDeclinedMessage(agentId, { prompt: initialPrompt });
+              } else {
+                const catalog = await readPluginAgentCatalog();
+                if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
+                if (catalog === null) {
+                  throw new Error(
+                    `Couldn't read how agent '${agentId}' takes a first prompt, so this step wasn't launched. Run the recipe again, or remove the step's prompt.`
+                  );
+                }
+                declined = declaredPromptModeRefusal(
+                  agentId,
+                  { prompt: initialPrompt },
+                  catalog[agentId]?.initialPromptForm
                 );
               }
-              const declined = declaredPromptModeRefusal(
-                agentId,
-                { prompt: initialPrompt },
-                declared?.initialPromptForm
-              );
               if (declined) throw new Error(declined);
             }
             const systemPromptArgs =

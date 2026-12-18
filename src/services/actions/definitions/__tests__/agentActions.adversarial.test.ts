@@ -674,15 +674,25 @@ describe("agentActions adversarial", () => {
     );
     afterEach(() => clearPluginAgentRegistryForTests());
 
-    it("agent.launch refuses an interactive prompt with no flags, before launching", async () => {
-      const callbacks = makeCallbacks();
-      const actions = setupActions(callbacks);
+    it.each([
+      ["the mode unset", {}],
+      ["interactive: true", { interactive: true }],
+    ])(
+      "agent.launch refuses an interactive prompt with %s and no flags, before launching",
+      async (_label, mode) => {
+        const callbacks = makeCallbacks();
+        const actions = setupActions(callbacks);
 
-      const launch = callAction(actions, "agent.launch", { agentId: "oneway", prompt: "Fix it" });
-      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
-      await expect(launch).rejects.toThrow(/'oneway'.*interactive mode.*interactive: false/);
-      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
-    });
+        const launch = callAction(actions, "agent.launch", {
+          agentId: "oneway",
+          prompt: "Fix it",
+          ...mode,
+        });
+        await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+        await expect(launch).rejects.toThrow(/'oneway'.*interactive mode.*interactive: false/);
+        expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+      }
+    );
 
     it.each([
       ["a headless prompt", { prompt: "Fix it", interactive: false }],
