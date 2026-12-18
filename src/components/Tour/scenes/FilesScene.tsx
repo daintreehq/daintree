@@ -1,13 +1,19 @@
 import {
   ArrowUp,
+  ArrowUpDown,
   ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  Eye,
   FileCode,
   FileText,
   Folder,
+  FolderRoot,
   Folders,
   FolderTree,
   History,
-  Settings2,
+  RefreshCw,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import {
@@ -21,9 +27,14 @@ import {
   MockTooltip,
   reveal,
   useMockCursor,
-  useTourShortcuts,
 } from "@daintreehq/tour/kit";
-import { ANCHOR, MockApp, MockGrid, MockPane, MockWorktreeCard } from "@daintreehq/tour/mock-app";
+import {
+  GRID_RECT,
+  MockApp,
+  MockGrid,
+  MockPane,
+  MockWorktreeCard,
+} from "@daintreehq/tour/mock-app";
 import { useCue } from "@daintreehq/tour/react";
 
 const TREE: ReadonlyArray<{ name: string; depth: number; folder?: boolean }> = [
@@ -44,11 +55,14 @@ const CLAUDE_INPUT = { anchor: "claude-input", dy: 6 };
 const CLAUDE_BODY = { anchor: "claude-body", dy: -32 };
 const DRAGGING = "Header.tsx";
 
-const COPY = ANCHOR["copy-context"];
-const COPY_BUTTON = { anchor: "copy-context" };
-// Copy context is a menu; its first item copies the whole worktree.
-const MENU = { width: 176, x: COPY.x - 166, y: COPY.y + 14 };
-const COPY_FULL = { anchor: "menu-0", dx: -28, dy: -3 };
+const OPTIONS_BUTTON = { anchor: "tree-options" };
+// The options menu hangs under the tree header's button. Copy context is its
+// last row, and its submenu opens beside it with the first rows level.
+const OPTIONS_MENU = { x: 166, y: 82, width: 134 };
+const COPY_ROW_INDEX = 4;
+const COPY_ROW = { anchor: `options-menu-${COPY_ROW_INDEX}`, dx: 20 };
+const COPY_MENU = { x: OPTIONS_MENU.x + OPTIONS_MENU.width + 2, y: 183, width: 138 };
+const COPY_FULL = { anchor: "copy-menu-0", dx: 10 };
 // Wherever the person pastes it: an unbranded chat window over Daintree.
 const CHAT = { x: 170, y: 60, width: 300, height: 220 };
 const COMPOSER = { anchor: "chat-composer" };
@@ -65,44 +79,71 @@ export const CURSOR: readonly CursorStep[] = [
   { cue: "ref", offset: 0.8, at: CLAUDE_BODY, modifier: DRAGGING },
   { cue: "drop", offset: -0.2, at: CLAUDE_INPUT, modifier: DRAGGING },
   { cue: "drop", offset: 0.5, at: CLAUDE_INPUT, click: true },
-  { cue: "copy", at: COPY_BUTTON },
-  { cue: "copy", offset: 0.5, at: COPY_BUTTON, click: true },
+  { cue: "options", at: OPTIONS_BUTTON },
+  { cue: "options", offset: 0.5, at: OPTIONS_BUTTON, click: true },
+  // No click: reaching the row opens its submenu, as hovering it does in the app.
+  { cue: "copy", at: COPY_ROW },
   { cue: "full", at: COPY_FULL },
   { cue: "full", offset: 0.5, at: COPY_FULL, click: true },
-  { cue: "clipboard", offset: 0.8, at: COMPOSER },
-  { cue: "paste", at: COMPOSER, click: true },
+  // "Clipboard" and "paste" are spoken within a second of each other, so the
+  // pointer sets off early, and the click waits out a glide that starts on "paste".
+  { cue: "clipboard", offset: 0.4, at: COMPOSER },
+  { cue: "paste", at: COMPOSER },
+  { cue: "paste", offset: 0.5, at: COMPOSER, click: true },
 ];
 
-function FileBrowser({ picked, lifted }: { picked: boolean; lifted: boolean }) {
+function FileBrowser({
+  picked,
+  lifted,
+  optionsOpen,
+}: {
+  picked: boolean;
+  lifted: boolean;
+  optionsOpen: boolean;
+}) {
   return (
     <MockPanel icon={<FolderTree />} title="Files — add-search" focused className="size-full">
       <div className="flex size-full">
-        <div className="flex w-[120px] shrink-0 flex-col gap-px border-r border-border-subtle p-1.5">
-          {TREE.map((row, i) => (
+        <div className="flex w-[120px] shrink-0 flex-col border-r border-border-subtle">
+          <div className="flex h-[18px] shrink-0 items-center justify-between border-b border-border-subtle px-1.5 text-text-secondary">
+            <FolderRoot className="size-2.5" aria-hidden="true" />
             <span
-              key={row.name}
-              data-tour-anchor={`tree-${row.name}`}
+              data-tour-anchor="tree-options"
               className={cn(
-                "flex h-[15px] items-center gap-1 rounded-sm px-1 text-3xs transition-colors duration-150 ease-out",
-                i === PICKED && picked
-                  ? "bg-overlay-selected text-text-primary"
-                  : "text-text-secondary",
-                // The row being dragged reads as lifted.
-                i === PICKED && lifted && "opacity-60"
+                "flex size-3.5 items-center justify-center rounded-sm transition-colors duration-150 ease-out",
+                optionsOpen && "bg-overlay-medium text-text-primary"
               )}
-              style={{ paddingLeft: 4 + row.depth * 8 }}
             >
-              {row.folder ? (
-                <>
-                  <ChevronDown className="size-2.5 shrink-0" aria-hidden="true" />
-                  <Folder className="size-2.5 shrink-0" aria-hidden="true" />
-                </>
-              ) : (
-                <FileCode className="size-2.5 shrink-0" aria-hidden="true" />
-              )}
-              {row.name}
+              <SlidersHorizontal className="size-2.5" aria-hidden="true" />
             </span>
-          ))}
+          </div>
+          <div className="flex flex-col gap-px p-1.5">
+            {TREE.map((row, i) => (
+              <span
+                key={row.name}
+                data-tour-anchor={`tree-${row.name}`}
+                className={cn(
+                  "flex h-[15px] items-center gap-1 rounded-sm px-1 text-3xs transition-colors duration-150 ease-out",
+                  i === PICKED && picked
+                    ? "bg-overlay-selected text-text-primary"
+                    : "text-text-secondary",
+                  // The row being dragged reads as lifted.
+                  i === PICKED && lifted && "opacity-60"
+                )}
+                style={{ paddingLeft: 4 + row.depth * 8 }}
+              >
+                {row.folder ? (
+                  <>
+                    <ChevronDown className="size-2.5 shrink-0" aria-hidden="true" />
+                    <Folder className="size-2.5 shrink-0" aria-hidden="true" />
+                  </>
+                ) : (
+                  <FileCode className="size-2.5 shrink-0" aria-hidden="true" />
+                )}
+                {row.name}
+              </span>
+            ))}
+          </div>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-2 p-2">
           <span className="flex h-3 items-center gap-1 text-3xs text-text-secondary">
@@ -173,23 +214,28 @@ export function FilesScene() {
   const lifted = useCue("ref", 0.3);
   const hovering = useCue("drop", -0.2);
   const dropped = useCue("drop", 0.5);
+  const optionsCue = useCue("options");
+  const optionsOpen = useCue("options", 0.6);
   const copyCue = useCue("copy");
-  const menuOpen = useCue("copy", 0.6);
+  // A later line forces open whatever it points into, however fast it's read.
+  const copyHovered = useCue("copy", 0.45);
+  const fullCue = useCue("full");
+  const copyMenuOpen = copyHovered || fullCue;
   const copied = useCue("full", 0.6);
-  const clipboard = useCue("clipboard");
-  const chatOpen = useCue("clipboard", 0.6);
-  const pasted = useCue("paste", 0.3);
-  const shortcuts = useTourShortcuts();
+  const chatRevealed = useCue("clipboard", 0.5);
+  const pasteCue = useCue("paste");
+  const chatOpen = chatRevealed || pasteCue;
+  const pasted = useCue("paste", 0.6);
   const cursor = useMockCursor({ x: 360, y: 200 }, CURSOR);
 
   const spotlight = pasted
     ? ["chat-composer"]
-    : clipboard
-      ? ["copy-context"]
-      : menuOpen
-        ? ["menu-0"]
-        : copyCue
-          ? ["copy-context"]
+    : copyMenuOpen
+      ? ["copy-menu-0"]
+      : copyCue
+        ? [COPY_ROW.anchor]
+        : optionsCue
+          ? ["tree-options"]
           : dropped
             ? ["claude-input"]
             : ["file-browser"];
@@ -197,7 +243,7 @@ export function FilesScene() {
   return (
     <MockApp
       branch="add-search"
-      focus={chatOpen ? [] : copyCue ? ["toolbar"] : opened ? ["grid"] : ["toolbar"]}
+      focus={chatOpen ? [] : opened ? ["grid"] : ["toolbar"]}
       worktrees={
         <>
           <MockWorktreeCard name="shop-app" branch="main" />
@@ -207,7 +253,13 @@ export function FilesScene() {
       }
       grid={
         <MockGrid columns={opened ? 2 : 1}>
-          {opened && <FileBrowser picked={picked} lifted={lifted && !dropped} />}
+          {opened && (
+            <FileBrowser
+              picked={picked}
+              lifted={lifted && !dropped}
+              optionsOpen={optionsOpen && !copied}
+            />
+          )}
           <MockPane
             agent="claude"
             state="waiting"
@@ -234,25 +286,43 @@ export function FilesScene() {
       overlay={<ChatWindow open={chatOpen} pasted={pasted} />}
     >
       <MockMenu
-        visible={menuOpen && !copied}
-        active={0}
-        x={MENU.x}
-        y={MENU.y}
-        width={MENU.width}
+        anchor="options-menu"
+        visible={optionsOpen && !copied}
+        active={copyCue ? COPY_ROW_INDEX : -1}
+        x={OPTIONS_MENU.x}
+        y={OPTIONS_MENU.y}
+        width={OPTIONS_MENU.width}
         items={[
+          { icon: <ArrowUpDown />, label: "Sort by", muted: true },
+          { icon: <Eye />, label: "Show dotfiles", muted: true },
+          { icon: <ChevronsDownUp />, label: "Collapse all", muted: true },
+          { icon: <RefreshCw />, label: "Refresh", muted: true },
           {
             icon: <Folders />,
-            label: "Copy full context",
-            hint: shortcuts.hint("worktree.copyTree"),
+            label: "Copy context",
+            hint: <ChevronRight aria-hidden="true" />,
+            separator: true,
           },
-          { icon: <History />, label: "Recent", muted: true },
-          { icon: <Settings2 />, label: "Context settings", muted: true, separator: true },
         ]}
       />
+      <MockMenu
+        anchor="copy-menu"
+        visible={copyMenuOpen && !copied}
+        active={0}
+        x={COPY_MENU.x}
+        y={COPY_MENU.y}
+        width={COPY_MENU.width}
+        items={[
+          { icon: <Folders />, label: "Copy full context" },
+          { icon: <History />, label: "Recent", muted: true, separator: true },
+          { icon: <FileCode />, label: "Context settings", muted: true, separator: true },
+        ]}
+      />
+      {/* The copy's result is a toast, top right, where the app puts them. */}
       <MockTooltip
         visible={copied && !chatOpen}
-        x={COPY.x + 10}
-        y={COPY.y + 14}
+        x={GRID_RECT.x + GRID_RECT.width}
+        y={GRID_RECT.y}
         align="right"
         title="Context copied"
         detail="Copied 42 files (186 KB) to clipboard"
@@ -260,11 +330,7 @@ export function FilesScene() {
       <MockSpotlight
         targets={spotlight}
         visible={
-          (browseCue && !opened) ||
-          (dropped && !copyCue) ||
-          (copyCue && !copied) ||
-          (clipboard && !chatOpen) ||
-          pasted
+          (browseCue && !opened) || (dropped && !optionsCue) || (optionsCue && !copied) || pasted
         }
       />
       <MockCursor {...cursor} />

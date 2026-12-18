@@ -3,7 +3,6 @@ import {
   Bell,
   CircleDot,
   FolderTree,
-  Folders,
   GitBranch,
   GitPullRequest,
   PanelLeft,
@@ -62,8 +61,7 @@ export const TOOLBAR_AGENTS = ["claude", "codex", "antigravity"] as const;
  */
 export const ANCHOR = {
   launcher: { x: 51, y: 14 },
-  "forge-issues": { x: 465, y: 14 },
-  "copy-context": { x: 545, y: 14 },
+  "forge-issues": { x: 487, y: 14 },
 } as const satisfies Record<string, { x: number; y: number }>;
 
 export type AppRegion = "toolbar" | "sidebar" | "grid" | "dock" | "right";
@@ -342,9 +340,6 @@ export function MockApp({
         {signals}
         <ToolbarButton anchor="notifications">
           <Bell aria-hidden="true" />
-        </ToolbarButton>
-        <ToolbarButton anchor="copy-context">
-          <Folders aria-hidden="true" />
         </ToolbarButton>
         <ToolbarButton anchor="palette">
           <SquareMenu aria-hidden="true" />
