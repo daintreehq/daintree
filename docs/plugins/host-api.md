@@ -988,7 +988,7 @@ await host.onDidChangeFocusedPanel(
 const before = focusLog.filter((e) => e.observedAt !== null && e.observedAt < at).at(-1);
 ```
 
-- `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when the change was committed and before any listener ran. It is the clock `Date.now()` reads in your worker. For a view on a remote Shell it is when the report reached this machine, not when the person there acted.
+- `observedAt` is whole milliseconds since the Unix epoch on this machine's wall clock, read in main when the change was committed and before any listener ran. It is the clock `Date.now()` reads in your worker, and the one an [`onDidReceiveTerminalInput`](#ondidreceiveterminalinput) event's `timestamp` is on. For a view on a remote Shell it is when the report reached this machine, not when the person there acted.
 - Treat an equal time, a `null` time, or a clock that was adjusted in between as **order unknown**. The time is when the host learned of the change, not when the OS delivered the click or key that caused it.
 - `initial` is `true` on the subscription's first delivery. That delivery's `observedAt` is `null` when it is the focus found already there: it says nothing about when focus arrived, so don't read it as focus beginning at subscription. If focus changed between subscribing and that first delivery, the change's time is kept.
 - With the default window, a burst delivers only where focus settled, stamped with when it settled there; the values in between are gone. Subscribe with `debounceMs: 0` to receive every change with its own time.
