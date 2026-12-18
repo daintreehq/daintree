@@ -270,6 +270,13 @@ export interface ActivityStateMetadata {
    * by when the record was already waiting and the FSM drops it.
    */
   readAt?: number;
+  /**
+   * An idle agent's `approval` held over a screen that no longer reads as a
+   * dialog (true), such as one closed onto a draft, or a dialog read there
+   * again (false) (#18538). Changes no state: the reading stays at approval
+   * for the send gate, and only input provenance stops calling it a dialog.
+   */
+  approvalHeld?: boolean;
 }
 
 /** What a settle read off the screen, as its idle report carries it. */
@@ -390,6 +397,9 @@ export class ActivityMonitor {
   // read again once it settles past that read.
   private idleWaitingReason: WaitingReason | undefined;
   private idleApprovalKind: ApprovalKind | undefined;
+  // Whether that approval was last published as held over a screen that no
+  // longer reads as a dialog (#18538).
+  private approvalHeldSent = false;
   private waitingReasonReadAt = 0;
   // Whether that reading showed the agent's own input row empty (#18018). One
   // that didn't is read again, and the row's first empty sight sent, even with
@@ -1326,6 +1336,17 @@ export class ActivityMonitor {
     } = this.readWaitingScreen(lines, promptResult.isPrompt);
     // A row with something in it again: its next empty sight is news.
     if (promptDrawn !== "empty") this.idlePromptDrawn = false;
+    // Said before any reason update below, which supersedes it.
+    if (this.idleWaitingReason === "approval") {
+      const held = reason !== "approval";
+      if (held !== this.approvalHeldSent) {
+        this.approvalHeldSent = held;
+        this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
+          trigger: "pattern",
+          approvalHeld: held,
+        });
+      }
+    }
     if (reason === this.idleWaitingReason && approvalKind === this.idleApprovalKind) {
       // The same reason again, sent only as the first sight of the agent's
       // empty input row after a reading that had none (#18018), such as a CLI
@@ -1344,6 +1365,7 @@ export class ActivityMonitor {
     }
     this.idleWaitingReason = reason;
     this.idleApprovalKind = approvalKind;
+    this.approvalHeldSent = false;
     this.idlePromptDrawn = promptDrawn === "empty";
     // A re-read moves the gate's settle to `now`, so only an empty row is sent as one.
     this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
@@ -2514,6 +2536,7 @@ export class ActivityMonitor {
       this.patternBuf.clear();
       this.idleWaitingReason = undefined;
       this.idleApprovalKind = undefined;
+      this.approvalHeldSent = false;
       this.idlePromptDrawn = false;
       this.waitingReasonReadAt = this.idleSince;
       this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
@@ -2600,6 +2623,7 @@ export class ActivityMonitor {
     }
     this.idleWaitingReason = reading.waitingReason;
     this.idleApprovalKind = reading.approvalKind;
+    this.approvalHeldSent = false;
     this.waitingReasonReadAt = now;
     this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
       trigger: "timeout",

@@ -42,6 +42,7 @@ interface Internals {
     waitingReason?: string;
     workingDialogVisible?: boolean;
     lastHandback?: unknown;
+    approvalHeld?: true;
   };
 }
 
@@ -263,6 +264,19 @@ describe("who sent a terminal its input (#18528)", () => {
         at: Date.now(),
       };
       expect(heard).toEqual([submit, submit]);
+    });
+
+    it("leaves it unsaid for an approval held over a screen that no longer reads as one", () => {
+      const terminal = createAgentTerminal("claude");
+      Object.assign(info(terminal), AT_APPROVAL, { approvalHeld: true });
+
+      terminal.write("\r", undefined, undefined, PERSON);
+      expect(terminal.tryWrite("\r", undefined, PERSON)).toEqual({ ok: true });
+
+      expect(heard).toEqual([
+        { kind: "submit", writer: PERSON, at: Date.now() },
+        { kind: "submit", writer: PERSON, at: Date.now() },
+      ]);
     });
 
     it("says it only of an Enter", () => {

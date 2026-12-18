@@ -5525,9 +5525,9 @@ export interface PluginTerminalInputEvent {
    * On a `submit` only: just before the write, the host's reading of the
    * terminal was an approval dialog, or a menu the agent's CLI opened over its
    * turn, where an Enter would choose an option. It is that reading, not what
-   * the keys did, and never which dialog, option or answer. The reading holds
-   * after a dialog closes onto a draft until the screen shows the input row
-   * empty again, so an Enter sending that draft is marked too. Absent when the
+   * the keys did, and never which dialog, option or answer. A dialog that
+   * closes onto a draft stops being read as one once its screen settles and
+   * is read again; an Enter sent before that read is still marked. Absent when the
    * reading was anything else, the plugin lacks `agent:read`, or the terminal
    * host predates the field: never evidence that a prompt was sent or accepted.
    */

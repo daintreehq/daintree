@@ -509,6 +509,7 @@ export class AgentStateService {
       terminal.hysteresisLockedUntil = performance.now() + HYSTERESIS_WINDOW_MS;
     }
 
+    delete terminal.approvalHeld;
     if (newState === "waiting") {
       terminal.waitingReason = waitingReason;
       terminal.approvalKind = waitingReason === "approval" ? approvalKind : undefined;
@@ -611,6 +612,7 @@ export class AgentStateService {
 
     terminal.waitingReason = waitingReason;
     terminal.approvalKind = kind;
+    delete terminal.approvalHeld;
     terminal.lastStateChange = observedAt;
     notePromptSeen(terminal, promptDrawnAt);
     events.emit("agent:state-changed", validated.data);
@@ -802,6 +804,7 @@ export class AgentStateService {
       inputRowEmpty?: true;
       workingDialog?: boolean;
       readAt?: number;
+      approvalHeld?: boolean;
     }
   ): void {
     // The ActivityMonitor emits a synthetic `idle` observation with
@@ -824,6 +827,20 @@ export class AgentStateService {
         currentState: terminal.agentState || "idle",
         reason: "dispose observation suppressed at teardown",
       });
+      return;
+    }
+
+    // Only input provenance reads it (#18538): the approval itself stands.
+    if (metadata?.approvalHeld !== undefined) {
+      if (
+        metadata.approvalHeld &&
+        terminal.agentState === "waiting" &&
+        terminal.waitingReason === "approval"
+      ) {
+        terminal.approvalHeld = true;
+      } else {
+        delete terminal.approvalHeld;
+      }
       return;
     }
 

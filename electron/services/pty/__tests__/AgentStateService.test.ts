@@ -2458,3 +2458,63 @@ describe("AgentStateService and a menu over a running turn (#18167)", () => {
     expect(evaluateWakeGate(snapshot(), queued)).toEqual({ kind: "ready" });
   });
 });
+
+describe("AgentStateService and an approval held over a draft (#18538)", () => {
+  afterEach(() => {
+    events.removeAllListeners();
+  });
+
+  const HELD = { trigger: "pattern", approvalHeld: true } as const;
+
+  it("marks a held approval without moving the state or the reading", () => {
+    const service = new AgentStateService();
+    const terminal = createTerminal({
+      agentState: "waiting",
+      waitingReason: "approval",
+      lastStateChange: 1_000,
+    });
+    const changes: string[] = [];
+    events.on("agent:state-changed", (payload) => changes.push(payload.state));
+
+    service.handleActivityState(terminal, "idle", HELD);
+
+    expect(terminal.approvalHeld).toBe(true);
+    expect(terminal.waitingReason).toBe("approval");
+    expect(terminal.lastStateChange).toBe(1_000);
+    expect(changes).toEqual([]);
+
+    service.handleActivityState(terminal, "idle", { trigger: "pattern", approvalHeld: false });
+    expect(terminal.approvalHeld).toBeUndefined();
+  });
+
+  it.each([{ agentState: "waiting", waitingReason: "prompt" }, { agentState: "working" }] as const)(
+    "ignores it on %j",
+    (state) => {
+      const service = new AgentStateService();
+      const terminal = createTerminal(state);
+
+      service.handleActivityState(terminal, "idle", HELD);
+
+      expect(terminal.approvalHeld).toBeUndefined();
+      expect(terminal.agentState).toBe(state.agentState);
+    }
+  );
+
+  it("drops the mark when the reading or the state moves", () => {
+    const service = new AgentStateService();
+    const moved = createTerminal({
+      agentState: "waiting",
+      waitingReason: "approval",
+      lastStateChange: 1_000,
+    });
+    service.handleActivityState(moved, "idle", HELD);
+    expect(service.updateWaitingReason(moved, "prompt", 2_000)).toBe(true);
+    expect(moved.approvalHeld).toBeUndefined();
+
+    const busy = createTerminal({ agentState: "waiting", waitingReason: "approval" });
+    service.handleActivityState(busy, "idle", HELD);
+    service.updateAgentState(busy, { type: "busy" });
+    expect(busy.agentState).toBe("working");
+    expect(busy.approvalHeld).toBeUndefined();
+  });
+});
