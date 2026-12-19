@@ -51,6 +51,10 @@ async function openIssuesDropdown(window: Page): Promise<void> {
   // re-fetches with the freshly seeded token — wait out that propagation
   // window before clicking.
   await expect(pill).not.toHaveAttribute("aria-label", /Configure/, { timeout: T_MEDIUM });
+  // The dropdown stays mounted and refetches when it is shown again, which needs
+  // it hidden first. Reopened inside its 120ms exit animation, as a fast runner
+  // does after the previous test's Escape, it keeps that test's rows.
+  await expect(window.locator(SEL.github.searchIssues)).toBeHidden({ timeout: T_MEDIUM });
   await clickForgeStat(window, "issues");
 }
 
