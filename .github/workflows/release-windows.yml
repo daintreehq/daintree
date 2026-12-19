@@ -68,6 +68,12 @@ jobs:
 
       - name: Check
         run: npm run check
+        # As in ci.yml: three compilers at once need all of the runner's 16 GB,
+        # and GitHub shuts down a runner that runs out.
+        env:
+          TYPECHECK_CONCURRENCY: "1"
+          TYPECHECK_TIMEOUT_MINUTES: "6"
+          TYPECHECK_MIN_AVAILABLE_MB: "1024"
 
   unit-tests:
     if: github.event_name != 'workflow_dispatch' || inputs.smoke_artifact_run_id == ''
