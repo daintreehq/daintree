@@ -51,6 +51,7 @@ import type {
   McpRequester,
 } from "../../../shared/types/ipc/mcpServer.js";
 import { buildAnnotations } from "./tierAuth.js";
+import { resolveEffectiveActionDanger } from "../../../shared/utils/effectiveActionDanger.js";
 import { bindHostControl } from "./hostControlTools.js";
 import {
   AssistantTargetError,
@@ -71,6 +72,9 @@ import {
 } from "../../../shared/config/mcpConfirmWindow.js";
 import { createLogger } from "../../utils/logger.js";
 import { isPluginAssistantReachAction } from "../plugin/pluginAssistantReach.js";
+import type { McpToolNameStyle } from "./toolNameAliases.js";
+import { assistantInputPrincipal } from "../pty/terminalInputFeed.js";
+import type { BuiltInActionId } from "../../../shared/types/actions.js";
 
 const pinnedViewLogger = createLogger("main:McpPinnedView");
 
@@ -147,6 +151,18 @@ function summarizeAuditOutcome(
   return null;
 }
 
+/** The actions that write to a terminal, whose dispatch names the session asking (#18528). */
+const TERMINAL_INPUT_ACTION_IDS: ReadonlySet<string> = new Set([
+  "terminal.sendCommand",
+  "terminal.sendKeys",
+  "terminal.paste",
+  "terminal.interrupt",
+  "fleet.accept",
+  "fleet.reject",
+  "fleet.interrupt",
+  "fleet.retryFailures",
+] satisfies BuiltInActionId[]);
+
 /**
  * What a session's deps are built from: the routes, executors and services
  * HttpLifecycle is constructed with, as {@link createSessionServerDeps} reads them.
@@ -164,7 +180,7 @@ export interface SessionServerDepsSource {
     callerInfo?: McpBearerIdentity,
     sessionOrigin?: McpSessionOrigin,
     authorization?: McpDispatchAuthorization,
-    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk">
+    options?: Pick<WorkspaceDispatchOptions, "actionsListWalk" | "inputPrincipal">
   ) => Promise<import("./shared.js").DispatchEnvelope>;
   // Pinned variants used for help-session bearers — route to the renderer
   // WebContents that minted the bearer at provision time (#7002). Optional
@@ -190,6 +206,7 @@ export interface SessionServerDepsSource {
       | "onDelegationApproved"
       | "actionsListWalk"
       | "confirmationCondition"
+      | "inputPrincipal"
     >
   ) => Promise<import("./shared.js").DispatchEnvelope>;
   // Workspace-bound variants used for external sessions that named a workspace
@@ -315,6 +332,8 @@ export interface SessionServerDepsSource {
   terminalNotify?: import("./terminalNotify.js").TerminalNotifyHandlers;
   /** Who hears a worker unasked, for a status read (#18343). */
   signalReceiverOf?: import("./sessionServer.js").SessionServerDeps["signalReceiverOf"];
+  /** This machine's Assistant lanes, for whose conversation holds each pane (#18407). */
+  assistantLanes?: import("./sessionServer.js").SessionServerDeps["assistantLanes"];
   /** Prompts held for busy workers (#16187). */
   workerSteerQueue?: import("./sessionServer.js").SessionServerDeps["workerSteerQueue"];
   replyWaiter?: Pick<import("./replyWaiter.js").ReplyWaiterService, "wait">;
@@ -342,6 +361,8 @@ export interface SessionHandshakeCapture {
   readonly paneBinding?: PaneWorkspaceBinding;
   readonly ownPane?: import("./terminalNotify.js").OwnPane | null;
   readonly relay?: McpRelayCaller;
+  /** Names a client that refuses dotted ones asked for at handshake (#18461). */
+  readonly toolNameStyle?: McpToolNameStyle;
 }
 
 /**
@@ -619,7 +640,7 @@ export function createSessionServerDeps(
   host: SessionServerDepsHost,
   capture: SessionHandshakeCapture
 ): import("./sessionServer.js").SessionServerDeps {
-  const { sessionId, role, workspaceBinding, paneBinding, ownPane, relay } = capture;
+  const { sessionId, role, workspaceBinding, paneBinding, ownPane, relay, toolNameStyle } = capture;
   const pinnedDispatch = deps.dispatchActionForWebContents;
   const pinnedManifest = deps.requestManifestForWebContents;
   const workspaceDispatch = deps.dispatchActionForWorkspace;
@@ -935,6 +956,10 @@ export function createSessionServerDeps(
     // Settled by the view that holds the pane (#17917); a view-less host has
     // none, so that route asks as it always did.
     const confirmationCondition = callOptions?.confirmationCondition;
+    // Named as the writes main makes for this session are (#18528).
+    const inputPrincipal = TERMINAL_INPUT_ACTION_IDS.has(actionId)
+      ? assistantInputPrincipal(deps.sessionStore.resourceOwnership.ownerOf(sessionId))
+      : undefined;
     if (boundWorkspaceId !== null) {
       // A bound external session records no context: unlike a help session,
       // which replays the ActionContext snapshot taken when the user launched
@@ -991,6 +1016,20 @@ export function createSessionServerDeps(
       // counts as a read another machine's driving view could answer, and the
       // Shell is never asked in its place.
       const relayPluginAction = relay !== undefined && isPluginAssistantReachAction(actionId);
+      const relayReadOnly =
+        !relayPluginAction &&
+        relayEntry !== undefined &&
+        buildAnnotations(relayEntry).readOnlyHint === true;
+      // A read nobody is asked about has no answer to wait for, so it runs to
+      // the call's own deadline (#18468): `host.status` gives one 5 seconds,
+      // all of which the dialog's margin would otherwise take before it is sent.
+      const dispatchHoldUntil =
+        relayReadOnly &&
+        relayEntry !== undefined &&
+        callDeadline !== undefined &&
+        resolveEffectiveActionDanger(actionId, relayEntry.danger, "agent", args) === "safe"
+          ? callDeadline
+          : holdUntil;
       // No relayed caller reaches a plugin's action but through its opt-in, so
       // one dropped since the call was admitted (#18255) runs nothing, rather
       // than whatever its replacement now counts as.
@@ -1001,16 +1040,13 @@ export function createSessionServerDeps(
       }
       const relayOptions: WorkspaceDispatchOptions | undefined = relay
         ? {
-            ...(holdUntil !== undefined ? { holdUntil } : {}),
+            ...(dispatchHoldUntil !== undefined ? { holdUntil: dispatchHoldUntil } : {}),
             ...(relay.global === true && (relay.local === true || relayPluginAction)
               ? { callerOrigin: "global-assistant" as const }
               : {}),
             relay: {
               linkSessionId: relay.linkSessionId,
-              readOnly:
-                !relayPluginAction &&
-                relayEntry !== undefined &&
-                buildAnnotations(relayEntry).readOnlyHint === true,
+              readOnly: relayReadOnly,
               ...(relay.local === true ? { local: true as const } : {}),
               ...(relayPluginAction ? { pluginAction: true as const } : {}),
               ...(relayPluginAction && relay.stillAccepted
@@ -1052,9 +1088,13 @@ export function createSessionServerDeps(
             args,
             confirmed,
             sessionOrigin,
-            authorization !== undefined || actionsListWalk || confirmationCondition !== undefined
+            authorization !== undefined ||
+              actionsListWalk ||
+              confirmationCondition !== undefined ||
+              inputPrincipal !== undefined
               ? {
                   ...options,
+                  ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
                   ...(authorization !== undefined ? { authorization } : {}),
                   ...(actionsListWalk ? { actionsListWalk: true } : {}),
                   ...(confirmationCondition !== undefined ? { confirmationCondition } : {}),
@@ -1072,6 +1112,7 @@ export function createSessionServerDeps(
       return viewlessDispatch(viewlessProjectId, actionId, args, confirmed, sessionOrigin, {
         ...(boundContext ? { contextOverride: boundContext } : {}),
         ...(authorization !== undefined ? { authorization } : {}),
+        ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
       });
     }
     const id = deps.sessionStore.sessionWebContentsMap.get(sessionId);
@@ -1089,7 +1130,8 @@ export function createSessionServerDeps(
         assistantRequester !== undefined ||
         actionsListWalk ||
         offer !== undefined ||
-        confirmationCondition !== undefined
+        confirmationCondition !== undefined ||
+        inputPrincipal !== undefined
         ? pinnedDispatch(id, actionId, args, confirmed, boundContext, sessionOrigin, {
             ...(authorization !== undefined ? { authorization } : {}),
             ...(assistantRequester !== undefined ? { requester: assistantRequester } : {}),
@@ -1099,6 +1141,7 @@ export function createSessionServerDeps(
               ? { onDelegationApproved }
               : {}),
             ...(confirmationCondition !== undefined ? { confirmationCondition } : {}),
+            ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
           })
         : pinnedDispatch(id, actionId, args, confirmed, boundContext, sessionOrigin);
     }
@@ -1109,7 +1152,7 @@ export function createSessionServerDeps(
     // null (→ undefined) for help-session bearers, so callerInfo never
     // reaches the renderer for the assistant's own dispatches.
     const callerInfo = host.getBearerInfoForSession(sessionId) ?? undefined;
-    if (actionsListWalk) {
+    if (actionsListWalk || inputPrincipal !== undefined) {
       return deps.dispatchAction(
         actionId,
         args,
@@ -1118,7 +1161,8 @@ export function createSessionServerDeps(
         sessionOrigin,
         authorization,
         {
-          actionsListWalk: true,
+          ...(actionsListWalk ? { actionsListWalk: true } : {}),
+          ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
         }
       );
     }
@@ -1267,6 +1311,7 @@ export function createSessionServerDeps(
     // (#11789) — a client must be able to verify where its calls will land
     // before it issues the first mutation.
     ...(workspaceBinding ? { workspaceBinding } : {}),
+    ...(toolNameStyle !== undefined ? { toolNameStyle } : {}),
     ...(preferredWebContentsId !== undefined ? { preferredWebContentsId } : {}),
     requestManifest,
     dispatchAction,
@@ -1321,11 +1366,14 @@ export function createSessionServerDeps(
     ...(deps.replyWaiter !== undefined ? { replyWaiter: deps.replyWaiter } : {}),
     ...(deps.terminalNotify !== undefined ? { terminalNotify: deps.terminalNotify } : {}),
     ...(deps.signalReceiverOf !== undefined ? { signalReceiverOf: deps.signalReceiverOf } : {}),
-    // Only a relayed session or an agent pane holds any: a global Assistant's
-    // for a worker (#16187), any assistant's for another assistant (#16620),
-    // or either's for its own worker (#18172). Each answers to a principal
-    // whose end drops what it held; an api-key client has none.
-    ...(deps.workerSteerQueue !== undefined && (relay !== undefined || role === "agent-pane")
+    ...(deps.assistantLanes !== undefined ? { assistantLanes: deps.assistantLanes } : {}),
+    // Only a relayed session, an agent pane or a global session holds any: a
+    // global Assistant's for a worker (#16187), any assistant's for another
+    // assistant (#16620), either's for its own worker (#18172), or a global
+    // session's for another global session (#18509). Each answers to a
+    // principal whose end drops what it held; an api-key client has none.
+    ...(deps.workerSteerQueue !== undefined &&
+    (relay !== undefined || role === "agent-pane" || role === "global-assistant")
       ? { workerSteerQueue: deps.workerSteerQueue }
       : {}),
     // A relayed session is never this machine's assistant: no lane, and no
@@ -1462,6 +1510,9 @@ export function createSessionServerDeps(
             closeTarget: async (projectId, terminalId) =>
               (await host.assistantControlBinding()?.steer?.closeTarget(projectId, terminalId)) ??
               null,
+            // No steer to read with is no evidence that nothing runs (#18406).
+            noProcess: (terminalId) =>
+              host.assistantControlBinding()?.steer?.noProcess(terminalId) ?? false,
           },
         }
       : {}),

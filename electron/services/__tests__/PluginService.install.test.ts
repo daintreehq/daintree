@@ -121,6 +121,7 @@ import { packPluginArchive } from "../PluginArchive.js";
 // reproducing a real 120s trickle in a unit test isn't practical.
 import * as PluginArchive from "../PluginArchive.js";
 import { pluginInstallJobs } from "../plugin/PluginInstallJobRegistry.js";
+import { getPluginAgentRegistrySnapshot } from "../../../shared/config/pluginAgentRegistry.js";
 import { resilientRename } from "../../utils/fs.js";
 import { PluginBlocklistService } from "../plugin/PluginBlocklistService.js";
 import { broadcastToRenderer } from "../../ipc/utils.js";
@@ -261,6 +262,146 @@ describe("installPlugin — happy path", () => {
     expect(entries).toContain("acme.clean");
 
     service.dispose();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("installPlugin — bundled launchers (#18474)", () => {
+  const agent = { id: "bundled", name: "Bundled", color: "#3366ff", iconId: "claude" };
+
+  function launcherManifest(name: string, contributes: Record<string, unknown>): ManifestShape {
+    return { name, version: "1.0.0", capabilities: ["agent:register"], contributes };
+  }
+
+  async function isExecutable(file: string): Promise<boolean> {
+    try {
+      await fs.access(file, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function mode(file: string): Promise<number> {
+    return (await fs.stat(file)).mode & 0o777;
+  }
+
+  async function packAndInstall(
+    src: string,
+    manifest: ManifestShape,
+    whileInstalled?: () => Promise<void>
+  ) {
+    const out = path.join(tmpDir, `${manifest.name}-${manifest.version}.dntr`);
+    await packPluginArchive(src, out);
+    const service = new PluginService(pluginsRoot, "0.0.0");
+    try {
+      const result = await service.installPlugin(out);
+      await whileInstalled?.();
+      return result;
+    } finally {
+      service.dispose();
+    }
+  }
+
+  it("registers a bundled agent launcher that discovery can execute", async () => {
+    const manifest = launcherManifest("acme.bundled-agent", {
+      agents: [{ ...agent, command: "./bin/example-agent" }],
+    });
+    const src = await makeSourceDir(manifest, {
+      "bin/example-agent": "#!/bin/sh\necho hi\n",
+      "bin/notes.txt": "not a launcher",
+    });
+    await fs.chmod(path.join(src, "bin/example-agent"), 0o755);
+    const installed = path.join(pluginsRoot, "acme.bundled-agent", "bin", "example-agent");
+    let registered: string | undefined;
+
+    const result = await packAndInstall(src, manifest, async () => {
+      registered = Object.values(getPluginAgentRegistrySnapshot()).find(
+        (config) => config.name === agent.name
+      )?.command;
+    });
+
+    expect(result.status).toBe("installed");
+    expect([installed, await fs.realpath(installed)]).toContain(registered);
+    expect(await isExecutable(registered!)).toBe(true);
+    expect(await isExecutable(path.join(path.dirname(installed), "notes.txt"))).toBe(false);
+  });
+
+  it("makes a declared launcher executable even when the archive recorded no execute bit", async () => {
+    const manifest = launcherManifest("acme.windows-packed", {
+      agents: [
+        { ...agent, command: "./bin/agent.mjs" },
+        { ...agent, id: "literal", name: "Literal", command: "./bin/agent-${variant}" },
+      ],
+      mcpServers: [
+        { id: "srv", name: "Server", command: "./bin/server" },
+        { id: "spelled", name: "Spelled", command: "./bin/.//spelled-server" },
+      ],
+    });
+    const src = await makeSourceDir(manifest, {
+      "bin/agent.mjs": "#!/usr/bin/env node\n",
+      "bin/agent-${variant}": "#!/bin/sh\n",
+      "bin/server": "#!/bin/sh\n",
+      "bin/spelled-server": "#!/bin/sh\n",
+      "bin/helper": "#!/bin/sh\n",
+      "dist/index.js": "module.exports = {};",
+    });
+    const launchers = ["agent.mjs", "agent-${variant}", "server", "spelled-server"];
+    for (const rel of [...launchers.map((name) => `bin/${name}`), "bin/helper"]) {
+      await fs.chmod(path.join(src, rel), 0o644);
+    }
+
+    expect((await packAndInstall(src, manifest)).status).toBe("installed");
+
+    const root = path.join(pluginsRoot, "acme.windows-packed");
+    const helperMode = await mode(path.join(root, "bin", "helper"));
+    expect(helperMode & 0o111).toBe(0);
+    for (const name of launchers) {
+      expect(await mode(path.join(root, "bin", name))).toBe(helperMode | 0o111);
+    }
+    expect(await isExecutable(path.join(root, "dist", "index.js"))).toBe(false);
+    expect(await isExecutable(path.join(root, "plugin.json"))).toBe(false);
+  });
+
+  it("leaves PATH commands and an absent launcher alone and still installs", async () => {
+    const manifest = launcherManifest("acme.path-agent", {
+      agents: [
+        { ...agent, command: "node" },
+        { ...agent, id: "absent", name: "Absent", command: "./bin/absent" },
+      ],
+    });
+    const src = await makeSourceDir(manifest, { node: "x", "bin/other": "x" });
+
+    expect((await packAndInstall(src, manifest)).status).toBe("installed");
+    const root = path.join(pluginsRoot, "acme.path-agent");
+    expect(await isExecutable(path.join(root, "node"))).toBe(false);
+    expect(await isExecutable(path.join(root, "bin", "other"))).toBe(false);
+  });
+
+  it("makes a directory install's launcher executable but not a file it links to outside the plugin", async () => {
+    const outside = path.join(tmpDir, "outside-target");
+    await fs.writeFile(outside, "#!/bin/sh\n", { mode: 0o644 });
+    const outsideMode = await mode(outside);
+    const manifest = launcherManifest("acme.linked-launcher", {
+      agents: [
+        { ...agent, command: "./bin/agent" },
+        { ...agent, id: "inside", name: "Inside", command: "./bin/inside" },
+      ],
+    });
+    const src = await makeSourceDir(manifest, { "bin/inside": "#!/bin/sh\n" });
+    await fs.chmod(path.join(src, "bin", "inside"), 0o644);
+    await fs.symlink(outside, path.join(src, "bin", "agent"));
+    const service = new PluginService(pluginsRoot, "0.0.0");
+
+    try {
+      expect((await service.installPlugin(src)).status).toBe("installed");
+    } finally {
+      service.dispose();
+    }
+
+    expect(await mode(outside)).toBe(outsideMode);
+    expect(
+      await isExecutable(path.join(pluginsRoot, "acme.linked-launcher", "bin", "inside"))
+    ).toBe(true);
   });
 });
 

@@ -38,7 +38,8 @@ export interface HostSwitchPlan {
  * remote lacks, so continuing from the remote loses nothing.
  */
 export type BranchCheck =
-  BranchRemoteState | { kind: "behind"; remote: string; behind: number; sha: string };
+  | BranchRemoteState
+  | { kind: "behind"; remote: string; behind: number; sha: string };
 
 export interface SourceRecipe {
   id: string;

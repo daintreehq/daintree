@@ -25,7 +25,11 @@ export const MAX_WAIT_UNTIL_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
  * silently desyncing.
  */
 export type WaitUntilIdleIdleReason =
-  "idle" | "waiting_for_user" | "completed" | "exited" | "unknown";
+  | "idle"
+  | "waiting_for_user"
+  | "completed"
+  | "exited"
+  | "unknown";
 
 /** Literal values of {@link WaitUntilIdleIdleReason}, for the raw JSON schemas. */
 export const WAIT_UNTIL_IDLE_IDLE_REASONS: readonly WaitUntilIdleIdleReason[] = [
@@ -131,6 +135,12 @@ export type WaitUntilIdleResult = {
    */
   lastHandback?: TerminalHandback;
   /**
+   * When the pane last showed a usage-limit banner, held until its agent is
+   * seen working again (#18511). Read with `lastOutputChangeAt`; printed
+   * text, not an account fact.
+   */
+  usageLimitObservedAt?: number;
+  /**
    * Numeric process exit code, present only when `idleReason` is `"completed"`
    * or `"exited"`. `null` when the process was terminated by a signal without a
    * numeric code. Lets a conductor verify a real success before gating an
@@ -191,6 +201,7 @@ export const WAIT_UNTIL_IDLE_OUTPUT_SCHEMA: Record<string, unknown> = {
     lastTransitionAt: { type: "number" },
     lastOutputChangeAt: { type: "number", description: LAST_OUTPUT_CHANGE_AT_DESCRIPTION },
     lastHandback: LAST_HANDBACK_OUTPUT_SCHEMA,
+    usageLimitObservedAt: { type: "number" },
     exitCode: {
       type: ["number", "null"],
       description:
@@ -244,6 +255,8 @@ export type WaitUntilIdleBatchEntry = {
   lastOutputChangeAt?: number;
   /** See {@link WaitUntilIdleResult.lastHandback}. */
   lastHandback?: TerminalHandback;
+  /** See {@link WaitUntilIdleResult.usageLimitObservedAt}. */
+  usageLimitObservedAt?: number;
   exitCode?: number | null;
   exitSignal?: number;
   /**
@@ -294,6 +307,7 @@ export const WAIT_UNTIL_IDLE_BATCH_OUTPUT_SCHEMA: Record<string, unknown> = {
           lastTransitionAt: { type: "number" },
           lastOutputChangeAt: { type: "number", description: LAST_OUTPUT_CHANGE_AT_DESCRIPTION },
           lastHandback: LAST_HANDBACK_OUTPUT_SCHEMA,
+          usageLimitObservedAt: { type: "number" },
           exitCode: { type: ["number", "null"] },
           exitSignal: { type: "number" },
           settled: {

@@ -652,8 +652,8 @@ describe("host prompts when the link drops", () => {
       },
     };
     let opened:
-      ((hostId: string, info: { session: typeof session; webContentsId: number }) => void) | null =
-      null;
+      | ((hostId: string, info: { session: typeof session; webContentsId: number }) => void)
+      | null = null;
     const teardown = installPluginShellRequests({
       hostName: (id) => id,
       onEndpointOpened: (listener) => {

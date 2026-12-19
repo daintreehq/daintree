@@ -99,28 +99,25 @@ const stopPaths: Array<{
 
 describe.skipIf(process.platform === "win32")("defaultCommandRunner settlement", () => {
   describe.concurrent.each(stopPaths)("stopped by its $name", ({ options, timedOut }) => {
-    it.concurrent(
-      "settles once the program is gone though something else still holds its output",
-      () =>
-        withTempDir(async (dir) => {
-          // `sh` dies on SIGTERM, but the background sleep keeps its stdout and
-          // stderr pipes open, the way an ssh ControlMaster does for a mux client.
-          const { result, elapsed } = await run(
-            dir,
-            `sleep 30 & holder=$!; echo out; echo err >&2; echo $holder > "$PIDS/holder.pid"; wait`,
-            options(dir, "holder")
-          );
-          expect(isAlive(await recordedPid(dir, "holder"))).toBe(true);
-          expect(result).toEqual({
-            code: null,
-            stdout: "out\n",
-            stderr: "err\n",
-            spawnError: null,
-            timedOut,
-          });
-          expect(elapsed).toBeLessThan(STOP_AT_MS + COMMAND_DRAIN_GRACE_MS + SLACK_MS);
-        })
-    );
+    it.concurrent("settles once the program is gone though something else still holds its output", () =>
+      withTempDir(async (dir) => {
+        // `sh` dies on SIGTERM, but the background sleep keeps its stdout and
+        // stderr pipes open, the way an ssh ControlMaster does for a mux client.
+        const { result, elapsed } = await run(
+          dir,
+          `sleep 30 & holder=$!; echo out; echo err >&2; echo $holder > "$PIDS/holder.pid"; wait`,
+          options(dir, "holder")
+        );
+        expect(isAlive(await recordedPid(dir, "holder"))).toBe(true);
+        expect(result).toEqual({
+          code: null,
+          stdout: "out\n",
+          stderr: "err\n",
+          spawnError: null,
+          timedOut,
+        });
+        expect(elapsed).toBeLessThan(STOP_AT_MS + COMMAND_DRAIN_GRACE_MS + SLACK_MS);
+      }));
 
     it.concurrent("kills a program that ignores SIGTERM once the grace is up", ({ expect }) =>
       withTempDir(async (dir) => {
@@ -134,52 +131,42 @@ describe.skipIf(process.platform === "win32")("defaultCommandRunner settlement",
         expect(elapsed).toBeLessThan(STOP_AT_MS + COMMAND_STOP_GRACE_MS + SLACK_MS);
         const pid = await recordedPid(dir, "child");
         await expect.poll(() => isAlive(pid), { timeout: 2_000 }).toBe(false);
-      })
-    );
+      }));
   });
 
-  it.concurrent(
-    "reports a stopped run as stopped even when the program exits cleanly on SIGTERM",
-    () =>
-      withTempDir(async (dir) => {
-        const { result } = await run(
-          dir,
-          `echo $$ > "$PIDS/child.pid"; trap "exit 0" TERM; echo ready; ` +
-            `i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done`,
-          { timeoutMs: STOP_AT_MS }
-        );
-        expect(result).toMatchObject({ code: null, stdout: "ready\n", timedOut: true });
-      })
-  );
+  it.concurrent("reports a stopped run as stopped even when the program exits cleanly on SIGTERM", () =>
+    withTempDir(async (dir) => {
+      const { result } = await run(
+        dir,
+        `echo $$ > "$PIDS/child.pid"; trap "exit 0" TERM; echo ready; ` +
+          `i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done`,
+        { timeoutMs: STOP_AT_MS }
+      );
+      expect(result).toMatchObject({ code: null, stdout: "ready\n", timedOut: true });
+    }));
 
-  it.concurrent(
-    "keeps reading after the program exits while something it started still writes",
-    () =>
-      withTempDir(async (dir) => {
-        // It writes after the drain grace a stopped run would get.
-        const { result } = await run(
-          dir,
-          `(sleep ${(COMMAND_DRAIN_GRACE_MS + 500) / 1000}; echo late) & exit 3`
-        );
-        expect(result).toMatchObject({ code: 3, stdout: "late\n", timedOut: false });
-      })
-  );
+  it.concurrent("keeps reading after the program exits while something it started still writes", () =>
+    withTempDir(async (dir) => {
+      // It writes after the drain grace a stopped run would get.
+      const { result } = await run(
+        dir,
+        `(sleep ${(COMMAND_DRAIN_GRACE_MS + 500) / 1000}; echo late) & exit 3`
+      );
+      expect(result).toMatchObject({ code: 3, stdout: "late\n", timedOut: false });
+    }));
 
-  it.concurrent(
-    "still keeps its deadline when the program has exited but its output stays held",
-    () =>
-      withTempDir(async (dir) => {
-        const { result, elapsed } = await run(
-          dir,
-          `sleep 30 & echo $! > "$PIDS/holder.pid"; exit 3`,
-          {
-            timeoutMs: STOP_AT_MS,
-          }
-        );
-        expect(result).toMatchObject({ code: null, timedOut: true });
-        expect(elapsed).toBeLessThan(STOP_AT_MS + COMMAND_DRAIN_GRACE_MS + SLACK_MS);
-      })
-  );
+  it.concurrent("still keeps its deadline when the program has exited but its output stays held", () =>
+    withTempDir(async (dir) => {
+      const { result, elapsed } = await run(
+        dir,
+        `sleep 30 & echo $! > "$PIDS/holder.pid"; exit 3`,
+        {
+          timeoutMs: STOP_AT_MS,
+        }
+      );
+      expect(result).toMatchObject({ code: null, timedOut: true });
+      expect(elapsed).toBeLessThan(STOP_AT_MS + COMMAND_DRAIN_GRACE_MS + SLACK_MS);
+    }));
 
   it.concurrent("lets go of its own ends of the pipes when it settles", ({ expect }) =>
     withTempDir(async (dir) => {
@@ -195,16 +182,14 @@ describe.skipIf(process.platform === "win32")("defaultCommandRunner settlement",
         .poll(() => fs.readFile(writes, "utf8").catch(() => ""), { timeout: 8_000 })
         .toMatch(/^\d+\n$/);
       expect(Number((await fs.readFile(writes, "utf8")).trim())).toBeLessThan(200);
-    })
-  );
+    }));
 
   it.concurrent("keeps everything a program printed before it exited", () =>
     withTempDir(async (dir) => {
       const { result } = await run(dir, "head -c 200000 /dev/zero | tr '\\0' a");
       expect(result.code).toBe(0);
       expect(result.stdout).toHaveLength(200_000);
-    })
-  );
+    }));
 
   it.concurrent("reports a program that couldn't be started", async () => {
     const result = await defaultCommandRunner("dt-no-such-program-15586", []);

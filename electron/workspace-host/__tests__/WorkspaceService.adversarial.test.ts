@@ -1274,7 +1274,8 @@ describe("WorkspaceService adversarial", () => {
       expect(prEvents().map((e) => e.type)).toEqual(["worktree-update", "pr-detected"]);
       expect(read(monitor.getSnapshot())).toEqual(expected);
       const update = sentEvents.find((e) => e.type === "worktree-update") as
-        (WorkspaceHostEvent & { worktree: Snapshot }) | undefined;
+        | (WorkspaceHostEvent & { worktree: Snapshot })
+        | undefined;
       expect(read(update!.worktree)).toEqual(expected);
       expect(monitor.getSnapshot().prLastUpdatedAt).toBe(2_000);
     });

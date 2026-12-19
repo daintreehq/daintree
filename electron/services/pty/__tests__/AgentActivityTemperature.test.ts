@@ -198,4 +198,24 @@ describe("AgentActivityTemperature", () => {
 
     expect(model.getTemperature()).toBeLessThan(70);
   });
+
+  it("lets a frame the caller read as unchanged accrue quiet and become the baseline (#18515)", () => {
+    const model = new AgentActivityTemperature();
+    model.seedSnapshot(snapshot("block this request in 1:05"), 1000);
+
+    const hints: Array<"busy" | "idle" | undefined> = [];
+    for (let s = 1; s <= 6; s++) {
+      const frame = snapshot(`block this request in 0:${60 - s}`);
+      const result = model.observeSnapshot(1000 + s * 1000, frame, { unchanged: true });
+      expect(result.changed).toBe(false);
+      hints.push(result.stateHint);
+    }
+    // Quiet from the seed: idle once the six-second dwell is reached, not before.
+    expect(hints).toEqual([undefined, undefined, undefined, undefined, undefined, "idle"]);
+
+    // The last frame read (0:54) is the baseline: it again is no change, and
+    // the frame before it is.
+    expect(model.observeSnapshot(7500, snapshot("block this request in 0:54")).changed).toBe(false);
+    expect(model.observeSnapshot(7600, snapshot("block this request in 0:55")).changed).toBe(true);
+  });
 });

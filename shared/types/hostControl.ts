@@ -7,6 +7,7 @@ import {
 } from "./hostSettings.js";
 import { HostThrowawayCallSchema } from "./hostThrowaway.js";
 import { HostBringBackAnswerSchema } from "./hostWake.js";
+import { CANOPY_TRASH_LIMIT } from "../config/trash.js";
 import { SshHostKeyGapSchema, SshListenerGapSchema } from "./hostSshHostKeys.js";
 import { TerminalStatusEntrySchema, TerminalStatusResultSchema } from "./terminalStatusSchemas.js";
 
@@ -99,6 +100,15 @@ export const HOST_START_AGENT_SIGN_IN_TOOL = "host.startAgentSignIn";
  */
 export const HOST_SSH_HOST_KEYS_TOOL = "host.sshHostKeys";
 
+/**
+ * Hands a named set of this machine's agent runs to the person's own Trash
+ * review in Canopy (#18494), nothing ticked: the person looks at each, ticks
+ * what goes, and Canopy's Trash closes it. Only the coordinating global
+ * Assistant calls it, and its answer is the same whichever runs it names, so
+ * it says nothing a refused close didn't.
+ */
+export const HOST_REVIEW_TRASH_TOOL = "host.reviewTrash";
+
 export const HOST_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_LIST_TOOL,
   HOST_CALL_TOOL,
@@ -109,6 +119,7 @@ export const HOST_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_STATUS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
 ]);
 
 /** Most projects `host.list` names for one host in one answer: a page. */
@@ -177,6 +188,10 @@ export const HostListArgsSchema = z.object({
     .max(HOST_LIST_PROJECT_CURSOR_MAX)
     .optional()
     .describe("A projectInventory.nextCursor: that host's next page, same query."),
+  sampleLocalLoad: z
+    .boolean()
+    .optional()
+    .describe('With hostId "local": sample its load now unless fresh. Up to 3 s.'),
 });
 export type HostListArgs = z.infer<typeof HostListArgsSchema>;
 
@@ -300,7 +315,9 @@ export const HostListEntrySchema = z.object({
       temperatureZone: z.string().nullable().optional(),
     })
     .nullable()
-    .describe("Null: no sample. Any null field inside is unknown, never zero or unlimited."),
+    .describe(
+      "Null: no sample; locally, nothing sampling: ask sampleLocalLoad. Null fields: unknown, never zero or unlimited."
+    ),
   agentsObserved: z
     .object({ working: z.number(), waiting: z.number(), idle: z.number() })
     .nullable(),
@@ -871,6 +888,30 @@ export type HostStartAgentSignInArgs = z.infer<typeof HostStartAgentSignInArgsSc
 export const HostStartAgentSignInResultSchema = z.object({ ...outcomeFields });
 export type HostStartAgentSignInResult = z.infer<typeof HostStartAgentSignInResultSchema>;
 
+export const HostReviewTrashArgsSchema = z.object({
+  hostId: hostIdSchema.describe('Where the runs are. Only "local" (this machine) for now.'),
+  runs: z
+    .array(
+      z.object({
+        projectId: idSchema.describe("The run's projectId."),
+        terminalId: idSchema,
+        spawnedAt: z
+          .number()
+          .int()
+          .nonnegative()
+          .describe("As its status gave it: a respawned terminal isn't listed."),
+      })
+    )
+    .min(1)
+    .max(CANOPY_TRASH_LIMIT)
+    .describe(`Up to ${CANOPY_TRASH_LIMIT} agents.`),
+});
+export type HostReviewTrashArgs = z.infer<typeof HostReviewTrashArgsSchema>;
+
+/** `ok` when Canopy took the review to show; never what is listed, ticked or trashed. */
+export const HostReviewTrashResultSchema = z.object({ ...outcomeFields });
+export type HostReviewTrashResult = z.infer<typeof HostReviewTrashResultSchema>;
+
 export const HostSshHostKeysArgsSchema = z.object({ hostId: hostIdSchema });
 export type HostSshHostKeysArgs = z.infer<typeof HostSshHostKeysArgsSchema>;
 
@@ -1095,7 +1136,9 @@ export type HostControlToolResult =
   | HostBringBackResult
   | HostStatusResult
   | HostStartAgentSignInResult
-  | HostSshHostKeysResult;
+  | HostSshHostKeysResult
+  | HostReviewTrashResult;
 
 export type HostControlOutcome<T> =
-  { ok: true; value: T } | { ok: false; code: HostControlRefusalCode; message: string };
+  | { ok: true; value: T }
+  | { ok: false; code: HostControlRefusalCode; message: string };

@@ -16,8 +16,12 @@ import {
   type ResolvedForgeContext,
 } from "./forgeResolution.js";
 import { auditForgeCall, summarizeForgeArgs } from "../../services/forge/forgeAuditService.js";
-import { getForgeProviderBaseImpl } from "../../services/forgeProviderRegistry.js";
+import {
+  forgeProviderRunsElsewhere,
+  getForgeProviderBaseImpl,
+} from "../../services/forgeProviderRegistry.js";
 import { getCommitCount } from "../../utils/git.js";
+import { currentLinkCaller } from "../linkCaller.js";
 import { logWarn } from "../../utils/logger.js";
 import { AppError } from "../../utils/errorTypes.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
@@ -281,7 +285,11 @@ const SINGLE_FLIGHT_TTL_MS = 150;
  */
 function createSingleFlight(retainMs = SINGLE_FLIGHT_TTL_MS) {
   const inflight = new Map<string, Promise<unknown>>();
-  return function singleFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
+  return function singleFlight<T>(callKey: string, run: () => Promise<T>): Promise<T> {
+    // A call from another machine may be answered with that machine's forge
+    // credential (#18513), so callers on different machines never share one.
+    const caller = currentLinkCaller();
+    const key = caller ? `${caller.clientId}\0${callKey}` : callKey;
     const existing = inflight.get(key);
     if (existing) return existing as Promise<T>;
 
@@ -1225,7 +1233,9 @@ function requireValidDeployments(value: unknown): ForgeDeployment[] {
   // `undefined` and fails validation instead of silently dropping a row.
   const rows: ForgeDeployment[] = Array.from({ length: raw.length }, (_, index) => {
     const d = (Object.hasOwn(raw, index) ? raw[index] : undefined) as
-      Partial<Deployment> | null | undefined;
+      | Partial<Deployment>
+      | null
+      | undefined;
     if (
       !d ||
       typeof d !== "object" ||
@@ -1348,9 +1358,16 @@ async function handleForgeGetReferencesByNumbers(payload: {
   const batch = context.impl.batchLookups;
   if (!batch?.findReferencesByNumbers) return null;
   // The provider's own credential, wherever it keeps it: the stored record
-  // isn't the only place a token can come from.
-  const credentials = await context.impl.getCredentials().catch(() => null);
-  if (!credentials) return null;
+  // isn't the only place a token can come from. A project driven from another
+  // machine is looked up there, with that machine's credential (#18513).
+  const runsElsewhere = await forgeProviderRunsElsewhere(
+    context.namespaceId,
+    context.repoRef
+  ).catch(() => false);
+  if (!runsElsewhere) {
+    const credentials = await context.impl.getCredentials().catch(() => null);
+    if (!credentials) return null;
+  }
 
   let found: Map<number, ForgeNumberReference | null>;
   try {

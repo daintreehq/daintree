@@ -676,7 +676,8 @@ export class ProjectViewManager {
     this.contentAreaGrowthHandler = () => {
       if (win.isDestroyed() || !this.resizeHandler) return;
       const view = (this.getActiveView() ?? win.contentView.children[0]) as
-        WebContentsView | undefined;
+        | WebContentsView
+        | undefined;
       if (!view || view.webContents.isDestroyed()) return;
       const area = win.getContentBounds();
       const bounds = view.getBounds();

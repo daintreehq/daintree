@@ -9,6 +9,8 @@ const terminalInstanceServiceMock = vi.hoisted(() => ({
   applyRendererPolicy: vi.fn(),
   onPanelBackgrounded: vi.fn(),
   resetRenderer: vi.fn(),
+  hardRedraw: vi.fn().mockResolvedValue(undefined),
+  get: vi.fn((_id: string) => null),
 }));
 const terminalClientMock = vi.hoisted(() => ({
   killTerminal: vi.fn().mockResolvedValue(undefined),
@@ -95,6 +97,7 @@ import { TerminalInOtherProjectError } from "@shared/utils/terminalInOtherProjec
 import { UnactionableTargetError } from "@/services/actions/unactionableTarget";
 import { ConfirmationStagedError } from "@/services/actions/confirmationStaged";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { noteViewSwitch, resetSwitchTraceForTesting } from "@/utils/switchTrace";
 
 // The service mock never evaluates the real module, so nothing registers it;
 // loading caches the mock for the synchronous peek() call sites.
@@ -2102,6 +2105,7 @@ describe("agent dispatch target binding (#11532)", () => {
     return {
       ...store,
       resetRenderer: terminalInstanceServiceMock.resetRenderer,
+      hardRedraw: terminalInstanceServiceMock.hardRedraw,
       forceResume: terminalClientMock.forceResume,
       resetModes: terminalClientMock.resetModes,
       requestConfirm: pendingDestructiveStoreMock.state.request,
@@ -2111,6 +2115,13 @@ describe("agent dispatch target binding (#11532)", () => {
   }
 
   type GuardSpies = ReturnType<typeof setGuardState>;
+
+  function redrawFlashes(spies: GuardSpies): unknown[] {
+    return spies.dispatchEvent.mock.calls
+      .map((call) => call[0] as CustomEvent<{ panelId: string }>)
+      .filter((event) => event.type === "daintree:terminal-redraw-flash")
+      .map((event) => event.detail);
+  }
 
   beforeEach(() => {
     dispatchEvent.mockClear();
@@ -2179,11 +2190,15 @@ describe("agent dispatch target binding (#11532)", () => {
     {
       id: "terminal.redraw",
       noTarget: OPTIONAL_SCHEMA,
-      blocked: (s) => s.resetRenderer,
-      // #11638: the explicit user path forces past the streaming-write
-      // deferral. An unforced call here would be the bug this action shipped.
-      hitFocused: (s) =>
-        expect(s.resetRenderer).toHaveBeenCalledWith("focused-panel", { force: true }),
+      blocked: (s) => s.hardRedraw,
+      // #18452: a person's Redraw rebuilds the pane from the host, which also
+      // runs #11638's forced renderer repair. The lighter repair alone here
+      // would be the bug this action shipped.
+      hitFocused: (s) => {
+        expect(s.hardRedraw).toHaveBeenCalledWith("focused-panel");
+        expect(s.resetRenderer).not.toHaveBeenCalled();
+        expect(redrawFlashes(s)).toEqual([{ panelId: "focused-panel" }]);
+      },
     },
     {
       id: "terminal.rename",
@@ -2296,6 +2311,71 @@ describe("agent dispatch target binding (#11532)", () => {
     expect(spies.resetRenderer).toHaveBeenCalledWith("explicit-panel", { force: false });
   });
 
+  it.each(["user", "keybinding", "menu", "context-menu"] as const)(
+    "gives a %s Redraw the hard redraw and a flash on its pane",
+    async (dispatchSource) => {
+      const spies = setGuardState();
+      const run = setupActions();
+
+      await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource });
+
+      expect(spies.hardRedraw).toHaveBeenCalledTimes(1);
+      expect(spies.hardRedraw).toHaveBeenCalledWith("explicit-panel");
+      expect(spies.resetRenderer).not.toHaveBeenCalled();
+      expect(redrawFlashes(spies)).toEqual([{ panelId: "explicit-panel" }]);
+    }
+  );
+
+  it.each(["browser", "file"])(
+    "neither rebuilds nor flashes a focused %s panel on the shortcut",
+    async (kind) => {
+      const spies = setGuardState({ focusedPanel: { kind } });
+      const run = setupActions();
+
+      await run("terminal.redraw", undefined, { dispatchSource: "keybinding" });
+
+      expect(spies.hardRedraw).not.toHaveBeenCalled();
+      expect(spies.resetRenderer).not.toHaveBeenCalled();
+      expect(redrawFlashes(spies)).toEqual([]);
+    }
+  );
+
+  it("reads a person's Redraw pane for the switch log only, never an automatic one's", async () => {
+    setGuardState();
+    const run = setupActions();
+    terminalInstanceServiceMock.get.mockClear();
+    noteViewSwitch("worktree");
+    try {
+      await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "agent" });
+      expect(terminalInstanceServiceMock.get).not.toHaveBeenCalled();
+
+      await run(
+        "terminal.redraw",
+        { terminalId: "explicit-panel" },
+        { dispatchSource: "keybinding" }
+      );
+      expect(terminalInstanceServiceMock.get).toHaveBeenCalledWith("explicit-panel");
+      expect(terminalInstanceServiceMock.hardRedraw).toHaveBeenCalledWith("explicit-panel");
+    } finally {
+      resetSwitchTraceForTesting();
+    }
+  });
+
+  it("keeps automatic Redraws on the light repair, with no flash", async () => {
+    const spies = setGuardState();
+    const run = setupActions();
+
+    await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "agent" });
+    await run("terminal.redraw", { terminalId: "explicit-panel" }, { dispatchSource: "plugin" });
+
+    expect(spies.hardRedraw).not.toHaveBeenCalled();
+    expect(spies.resetRenderer.mock.calls).toEqual([
+      ["explicit-panel", { force: false }],
+      ["explicit-panel", { force: false }],
+    ]);
+    expect(redrawFlashes(spies)).toEqual([]);
+  });
+
   it("treats an empty terminalId as naming nothing", async () => {
     // The helper checks `!terminalId` rather than `== null`, so "" is rejected
     // like a missing target. It would not retarget focus either way — "" is not
@@ -2309,6 +2389,8 @@ describe("agent dispatch target binding (#11532)", () => {
     ).rejects.toThrow(UNBOUND_TARGET);
 
     expect(spies.resetRenderer).not.toHaveBeenCalled();
+    expect(spies.hardRedraw).not.toHaveBeenCalled();
+    expect(redrawFlashes(spies)).toEqual([]);
   });
 
   it("refuses an unbound kill before staging a confirm dialog", async () => {

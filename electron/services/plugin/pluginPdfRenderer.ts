@@ -391,7 +391,11 @@ export interface RenderPdfRequest {
 }
 
 type RenderErrorCode =
-  "RENDER_TIMEOUT" | "RENDER_FAILED" | "RENDER_BUSY" | "RENDER_CANCELLED" | "PAYLOAD_TOO_LARGE";
+  | "RENDER_TIMEOUT"
+  | "RENDER_FAILED"
+  | "RENDER_BUSY"
+  | "RENDER_CANCELLED"
+  | "PAYLOAD_TOO_LARGE";
 
 function renderError(code: RenderErrorCode, message: string): Error & { code: string } {
   return Object.assign(new Error(`${code}: ${message}`), { code });

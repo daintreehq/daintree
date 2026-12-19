@@ -135,6 +135,19 @@ export const config: AgentConfig = {
     kind: "api-key",
     keyVars: ["DASHSCOPE_API_KEY", "BAILIAN_CODING_PLAN_API_KEY", "OPENAI_API_KEY"],
   },
+  // OPENAI_API_KEY alone selects Qwen Code's OpenAI-compatible auth. Its
+  // Anthropic and Gemini variables pick no protocol without a choice saved in
+  // its settings.json (qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/).
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "openai-chat",
+        env: { OPENAI_BASE_URL: { baseUrl: "full" }, OPENAI_MODEL: { model: "default" } },
+        keyEnv: "OPENAI_API_KEY",
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "qwen",

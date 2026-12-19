@@ -34,7 +34,10 @@ import {
 
 /** Why the rendered view can't be built from these inputs. */
 export type MarkdownDiffFailure =
-  "unsupported-patch" | "source-required" | "source-mismatch" | "too-large";
+  | "unsupported-patch"
+  | "source-required"
+  | "source-mismatch"
+  | "too-large";
 
 /**
  * Ceilings. The reconstruction ceiling matches the diff viewer's full-file
@@ -131,7 +134,8 @@ export interface MarkdownDiffModel {
 }
 
 export type MarkdownDiffResult =
-  { ok: true; model: MarkdownDiffModel } | { ok: false; reason: MarkdownDiffFailure };
+  | { ok: true; model: MarkdownDiffModel }
+  | { ok: false; reason: MarkdownDiffFailure };
 
 /**
  * Split file content for comparison against a patch body.

@@ -634,6 +634,88 @@ describe("McpPaneConfigService", () => {
       await expect(fs.stat(again!.configPath!)).resolves.toBeDefined();
     });
 
+    it("writes Pi a 0600 .mjs extension named by --extension, its bearers in the env", async () => {
+      const prepared = await service.preparePaneConfig({
+        paneId: "pane-pi",
+        port: 45454,
+        tier: "core",
+        plugin: { projectId: PROJECT_A, servers: [ledger], launchAgentIdHint: "pi" },
+        injection: { format: "pi-mcp-extension" },
+      });
+
+      const configPath = path.join(testUserData, "mcp-pane-configs", "pane-pi.mjs");
+      expect(prepared!.configPath).toBe(configPath);
+      expect(prepared!.args).toEqual(["--extension", configPath]);
+      if (process.platform !== "win32") {
+        expect((await fs.stat(configPath)).mode & 0o777).toBe(0o600);
+      }
+      const module = await fs.readFile(configPath, "utf-8");
+      expect(module).not.toContain(prepared!.token!);
+      expect(module).not.toContain(prepared!.env.DAINTREE_PLUGIN_MCP_TOKEN_1);
+      expect(service.isValidPaneToken(prepared!.env.DAINTREE_MCP_TOKEN)).toBe(true);
+      expect(grants.authenticate(prepared!.env.DAINTREE_PLUGIN_MCP_TOKEN_1)?.scope).toEqual(
+        ledger.scope
+      );
+
+      await service.revokePaneConfig("pane-pi");
+      await expect(fs.stat(configPath)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(service.isValidPaneToken(prepared!.env.DAINTREE_MCP_TOKEN)).toBe(false);
+      expect(grants.authenticate(prepared!.env.DAINTREE_PLUGIN_MCP_TOKEN_1)).toBeNull();
+    });
+
+    it("removes a relaunched pane's .mjs when it switches to a JSON format, leaving only the new wiring live", async () => {
+      const pi = await service.preparePaneConfig({
+        paneId: "pane-pi-switch",
+        port: 45454,
+        tier: "off",
+        plugin: { projectId: PROJECT_A, servers: [ledger] },
+        injection: { format: "pi-mcp-extension" },
+      });
+      const piBearer = pi!.env.DAINTREE_PLUGIN_MCP_TOKEN_1;
+      const claude = await service.preparePaneConfig({
+        paneId: "pane-pi-switch",
+        port: 45454,
+        tier: "off",
+        plugin: { projectId: PROJECT_A, servers: [ledger] },
+      });
+
+      await expect(fs.stat(pi!.configPath!)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(grants.authenticate(piBearer)).toBeNull();
+      expect(claude!.configPath).toBe(
+        path.join(testUserData, "mcp-pane-configs", "pane-pi-switch.json")
+      );
+      const claudeBearer = bearerOf(Object.values(await readServers(claude!.configPath!))[0]);
+      expect(grants.authenticate(claudeBearer)?.scope).toEqual(ledger.scope);
+    });
+
+    it("clears a pane's file under every extension when its record holds none, or it has no record", async () => {
+      const dir = path.join(testUserData, "mcp-pane-configs");
+      const seed = async (paneId: string) => {
+        const files = [path.join(dir, `${paneId}.json`), path.join(dir, `${paneId}.mjs`)];
+        await fs.mkdir(dir, { recursive: true });
+        await Promise.all(files.map((file) => fs.writeFile(file, "stale\n")));
+        return files;
+      };
+      const gone = (file: string) =>
+        expect(fs.stat(file), file).rejects.toMatchObject({ code: "ENOENT" });
+
+      const unrecorded = await seed("pane-stale");
+      await service.revokePaneConfig("pane-stale");
+      await Promise.all(unrecorded.map(gone));
+
+      const codex = await service.preparePaneConfig({
+        paneId: "pane-fileless",
+        port: 45454,
+        tier: "off",
+        plugin: { projectId: PROJECT_A, servers: [ledger] },
+        injection: { format: "codex-config-overrides" },
+      });
+      expect(codex!.configPath).toBeNull();
+      const fileless = await seed("pane-fileless");
+      await service.revokePaneConfig("pane-fileless");
+      await Promise.all(fileless.map(gone));
+    });
+
     it("records a relaunch's revocation apart from the pane's exit", async () => {
       const first = await service.preparePaneConfig({
         paneId: "pane-reasons",

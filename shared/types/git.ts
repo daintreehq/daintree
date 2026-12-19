@@ -2,7 +2,14 @@ import type { SubmoduleInitPolicy } from "./submodule.js";
 
 /** Git file status */
 export type GitStatus =
-  "modified" | "added" | "deleted" | "untracked" | "ignored" | "renamed" | "copied" | "conflicted";
+  | "modified"
+  | "added"
+  | "deleted"
+  | "untracked"
+  | "ignored"
+  | "renamed"
+  | "copied"
+  | "conflicted";
 
 /**
  * One file of the change set a diff surface was opened from. Lives in shared
@@ -125,7 +132,13 @@ export interface StagingFileEntry {
  * rebase and is told apart by the `applying` file git writes inside it.
  */
 export type RepoState =
-  "CLEAN" | "DIRTY" | "MERGING" | "REBASING" | "CHERRY_PICKING" | "REVERTING" | "APPLYING_MAILBOX";
+  | "CLEAN"
+  | "DIRTY"
+  | "MERGING"
+  | "REBASING"
+  | "CHERRY_PICKING"
+  | "REVERTING"
+  | "APPLYING_MAILBOX";
 
 /**
  * The halted operation a user chose to abort or continue, captured from the
@@ -179,7 +192,14 @@ export type ConflictSideChoice =
  * `update-ref`) fold into `other` so the renderer can de-emphasize them uniformly.
  */
 export type RebaseAction =
-  "pick" | "reword" | "edit" | "squash" | "fixup" | "drop" | "exec" | "other";
+  | "pick"
+  | "reword"
+  | "edit"
+  | "squash"
+  | "fixup"
+  | "drop"
+  | "exec"
+  | "other";
 
 /** Per-entry progress within an in-flight rebase. */
 export type RebaseEntryState = "done" | "current" | "pending";

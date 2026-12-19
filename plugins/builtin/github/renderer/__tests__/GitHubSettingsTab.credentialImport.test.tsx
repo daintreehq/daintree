@@ -136,7 +136,11 @@ beforeAll(() => whenPluginUiReady(), 30_000);
 beforeEach(() => {
   vi.clearAllMocks();
   window.electron = {
-    forge: forgeMock,
+    forge: {
+      ...forgeMock,
+      getTokenHealth: vi.fn(async () => null),
+      onTokenHealthChanged: vi.fn(() => () => {}),
+    },
     system: systemMock,
   } as unknown as typeof window.electron;
   setupStore();

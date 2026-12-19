@@ -2,8 +2,10 @@ import { describe, it, expect } from "vitest";
 import { PROMPT_FORM_PLACEHOLDER } from "../../../shared/config/agentRegistry.js";
 import {
   LAUNCH_MCP_ENV_ONLY_FORMATS,
+  LAUNCH_MCP_ENV_VARS,
   LAUNCH_MCP_FORMATS,
 } from "../../../shared/config/launchMcp.js";
+import { INPUT_LINE_READERS } from "../../../shared/config/inputLineReaders.js";
 import {
   AgentContributionSchema,
   getPluginManifestSchema,
@@ -60,6 +62,21 @@ describe("a prompt form's -- beside launchMcp (#16404)", () => {
       issues({
         launchMcp: { format },
         initialPromptForm: { interactive: terminated, headless: terminated },
+      })
+    ).toEqual([]);
+  });
+
+  it("passes over a declined mode (#18536)", () => {
+    expect(
+      issues({
+        launchMcp: { format: "claude-mcp-config" },
+        initialPromptForm: { interactive: { supported: false }, headless: terminated },
+      })
+    ).toEqual(["contributes.agents.0.initialPromptForm.headless.args"]);
+    expect(
+      issues({
+        launchMcp: { format: "claude-mcp-config" },
+        initialPromptForm: { interactive: flagged, headless: { supported: false } },
       })
     ).toEqual([]);
   });
@@ -176,6 +193,10 @@ describe("AgentContributionSchema (issue #9560)", () => {
       expect(parses({ format })).toBe(true);
     });
 
+    it("accepts Pi's extension format, which only a plugin declares", () => {
+      expect(parses({ format: "pi-mcp-extension" })).toBe(true);
+    });
+
     it("rejects an unknown format, a missing format and extra keys", () => {
       expect(parses({ format: "replace-user-servers" })).toBe(false);
       expect(parses({})).toBe(false);
@@ -184,6 +205,28 @@ describe("AgentContributionSchema (issue #9560)", () => {
 
     it("rejects a manifest-chosen env var", () => {
       expect(parses({ format: "opencode-config-content", envVar: "NODE_OPTIONS" })).toBe(false);
+    });
+  });
+
+  describe("inputLine (#18476)", () => {
+    const parses = (inputLine: unknown) =>
+      AgentContributionSchema.safeParse({ ...VALID_AGENT, inputLine }).success;
+
+    it.each(INPUT_LINE_READERS)("accepts the %s reader and keeps it", (reader) => {
+      expect(parses({ reader })).toBe(true);
+      const parsed = getPluginManifestSchema("user").parse(
+        manifestWith({
+          capabilities: ["agent:register"],
+          contributes: { agents: [{ ...VALID_AGENT, inputLine: { reader } }] },
+        })
+      );
+      expect(parsed.contributes?.agents?.[0]?.inputLine).toEqual({ reader });
+    });
+
+    it("rejects an unknown reader, a missing reader and a rule of the plugin's own", () => {
+      expect(parses({ reader: "claude" })).toBe(false);
+      expect(parses({})).toBe(false);
+      expect(parses({ reader: "pi-editor", borderPattern: ".*" })).toBe(false);
     });
   });
 
@@ -221,6 +264,60 @@ describe("AgentContributionSchema (issue #9560)", () => {
       expect(parse({ interactive: FORM }).success).toBe(false);
       expect(parse({ headless: FORM }).success).toBe(false);
       expect(parse({}).success).toBe(false);
+    });
+
+    describe("declining a mode (#18536)", () => {
+      const DECLINED = { supported: false };
+      const MODE_MESSAGE = `A prompt mode is a form with "args", or { "supported": false } when the CLI takes no first prompt in that mode`;
+
+      it.each([
+        ["interactive", { interactive: DECLINED, headless: FORM }],
+        ["headless", { interactive: FORM, headless: DECLINED }],
+        ["both modes", { interactive: DECLINED, headless: DECLINED }],
+      ])("accepts { supported: false } for %s and keeps it", (_mode, declared) => {
+        const result = parse(declared);
+        expect(result.success).toBe(true);
+        expect(result.data?.initialPromptForm).toEqual(declared);
+      });
+
+      it("still treats a left-out mode as an error, saying how to decline it", () => {
+        const issue = parse({ interactive: FORM }).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "headless"]);
+        expect(issue?.message).toBe(MODE_MESSAGE);
+      });
+
+      it.each([
+        ["supported: true", { supported: true }, ["args"]],
+        ["an empty object", {}, ["args"]],
+        ["a misspelt key", { suported: false }, ["args"]],
+      ])("reads %s as a form missing its args, never an opt-out", (_name, mode, path) => {
+        const issue = withInteractive(mode).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", ...path]);
+        expect(issue?.message).toContain("expected array");
+      });
+
+      it("names both shapes for a supported value that is neither", () => {
+        const issue = withInteractive({ supported: "false" }).error?.issues[0];
+        expect(issue?.path).toEqual(["initialPromptForm", "interactive", "supported"]);
+        expect(issue?.message).toBe(MODE_MESSAGE);
+      });
+
+      it("rejects an opt-out that also carries a form's field", () => {
+        expect(message(withInteractive({ ...DECLINED, args: ["{prompt}"] }))).toContain('"args"');
+        expect(message(withInteractive({ ...DECLINED, caveat: "may-be-ignored" }))).toContain(
+          '"caveat"'
+        );
+      });
+
+      it("accepts a form that says supported: true", () => {
+        expect(withInteractive({ ...FORM, supported: true }).success).toBe(true);
+      });
+
+      it("keeps a form's own error when the form is close", () => {
+        expect(message(withInteractive({ args: ["--task"] }))).toBe(
+          "A prompt form's args must contain {prompt} exactly once, as a whole arg"
+        );
+      });
     });
 
     it.each([
@@ -1157,5 +1254,72 @@ describe("executableNames (#16469)", () => {
         expect(resolveAgentExecutableNames({ command }), command).toEqual([]);
       }
     });
+  });
+});
+
+describe("an agent contribution's env (#18449)", () => {
+  const parse = (env: unknown) => AgentContributionSchema.safeParse({ ...VALID_AGENT, env });
+
+  it("keeps literal values and ${settings:…} templates as declared", () => {
+    const env = { ACME_API_TOKEN: "${settings:apiToken}", ACME_MODE: "fast", _X: "" };
+    expect(parse(env).data?.env).toEqual(env);
+  });
+
+  it("bounds a name's length", () => {
+    expect(parse({ [`A${"B".repeat(127)}`]: "x" }).success).toBe(true);
+    expect(parse({ [`A${"B".repeat(128)}`]: "x" }).success).toBe(false);
+  });
+
+  it.each([
+    "PATH",
+    "Path",
+    "PATHEXT",
+    "HOME",
+    "USERPROFILE",
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "DYLD_INSERT_LIBRARIES",
+    "DAINTREE_MCP_TOKEN",
+    "daintree_pane_id",
+    "NODE_PATH",
+    "ZDOTDIR",
+    "BASH_ENV",
+    "ENV",
+    "CLAUDE_CONFIG_DIR",
+    "codex_home",
+    "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+    "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+    "OPENCODE_CONFIG_CONTENT",
+    "VIBE_MCP_SERVERS",
+    ...Object.values(LAUNCH_MCP_ENV_VARS),
+  ])("refuses the reserved name %s", (name) => {
+    expect(parse({ [name]: "x" }).success).toBe(false);
+  });
+
+  it.each(["1ACME", "ACME-TOKEN", "ACME TOKEN", "ACME=1", ""])(
+    "refuses %j, which isn't a POSIX name",
+    (name) => {
+      expect(parse({ [name]: "x" }).success).toBe(false);
+    }
+  );
+
+  it("refuses two spellings of one name, which Windows would collapse", () => {
+    expect(parse({ ACME_TOKEN: "a", acme_token: "b" }).success).toBe(false);
+  });
+
+  it.each(["line\nbreak", "carriage\rreturn", "nul\0byte"])(
+    "refuses a value with a line break or NUL: %j",
+    (value) => {
+      expect(parse({ ACME: value }).success).toBe(false);
+    }
+  );
+
+  it("bounds the value length and the number of variables", () => {
+    expect(parse({ ACME: "x".repeat(4096) }).success).toBe(true);
+    expect(parse({ ACME: "x".repeat(4097) }).success).toBe(false);
+    const many = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`ACME_${index}`, "x"]));
+    expect(parse(many(32)).success).toBe(true);
+    expect(parse(many(33)).success).toBe(false);
   });
 });

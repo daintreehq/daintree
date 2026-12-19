@@ -288,7 +288,8 @@ export async function readJsHeapUsedBytes(wc: Electron.WebContents): Promise<num
   try {
     ensureAttached(wc);
     const usage = (await wc.debugger.sendCommand("Runtime.getHeapUsage")) as
-      { usedSize?: unknown } | undefined;
+      | { usedSize?: unknown }
+      | undefined;
     const used = usage?.usedSize;
     return typeof used === "number" && Number.isFinite(used) ? used : null;
   } catch (err) {

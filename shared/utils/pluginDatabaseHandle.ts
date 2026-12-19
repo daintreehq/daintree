@@ -745,7 +745,8 @@ export async function openPluginDatabase(
       let version: number;
       try {
         const row = connection.prepare("PRAGMA user_version").get() as
-          { user_version?: number | bigint } | undefined;
+          | { user_version?: number | bigint }
+          | undefined;
         version = Number(row?.user_version ?? 0);
       } catch (error) {
         rollbackQuietly(connection);
@@ -790,7 +791,8 @@ export async function openPluginDatabase(
     connection.exec("BEGIN IMMEDIATE");
     try {
       const versionRow = connection.prepare("PRAGMA user_version").get() as
-        { user_version?: number | bigint } | undefined;
+        | { user_version?: number | bigint }
+        | undefined;
       const definitionsHash = createHash("sha256")
         .update(`${Number(versionRow?.user_version ?? 0)}\0${definitions}`)
         .digest("hex");
@@ -896,7 +898,8 @@ export async function openPluginDatabase(
 
   const readDataVersion = (): number => {
     const row = db.prepare("PRAGMA data_version").get() as
-      { data_version?: number | bigint } | undefined;
+      | { data_version?: number | bigint }
+      | undefined;
     return Number(row?.data_version ?? 0);
   };
   // This connection's own writes. Our commits never advance `data_version`
@@ -910,9 +913,11 @@ export async function openPluginDatabase(
   }
   const readWriteMarks = (): WriteMarks => {
     const changes = db.prepare("SELECT total_changes() AS n").get() as
-      { n?: number | bigint } | undefined;
+      | { n?: number | bigint }
+      | undefined;
     const schema = db.prepare("PRAGMA schema_version").get() as
-      { schema_version?: number | bigint } | undefined;
+      | { schema_version?: number | bigint }
+      | undefined;
     return {
       changes: Number(changes?.n ?? 0),
       schema: Number(schema?.schema_version ?? 0),
@@ -1273,7 +1278,8 @@ export async function openPluginDatabase(
       };
       await assertDestination();
       const sqlite = process.getBuiltinModule("node:sqlite") as
-        { backup?: (db: unknown, dest: string) => Promise<number> } | undefined;
+        | { backup?: (db: unknown, dest: string) => Promise<number> }
+        | undefined;
       if (typeof sqlite?.backup !== "function") {
         throw databaseError("DB_UNSUPPORTED", "this runtime's node:sqlite has no backup()");
       }

@@ -27,6 +27,7 @@ import { createActionRanker, extractAcronym, rankActionMatches } from "@/lib/act
 import { getActionCategoryLabel, orderActionCategories } from "@/config/actionCategoryOrder";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
+import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
 import { useSearchablePalette } from "./useSearchablePalette";
 import { deferPaletteFocusRestore } from "@/components/ui/paletteFocusRestore";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
@@ -536,6 +537,12 @@ export function useActionPalette(): UseActionPaletteReturn {
           // would contradict it. Matched by sentinel, not by code, so a genuine
           // refusal from the outer gate still toasts.
           if (isStagedConfirmation(result.error)) return;
+          // Browse files names its refusal's cause and offers the recovery
+          // that works, as its toolbar button does (#18436).
+          if (dispatchId === "worktree.openFileBrowserPanel") {
+            reportFileBrowserRefusal(result.error);
+            return;
+          }
           // Two kinds of action own their failure toast, and only for a failure
           // thrown out of run() (EXECUTION_ERROR): a plugin action, whose
           // synthetic run() self-notifies in usePluginActions, and a built-in

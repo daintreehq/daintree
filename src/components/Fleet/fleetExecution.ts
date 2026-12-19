@@ -38,6 +38,8 @@ import { isDiffNotesTarget } from "@/components/Terminal/diffNotesReference";
 import { clearDiffNotesOnceWritten } from "@/components/Terminal/diffNotesDelivery";
 import { attachableImagePaths } from "@/components/Terminal/submitComposerText";
 import type { DiffNote } from "@/components/Worktree/diffNotes";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { DAINTREE_WRITER } from "@shared/utils/terminalInputWriter";
 
 export interface FleetTargetPreview {
   terminalId: string;
@@ -194,22 +196,27 @@ export function filterEligibleIds(ids: string[]): string[] {
  * host's go over its link, where a retry reuses the opId of a submit the host
  * never confirmed. An image path never goes there: the send is refused first.
  */
-function submitTarget(submission: ResolvedSubmission, retry: boolean): Promise<void> {
+function submitTarget(
+  submission: ResolvedSubmission,
+  retry: boolean,
+  writer: TerminalInputWriter | undefined
+): Promise<void> {
   const { terminalId, payload, imagePaths, sentNotes } = submission;
   if (isHostQualifiedTargetId(terminalId)) {
     if (imagePaths.length > 0) {
       return Promise.reject(new Error("An image can't reach an agent on another host"));
     }
-    return submitCrossHostTarget(terminalId, payload, { retry });
-  }
-  if (sentNotes) {
-    return imagePaths.length > 0
-      ? terminalClient.submitWithImages(terminalId, payload, [...imagePaths], sentNotes.token)
-      : terminalClient.submit(terminalId, payload, sentNotes.token);
+    return submitCrossHostTarget(terminalId, payload, { retry, writer });
   }
   return imagePaths.length > 0
-    ? terminalClient.submitWithImages(terminalId, payload, [...imagePaths])
-    : terminalClient.submit(terminalId, payload);
+    ? terminalClient.submitWithImages(
+        terminalId,
+        payload,
+        [...imagePaths],
+        sentNotes?.token,
+        writer
+      )
+    : terminalClient.submit(terminalId, payload, sentNotes?.token, undefined, undefined, writer);
 }
 
 function noteUserInput(terminalId: string, payload: string): void {
@@ -241,7 +248,14 @@ export async function submitNoteToAgent(terminalId: string, text: string): Promi
   const ownsPane = getNarrowPanel(usePanelStore.getState().panelsById, terminalId) !== undefined;
   if (ownsPane) noteUserInput(terminalId, text);
   try {
-    await terminalClient.submit(terminalId, text, undefined, undefined, "no-choice-dialog");
+    await terminalClient.submit(
+      terminalId,
+      text,
+      undefined,
+      undefined,
+      "no-choice-dialog",
+      DAINTREE_WRITER
+    );
   } catch (error) {
     if (ownsPane) noteRejected(terminalId);
     throw error;
@@ -349,10 +363,21 @@ function carriesLocalContext(submission: ResolvedSubmission): boolean {
 // against, noted as it lands so a slower target can't put it behind a later
 // send, and the pane's last message to send again (#16746). Another host's
 // agent keeps its own.
-function submitAndNote(submission: ResolvedSubmission, retry: boolean): Promise<void> {
+function submitAndNote(
+  submission: ResolvedSubmission,
+  retry: boolean,
+  onSent: FleetSentListener | undefined,
+  writer: TerminalInputWriter | undefined
+): Promise<void> {
   const sentAt = Date.now();
   const seq = claimComposerSendSeq();
-  return submitTarget(submission, retry).then(() => {
+  return submitTarget(submission, retry, writer).then(() => {
+    try {
+      onSent?.(submission.authored, sentAt);
+    } catch (error) {
+      // What the target took stands whatever a listener does with it.
+      console.warn("[fleet] noting a delivered send failed", error);
+    }
     if (isHostQualifiedTargetId(submission.terminalId)) return;
     // Only this target's own send answers for the notes it carried: a sibling
     // failing, or the broadcast being cancelled after this went, changes nothing.
@@ -399,6 +424,9 @@ function shouldBatchAcrossTargets(resolved: ResolvedSubmission[]): boolean {
   return false;
 }
 
+/** Told what a target took, as the user wrote it for that target, and when it went out. */
+export type FleetSentListener = (authored: string, sentAt: number) => void;
+
 // The progress store follows one broadcast. A newer one aborts and takes it
 // over, so a superseded run settling later leaves it alone.
 let latestRun = 0;
@@ -429,15 +457,22 @@ let latestRun = 0;
  *
  * `imagePaths` are the composer's image chips: each local target is given the
  * ones its own text still names, as a single-pane send of that text would be.
+ * `onSent` hears each submit that lands, as it lands.
  */
 export async function executeFleetBroadcast(
   draft: string,
   targetIds: string[],
   perTargetOverrides?: Record<string, string>,
   signal?: AbortSignal,
-  options: { retry?: boolean; imagePaths?: readonly string[] } = {}
+  options: {
+    retry?: boolean;
+    imagePaths?: readonly string[];
+    onSent?: FleetSentListener;
+    writer?: TerminalInputWriter;
+  } = {}
 ): Promise<FleetExecutionResult> {
   const retry = options.retry === true;
+  const { onSent, writer } = options;
   const run = ++latestRun;
   const progress = () => (run === latestRun ? useFleetBroadcastProgressStore.getState() : null);
   let resolved = resolveSubmissions(draft, targetIds, perTargetOverrides, options.imagePaths ?? []);
@@ -530,7 +565,9 @@ export async function executeFleetBroadcast(
         // that makes the blue indicator render fleet-wide. Real payload
         // (not "") preserves Phase 2 escalation for large pastes — see #3565.
         for (const r of batch) noteUserInput(r.terminalId, r.payload);
-        const batchResults = await Promise.allSettled(batch.map((r) => submitAndNote(r, retry)));
+        const batchResults = await Promise.allSettled(
+          batch.map((r) => submitAndNote(r, retry, onSent, writer))
+        );
         for (let j = 0; j < batchResults.length; j += 1) {
           const r = batchResults[j]!;
           results.push(r);
@@ -561,7 +598,9 @@ export async function executeFleetBroadcast(
       dispatchedCount = batch.length;
       // Same ordering rule as the batched path — see comment above.
       for (const r of batch) noteUserInput(r.terminalId, r.payload);
-      const all = await Promise.allSettled(batch.map((r) => submitAndNote(r, retry)));
+      const all = await Promise.allSettled(
+        batch.map((r) => submitAndNote(r, retry, onSent, writer))
+      );
       for (let j = 0; j < all.length; j += 1) {
         const r = all[j]!;
         results.push(r);

@@ -141,6 +141,38 @@ export const config: AgentConfig = {
     envVar: ["GOOSE_PROVIDER", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"],
   },
   account: { kind: "api-key", keyVars: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"] },
+  // Goose's environment overrides its config file, and its openai provider
+  // takes the URL as OPENAI_HOST plus OPENAI_BASE_PATH (default
+  // "v1/chat/completions"; goose-docs.ai/docs/getting-started/providers).
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "openai-chat",
+        env: {
+          GOOSE_PROVIDER: "openai",
+          GOOSE_MODEL: { model: "default" },
+          OPENAI_HOST: { baseUrl: "origin" },
+          OPENAI_BASE_PATH: { baseUrl: "path", suffix: "chat/completions" },
+          OPENAI_CUSTOM_HEADERS: "",
+        },
+        keyEnv: "OPENAI_API_KEY",
+        requiresModel: true,
+      },
+      // Its anthropic provider takes the whole base as ANTHROPIC_HOST.
+      {
+        kind: "env",
+        family: "anthropic-messages",
+        env: {
+          GOOSE_PROVIDER: "anthropic",
+          GOOSE_MODEL: { model: "default" },
+          ANTHROPIC_HOST: { baseUrl: "full" },
+        },
+        keyEnv: "ANTHROPIC_API_KEY",
+        requiresModel: true,
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "goose",

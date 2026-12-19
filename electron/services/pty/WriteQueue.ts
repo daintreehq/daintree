@@ -1,4 +1,5 @@
 import type { TerminalSubmitStatusState } from "../../../shared/types/pty-host.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 import {
   MAX_RETAINED_SUBMISSIONS,
   type TerminalSubmissionPhase,
@@ -84,6 +85,8 @@ export interface SubmitExecutionContext {
    * (#18192): false holds the Enter back, as a selector there does.
    */
   holdsAtScreen?: (serialized: string) => boolean;
+  /** Who sent it (#18528), reported with the body and the Enter. */
+  writer?: TerminalInputWriter;
 }
 
 /** What a notice line that may complete a held Enter carries (#18300). */
@@ -123,6 +126,7 @@ interface SubmitJob {
   holdsAtEnter?: (screenAtEnter?: string) => boolean;
   /** See {@link SubmitExecutionContext.completesHeldEnter}. */
   completesHeldEnter?: HeldEnterCompletion;
+  writer?: TerminalInputWriter;
 }
 
 /**
@@ -263,7 +267,8 @@ export class WriteQueue {
     imagePaths?: readonly string[],
     refuse?: () => boolean,
     holdsAtEnter?: (screenAtEnter?: string) => boolean,
-    completesHeldEnter?: { readsPaused?: () => boolean }
+    completesHeldEnter?: { readsPaused?: () => boolean },
+    writer?: TerminalInputWriter
   ): void {
     if (this.disposed) {
       // A tracked submit into a disposed queue is answered rather than
@@ -299,6 +304,7 @@ export class WriteQueue {
       ...(completesHeldEnter !== undefined
         ? { completesHeldEnter: { ...completesHeldEnter, queuedAt: Date.now() } }
         : {}),
+      ...(writer !== undefined ? { writer } : {}),
     });
   }
 
@@ -655,6 +661,7 @@ export class WriteQueue {
             ...(next.imagePaths !== undefined && next.imagePaths.length > 0
               ? { imagePaths: next.imagePaths }
               : {}),
+            ...(next.writer !== undefined ? { writer: next.writer } : {}),
           });
           this.armSlowSubmitReporting(startedAt);
           await work;

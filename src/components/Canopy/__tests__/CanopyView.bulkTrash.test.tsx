@@ -54,6 +54,7 @@ import { useCanopyStore } from "@/store/canopyStore";
 import { useFleetSnapshotStore } from "@/store/fleetSnapshotStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
+import { useCanopyTrashReviewStore } from "@/store/canopyTrashReviewStore";
 import { isolatedComposerScope } from "@/lib/draftKey";
 import { __resetCanopySeenForTests } from "@/lib/canopySeen";
 import { __resetCanopyPlaceForTests } from "../CanopyPlace";
@@ -115,7 +116,7 @@ function installElectron() {
       receipts.map((receipt) => ({ receipt }))
     ),
     readInputLines: vi.fn(async (targets: CanopyRunTarget[]): Promise<CanopyInputLineReading[]> =>
-      targets.map((target) => ({ runId: target.runId, state: "empty" }))
+      targets.map((target) => ({ runId: target.runId, state: "empty", mark: {} }))
     ),
     readWorktrees: vi.fn(async (targets: CanopyRunTarget[]): Promise<CanopyWorktreeReading[]> =>
       targets.map((target) => ({ runId: target.runId, work: { kind: "not-applicable" } }))
@@ -167,13 +168,13 @@ async function frames() {
   });
 }
 
-async function open(runs: Run[]) {
+async function open(runs: Run[], frame = canopyTestFrame()) {
   useFleetSnapshotStore.setState({
     snapshot: { runs, changedAt: NOW, degraded: false, lastSuccessfulAt: NOW },
   });
   useCanopyStore.setState({ isOpen: true, snapshot: baseSnapshot, mode: "on" });
   const canopy = installElectron();
-  render(<CanopyView frame={canopyTestFrame()} />);
+  render(<CanopyView frame={frame} />);
   await frames();
   return canopy;
 }
@@ -239,6 +240,7 @@ afterEach(() => {
     trashExpanded: false,
   });
   useTerminalInputStore.setState({ draftInputs: new Map() });
+  useCanopyTrashReviewStore.setState({ request: null });
   window.localStorage.removeItem("daintree-canopy-order");
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -591,5 +593,377 @@ describe("CanopyView bulk trash of search results", () => {
     const [row] = reviewRows();
     expect(ticked(row!)).toBe(false);
     expect(row!.textContent).toContain("5 commits on no remote");
+  });
+});
+
+describe("CanopyView Trash review handed over by the global Assistant (#18494)", () => {
+  const finished = (runId: string, overrides: Partial<Run> = {}) =>
+    run(runId, {
+      agentId: "pi",
+      waitingReason: undefined,
+      handBack: { stoppedAt: NOW - 60_000 },
+      ...overrides,
+    });
+
+  /** Hands the named runs over as main would, and lets the review read them. */
+  async function hand(runs: { workspaceId?: string; runId: string; spawnedAt?: number }[], id = 1) {
+    await act(async () => {
+      useCanopyTrashReviewStore.getState().offer({
+        id,
+        runs: runs.map((named) => ({
+          workspaceId: named.workspaceId ?? "p1",
+          runId: named.runId,
+          spawnedAt: named.spawnedAt ?? SPAWNED,
+        })),
+      });
+    });
+    await frames();
+  }
+
+  function row(runId: string): HTMLElement {
+    return reviewRows().find((candidate) => candidate.getAttribute("data-run-id") === runId)!;
+  }
+
+  function disabled(element: HTMLElement): boolean {
+    return element.querySelector("[role=checkbox]")?.hasAttribute("disabled") === true;
+  }
+
+  async function tick(...runIds: string[]) {
+    for (const runId of runIds) {
+      await act(async () => {
+        fireEvent.click(row(runId).querySelector("[role=checkbox]")!);
+      });
+    }
+  }
+
+  async function publish(runs: Run[], at: number) {
+    await act(async () => {
+      useFleetSnapshotStore.setState({
+        snapshot: { runs, changedAt: at, degraded: false, lastSuccessfulAt: at },
+      });
+    });
+    await frames();
+  }
+
+  const mixedFleet = () => [
+    finished("done-1"),
+    finished("done-2"),
+    finished("draft"),
+    finished("resumed"),
+    finished("unrelated"),
+  ];
+
+  it("lists only the runs it named, in the incarnation it named, with nothing ticked", async () => {
+    const frame = canopyTestFrame();
+    const canopy = await open(mixedFleet(), frame);
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({
+        runId: target.runId,
+        // Pi's editor before its reader shipped: nothing could be told.
+        state: target.runId === "draft" ? "typed" : "unknown",
+        mark: { typedAt: NOW - 120_000 },
+      }))
+    );
+    await hand([
+      { runId: "done-1" },
+      // The same id named again in an older incarnation leaves the live one listed.
+      { runId: "done-1", spawnedAt: SPAWNED - 7 },
+      { runId: "done-2" },
+      { runId: "draft" },
+      { runId: "resumed" },
+      // A respawned terminal under the same id, and an id nothing here lists.
+      { runId: "unrelated", spawnedAt: SPAWNED - 1 },
+      { runId: "nowhere" },
+    ]);
+    expect(reviewRows().map((candidate) => candidate.getAttribute("data-run-id"))).toEqual(
+      expect.arrayContaining(["done-1", "done-2", "draft", "resumed"])
+    );
+    expect(reviewRows()).toHaveLength(4);
+    expect(reviewRows().some(ticked)).toBe(false);
+    expect(document.body.textContent).toContain("Trash agents the Assistant picked?");
+    expect(document.body.textContent).toContain("3 more agents it picked aren't listed here");
+    // The draft is out of reach; input nobody could read is the person's to weigh.
+    expect(row("draft").getAttribute("data-hold")).toBe("typed");
+    expect(disabled(row("draft"))).toBe(true);
+    expect(disabled(row("done-1"))).toBe(false);
+    expect(row("done-1").textContent).toContain("Its input couldn't be checked");
+    // Nothing goes until the person ticks it.
+    expect(dialogButton("Trash 0 agents").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => {
+      fireEvent.click(row("done-1").querySelector("[data-bulk-trash-go-to]")!);
+    });
+    expect(frame.goToRun).toHaveBeenCalledWith({
+      place: { hostId: null, runId: "done-1", workspaceId: "p1" },
+      newWindow: false,
+    });
+    // Held until the person closes its review, so a reset reopens it.
+    expect(useCanopyTrashReviewStore.getState().request?.id).toBe(1);
+    await act(async () => {
+      fireEvent.click(dialogButton("Cancel"));
+    });
+    await frames();
+    expect(useCanopyTrashReviewStore.getState().request).toBeNull();
+    expect(reviewRows()).toHaveLength(0);
+  });
+
+  it("leaves out a worker that resumes while it is open, and trashes only what is still finished", async () => {
+    const canopy = await open(mixedFleet());
+    // A control pane with a draft in it, as its screen shows.
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({
+        runId: target.runId,
+        state: target.runId === "draft" ? ("typed" as const) : ("empty" as const),
+        mark: target.runId === "draft" ? { typedAt: NOW - 30_000 } : {},
+      }))
+    );
+    await hand([
+      { runId: "done-1" },
+      { runId: "done-2" },
+      { runId: "draft" },
+      { runId: "resumed" },
+    ]);
+    await tick("done-1", "done-2", "draft", "resumed");
+    expect(disabled(row("draft"))).toBe(true);
+    expect(dialogButton("Trash 3 agents")).toBeTruthy();
+    const fleet = mixedFleet().map((candidate) =>
+      candidate.runId === "resumed"
+        ? { ...candidate, agentState: "working" as const, since: NOW - 1_000 }
+        : candidate
+    );
+    await publish(fleet, NOW + 1);
+    expect(row("resumed").getAttribute("data-drop")).toBe("working");
+    expect(ticked(row("resumed"))).toBe(false);
+    expect(disabled(row("resumed"))).toBe(true);
+    expect(row("resumed").textContent).toContain("Left out: it started working");
+    // Settled again, it stays out: it worked since the review read it.
+    await publish(
+      fleet.map((candidate) =>
+        candidate.runId === "resumed"
+          ? { ...candidate, agentState: "waiting" as const, since: NOW - 500 }
+          : candidate
+      ),
+      NOW + 2
+    );
+    // Out for good, for the reason it first left.
+    expect(row("resumed").getAttribute("data-drop")).toBe("working");
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 2 agents"));
+    });
+    await frames();
+    expect(canopy.trashBatch).toHaveBeenCalledTimes(1);
+    expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId).sort()).toEqual([
+      "done-1",
+      "done-2",
+    ]);
+    // Each goes held to the input it was trashed on, for main to check again.
+    expect(
+      canopy.trashBatch.mock.calls[0]![0].every((target) => target.unchanged !== undefined)
+    ).toBe(true);
+  });
+
+  it.each([
+    ["an approval", { waitingReason: "approval" as const }, "asking"],
+    ["a respawn", { spawnedAt: SPAWNED + 5 }, "respawned"],
+  ])("leaves out a ticked run on %s", async (_name, change, drop) => {
+    const canopy = await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await tick("done-1", "done-2");
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, ...change } : candidate
+      ),
+      NOW + 1
+    );
+    expect(row("done-2").getAttribute("data-drop")).toBe(drop);
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 1 agent"));
+    });
+    await frames();
+    expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
+  });
+
+  it("checks the input again at Trash, so a paste its screen can't show keeps the run", async () => {
+    const canopy = await open(mixedFleet());
+    let pasted = false;
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({
+        runId: target.runId,
+        state: "unknown" as const,
+        mark: { typedAt: pasted && target.runId === "done-2" ? Date.now() : NOW - 120_000 },
+      }))
+    );
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await tick("done-1", "done-2");
+    pasted = true;
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 2 agents"));
+    });
+    await frames();
+    expect(canopy.readInputLines).toHaveBeenCalledTimes(2);
+    expect(canopy.trashBatch.mock.calls[0]![0]).toEqual([
+      { runId: "done-1", spawnedAt: SPAWNED, unchanged: { typedAt: NOW - 120_000 } },
+    ]);
+  });
+
+  it("sends nothing when the input can't be read again at Trash", async () => {
+    const canopy = await open(mixedFleet());
+    await hand([{ runId: "done-1" }]);
+    await tick("done-1");
+    canopy.readInputLines.mockRejectedValueOnce(new Error("Too many requests"));
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 1 agent"));
+    });
+    await frames();
+    expect(canopy.trashBatch).not.toHaveBeenCalled();
+    expect(row("done-1").getAttribute("data-drop")).toBe("recheck");
+  });
+
+  it("keeps a dropped run out after what dropped it clears, and one at its own approval from the start", async () => {
+    const canopy = await open([
+      ...mixedFleet(),
+      finished("approving", { waitingReason: "approval", agentState: "waiting" }),
+    ]);
+    await hand([{ runId: "done-1" }, { runId: "done-2" }, { runId: "approving" }]);
+    expect(disabled(row("approving"))).toBe(true);
+    await tick("done-1", "done-2");
+    const asked = mixedFleet().map((candidate) =>
+      candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+    );
+    await publish(asked, NOW + 1);
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    // Answered from another window: the count is back where it was.
+    await publish(mixedFleet(), NOW + 2);
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    expect(ticked(row("done-2"))).toBe(false);
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 1 agent"));
+    });
+    await frames();
+    expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
+  });
+
+  it("keeps out a run dropped while the Trash-time read waits, though what dropped it cleared", async () => {
+    const canopy = await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await tick("done-1", "done-2");
+    let answer: (readings: CanopyInputLineReading[]) => void = () => {};
+    canopy.readInputLines.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 2 agents"));
+    });
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      answer(["done-1", "done-2"].map((runId) => ({ runId, state: "empty" as const, mark: {} })));
+    });
+    await frames();
+    expect(canopy.trashBatch.mock.calls[0]![0].map((target) => target.runId)).toEqual(["done-1"]);
+  });
+
+  it("reopens a review reset under it as of when the person first saw it, a paste since left out", async () => {
+    const canopy = await open(mixedFleet());
+    const paste: { at?: number } = {};
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({
+        runId: target.runId,
+        state: "unknown" as const,
+        mark: target.runId === "done-2" && paste.at !== undefined ? { typedAt: paste.at } : {},
+      }))
+    );
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    const firstSeen = useCanopyTrashReviewStore.getState().request?.openedAt;
+    expect(firstSeen).toBeDefined();
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+    paste.at = Date.now() + 1;
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: false });
+    });
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: true });
+    });
+    await frames();
+    expect(useCanopyTrashReviewStore.getState().request?.openedAt).toBe(firstSeen);
+    expect(row("done-2").getAttribute("data-drop")).toBe("typed");
+    expect(disabled(row("done-2"))).toBe(true);
+    expect(disabled(row("done-1"))).toBe(false);
+  });
+
+  it("keeps a run left out over a Decisions ask out when the review opens again, and not in the next hand-over", async () => {
+    await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    // Answered elsewhere: nothing in its terminal or its state says it was ever asked.
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: false });
+    });
+    await act(async () => {
+      useCanopyStore.setState({ isOpen: true });
+    });
+    await frames();
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    expect(disabled(row("done-2"))).toBe(true);
+    // Closed by the person: the next hand-over starts from nothing held.
+    await act(async () => {
+      fireEvent.click(dialogButton("Cancel"));
+    });
+    await frames();
+    await hand([{ runId: "done-2" }], 2);
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+    expect(disabled(row("done-2"))).toBe(false);
+  });
+
+  it("keeps a review's drops off a newer hand-over queued behind it", async () => {
+    await open(mixedFleet());
+    await hand([{ runId: "done-1" }, { runId: "done-2" }]);
+    await hand([{ runId: "done-2" }], 2);
+    await publish(
+      mixedFleet().map((candidate) =>
+        candidate.runId === "done-2" ? { ...candidate, questionAttention: 1 } : candidate
+      ),
+      NOW + 1
+    );
+    expect(row("done-2").getAttribute("data-drop")).toBe("asking");
+    await publish(mixedFleet(), NOW + 2);
+    await act(async () => {
+      fireEvent.click(dialogButton("Cancel"));
+    });
+    await frames();
+    expect(useCanopyTrashReviewStore.getState().request?.id).toBe(2);
+    expect(reviewRows()).toHaveLength(1);
+    expect(row("done-2").getAttribute("data-drop")).toBeNull();
+  });
+
+  it("goes back to the review, sending nothing, when every ticked run took input", async () => {
+    const canopy = await open(mixedFleet());
+    let typed = false;
+    canopy.readInputLines.mockImplementation(async (targets) =>
+      targets.map((target) => ({ runId: target.runId, state: typed ? "typed" : "empty", mark: {} }))
+    );
+    await hand([{ runId: "done-1" }]);
+    await tick("done-1");
+    typed = true;
+    await act(async () => {
+      fireEvent.click(dialogButton("Trash 1 agent"));
+    });
+    await frames();
+    expect(canopy.trashBatch).not.toHaveBeenCalled();
+    expect(row("done-1").getAttribute("data-drop")).toBe("typed");
+    expect(dialogButton("Trash 0 agents").getAttribute("aria-disabled")).toBe("true");
   });
 });

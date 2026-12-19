@@ -44,7 +44,6 @@ async function openOverflow(overflowIds: string[] = []) {
       canopyUrgentCount={0}
       agentObservations={[]}
       agentAttentionStates={new Map()}
-      canCopyTree={false}
       forgeStatsRef={{ current: null }}
       forgeProviderName={null}
       overflowActions={{}}

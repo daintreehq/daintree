@@ -23,6 +23,7 @@ import {
   beginAssistantPaneCreationQuit,
   forgetTrashedAssistantPane,
   isKeptAssistantPane,
+  keptCreationHolderOf,
   keptLocalRelayConversations,
   keptRemoteRelayConversations,
   noteLocalRelayCall,
@@ -1218,5 +1219,105 @@ describe("assistant worktree creations kept across a restart (#18318)", () => {
     await settle();
 
     expect(disk.worktrees()).toEqual({});
+  });
+});
+
+describe("whose conversation keeps a pane no hydrate has given back yet (#18407)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+
+  afterEach(() => {
+    _resetAssistantPaneCreationsForTests();
+    vi.useRealTimers();
+  });
+
+  const resumable = () => true;
+
+  it("names the conversation a record is kept under, for its own project only", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    await flush();
+
+    const second = startRun(disk);
+
+    expect(second.creatorOf("terminal", "t1")).toBeUndefined();
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBe(helpConversationKey("conv-1"));
+    expect(keptCreationHolderOf("t1", undefined, resumable)).toBe(helpConversationKey("conv-1"));
+    expect(keptCreationHolderOf("t1", "proj-2", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t-other", "proj-1", resumable)).toBeUndefined();
+    // Read from disk and not yet checked against the pointers this launch
+    // loaded: only a conversation they could resume holds it.
+    expect(keptCreationHolderOf("t1", "proj-1", (id) => id === "conv-2")).toBeUndefined();
+  });
+
+  it("asks nothing of the loaded pointers once a hydrate checked the records against them", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    first.record(bindHelp(first, "help-b", "conv-2"), [{ kind: "terminal", id: "t2" }], "proj-2");
+    await flush();
+
+    startRun(disk);
+    admitRestoredAssistantPanes("proj-1", [byHelp("t1")], new Set(["conv-2"]));
+
+    // conv-1 no pointer named: dropped. conv-2's record, kept for its own project's hydrate.
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t2", "proj-2", () => false)).toBe(helpConversationKey("conv-2"));
+  });
+
+  it("leaves a hydrated project's panes to the ledger, a row the hydrate didn't hand back included", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    await flush();
+
+    startRun(disk);
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBe(helpConversationKey("conv-1"));
+    admitRestoredAssistantPanes("proj-1", [], new Set(["conv-1"]));
+
+    expect(isKeptAssistantPane("t1")).toBe(true);
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+  });
+
+  it("names no relayed conversation whose day ran out, as a restore would give it nothing", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(
+      bindLocalRelay(first, "help-a", "conv-1"),
+      [{ kind: "terminal", id: "t1" }],
+      "proj-1"
+    );
+    first.record(
+      bindLocalRelay(first, "help-b", "conv-2"),
+      [{ kind: "terminal", id: "t2" }],
+      "proj-1"
+    );
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS - 60_000);
+    noteLocalRelayCall("conv-2");
+    await flush();
+    vi.setSystemTime(T0 + LOCAL_RELAY_CONVERSATION_RETENTION_MS + 60_000);
+
+    startRun(disk);
+
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
+    expect(keptCreationHolderOf("t2", "proj-1", resumable)).toBe(
+      relayConversationKey("local", "conv-2")
+    );
+  });
+
+  it("names nothing once the person trashed the pane", async () => {
+    const disk = makeDisk();
+    const first = startRun(disk);
+    first.record(bindHelp(first, "help-a", "conv-1"), [{ kind: "terminal", id: "t1" }], "proj-1");
+    await flush();
+
+    startRun(disk);
+    forgetTrashedAssistantPane("t1");
+
+    expect(keptCreationHolderOf("t1", "proj-1", resumable)).toBeUndefined();
   });
 });

@@ -20,6 +20,8 @@ vi.mock("@/clients", async (importOriginal) => {
   };
 });
 
+const PERSON = { source: "person" } as const;
+
 describe("writeTerminalInputOrFleet", () => {
   beforeEach(() => {
     writeMock.mockReset();
@@ -41,16 +43,16 @@ describe("writeTerminalInputOrFleet", () => {
   it("writes to the origin terminal when no fleet handler is registered", () => {
     writeTerminalInputOrFleet("t1", "hello");
 
-    expect(writeMock).toHaveBeenCalledWith("t1", "hello");
+    expect(writeMock).toHaveBeenCalledWith("t1", "hello", undefined);
   });
 
   it("does not single-write when the registered fleet handler accepts the input", () => {
     const handler = vi.fn(() => true);
     registerFleetInputBroadcastHandler(handler);
 
-    writeTerminalInputOrFleet("t1", "npm test\r");
+    writeTerminalInputOrFleet("t1", "npm test\r", PERSON);
 
-    expect(handler).toHaveBeenCalledWith("t1", "npm test\r");
+    expect(handler).toHaveBeenCalledWith("t1", "npm test\r", PERSON);
     expect(writeMock).not.toHaveBeenCalled();
   });
 
@@ -58,10 +60,10 @@ describe("writeTerminalInputOrFleet", () => {
     const handler = vi.fn(() => false);
     registerFleetInputBroadcastHandler(handler);
 
-    writeTerminalInputOrFleet("t1", "local-only");
+    writeTerminalInputOrFleet("t1", "local-only", PERSON);
 
-    expect(handler).toHaveBeenCalledWith("t1", "local-only");
-    expect(writeMock).toHaveBeenCalledWith("t1", "local-only");
+    expect(handler).toHaveBeenCalledWith("t1", "local-only", PERSON);
+    expect(writeMock).toHaveBeenCalledWith("t1", "local-only", PERSON);
   });
 
   it("unregisters only the active handler", () => {
@@ -74,7 +76,7 @@ describe("writeTerminalInputOrFleet", () => {
     writeTerminalInputOrFleet("t1", "still-fleet");
 
     expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledWith("t1", "still-fleet");
+    expect(second).toHaveBeenCalledWith("t1", "still-fleet", undefined);
     expect(writeMock).not.toHaveBeenCalled();
   });
 

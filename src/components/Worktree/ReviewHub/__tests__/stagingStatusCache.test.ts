@@ -39,7 +39,7 @@ describe("stagingStatusCache", () => {
       stagingStatus: getCachedStagingStatus(worktreePath),
     }));
     const listing = (...paths: string[]): StagingStatus =>
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only the sections the rule reads
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the sections the rule reads
       ({
         staged: paths.map((path) => ({ path, status: "modified", insertions: 1, deletions: 0 })),
         unstaged: [],

@@ -2213,7 +2213,7 @@ describe("rendererStoreOrchestrator", () => {
         extensionId: "acme",
       });
       try {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- plugin kinds sit outside the built-in kind union by design
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plugin kinds sit outside the built-in kind union by design
         const rec = {
           id: "rec",
           kind: "acme.records",
@@ -2265,7 +2265,7 @@ describe("rendererStoreOrchestrator", () => {
       const { getViewedMarkSources } = await import("../storeAccessors");
       const { beginStagingStatusRead, rememberStagingStatus, resetStagingStatusCacheForTests } =
         await import("@/components/Worktree/ReviewHub/stagingStatusCache");
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only identity is compared
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only identity is compared
       const status = { staged: [], unstaged: [] } as unknown as StagingStatus;
 
       try {

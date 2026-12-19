@@ -167,6 +167,24 @@ export const config: AgentConfig = {
   // the sign-in method saved in settings.json and only reads GEMINI_API_KEY
   // when that method is the key.
   account: { kind: "fixed" },
+  // GOOGLE_GEMINI_BASE_URL applies only to API-key auth, and an interactive
+  // start uses the sign-in method saved in Gemini's settings
+  // (geminicli.com/docs/reference/configuration).
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "gemini",
+        env: {
+          GOOGLE_GEMINI_BASE_URL: { baseUrl: "full" },
+          GEMINI_MODEL: { model: "default" },
+          GEMINI_CLI_CUSTOM_HEADERS: "",
+        },
+        keyEnv: "GEMINI_API_KEY",
+        note: "Used only when Gemini CLI signs in with an API key",
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "gemini",

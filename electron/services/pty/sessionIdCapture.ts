@@ -41,7 +41,9 @@ export interface SessionIdMatchOptions {
  * and the graceful teardown additionally uses it to stop escalating.
  */
 export type SessionIdMatch =
-  { kind: "none" } | { kind: "needs-boundary" } | { kind: "match"; sessionId: string };
+  | { kind: "none" }
+  | { kind: "needs-boundary" }
+  | { kind: "match"; sessionId: string };
 
 export type SessionIdMatcher = (raw: string, options: SessionIdMatchOptions) => SessionIdMatch;
 

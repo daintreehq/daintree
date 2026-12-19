@@ -683,9 +683,11 @@ export function createAllHostsRoute(ownHostId: HostId, hostIds: readonly HostId[
       forgetEarly();
       await Promise.allSettled([...hosts].map((hostId) => terminalFor(hostId).unwatchTerminal()));
     },
-    terminalInput: (mine, data) => {
+    terminalInput: (mine, data, typed) => {
       const watch = watchOf(mine);
-      return watch ? terminalFor(watch.hostId).terminalInput(watch.raw, data) : Promise.resolve();
+      return watch
+        ? terminalFor(watch.hostId).terminalInput(watch.raw, data, typed)
+        : Promise.resolve();
     },
     terminalResize: (mine, cols, rows) => {
       const watch = watchOf(mine);

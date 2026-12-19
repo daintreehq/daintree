@@ -37,6 +37,7 @@ const OTHER = "term-other";
 const SHELL = "term-shell";
 const MINE = "term-mine";
 const ASSISTANT = "term-assistant";
+const HELD = "term-held";
 
 const TOOLS = ["terminal.closeOwned", "terminal.closeMany"];
 
@@ -58,6 +59,28 @@ function atPrompt(extra: Partial<WorkerSteerRecord> = {}): WorkerSteerRecord {
     lastStateChange: 1_000,
     hasPty: true,
     ...extra,
+  };
+}
+
+/** A held pane's row, as its project's `terminal.list` reports it (#18406). */
+function heldRow(id: string, restored: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id,
+    kind: "terminal",
+    worktreeId: null,
+    title: "Review the auth change",
+    location: "grid",
+    agentId: "claude",
+    agentState: null,
+    isInputLocked: false,
+    isFocused: false,
+    restored: {
+      at: 5_000,
+      disposition: "held",
+      heldReason: "host-ended-uncleanly",
+      lastSeen: { agentState: "working", at: 4_000 },
+      ...restored,
+    },
   };
 }
 
@@ -84,9 +107,14 @@ function harness(
     global?: boolean;
     answer?: ViewlessApprovalDecision;
     refuseWrite?:
-      { code: string; message: string } | (() => { code: string; message: string } | null);
+      | { code: string; message: string }
+      | (() => { code: string; message: string } | null);
     readCloseWorktrees?: SessionServerDeps["readCloseWorktrees"];
     readClosedPaneWorktrees?: SessionServerDeps["readClosedPaneWorktrees"];
+    /** The pty-host is there to ask, so a held pane with no process can be read (#18406). */
+    ptyAvailable?: boolean;
+    /** The host reads each closed process, and `terminal.waitForExit` is offered (#18471). */
+    exits?: Pick<SessionServerDeps, "readClosedPanelProcess" | "waitForClosedPanelExits">;
   } = {}
 ) {
   const records = new Map<string, WorkerSteerRecord>([
@@ -110,7 +138,10 @@ function harness(
     [MINE, 1],
     [ASSISTANT, 1],
   ]);
+  // The project's panels as its view lists them: only the held ones are read from here.
+  const panels = new Map<string, Record<string, unknown>>([[HELD, heldRow(HELD)]]);
   const steer = new GlobalWorkerSteer({
+    isPtyAvailable: () => options.ptyAvailable === true,
     getTerminalProjectId: (id) => (records.has(id) ? PROJECT : null),
     getLiveGeneration: (id) => generations.get(id) ?? null,
     isAssistantTerminal: (id) => id === ASSISTANT,
@@ -143,15 +174,46 @@ function harness(
       _ask: Parameters<NonNullable<NonNullable<SessionServerDeps["relay"]>["askClose"]>>[1]
     ): Promise<ViewlessApprovalDecision> => options.answer ?? APPROVED
   );
-  const dispatchAction = vi.fn(async (_id: string, args: unknown) => ({
-    result: {
-      ok: true as const,
-      result: { closedIds: [(args as { terminalId: string }).terminalId] },
-    },
-  }));
+  // Run just before the view checks a held pane's hold, as a start landing then would.
+  const beforeHeldClose = vi.fn((_terminalId: string) => {});
+  const dispatchAction = vi.fn(async (id: string, args: unknown) => {
+    const { terminalId } = args as { terminalId: string };
+    if (id === "terminal.list") {
+      // As the view lists: with no location, the trash and the background are left out.
+      const row = panels.get(terminalId);
+      const everywhere = (args as { location?: string }).location === "all";
+      const listed =
+        row !== undefined &&
+        (everywhere || !["trash", "background"].includes(String(row.location)));
+      return { result: { ok: true as const, result: { terminals: listed ? [row] : [] } } };
+    }
+    if (id === "terminal.closeOwned") {
+      beforeHeldClose(terminalId);
+      const { held } = args as { held: { reason: string; restoredAt: number } };
+      const restored = panels.get(terminalId)?.restored as
+        | { disposition: string; heldReason?: string; at: number }
+        | undefined;
+      const stillHeld =
+        restored?.disposition === "held" &&
+        restored.heldReason === held.reason &&
+        restored.at === held.restoredAt;
+      if (stillHeld) panels.delete(terminalId);
+      return {
+        result: { ok: true as const, result: { closedIds: stillHeld ? [terminalId] : [] } },
+      };
+    }
+    return { result: { ok: true as const, result: { closedIds: [terminalId] } } };
+  });
   const deps = fakeDeps({
     sessionStore: store,
-    requestManifest: vi.fn().mockResolvedValue(TOOLS.map(makeManifestEntry)),
+    requestManifest: vi
+      .fn()
+      .mockResolvedValue([
+        ...TOOLS.map(makeManifestEntry),
+        ...(options.exits !== undefined
+          ? [{ ...makeManifestEntry("terminal.waitForExit"), kind: "command", danger: "safe" }]
+          : []),
+      ]),
     dispatchAction: dispatchAction as unknown as SessionServerDeps["dispatchAction"],
     relay: {
       shellName: "studio-01",
@@ -170,8 +232,25 @@ function harness(
     ...(options.readClosedPaneWorktrees !== undefined
       ? { readClosedPaneWorktrees: options.readClosedPaneWorktrees }
       : {}),
+    ...options.exits,
   });
-  return { deps, store, owner, records, screens, generations, askClose, dispatchAction };
+  return {
+    deps,
+    store,
+    owner,
+    records,
+    screens,
+    generations,
+    panels,
+    askClose,
+    dispatchAction,
+    beforeHeldClose,
+  };
+}
+
+/** The calls that would close something, leaving out the reads of the project's panels. */
+function closeCalls(dispatchAction: ReturnType<typeof harness>["dispatchAction"]) {
+  return dispatchAction.mock.calls.filter(([id]) => id !== "terminal.list");
 }
 
 async function serve(deps: SessionServerDeps) {
@@ -192,10 +271,26 @@ function relayed(name: string, args: Record<string, unknown>) {
 
 /** A batch's per-item answers, as its text carries them. */
 function batchAnswer(result: { content: unknown }): {
-  results: Array<{ target: string; ok: boolean; error?: { code?: string } }>;
+  results: Array<{ target: string; ok: boolean; error?: { code?: string }; result?: unknown }>;
 } {
   const [first] = result.content as Array<{ text: string }>;
   return JSON.parse(first!.text);
+}
+
+/** A host that sees every closed process still in the trash, and whose waits find it running. */
+function exitsOf() {
+  return {
+    readClosedPanelProcess: vi.fn(async (terminalId: string) => ({
+      terminalId,
+      exited: false,
+      trashExpiresAt: 90_000,
+    })),
+    waitForClosedPanelExits: vi.fn<NonNullable<SessionServerDeps["waitForClosedPanelExits"]>>(
+      async (targets) => ({
+        processes: targets.map(({ terminalId }) => ({ terminalId, outcome: "running" as const })),
+      })
+    ),
+  };
 }
 
 describe("the global Assistant closing an agent it didn't launch (#16750)", () => {
@@ -316,7 +411,7 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
   });
 
   it("settles a record its own launch of the very run made while it asked", async () => {
-    const h = harness();
+    const h = harness({ exits: exitsOf() });
     h.askClose.mockImplementationOnce(async () => {
       h.store.resourceOwnership.record(h.owner, [{ kind: "terminal", id: WORKER }]);
       h.store.workerCreations.note(h.owner, [WORKER]);
@@ -329,6 +424,32 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
     expect(result.isError).toBeFalsy();
     expect(h.store.resourceOwnership.get(h.owner, "terminal", WORKER)).toBeUndefined();
     expect(h.store.resourceOwnership.closedRecord(h.owner, WORKER)?.launchGeneration).toBe(4);
+    // That run was the caller's, so its process can be waited on.
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      processes: [{ terminalId: WORKER, waitable: true }],
+    });
+  });
+
+  it.each([
+    ["this very run, restored since, as waitable", 4, true],
+    ["an earlier run under the id as not waitable", 3, false],
+  ])("reports a receipt it already held for %s (#18471)", async (_what, generation, waitable) => {
+    const h = harness({ exits: exitsOf() });
+    // What its own close of the id left before the run was handed back.
+    h.store.resourceOwnership.noteClosed(h.owner, [
+      { terminalId: WORKER, launchGeneration: generation },
+    ]);
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: WORKER }));
+
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+      processes: [{ terminalId: WORKER, waitable }],
+    });
+    // A global close writes nothing over it.
+    expect(h.store.resourceOwnership.closedRecord(h.owner, WORKER)?.launchGeneration).toBe(
+      generation
+    );
   });
 
   it("leaves a record it can't tie to the run it closed", async () => {
@@ -523,6 +644,47 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
       [MINE, true, undefined],
       [OTHER, true, undefined],
     ]);
+  });
+
+  it("says which closed processes it can wait on, and waits on only those (#18471)", async () => {
+    const exits = exitsOf();
+    const { deps } = harness({ exits });
+    const server = await serve(deps);
+
+    const closed = await callTool(
+      server,
+      relayed("terminal.closeMany", { terminalIds: [MINE, WORKER] })
+    );
+
+    expect(closed.isError).toBeFalsy();
+    const processesOf = (results: Array<{ result?: unknown }>) =>
+      results.map(({ result }) => (result as { processes?: unknown }).processes);
+    const expected = [
+      [{ terminalId: MINE, exited: false, trashExpiresAt: 90_000, waitable: true }],
+      [{ terminalId: WORKER, exited: false, trashExpiresAt: 90_000, waitable: false }],
+    ];
+    expect(processesOf(batchAnswer(closed).results)).toEqual(expected);
+    expect(
+      processesOf((closed.structuredContent as { results: Array<{ result?: unknown }> }).results)
+    ).toEqual(expected);
+
+    // The handed-back worker refuses the whole wait, as any id it didn't close does.
+    const both = await callTool(
+      server,
+      relayed("terminal.waitForExit", { terminalIds: [MINE, WORKER], endGrace: true })
+    );
+    expect(toolErrorPayload(both).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(exits.waitForClosedPanelExits).not.toHaveBeenCalled();
+
+    const mine = await callTool(
+      server,
+      relayed("terminal.waitForExit", { terminalIds: [MINE], timeoutMs: 0 })
+    );
+    expect(mine.isError).toBeFalsy();
+    expect(exits.waitForClosedPanelExits).toHaveBeenCalledExactlyOnceWith(
+      [{ terminalId: MINE, launchGeneration: 1 }],
+      expect.objectContaining({ timeoutMs: 0, endGrace: false })
+    );
   });
 
   it("keeps a batch item on the admission its question read, whatever the ledger says later", async () => {
@@ -823,5 +985,244 @@ describe("the global Assistant closing an agent it didn't launch (#16750)", () =
       const [, ask] = h.askClose.mock.calls[0]!;
       expect(ask.lines.join("\n")).not.toContain("—");
     });
+  });
+});
+
+describe("the global Assistant closing a held pane (#18406)", () => {
+  const REASONS = [
+    "host-ended-uncleanly",
+    "held-on-restart",
+    "held-by-plugin",
+    "destination-unavailable",
+    "resume-deferred",
+    "session-unresolved",
+    "sibling-owns-session-id",
+    "sibling-owns-resume-latest-slot",
+    "a-reason-a-later-release-adds",
+  ];
+
+  it.each(REASONS)("closes a pane held for %s once the person says yes", async (heldReason) => {
+    const h = harness({ ptyAvailable: true });
+    h.panels.set(HELD, heldRow(HELD, { heldReason }));
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(result.isError).toBeFalsy();
+    expect(h.askClose).toHaveBeenCalledTimes(1);
+    const [, ask] = h.askClose.mock.calls[0]!;
+    expect(ask).toMatchObject({
+      actionId: "terminal.close",
+      args: { terminalId: HELD },
+      subject: "Review the auth change",
+      closeClass: "requires-person",
+    });
+    expect(ask.lines.join("\n")).toMatch(/^Agent: Claude[^\n]*, held on restart: /m);
+    expect(ask.lines.join("\n")).not.toContain("input box");
+    expect(closeCalls(h.dispatchAction)).toEqual([
+      [
+        "terminal.closeOwned",
+        { terminalId: HELD, held: { reason: heldReason, restoredAt: 5_000 } },
+        false,
+        undefined,
+        CALL_ID,
+      ],
+    ]);
+    const [first] = result.content as Array<{ text: string }>;
+    expect(JSON.parse(first!.text)).toMatchObject({ closedIds: [HELD] });
+    expect(h.store.resourceOwnership.closedRecord(h.owner, HELD)).toBeUndefined();
+    expect(h.deps.appendAuditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolId: "terminal.closeOwned",
+        admission: "global-close",
+        confirmationDecision: "approved",
+      })
+    );
+  });
+
+  it("says what was last seen before the hold, and when", async () => {
+    const h = harness({ ptyAvailable: true });
+    const server = await serve(h.deps);
+
+    await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    const [, ask] = h.askClose.mock.calls[0]!;
+    expect(ask.lines.join("\n")).toContain(
+      "Daintree ended uncleanly while it ran; last seen working since 1970-01-01 00:00 UTC"
+    );
+  });
+
+  it.each([
+    ["the confirmations preference skips", SKIPPED, CONFIRMATION_REQUIRED_CODE],
+    ["the person declines", { decision: "rejected" as const }, USER_REJECTED_CODE],
+    ["nobody answers in time", { decision: "timeout" as const }, CONFIRMATION_TIMEOUT_CODE],
+  ])("closes nothing when %s", async (_how, answer, code) => {
+    const h = harness({ ptyAvailable: true, answer });
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(toolErrorPayload(result).code).toBe(code);
+    expect(closeCalls(h.dispatchAction)).toEqual([]);
+    expect(h.panels.has(HELD)).toBe(true);
+  });
+
+  it.each([
+    ["it gained a process", (h: ReturnType<typeof harness>) => h.generations.set(HELD, 1)],
+    [
+      "it was started and left the hold",
+      (h: ReturnType<typeof harness>) =>
+        h.panels.set(HELD, { ...heldRow(HELD), restored: { at: 5_000, disposition: "resume" } }),
+    ],
+    [
+      "a later restore held it again",
+      (h: ReturnType<typeof harness>) => h.panels.set(HELD, heldRow(HELD, { at: 9_000 })),
+    ],
+    [
+      "it was moved to the trash",
+      (h: ReturnType<typeof harness>) =>
+        h.panels.set(HELD, { ...heldRow(HELD), location: "trash" }),
+    ],
+  ])("closes nothing when %s while the question was out", async (_what, change) => {
+    const h = harness({ ptyAvailable: true });
+    h.askClose.mockImplementationOnce(async () => {
+      change(h);
+      return APPROVED;
+    });
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+    const missing = await callTool(
+      server,
+      relayed("terminal.closeOwned", { terminalId: "term-nope" })
+    );
+
+    expect(h.askClose).toHaveBeenCalledTimes(1);
+    expect(toolErrorPayload(result).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(toolErrorPayload(result).message.replace(HELD, "<id>")).toBe(
+      toolErrorPayload(missing).message.replace("term-nope", "<id>")
+    );
+    expect(closeCalls(h.dispatchAction)).toEqual([]);
+  });
+
+  it("closes nothing when the pane is started as the close reaches its view", async () => {
+    const h = harness({ ptyAvailable: true });
+    h.beforeHeldClose.mockImplementationOnce((terminalId) => {
+      h.panels.set(terminalId, {
+        ...heldRow(terminalId),
+        restored: { at: 5_000, disposition: "resume" },
+      });
+    });
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(toolErrorPayload(result).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(closeCalls(h.dispatchAction)).toHaveLength(1);
+    expect(h.panels.has(HELD)).toBe(true);
+  });
+
+  it("closes a held pane sent to the background", async () => {
+    const h = harness({ ptyAvailable: true });
+    h.panels.set(HELD, { ...heldRow(HELD), location: "background" });
+    const server = await serve(h.deps);
+
+    const result = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(result.isError).toBeFalsy();
+    expect(h.askClose).toHaveBeenCalledTimes(1);
+    expect(h.panels.has(HELD)).toBe(false);
+  });
+
+  it("asks nothing about a held pane that starts while its listing is read", async () => {
+    const h = harness({ ptyAvailable: true });
+    const listing = h.dispatchAction.getMockImplementation()!;
+    h.dispatchAction.mockImplementationOnce(async (id, args) => {
+      const answer = await listing(id, args);
+      h.generations.set(HELD, 1);
+      return answer;
+    });
+    const server = await serve(h.deps);
+
+    const refused = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(toolErrorPayload(refused).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(h.askClose).not.toHaveBeenCalled();
+    expect(closeCalls(h.dispatchAction)).toEqual([]);
+  });
+
+  it("refuses a held pane as any miss while the pty-host can't be asked", async () => {
+    const h = harness({ ptyAvailable: false });
+    const server = await serve(h.deps);
+
+    const refused = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+
+    expect(toolErrorPayload(refused).code).toBe(RESOURCE_NOT_OWNED_CODE);
+    expect(h.askClose).not.toHaveBeenCalled();
+    expect(h.dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("says in its refusal that a held pane is within reach, the same for every id", async () => {
+    const h = harness({ ptyAvailable: true });
+    h.panels.set(HELD, { ...heldRow(HELD), location: "trash" });
+    const server = await serve(h.deps);
+
+    const trashed = await callTool(server, relayed("terminal.closeOwned", { terminalId: HELD }));
+    const missing = await callTool(
+      server,
+      relayed("terminal.closeOwned", { terminalId: "term-nope" })
+    );
+
+    expect(toolErrorPayload(trashed).message).toContain("restore held with no process");
+    expect(toolErrorPayload(trashed).message.replace(HELD, "<id>")).toBe(
+      toolErrorPayload(missing).message.replace("term-nope", "<id>")
+    );
+    expect(h.askClose).not.toHaveBeenCalled();
+  });
+
+  it("asks once about a batch mixing held and live panes, and only the person answers it", async () => {
+    const h = harness({ ptyAvailable: true });
+    const server = await serve(h.deps);
+
+    const result = await callTool(
+      server,
+      relayed("terminal.closeMany", { terminalIds: [WORKER, HELD, MINE] })
+    );
+
+    expect(h.askClose).toHaveBeenCalledTimes(1);
+    const [, ask] = h.askClose.mock.calls[0]!;
+    expect(ask.closeClass).toBe("requires-person");
+    const lines = ask.lines.join("\n");
+    expect(lines).toMatch(new RegExp(`\\(${WORKER}\\): [^,]+, waiting at its prompt$`, "m"));
+    expect(lines).toMatch(new RegExp(`\\(${HELD}\\): [^,]+, held on restart: `));
+    expect(lines).toContain("The held ones have no process behind them");
+    expect(batchAnswer(result).results.map(({ target, ok }) => [target, ok])).toEqual([
+      [WORKER, true],
+      [HELD, true],
+      [MINE, true],
+    ]);
+    expect(
+      closeCalls(h.dispatchAction).map(([id, args]) => [
+        id,
+        (args as { terminalId: string }).terminalId,
+      ])
+    ).toEqual([
+      ["terminal.close", WORKER],
+      ["terminal.closeOwned", HELD],
+      ["terminal.close", MINE],
+    ]);
+  });
+
+  it("closes nothing of a mixed batch the confirmations preference tried to answer", async () => {
+    const h = harness({ ptyAvailable: true, answer: SKIPPED });
+    const server = await serve(h.deps);
+
+    const result = await callTool(
+      server,
+      relayed("terminal.closeMany", { terminalIds: [WORKER, HELD, MINE] })
+    );
+
+    expect(toolErrorPayload(result).code).toBe(CONFIRMATION_REQUIRED_CODE);
+    expect(closeCalls(h.dispatchAction)).toEqual([]);
   });
 });

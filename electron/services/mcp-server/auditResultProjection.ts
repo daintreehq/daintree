@@ -438,6 +438,15 @@ const AUDIT_RESULT_PROJECTIONS: ReadonlyMap<string, (result: unknown) => unknown
     },
   ],
   [
+    "host.reviewTrash",
+    // Whether Canopy took it; the answer carries nothing else (#18494).
+    (result) => {
+      const record = asRecord(result);
+      if (record === null) return { status: "unrecognized" };
+      return { outcome: fromSet(record.outcome, HOST_OUTCOMES) };
+    },
+  ],
+  [
     "host.startAgentSignIn",
     // What became of it, never anything its terminal showed (#18197).
     (result) => {
@@ -478,6 +487,18 @@ const AUDIT_RESULT_PROJECTIONS: ReadonlyMap<string, (result: unknown) => unknown
   ["host.status", projectHostStatus],
   ["plugin.capturePanel", projectPanelCapture],
   ["project.runCommand", projectCommandRun],
+  // Which scope, never the words (#18415): the person can remove a preference
+  // in Settings, and the audit must not keep what they removed.
+  [
+    "assistant.keepPreference",
+    (result) => {
+      const record = asRecord(result);
+      return {
+        scope: record?.scope === "global" || record?.scope === "project" ? record.scope : null,
+        alreadyKept: record?.alreadyKept === true,
+      };
+    },
+  ],
 ]);
 
 /** The value to summarize for `toolId`'s audit record: its projection when it has one, else the result as is. */
@@ -495,6 +516,14 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
   string,
   (args: unknown) => unknown
 >([
+  [
+    "assistant.keepPreference",
+    // Its length, never the preference (#18415).
+    (args) => {
+      const record = asRecord(args);
+      return { chars: typeof record?.text === "string" ? record.text.length : null };
+    },
+  ],
   [
     "host.watch",
     // What was watched for and for how long, never the note.
@@ -533,6 +562,17 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
   ],
   ["host.bringBack", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
   ["host.sshHostKeys", (args) => ({ hostId: auditHostId(asRecord(args)?.hostId) })],
+  [
+    "host.reviewTrash",
+    // How many runs it named, never which (#18494).
+    (args) => {
+      const record = asRecord(args);
+      return {
+        hostId: auditHostId(record?.hostId),
+        runs: Array.isArray(record?.runs) ? record.runs.length : null,
+      };
+    },
+  ],
   [
     "host.startAgentSignIn",
     // The host when it is id-shaped, and the agent only by an id the registry
@@ -581,6 +621,8 @@ const AUDIT_ARGS_PROJECTIONS: ReadonlyMap<string, (args: unknown) => unknown> = 
         hostId: auditHostId(record?.hostId),
         projectQuery: typeof record?.projectQuery === "string",
         projectCursor: typeof record?.projectCursor === "string",
+        // A call that took a reading of this machine (#18475), not a passive listing.
+        sampleLocalLoad: record?.sampleLocalLoad === true,
       };
     },
   ],

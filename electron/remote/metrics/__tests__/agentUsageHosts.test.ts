@@ -75,6 +75,39 @@ describe("shellClockOffset and onShellClock", () => {
     );
   });
 
+  it("moves only an Antigravity reading's age, leaving each window's reset as agy sent it, with its names made safe (#18414)", () => {
+    const reading: AgentUsageReading = {
+      agentId: "antigravity",
+      accountNames: [],
+      isDefault: true,
+      resetsAt: null,
+      observedAt: 9_000_000,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini\u202e Models",
+            windows: [{ window: "weekly", usedPercent: 67, resetsAt: 10_000_000 }],
+          },
+        ],
+      },
+    };
+    const placed = onShellClock(reading, -60_000);
+    expect(placed).toEqual({
+      ...reading,
+      observedAt: 8_940_000,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini Models",
+            windows: [{ window: "weekly", usedPercent: 67, resetsAt: 10_000_000 }],
+          },
+        ],
+      },
+    });
+  });
+
   it("takes the host's own times when a summary came with no receipt", () => {
     expect(shellClockOffset({ sampledAt: 5_000_000 }, null)).toBe(0);
   });
@@ -151,7 +184,16 @@ describe("createAgentUsageHostsSource", () => {
     h.report("vps", [codex]);
     h.report("mini", [codex]);
     const source = createAgentUsageHostsSource(h.deps);
-    expect(source.list()).toEqual([{ hostId: "vps", hostName: "Build VPS", readings: [codex] }]);
+    // With the placement and the host's own sample time, which a sidebar clear is judged by (#18425).
+    expect(source.list()).toEqual([
+      {
+        hostId: "vps",
+        hostName: "Build VPS",
+        readings: [codex],
+        clockOffset: 0,
+        sampledAt: 9_100_000,
+      },
+    ]);
 
     // A summary from a link that has since closed says nothing about the host now.
     h.report("vps", [codex], false);

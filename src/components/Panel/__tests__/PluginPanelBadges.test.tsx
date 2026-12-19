@@ -29,7 +29,7 @@ function registerKind(id: string, extensionId: string, hasPty = false): void {
 
 function seedPanel(panel: { kind: string; pluginPanelKindId?: string }): void {
   usePanelStore.setState({
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: { [PANEL_ID]: { id: PANEL_ID, title: "Panel", ...panel } as never },
   });
 }

@@ -10,6 +10,7 @@ import { WORKTREE_CUSTOM_TITLE_MAX_LENGTH } from "@shared/utils/worktreeCustomTi
 import { REVIEW_READINESS_ITEM_IDS } from "@/components/Worktree/ReviewHub/reviewReadinessItemIds";
 import { findReviewHubMarkTarget } from "@/components/Worktree/ReviewHub/reviewHubMarkTargets";
 import { fileBrowserArgsSchema, fileBrowserPanelArgsSchema } from "./worktreeContextActionArgs";
+import { FILE_BROWSER_NO_FOLDER_ERROR, resolveAmbientWorktree } from "@/lib/fileBrowserTarget";
 import type {
   WorktreeContextActionRunArgs,
   WorktreeContextActionRunId,
@@ -114,19 +115,23 @@ const reviewReadinessResultSchema = z.object({
  * project can open its own root (#11482).
  */
 function fileBrowserIsReady(ctx: ActionContext): boolean {
-  // Resolvability, not mere presence: a stale id whose worktree is gone
-  // now makes `run` throw, so a readiness check that only tested for a
-  // non-empty string would enable a row that cannot open anything.
-  const contextWorktreeId = ctx.focusedWorktreeId ?? ctx.activeWorktreeId;
-  if (contextWorktreeId !== undefined) {
-    // `OrNull`, not `getCurrentViewStore`: that one throws before the
-    // worktree provider mounts, and the action manifest is listed in
-    // exactly that window — the throw would disable the row rather than
-    // answer it.
-    const worktrees = getCurrentViewStoreOrNull()?.getState().worktrees;
-    return worktrees ? worktrees.has(contextWorktreeId) : false;
-  }
-  return Boolean(ctx.projectPath ?? ctx.scratchPath);
+  // Resolvability, not mere presence: `run` throws for a target that's still
+  // loading or has nothing live to fall back to, so a readiness check that
+  // only tested for a non-empty id would enable a row that opens nothing. A
+  // deleted target with a live worktree to go to is ready (#18436).
+  // `OrNull`, not `getCurrentViewStore`: that one throws before the worktree
+  // provider mounts, and the action manifest is listed in exactly that
+  // window — the throw would disable the row rather than answer it.
+  const view = getCurrentViewStoreOrNull()?.getState() ?? null;
+  const target = resolveAmbientWorktree(
+    ctx.focusedWorktreeId,
+    ctx.activeWorktreeId,
+    view,
+    // Readiness only asks whether anything live is left to go to.
+    () => view?.worktrees.keys().next().value ?? null
+  );
+  if (target.kind === "none") return Boolean(ctx.projectPath ?? ctx.scratchPath);
+  return target.kind === "live";
 }
 
 /** The open Review Hub the context means: a dialog's, else the focused grid panel's. */
@@ -166,13 +171,12 @@ export function registerWorktreeContextActions(
       kind: "command",
       danger: "safe",
       scope: "renderer",
-      // Completion feedback is a transient tooltip pinned to the toolbar's Copy
-      // context button (announceCopyTreeCopy), which a shortcut hint on that
-      // same button would sit directly on top of. 219e2908f already dismissed
-      // the hint for exactly this overlap back when the result showed in a
-      // forced tooltip. The hint only fires for source "user", so this costs
-      // the toolbar and palette routes nothing the completion notice doesn't
-      // already cover, and the keybinding route never raised one (#11735).
+      // Completion feedback is a toast (announceCopyTreeCopy), and a shortcut
+      // hint would land in the same corner beside it. 219e2908f dismissed the
+      // hint for this overlap back when the result showed in a forced
+      // tooltip. The hint only fires for source "user", so this costs the
+      // palette route nothing the completion notice doesn't already cover,
+      // and the keybinding route never raised one (#11735).
       suppressShortcutHint: true,
       argsSchema: z
         .object({
@@ -461,7 +465,7 @@ export function registerWorktreeContextActions(
       palette: {
         mode: "requireContext",
         isReady: fileBrowserIsReady,
-        reason: "No folder to browse",
+        reason: FILE_BROWSER_NO_FOLDER_ERROR,
       },
       argsSchema: fileBrowserPanelArgsSchema,
       run: (args, ctx) =>

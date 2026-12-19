@@ -45,11 +45,18 @@ import {
   endsOnChoiceSelector,
   endsOnDrawnSelector,
   endsOnWorkingDialog,
+  hasLiveRequestStatus,
   hasWorkingDialog,
+  showsLiveRequest,
   WAITING_REASON_CHECKLIST_ROWS,
   WAITING_REASON_SCAN_LINE_COUNT,
 } from "./pty/WaitingReasonClassifier.js";
-import { inputRowShapeFor, readInputRow } from "./pty/inputRowEvidence.js";
+import {
+  SELECTOR_ROW,
+  endsOnEmptyBand,
+  inputRowShapeFor,
+  readInputRow,
+} from "./pty/inputRowEvidence.js";
 import { CpuHighStateTracker } from "./pty/CpuHighStateTracker.js";
 import { WaitingWatchdog } from "./pty/WaitingWatchdog.js";
 import type { ApprovalKind, WaitingReason } from "../../shared/types/agent.js";
@@ -72,8 +79,31 @@ const SIMPLE_COMPLETION_MIN_QUIET_MS = 1500;
 // resize/focus-triggered redraw) to land before a frame is latched.
 const SIMPLE_SNAPSHOT_SETTLE_MS = 1000;
 const SIMPLE_SNAPSHOT_MIN_INTERVAL_MS = 250;
+// A running clock (1:05, 0:00:31) as a selector draws it beside its choices.
+const CHOICE_CLOCK_RE = /\b\d{1,2}(?::\d{2}){1,2}\b/;
+// How long a clock tick stays the reading without another: a once-a-second
+// clock and a slow poll, with room for a late frame.
+const CHOICE_CLOCK_LIVE_MS = 2500;
+const CHOICE_CLOCKS_RE = new RegExp(CHOICE_CLOCK_RE.source, "g");
+
+function maskClocks(row: string): string {
+  return row.replace(CHOICE_CLOCKS_RE, "#");
+}
+
+/** The one row that differs between two reads of the screen: -1 for none, -2 for more than one. */
+function onlyChangedRow(before: string[], after: string[]): number {
+  if (before.length !== after.length) return -2;
+  let changed = -1;
+  for (let i = 0; i < after.length; i++) {
+    if (before[i] === after[i]) continue;
+    if (changed !== -1) return -2;
+    changed = i;
+  }
+  return changed;
+}
 // Above the hysteresis threshold, so moving an agent misread as waiting back to busy is never dropped.
 const WORKING_DIALOG_CONFIDENCE = 0.95;
+const LIVE_REQUEST_CONFIDENCE = 0.95;
 // Idle-agent polling backoff (#10906). Once a simple-output agent has settled
 // into idle and stayed silent this long, drop the polling cadence to
 // FSM_IDLE_BACKOFF_POLLING_INTERVAL_MS so a prompt sitting idle for an hour
@@ -240,6 +270,13 @@ export interface ActivityStateMetadata {
    * by when the record was already waiting and the FSM drops it.
    */
   readAt?: number;
+  /**
+   * An idle agent's `approval` held over a screen that no longer reads as a
+   * dialog (true), such as one closed onto a draft, or a dialog read there
+   * again (false) (#18538). Changes no state: the reading stays at approval
+   * for the send gate, and only input provenance stops calling it a dialog.
+   */
+  approvalHeld?: boolean;
 }
 
 /** What a settle read off the screen, as its idle report carries it. */
@@ -251,8 +288,6 @@ const WHOLE_VIEWPORT_ROWS = 1000;
 /** The most rows an input row's block runs to: its frame and the footer rows under it. */
 const DRAWN_COMPOSER_BLOCK_ROWS = 8;
 
-/** A selector's row: a highlighted one or a numbered or lettered option, as a footer row never is. */
-const SELECTOR_ROW = /^\s*(?:[❯›▶➜→●>]\s*\S|(?:\d+|[A-Za-z])[.)]\s)/;
 /** A row's box borders, drawn on both sides of a dialog's rows. */
 const BOX_EDGES = /^\s*[│┃║]|[│┃║]\s*$/g;
 
@@ -309,6 +344,32 @@ export class ActivityMonitor {
   // Stays 0 — and thus inert — for any monitor whose volume detector never
   // fires, so non-agent and unconfigured paths are unaffected.
   private lastSimpleOutputVolumeAt = 0;
+  // A selector that ends the screen while only a clock on it runs, such as
+  // Claude Code's permission request counting down to its expiry (#18515):
+  // the polled frame it was read from, its rows, and whether the last change
+  // to them was only a clock, and when. A read the tick explains drains the
+  // byte floor, since every byte before it moved only the clock; a floor fire
+  // after it is held until the next read says whether it was more than that.
+  private choiceClockFrame: VisibleContentSnapshot | undefined;
+  private choiceClockRows: string[] | undefined;
+  private choiceClockTick = false;
+  private choiceClockTickAt = 0;
+  // The last read found the text exactly as the one before it.
+  private choiceClockSameText = false;
+  // When the screen last changed by more than the clock, and the last byte a
+  // tick was confirmed to account for: the idle reread's quiet runs from the
+  // first while nothing came after the second.
+  private choiceClockSince = 0;
+  private choiceClockDataAt = 0;
+  // A byte-floor fire held while the clock moved, released if a read shows
+  // the screen changed by more than the clock, and dropped once a read that
+  // shows only the clock was taken after its chunk parsed.
+  private heldVolumeFireAt = 0;
+  private heldVolumeFireChunk = 0;
+  // Chunks handed to `onData`, and chunks the mirror has reported parsed:
+  // both backends report every chunk, in order, once it has parsed.
+  private receivedChunks = 0;
+  private parsedChunks = 0;
   private readonly highOutputDetector: HighOutputDetector;
   private readonly workingSignalDebouncer: WorkingSignalDebouncer;
   // Dedicated debouncer for the idle-state cosmetic-redraw recovery path
@@ -336,6 +397,9 @@ export class ActivityMonitor {
   // read again once it settles past that read.
   private idleWaitingReason: WaitingReason | undefined;
   private idleApprovalKind: ApprovalKind | undefined;
+  // Whether that approval was last published as held over a screen that no
+  // longer reads as a dialog (#18538).
+  private approvalHeldSent = false;
   private waitingReasonReadAt = 0;
   // Whether that reading showed the agent's own input row empty (#18018). One
   // that didn't is read again, and the row's first empty sight sent, even with
@@ -353,6 +417,9 @@ export class ActivityMonitor {
   // When the mirror last finished parsing a chunk: what is on screen can
   // change then, well after the bytes arrived (#18167).
   private lastParsedAt = 0;
+  // What the last read of the screen saw of a request still in flight (#18516), and when.
+  private liveRequestSeen = false;
+  private liveRequestReadAt = 0;
   private readonly lineRewriteDetector: LineRewriteDetector;
   private readonly completionTimer: CompletionTimer;
   private readonly bootDetector: BootDetector;
@@ -761,6 +828,7 @@ export class ActivityMonitor {
 
   onData(data?: string): void {
     if (this.isDisposed) return;
+    this.receivedChunks += 1;
     const now = Date.now();
 
     if (this.simpleOutputState) {
@@ -833,9 +901,11 @@ export class ActivityMonitor {
           !this.inputTracker.isRecentUserInput(now) &&
           this.bootDetector.hasExitedBootState
         ) {
-          this.lastSimpleOutputVolumeAt = now;
-          if (this.state === "idle") {
-            this.becomeBusy({ trigger: "output" }, now);
+          if (this.isChoiceClockTicking(now)) {
+            this.heldVolumeFireAt = now;
+            this.heldVolumeFireChunk = this.receivedChunks;
+          } else {
+            this.noteSimpleOutputVolume(now);
           }
         }
       }
@@ -1179,7 +1249,10 @@ export class ActivityMonitor {
         read !== lines && read.length < wanted ? read : this.getVisibleLines(WHOLE_VIEWPORT_ROWS);
       viewportRead = viewport;
       drawnSelector = endsOnDrawnSelector(viewport, this.agentId);
-      drawnComposer = !drawnSelector && endsOnEmptyComposer(viewport, patterns);
+      drawnComposer =
+        !drawnSelector &&
+        (endsOnEmptyComposer(viewport, patterns) ||
+          endsOnEmptyBand(viewport, this.agentId, this.inputTracker.pendingTextLength()));
       if (!drawnSelector) promptDrawn = readInputRow(viewport, inputRowShapeFor(this.agentId));
     }
     // Named off the rows that gave the reason (#18170): everything drawn for a
@@ -1221,9 +1294,16 @@ export class ActivityMonitor {
     if (this.state !== "idle" || this.completionTimer.emitted || !this.getVisibleLines) return;
     const changedAt = Math.max(this.lastDataTimestamp, this.simpleSnapshotSettleFrom);
     if (changedAt <= this.waitingReasonReadAt) return;
+    // A selector's clock ticking (#18515) is no change to wait out: when the
+    // last byte was a tick already read, the screen settled when the clock
+    // alone began to move.
+    const settledFrom =
+      this.isChoiceClockTicking(now) && this.choiceClockDataAt === this.lastDataTimestamp
+        ? Math.max(this.choiceClockSince, this.simpleSnapshotSettleFrom)
+        : changedAt;
     // The snapshot cache's settle window: long enough for the headless
     // mirror to parse the last chunk and any redraw it set off.
-    if (now - changedAt < SIMPLE_SNAPSHOT_SETTLE_MS) return;
+    if (now - settledFrom < SIMPLE_SNAPSHOT_SETTLE_MS) return;
     if (
       this.isResizeSuppressed(now) ||
       this.isFocusSuppressed(now) ||
@@ -1256,6 +1336,18 @@ export class ActivityMonitor {
     } = this.readWaitingScreen(lines, promptResult.isPrompt);
     // A row with something in it again: its next empty sight is news.
     if (promptDrawn !== "empty") this.idlePromptDrawn = false;
+    // Said before any reason update below, which supersedes it.
+    if (this.idleWaitingReason === "approval") {
+      const held = reason !== "approval";
+      if (held !== this.approvalHeldSent) {
+        this.approvalHeldSent = held;
+        this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
+          trigger: "pattern",
+          approvalHeld: held,
+          readAt: now,
+        });
+      }
+    }
     if (reason === this.idleWaitingReason && approvalKind === this.idleApprovalKind) {
       // The same reason again, sent only as the first sight of the agent's
       // empty input row after a reading that had none (#18018), such as a CLI
@@ -1274,6 +1366,7 @@ export class ActivityMonitor {
     }
     this.idleWaitingReason = reason;
     this.idleApprovalKind = approvalKind;
+    this.approvalHeldSent = false;
     this.idlePromptDrawn = promptDrawn === "empty";
     // A re-read moves the gate's settle to `now`, so only an empty row is sent as one.
     this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
@@ -1341,10 +1434,100 @@ export class ActivityMonitor {
     now: number,
     signalKind?: AgentActivitySignalKind
   ): void {
+    const fresh = snapshot !== this.choiceClockFrame;
+    // Live, not just set: once the clock has stopped, the floor counts as usual.
+    const wasTicking = this.isChoiceClockTicking(now);
+    const unchanged = this.readChoiceClockTick(snapshot, now);
+    if (fresh && unchanged) {
+      // Every byte so far moved only the clock, or nothing: none of it is work.
+      this.choiceClockDataAt = this.lastDataTimestamp;
+      this.simpleOutputVolumeDetector?.reset();
+    }
+    if (fresh && (unchanged || this.choiceClockSameText)) {
+      // A read that shows a held fire's bytes moved no more than the clock,
+      // live or not, ends it, unless those bytes have yet to reach the screen.
+      if (this.hasParsedThrough(this.heldVolumeFireChunk)) this.forgetHeldVolumeFire();
+    } else if (fresh && !this.choiceClockTick) {
+      // The bytes behind a held fire changed more than the clock.
+      if (
+        this.heldVolumeFireAt > 0 &&
+        now - this.heldVolumeFireAt <= CHOICE_CLOCK_LIVE_MS &&
+        !this.isResizeSuppressed(now) &&
+        !this.isFocusSuppressed(now) &&
+        !this.inputTracker.isRecentUserInput(now)
+      ) {
+        this.noteSimpleOutputVolume(now);
+      }
+      // Whatever the bucket holds came with the clock; work streaming on refills it.
+      if (wasTicking) this.simpleOutputVolumeDetector?.reset();
+      this.forgetHeldVolumeFire();
+    }
     this.applySimpleOutputTemperature(
-      this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind }),
+      this.simpleOutputTemperature.observeSnapshot(now, snapshot, { signalKind, unchanged }),
       now
     );
+  }
+
+  /**
+   * Whether a polled frame changed from the one before it only in a clock on
+   * one row, on a screen that ends on a selector (#18515). A permission
+   * request counting down to its expiry redraws once a second while it waits
+   * on a choice, so the quiet that settles any other dialog never comes.
+   * Everything else drawn must stay put, so output scrolling past, a spinner,
+   * or a second clock moving still reads as work, and a row the agent's own
+   * patterns read as a working line never counts as the clock. A frame whose
+   * text is unchanged, such as a restyled redraw, leaves the reading as it
+   * was, and is no change while the clock is still moving.
+   */
+  private readChoiceClockTick(snapshot: VisibleContentSnapshot, now: number): boolean {
+    if (snapshot === this.choiceClockFrame || !this.getVisibleLines) return false;
+    this.choiceClockFrame = snapshot;
+    const rows = this.getVisibleLines(WHOLE_VIEWPORT_ROWS).map((line) => stripAnsi(line));
+    const previous = this.choiceClockRows;
+    this.choiceClockRows = rows;
+    const changedRow = previous === undefined ? -2 : onlyChangedRow(previous, rows);
+    this.choiceClockSameText = changedRow === -1;
+    if (changedRow === -1) return this.isChoiceClockTicking(now);
+    const before = previous?.[changedRow];
+    const after = rows[changedRow];
+    this.choiceClockTick =
+      before !== undefined &&
+      after !== undefined &&
+      CHOICE_CLOCK_RE.test(after) &&
+      maskClocks(before) === maskClocks(after) &&
+      this.patternDetector?.detectFromLines([after]).isWorking !== true &&
+      endsOnDrawnSelector(rows, this.agentId);
+    if (this.choiceClockTick) this.choiceClockTickAt = now;
+    else this.choiceClockSince = now;
+    return this.choiceClockTick;
+  }
+
+  private forgetChoiceClock(): void {
+    this.choiceClockFrame = undefined;
+    this.choiceClockRows = undefined;
+    this.choiceClockTick = false;
+    this.choiceClockTickAt = 0;
+    this.choiceClockSameText = false;
+    this.choiceClockSince = 0;
+    this.choiceClockDataAt = 0;
+    this.forgetHeldVolumeFire();
+  }
+
+  private forgetHeldVolumeFire(): void {
+    this.heldVolumeFireAt = 0;
+    this.heldVolumeFireChunk = 0;
+  }
+
+  /** A mirror that never reports its parses is read as having parsed everything. */
+  private hasParsedThrough(chunk: number): boolean {
+    return this.parsedChunks === 0 || this.parsedChunks >= chunk;
+  }
+
+  private noteSimpleOutputVolume(now: number): void {
+    this.lastSimpleOutputVolumeAt = now;
+    if (this.state === "idle") {
+      this.becomeBusy({ trigger: "output" }, now);
+    }
   }
 
   private applySimpleOutputTemperature(result: AgentActivityObservationResult, now: number): void {
@@ -1437,6 +1620,7 @@ export class ActivityMonitor {
     this.structuralRecoveryDebouncer.reset();
     this.visibleWorkingDebouncer.reset();
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.simpleSnapshotCache = undefined;
     this.simpleSnapshotCacheKey = 0;
     this.simpleSnapshotCapturedAt = 0;
@@ -1488,15 +1672,21 @@ export class ActivityMonitor {
     // signal that the agent identity changed — discard accumulated state.
     this.synchronizedFrameAnalyzer.reset();
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
     // Another agent's run: its input row hasn't been seen, whatever the last one showed (#18018).
     this.idlePromptDrawn = false;
     this.forgetWorkingDialog();
+    this.liveRequestSeen = false;
+    this.liveRequestReadAt = 0;
   }
 
   /** The mirror finished parsing a chunk: the screen may show it only now. */
   noteParsed(now: number = Date.now()): void {
     this.lastParsedAt = now;
+    // A chunk queued before this monitor started can report here; never
+    // count past what was received, so that lead drains with the queue.
+    this.parsedChunks = Math.min(this.parsedChunks + 1, this.receivedChunks);
   }
 
   notifySubmission(): void {
@@ -1577,6 +1767,7 @@ export class ActivityMonitor {
     // from the pre-promotion lull would otherwise hint "idle" at the first
     // poll after the 1.5s working hold and bounce the FSM straight back.
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
     if (this.state !== "busy") {
       this.state = "busy";
@@ -1608,6 +1799,7 @@ export class ActivityMonitor {
     // first post-resize frame doesn't compare against pre-resize cells.
     this.synchronizedFrameAnalyzer.reset();
     this.simpleOutputTemperature.noteResize(Date.now(), suppressionMs);
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
   }
 
@@ -1631,6 +1823,7 @@ export class ActivityMonitor {
     // fresh baseline. Unlike resize, focus does not invalidate cell ring-buffer
     // history or the high-output window — those stay intact.
     this.simpleOutputTemperature.reset();
+    this.forgetChoiceClock();
     this.invalidateSimpleSnapshotCache();
   }
 
@@ -1644,6 +1837,15 @@ export class ActivityMonitor {
   // (#10925). Mouse-report bytes from scrolling a TUI stamp lastUserInputAt.
   isRecentUserInput(now: number = Date.now()): boolean {
     return this.inputTracker.isRecentUserInput(now);
+  }
+
+  /**
+   * Whether the last frame read moved only a clock on a selector that ends
+   * the screen (#18515), for the backends' parallel promotion path: a
+   * countdown ticking at a little under a second is no more work there.
+   */
+  isChoiceClockTicking(now: number = Date.now()): boolean {
+    return this.choiceClockTick && now - this.choiceClockTickAt <= CHOICE_CLOCK_LIVE_MS;
   }
 
   getState(): "busy" | "idle" {
@@ -1748,6 +1950,7 @@ export class ActivityMonitor {
       if (this.state === "idle") {
         // A menu drawn over a turn that runs on (#18167), however the pane settled.
         if (this.holdForWorkingDialog(now)) return;
+        if (this.holdForLiveRequest(now)) return;
         this.recoverFromVisibleWorking(now);
         this.rereadWaitingReason(now);
       } else if (
@@ -2060,6 +2263,8 @@ export class ActivityMonitor {
       this.pollingInterval = undefined;
     }
     this.workingSignalDebouncer.reset();
+    // Read by the polls alone: with none, a tick would never be overturned.
+    this.forgetChoiceClock();
   }
 
   setPollingInterval(intervalMs: number): void {
@@ -2227,6 +2432,48 @@ export class ActivityMonitor {
   }
 
   /**
+   * A request the agent's CLI says it is still waiting on (#18516), such as
+   * Claude Code's API retry banner, holds the pane working: only its countdown
+   * moves, once a minute, so the screen goes quiet while the turn runs on. An
+   * idle agent that shows one is moved back to busy. Unlike the working
+   * dialog, sends are not held: the CLI queues them.
+   */
+  private holdForLiveRequest(now: number): boolean {
+    if (!this.seesLiveRequest(now)) return false;
+    if (this.state !== "busy") {
+      // A redraw for a resize or a focus change can bring a banner left from a broken frame back.
+      if (this.isResizeSuppressed(now) || this.isFocusSuppressed(now)) return false;
+      this.becomeBusy({ trigger: "pattern", patternConfidence: LIVE_REQUEST_CONFIDENCE }, now);
+    }
+    return true;
+  }
+
+  /**
+   * Whether the screen shows a request still in flight. Read again, at most
+   * every SIMPLE_SNAPSHOT_MIN_INTERVAL_MS unless `fresh`, until a read lands a
+   * settle window after the last change, as the working dialog is.
+   */
+  private seesLiveRequest(now: number, fresh = false): boolean {
+    if (!this.getVisibleLines || !hasLiveRequestStatus(this.agentId)) return false;
+    const changedAt = Math.max(
+      this.lastDataTimestamp,
+      this.simpleSnapshotSettleFrom,
+      this.lastParsedAt
+    );
+    if (
+      (fresh || now - this.liveRequestReadAt >= SIMPLE_SNAPSHOT_MIN_INTERVAL_MS) &&
+      this.liveRequestReadAt - changedAt < SIMPLE_SNAPSHOT_SETTLE_MS
+    ) {
+      this.liveRequestReadAt = now;
+      this.liveRequestSeen = showsLiveRequest(
+        this.getVisibleLines(WHOLE_VIEWPORT_ROWS),
+        this.agentId
+      );
+    }
+    return this.liveRequestSeen;
+  }
+
+  /**
    * The menu is gone, or no longer this monitor's to watch. A busy agent's
    * hold on sends ends with it; an agent going idle ends it by settling.
    */
@@ -2275,12 +2522,22 @@ export class ActivityMonitor {
         }
         return;
       }
+      // The request went on waiting after a completion line came into view:
+      // the completed state already published is undone.
+      if (this.seesLiveRequest(Date.now(), true)) {
+        this.onStateChange(this.terminalId, this.spawnedAt, "busy", {
+          trigger: "pattern",
+          patternConfidence: LIVE_REQUEST_CONFIDENCE,
+        });
+        return;
+      }
       this.state = "idle";
       this.forgetWorkingDialog();
       this.idleSince = Date.now();
       this.patternBuf.clear();
       this.idleWaitingReason = undefined;
       this.idleApprovalKind = undefined;
+      this.approvalHeldSent = false;
       this.idlePromptDrawn = false;
       this.waitingReasonReadAt = this.idleSince;
       this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
@@ -2313,7 +2570,8 @@ export class ActivityMonitor {
       // must also block the scan via lastDataTimestamp.
       now - Math.max(this.lastActivityTimestamp, this.lastDataTimestamp) <
         SIMPLE_COMPLETION_MIN_QUIET_MS ||
-      now < this.workingHoldUntil
+      now < this.workingHoldUntil ||
+      this.seesLiveRequest(now)
     ) {
       return false;
     }
@@ -2343,6 +2601,7 @@ export class ActivityMonitor {
   private transitionSimpleToIdle(now: number): void {
     if (this.completionTimer.emitted) return;
     if (this.holdForWorkingDialog(now)) return;
+    if (this.holdForLiveRequest(now)) return;
     if (this.trySimpleCompletion(now)) return;
     this.state = "idle";
     this.forgetWorkingDialog();
@@ -2365,6 +2624,7 @@ export class ActivityMonitor {
     }
     this.idleWaitingReason = reading.waitingReason;
     this.idleApprovalKind = reading.approvalKind;
+    this.approvalHeldSent = false;
     this.waitingReasonReadAt = now;
     this.onStateChange(this.terminalId, this.spawnedAt, "idle", {
       trigger: "timeout",

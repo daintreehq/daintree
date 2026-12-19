@@ -81,6 +81,9 @@ export interface GeneratedElectronAPI {
     ): Promise<IpcInvokeMap["agent-toolbar-pins:set"]["result"]>;
   };
   agentUsage: {
+    clearSidebarReading(
+      ...args: IpcInvokeMap["agent-usage:clear-sidebar-reading"]["args"]
+    ): Promise<IpcInvokeMap["agent-usage:clear-sidebar-reading"]["result"]>;
     getTracking(
       ...args: IpcInvokeMap["agent-usage:get-tracking"]["args"]
     ): Promise<IpcInvokeMap["agent-usage:get-tracking"]["result"]>;
@@ -313,6 +316,9 @@ export interface GeneratedElectronAPI {
     openAssistant(
       ...args: IpcInvokeMap["canopy-window:open-assistant"]["args"]
     ): Promise<IpcInvokeMap["canopy-window:open-assistant"]["result"]>;
+    takeTrashReview(
+      ...args: IpcInvokeMap["canopy-window:take-trash-review"]["args"]
+    ): Promise<IpcInvokeMap["canopy-window:take-trash-review"]["result"]>;
   };
   claude: {
     findReplySpan(
@@ -338,6 +344,11 @@ export interface GeneratedElectronAPI {
     install(
       ...args: IpcInvokeMap["cli:install"]["args"]
     ): Promise<IpcInvokeMap["cli:install"]["result"]>;
+  };
+  cliAvailability: {
+    snapshot(
+      ...args: IpcInvokeMap["cli-availability:snapshot"]["args"]
+    ): Promise<IpcInvokeMap["cli-availability:snapshot"]["result"]>;
   };
   clipboard: {
     pickAttachments(
@@ -1018,6 +1029,9 @@ export interface GeneratedElectronAPI {
     discardGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-discard"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-discard"]["result"]>;
+    editKeptPreference(
+      ...args: IpcInvokeMap["help:edit-kept-preference"]["args"]
+    ): Promise<IpcInvokeMap["help:edit-kept-preference"]["result"]>;
     ensureGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-ensure"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-ensure"]["result"]>;
@@ -1051,6 +1065,9 @@ export interface GeneratedElectronAPI {
     listKeptConversations(
       ...args: IpcInvokeMap["help:list-kept-conversations"]["args"]
     ): Promise<IpcInvokeMap["help:list-kept-conversations"]["result"]>;
+    listKeptPreferences(
+      ...args: IpcInvokeMap["help:list-kept-preferences"]["args"]
+    ): Promise<IpcInvokeMap["help:list-kept-preferences"]["result"]>;
     listPastSessions(
       ...args: IpcInvokeMap["help:list-past-sessions"]["args"]
     ): Promise<IpcInvokeMap["help:list-past-sessions"]["result"]>;
@@ -1216,6 +1233,20 @@ export interface GeneratedElectronAPI {
     suggestCloneDestination(
       ...args: IpcInvokeMap["host-switch:suggest-clone-destination"]["args"]
     ): Promise<IpcInvokeMap["host-switch:suggest-clone-destination"]["result"]>;
+  };
+  inferenceEndpoints: {
+    create(
+      ...args: IpcInvokeMap["inference-endpoints:create"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:create"]["result"]>;
+    list(
+      ...args: IpcInvokeMap["inference-endpoints:list"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:list"]["result"]>;
+    remove(
+      ...args: IpcInvokeMap["inference-endpoints:remove"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:remove"]["result"]>;
+    update(
+      ...args: IpcInvokeMap["inference-endpoints:update"]["args"]
+    ): Promise<IpcInvokeMap["inference-endpoints:update"]["result"]>;
   };
   keepAwake: {
     getState(

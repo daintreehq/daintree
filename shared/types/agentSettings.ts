@@ -3,11 +3,13 @@ import {
   canSelectAgentModel,
   getAgentDisplayTitle,
   getAgentPromptForm,
+  promptLaunchMode,
+  promptModeDeclinedMessage,
   getEffectiveAgentConfig,
   isRetiredAgentModel,
   PROMPT_FORM_PLACEHOLDER,
 } from "../config/agentRegistry.js";
-import type { AgentPromptForm } from "../config/agentRegistry.js";
+import type { AgentConfig, AgentPromptForm } from "../config/agentRegistry.js";
 import type { BuiltInAgentId } from "../config/agentIds.js";
 import {
   agentCommandDialect,
@@ -40,6 +42,27 @@ function quoteAgentArg(arg: string): string {
 /** {@link quoteAgentArg}, leaving a plain word (letters, digits, `_-/`) bare. */
 function quoteAgentArgOptional(arg: string): string {
   return arg !== "" && isSafeUnescaped(arg) ? arg : quoteAgentArg(arg);
+}
+
+/**
+ * The command and the subcommand its options belong to (#18473), which every
+ * launch, restart and resume names before any option.
+ */
+function commandHead(command: string, agentConfig: AgentConfig | undefined): string[] {
+  const subcommand = agentConfig?.launchSubcommand;
+  return subcommand ? [command, quoteAgentArgOptional(subcommand)] : [command];
+}
+
+/**
+ * Drops a second copy of the launch subcommand right after the head: one a
+ * user's own flags lead with, written to get it in place before #18473. No
+ * option precedes it there, so it can't be an option's value.
+ */
+function dropRepeatedSubcommand(parts: string[], agentConfig: AgentConfig | undefined): void {
+  const subcommand = agentConfig?.launchSubcommand;
+  if (!subcommand) return;
+  const word = parts[2];
+  if (word === subcommand || word === quoteAgentArg(subcommand)) parts.splice(2, 1);
 }
 
 /**
@@ -1064,12 +1087,12 @@ export function generateAgentCommand(
     precedingArgs: [...(options?.presetArgs ?? []), ...parseLaunchArgs(options?.recipeArgs)],
     followingArgs: options?.callerArgs,
   });
-  const parts: string[] = [baseCommand];
+  const agentConfig = agentId ? getEffectiveAgentConfig(agentId) : undefined;
+  const parts: string[] = commandHead(baseCommand, agentConfig);
   let registryArgsEnd = parts.length;
 
   // Add default args from agent registry (before user flags)
   if (agentId) {
-    const agentConfig = getEffectiveAgentConfig(agentId);
     if (agentConfig?.args?.length) {
       // Apply same escaping logic as user flags
       for (const arg of agentConfig.args) {
@@ -1142,13 +1165,22 @@ export function generateAgentCommand(
   for (const arg of options?.systemPromptArgs ?? []) {
     parts.push(isSafeShellOption(arg) ? arg : quoteAgentArg(arg));
   }
+  dropRepeatedSubcommand(parts, agentConfig);
 
   const prompt = options?.initialPrompt?.trim();
   if (prompt) {
-    const form = getAgentPromptForm(
-      agentId,
-      (options?.interactive ?? true) ? "interactive" : "headless"
-    );
+    const form = getAgentPromptForm(agentId, promptLaunchMode(options?.interactive));
+    // Every launch builds its command here, so a declined mode is refused
+    // even on a path with no refusal of its own: dropping the prompt would
+    // open a pane that never gets the task.
+    if (!form) {
+      throw new Error(
+        promptModeDeclinedMessage(agentId ?? "", {
+          interactive: options?.interactive,
+          prompt,
+        })
+      );
+    }
     appendPromptForm(parts, registryArgsEnd, form, quoteLaunchPrompt(prompt));
   }
 
@@ -1290,7 +1322,7 @@ export function buildResumeCommand(
   if (!agentConfig || !resume) return undefined;
   launchFlags = replayableLaunchFlags(launchFlags, agentId);
 
-  const parts = [baseCommand ?? agentConfig.command];
+  const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
 
   // Prepend persisted launch flags (original process-level flags)
   if (launchFlags?.length) {
@@ -1302,6 +1334,7 @@ export function buildResumeCommand(
       }
     }
   }
+  dropRepeatedSubcommand(parts, agentConfig);
 
   let args: string[];
   switch (resume.kind) {
@@ -1386,7 +1419,7 @@ export function buildResumeLatestCommand(
   if (!fallbackArgs || fallbackArgs.length === 0) return undefined;
   launchFlags = replayableLaunchFlags(launchFlags, agentId);
 
-  const parts = [baseCommand ?? agentConfig.command];
+  const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
 
   // Registry defaults ride every launch (Aider's `--no-auto-commits` keeps it
   // off the user's history), but a pane whose captured flags were voided — a
@@ -1410,6 +1443,7 @@ export function buildResumeLatestCommand(
       }
     }
   }
+  dropRepeatedSubcommand(parts, agentConfig);
 
   for (const arg of fallbackArgs) {
     if (isSafeShellOption(arg)) {
@@ -2142,7 +2176,8 @@ export function buildLaunchCommandFromFlags(
   // reproduce the CAPTURED launch configuration, and an assigned id is a
   // one-shot per-launch value rather than part of that configuration (#11782).
   // Fresh launches that should carry one go through `generateAgentCommand`.
-  const parts: string[] = [baseCommand];
+  const agentConfig = getEffectiveAgentConfig(agentId);
+  const parts: string[] = commandHead(baseCommand, agentConfig);
   for (const flag of flags) {
     if (isSafeShellOption(flag)) {
       parts.push(flag);
@@ -2150,6 +2185,7 @@ export function buildLaunchCommandFromFlags(
       parts.push(quoteAgentArg(flag));
     }
   }
+  dropRepeatedSubcommand(parts, agentConfig);
   return parts.join(" ");
 }
 

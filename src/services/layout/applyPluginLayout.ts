@@ -144,7 +144,7 @@ async function openEntry(
     if (existing) return [existing.id];
     if (reuseOnly) return [];
     const id = await state.addPanel(
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- documented extension-panel spawn boundary, as in panel.openPluginPanel
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- documented extension-panel spawn boundary, as in panel.openPluginPanel
       {
         kind,
         worktreeId: panelWorktreeId,

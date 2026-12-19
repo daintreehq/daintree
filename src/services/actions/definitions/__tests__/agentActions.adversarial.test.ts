@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildHandbackInstruction } from "@shared/utils/handback";
 import { unknownAgentIdMessage } from "@shared/utils/agentLaunchValidation";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { isRegisteredAgent } from "@/config/agents";
 import { z } from "zod";
 import type { ActionCallbacks, ActionRegistry, AnyActionDefinition } from "../../actionTypes";
@@ -255,6 +259,30 @@ describe("agentActions adversarial", () => {
     });
     expect(result).toEqual(launchedResult());
     expect(parseAgainstSchema(actions, "agent.launch", result).success).toBe(true);
+  });
+
+  // A person's launch follows a redirect out of a deleted worktree; an agent's
+  // or a plugin's never moves the view (#18436).
+  it.each([
+    ["agent.launch", { agentId: "claude" }],
+    ["agent.terminal", undefined],
+    ["agent.browser", undefined],
+    ["agent.claude", undefined],
+  ])("%s follows a redirect only for a person's dispatch", async (id, args) => {
+    for (const [source, follows] of [
+      ["user", true],
+      ["keybinding", true],
+      ["agent", false],
+      ["plugin", false],
+      [undefined, false],
+    ] as const) {
+      const callbacks = makeCallbacks();
+      await callAction(setupActions(callbacks), id, args, { dispatchSource: source });
+      const options = vi.mocked(callbacks.onLaunchAgent).mock.calls[0]![1] as {
+        followRedirect?: boolean;
+      };
+      expect(options.followRedirect === true, `${id} from ${String(source)}`).toBe(follows);
+    }
   });
 
   // Only the host's dispatch options make a launch a scheduled run's (#15977):
@@ -571,6 +599,162 @@ describe("agentActions adversarial", () => {
       expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
     }
   );
+
+  describe("a plugin agent whose prompt form ends options with -- (#18469)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.agents", [
+        {
+          id: "hermes",
+          name: "Hermes",
+          command: "hermes",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["--query", "{prompt}"] },
+            headless: { args: ["--print", "--", "{prompt}"] },
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    const FLAGS = ["--thinking", "high", "--no-tools"];
+
+    it("agent.launch refuses a headless prompt with caller flags, before launching", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      const launch = callAction(actions, "agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: FLAGS,
+      });
+      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+      await expect(launch).rejects.toThrow(
+        /headless prompt form holds "--".*terminal\.sendCommand/
+      );
+      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an interactive prompt, whose form has no --", { prompt: "READY" }],
+      ["no prompt", { interactive: false }],
+    ])("agent.launch passes the flags through with %s", async (_label, args) => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", {
+        agentId: "hermes",
+        agentLaunchFlags: FLAGS,
+        ...args,
+      });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
+        "hermes",
+        expect.objectContaining({ agentLaunchFlags: FLAGS })
+      );
+    });
+  });
+
+  describe("a plugin agent that declines a mode's first prompt (#18536)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { supported: false },
+            headless: { args: ["--print", "{prompt}"] },
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    it.each([
+      ["the mode unset", {}],
+      ["interactive: true", { interactive: true }],
+    ])(
+      "agent.launch refuses an interactive prompt with %s and no flags, before launching",
+      async (_label, mode) => {
+        const callbacks = makeCallbacks();
+        const actions = setupActions(callbacks);
+
+        const launch = callAction(actions, "agent.launch", {
+          agentId: "oneway",
+          prompt: "Fix it",
+          ...mode,
+        });
+        await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+        await expect(launch).rejects.toThrow(/'oneway'.*interactive mode.*interactive: false/);
+        expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ["a headless prompt", { prompt: "Fix it", interactive: false }],
+      ["an interactive launch with a blank prompt", { prompt: "  ", interactive: true }],
+    ])("agent.launch launches %s", async (_label, args) => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", { agentId: "oneway", ...args });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith("oneway", expect.objectContaining(args));
+    });
+  });
+
+  describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          resume: {
+            kind: "session-id",
+            args: ["--session-id", "{sessionId}"],
+            assignSessionIdArgs: ["--session-id", "{sessionId}"],
+            resumeLatestArgs: ["--continue"],
+          },
+        },
+      ])
+    );
+    afterEach(() => clearPluginAgentRegistryForTests());
+
+    it("agent.launch refuses its resume-latest flag beside the assigned id, before launching", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      const launch = callAction(actions, "agent.launch", {
+        agentId: "pi",
+        prompt: "Carry on with the task",
+        agentLaunchFlags: ["--continue"],
+      });
+      await expect(launch).rejects.toBeInstanceOf(UnactionableTargetError);
+      await expect(launch).rejects.toThrow(/Pi to continue its latest conversation \(--continue\)/);
+      expect(callbacks.onLaunchAgent).not.toHaveBeenCalled();
+    });
+
+    it("agent.launch passes other flags through, whatever the prompt says", async () => {
+      const callbacks = makeCallbacks();
+      const actions = setupActions(callbacks);
+
+      await callAction(actions, "agent.launch", {
+        agentId: "pi",
+        prompt: "--continue where the last run stopped",
+        agentLaunchFlags: ["--no-banner"],
+      });
+      expect(callbacks.onLaunchAgent).toHaveBeenCalledWith(
+        "pi",
+        expect.objectContaining({ agentLaunchFlags: ["--no-banner"] })
+      );
+    });
+  });
 
   it("agent.launch passes a Vibe model through for a headless run with a prompt", async () => {
     const callbacks = makeCallbacks();
@@ -937,13 +1121,16 @@ describe("agentActions adversarial", () => {
 
     expect(terminal.ok).toBe(true);
     expect(browser.ok).toBe(true);
+    // A keybinding is a person's launch, so it follows a redirect (#18436).
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(1, "terminal", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
     expect(callbacks.onLaunchAgent).toHaveBeenNthCalledWith(2, "browser", {
       location: undefined,
       spawnedBy: undefined,
+      followRedirect: true,
     });
   });
 
@@ -1627,15 +1814,28 @@ describe("agent.listAvailable", () => {
     toolbarVisible?: boolean;
   };
 
+  const CHECKED_AT = 1_765_000_000_000;
+  // The recheck's own bound, and a check that finishes just inside it.
+  const RECHECK_BOUND_MS = 22_000;
+  const LATE_CHECK_MS = 21_500;
+  // Long enough that a read started after the recheck would miss the deadline.
+  const SLOW_REGISTRY_MS = 5_000;
+  const recheck = vi.fn<() => Promise<void>>();
+
+  afterEach(() => {
+    recheck.mockReset();
+  });
+
   // This machine's toolbar pins (#14702); null models pins not yet hydrated.
   function setStores(
     pins: Record<string, unknown> | null,
     availability: Record<string, string>,
     hasRealData = true,
-    // Defaults to the steady state (a live probe has completed). Pass false to
-    // model the cache-hydrated window, where `availability` is synthesized and
-    // must not be certified.
-    isInitialized = true
+    // Defaults to the steady state (the view holds a check the host published).
+    // Pass null to model the cache-hydrated window, where `availability` is
+    // synthesized and must not be certified.
+    checkedAt: number | null = CHECKED_AT,
+    details: Record<string, unknown> = {}
   ): void {
     agentToolbarPinsStoreMock.useAgentToolbarPinsStore.getState.mockReturnValue({
       pins: pins ?? {},
@@ -1643,9 +1843,16 @@ describe("agent.listAvailable", () => {
     });
     cliAvailabilityStoreMock.useCliAvailabilityStore.getState.mockReturnValue({
       availability,
+      details,
       hasRealData,
-      isInitialized,
+      checkedAt,
+      recheck,
     });
+  }
+
+  function useRegistry(registry: Record<string, { name: string }>): void {
+    clientsMock.agentCapabilitiesClient.getRegistry.mockResolvedValue(registry);
+    clientsMock.userAgentRegistryClient.get.mockResolvedValue({});
   }
 
   it("returns the complete effective registry with toolbar fields only for built-ins", async () => {
@@ -1698,7 +1905,7 @@ describe("agent.listAvailable", () => {
     // hasRealData is true (cache hydrated) but the live probe has not finished:
     // the availability map here is the synthesized cache, so "missing" must not
     // leak out as an authoritative probe result.
-    setStores({ claude: true }, { claude: "ready", "new-builtin": "missing" }, true, false);
+    setStores({ claude: true }, { claude: "ready", "new-builtin": "missing" }, true, null);
     clientsMock.agentCapabilitiesClient.getRegistry.mockResolvedValue({
       claude: { name: "Claude" },
     });
@@ -1717,6 +1924,267 @@ describe("agent.listAvailable", () => {
     expect(claude).not.toHaveProperty("availability");
     expect(claude).not.toHaveProperty("installed");
     expect(claude).not.toHaveProperty("launchable");
+  });
+
+  it("says when the check it reports ran, and never probes for a routine read", async () => {
+    setStores({}, { claude: "missing" });
+    useRegistry({ claude: { name: "Claude" } });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable");
+
+    expect(result).toMatchObject({ availabilityComplete: true, checkedAt: CHECKED_AT });
+    expect(result).not.toHaveProperty("recheckError");
+    expect(recheck).not.toHaveBeenCalled();
+    expect(clientsMock.cliAvailabilityClient.get).not.toHaveBeenCalled();
+    expect(parseAgainstSchema(actions, "agent.listAvailable", result).success).toBe(true);
+  });
+
+  it("reports no time and certifies nothing before this view took a live check", async () => {
+    setStores({}, { claude: "missing" }, true, null);
+    useRegistry({ claude: { name: "Claude" } });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable");
+
+    expect(result).toMatchObject({ checkedAt: null, availabilityComplete: false });
+    expect(result).not.toHaveProperty(["agents", 0, "installed"]);
+  });
+
+  // The check carried this agent's earlier state over rather than seeing it again.
+  it("gives no verdict for an agent the check didn't observe", async () => {
+    setStores({}, { claude: "ready", codex: "missing" }, true, CHECKED_AT, {
+      claude: { state: "ready", resolvedPath: "/bin/claude", via: "which" },
+      codex: { state: "missing", resolvedPath: null, via: null, unconfirmed: "timeout" },
+    });
+    useRegistry({ claude: { name: "Claude" }, codex: { name: "Codex" } });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable");
+
+    expect(result).toMatchObject({
+      availabilityComplete: false,
+      agents: [
+        { id: "claude", installed: true },
+        { id: "codex", source: "built-in" },
+      ],
+    });
+    expect(result).not.toHaveProperty(["agents", 1, "installed"]);
+    expect(result).not.toHaveProperty(["agents", 1, "launchable"]);
+  });
+
+  it("waits for a recheck and reports the check it ran (#18466)", async () => {
+    setStores({}, { claude: "missing" });
+    useRegistry({ claude: { name: "Claude" } });
+    recheck.mockImplementation(async () => {
+      setStores({}, { claude: "unauthenticated" }, true, CHECKED_AT + 60_000);
+    });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      checkedAt: CHECKED_AT + 60_000,
+      agents: [{ id: "claude", installed: true, launchable: true }],
+    });
+    expect(result).not.toHaveProperty("recheckError");
+    expect(parseAgainstSchema(actions, "agent.listAvailable", result).success).toBe(true);
+  });
+
+  it("keeps the earlier result and its time when the recheck fails", async () => {
+    setStores({}, { claude: "missing" });
+    useRegistry({ claude: { name: "Claude" } });
+    recheck.mockRejectedValue(new Error("CLI detection isn't available"));
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(result).toMatchObject({
+      recheckError: "CLI detection isn't available",
+      checkedAt: CHECKED_AT,
+      agents: [{ id: "claude", installed: false }],
+    });
+    expect(parseAgainstSchema(actions, "agent.listAvailable", result).success).toBe(true);
+  });
+
+  it("names the agents a finished recheck couldn't confirm", async () => {
+    setStores({}, { claude: "missing", codex: "missing" });
+    useRegistry({ claude: { name: "Claude" }, codex: { name: "Codex" } });
+    recheck.mockImplementation(async () => {
+      setStores({}, { claude: "ready", codex: "missing" }, true, CHECKED_AT + 60_000, {
+        claude: { state: "ready", resolvedPath: "/bin/claude", via: "which" },
+        codex: { state: "missing", resolvedPath: null, via: null, unconfirmed: "error" },
+      });
+    });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(result).toMatchObject({
+      availabilityComplete: false,
+      checkedAt: CHECKED_AT + 60_000,
+      recheckError: "The check couldn't confirm codex",
+      agents: [{ id: "claude", installed: true }, { id: "codex" }],
+    });
+    expect(result).not.toHaveProperty(["agents", 1, "installed"]);
+  });
+
+  // The check starts after the call, so it probed every agent registered by then.
+  it("lists the registry as of the call", async () => {
+    setStores({}, { claude: "missing" });
+    useRegistry({ claude: { name: "Claude" } });
+    recheck.mockImplementation(async () => {
+      useRegistry({ claude: { name: "Claude" }, "plugin-agent": { name: "Plugin" } });
+      setStores({}, { claude: "ready", "plugin-agent": "ready" }, true, CHECKED_AT + 60_000);
+    });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(result).toMatchObject({
+      availabilityComplete: true,
+      checkedAt: CHECKED_AT + 60_000,
+      agents: [{ id: "claude", installed: true }],
+    });
+    expect(result).not.toHaveProperty("recheckError");
+    expect(clientsMock.agentCapabilitiesClient.getRegistry).toHaveBeenCalledTimes(1);
+  });
+
+  // An agent with no entry at all, as one the check's registry no longer had.
+  it("names an agent a finished recheck has no state for", async () => {
+    setStores({}, { claude: "missing", "plugin-agent": "missing" });
+    useRegistry({ claude: { name: "Claude" }, "plugin-agent": { name: "Plugin" } });
+    recheck.mockImplementation(async () => {
+      setStores({}, { claude: "ready" }, true, CHECKED_AT + 60_000);
+    });
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(result).toMatchObject({
+      availabilityComplete: false,
+      recheckError: "The check couldn't confirm plugin-agent",
+    });
+  });
+
+  // A registry that is slow to answer must not take the recheck's answer with it.
+  it("answers within the deadline when the recheck ran it nearly out", async () => {
+    vi.useFakeTimers();
+    try {
+      setStores({}, { claude: "missing" });
+      clientsMock.agentCapabilitiesClient.getRegistry.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ claude: { name: "Claude" } }), SLOW_REGISTRY_MS);
+          })
+      );
+      clientsMock.userAgentRegistryClient.get.mockResolvedValue({});
+      recheck.mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            setTimeout(() => reject(new Error("No check finished within 22s")), RECHECK_BOUND_MS);
+          })
+      );
+      const actions = setupActions(makeCallbacks());
+
+      const pending = callAction(actions, "agent.listAvailable", { recheck: true });
+      const settled = pending.then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error })
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(await settled).toMatchObject({
+        value: { recheckError: "No check finished within 22s", checkedAt: CHECKED_AT },
+      });
+      expect(clientsMock.agentCapabilitiesClient.getRegistry).toHaveBeenCalledTimes(1);
+    } finally {
+      clientsMock.agentCapabilitiesClient.getRegistry.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers within the deadline when a check finished late and the registry is slow", async () => {
+    vi.useFakeTimers();
+    try {
+      setStores({}, { claude: "missing" });
+      clientsMock.agentCapabilitiesClient.getRegistry.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ claude: { name: "Claude" } }), SLOW_REGISTRY_MS);
+          })
+      );
+      clientsMock.userAgentRegistryClient.get.mockResolvedValue({});
+      recheck.mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(() => {
+              setStores({}, { claude: "ready" }, true, CHECKED_AT + 60_000);
+              resolve();
+            }, LATE_CHECK_MS);
+          })
+      );
+      const actions = setupActions(makeCallbacks());
+
+      const settled = callAction(actions, "agent.listAvailable", { recheck: true }).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error })
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect(await settled).toMatchObject({
+        value: { checkedAt: CHECKED_AT + 60_000, agents: [{ id: "claude", installed: true }] },
+      });
+    } finally {
+      clientsMock.agentCapabilitiesClient.getRegistry.mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the registries again after a recheck when the first read failed", async () => {
+    setStores({}, { claude: "missing" });
+    clientsMock.agentCapabilitiesClient.getRegistry
+      .mockRejectedValueOnce(new Error("link dropped"))
+      .mockResolvedValueOnce({ claude: { name: "Claude" } });
+    clientsMock.userAgentRegistryClient.get.mockResolvedValue({});
+    recheck.mockRejectedValue(new Error("No check finished within 22s"));
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(result).toMatchObject({
+      recheckError: "No check finished within 22s",
+      agents: [{ id: "claude" }],
+    });
+    expect(clientsMock.agentCapabilitiesClient.getRegistry).toHaveBeenCalledTimes(2);
+  });
+
+  // A cold read would wait on the very check the recheck gave up on.
+  it("answers at once after a failed recheck with no check held", async () => {
+    setStores({}, { claude: "missing" }, false, null);
+    useRegistry({ claude: { name: "Claude" } });
+    recheck.mockRejectedValue(new Error("No check finished within 22s"));
+    const actions = setupActions(makeCallbacks());
+
+    const result = await callAction(actions, "agent.listAvailable", { recheck: true });
+
+    expect(clientsMock.cliAvailabilityClient.get).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      checkedAt: null,
+      availabilityComplete: false,
+      recheckError: "No check finished within 22s",
+    });
+    expect(result).not.toHaveProperty(["agents", 0, "installed"]);
+  });
+
+  it("refuses a recheck that isn't a boolean", async () => {
+    setStores({}, { claude: "missing" });
+    useRegistry({ claude: { name: "Claude" } });
+    const actions = setupActions(makeCallbacks());
+
+    await expect(callAction(actions, "agent.listAvailable", { recheck: "yes" })).rejects.toThrow();
+    expect(recheck).not.toHaveBeenCalled();
   });
 
   it("registers as a narrow read with a structured MCP result", () => {
@@ -1923,7 +2391,8 @@ describe("agentSessionHistory.list (#10854)", () => {
 
   function getDef(): AnyActionDefinition {
     const def = setupActions(makeCallbacks()).get("agentSessionHistory.list")?.() as
-      AnyActionDefinition | undefined;
+      | AnyActionDefinition
+      | undefined;
     if (!def) throw new Error("agentSessionHistory.list not registered");
     return def;
   }

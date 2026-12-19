@@ -202,6 +202,7 @@ export class WorkspaceClient extends EventEmitter {
       emit: this.emit.bind(this),
       worktreePathToProject: this.pool.worktreePathToProject,
       copyTreeProgressCallbacks: this.copyTree.copyTreeProgressCallbacks,
+      currentProjectId: (projectPath) => this.pool.currentProjectId(projectPath),
     });
 
     this.pool.setRouteHostEvent((entry, event) => {
@@ -329,7 +330,9 @@ export class WorkspaceClient extends EventEmitter {
   // ── Direct port management ──
 
   attachDirectPort(windowId: number, webContents: Electron.WebContents): void {
-    this.pool.attachDirectPort(windowId, webContents);
+    const entry = this.pool.attachDirectPort(windowId, webContents);
+    // A warning a sweep raised before any view of the project was there.
+    if (entry && !this.isDisposed) this.eventRouter.retryPruneRetained(entry);
   }
 
   removeDirectPort(webContentsId: number): void {

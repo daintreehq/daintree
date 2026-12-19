@@ -98,6 +98,7 @@ export const config: AgentConfig = {
     },
   },
   account: { kind: "fixed" },
+  inferenceEndpoints: { unsupported: "Cursor CLI runs only on Cursor's own service" },
   prerequisites: [
     {
       tool: "cursor-agent",

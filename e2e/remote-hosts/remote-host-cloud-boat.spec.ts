@@ -385,7 +385,8 @@ test.describe.serial("Cloud hosts: a Boat machine as a Remote Host", () => {
     await expect.poll(() => linkStatus(page), { timeout: 30_000 }).toBe("unreachable");
     const entries = await page.evaluate(() => window.electron.remoteHosts.list());
     const state = entries.find((e) => e.descriptor.id === run.hostId)?.connection as
-      { detail?: string | null; stoppedRetrying?: boolean } | undefined;
+      | { detail?: string | null; stoppedRetrying?: boolean }
+      | undefined;
     expect(state?.detail ?? "").toContain("stopped");
     expect(state?.stoppedRetrying).toBe(true);
     const resumesAfter = boatCalls("POST", "/sandboxes/").filter((r) =>

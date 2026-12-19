@@ -137,6 +137,9 @@ export const config: AgentConfig = {
     configHomePaths: ["credentials/kimi-code.json", "config.toml"],
   },
   account: { kind: "config-folder", envVar: "KIMI_CODE_HOME", defaultDir: ".kimi-code" },
+  inferenceEndpoints: {
+    unsupported: "Kimi Code reads other providers' keys only from ~/.kimi-code/config.toml",
+  },
   prerequisites: [
     {
       tool: "kimi",

@@ -1,17 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GlobalCloseTarget } from "../../assistants/GlobalWorkerSteer.js";
+import type { GlobalLiveCloseTarget } from "../../assistants/GlobalWorkerSteer.js";
 import {
   globalCloseBatchQuestion,
   globalCloseQuestion,
+  heldCloseTargetOf,
   readGlobalCloseWorktrees,
   sameGlobalCloseTarget,
   settleGlobalCloseAnswer,
+  type GlobalHeldCloseTarget,
 } from "../globalClose.js";
 
 /** What the relay carries of one question line (#13501). */
 const RELAY_LINE_MAX_CHARS = 1_000;
 
-const TARGET: GlobalCloseTarget = {
+const TARGET: GlobalLiveCloseTarget = {
+  kind: "live",
   generation: 4,
   closeClass: "handback",
   agentId: "claude",
@@ -154,5 +157,165 @@ describe("settleGlobalCloseAnswer (#16750)", () => {
       "'t'"
     );
     expect(settled).toMatchObject({ kind: "refused", error: { code: "CONFIRMATION_REQUIRED" } });
+  });
+});
+
+const HELD: GlobalHeldCloseTarget = {
+  kind: "held",
+  closeClass: "requires-person",
+  agentId: "claude",
+  heldReason: "host-ended-uncleanly",
+  restoredAt: 5_000,
+  lastSeen: { agentState: "working", at: Date.UTC(2026, 11, 8, 14, 32) },
+  title: "Review the auth change",
+};
+
+describe("heldCloseTargetOf (#18406)", () => {
+  const row = (extra: Record<string, unknown> = {}, restored: Record<string, unknown> = {}) => ({
+    id: "t-1",
+    kind: "terminal",
+    worktreeId: "/wt/a",
+    title: "  Review the auth change ",
+    location: "grid",
+    agentId: "claude",
+    agentState: null,
+    restored: {
+      at: 5_000,
+      disposition: "held",
+      heldReason: "host-ended-uncleanly",
+      lastSeen: { agentState: "working", at: 4_000 },
+      ...restored,
+    },
+    ...extra,
+  });
+  const listing = (...rows: unknown[]) => ({ terminals: rows, panelLimit: {} });
+
+  it("reads a held pane's hold, last sight, title and worktree off its listing", () => {
+    expect(heldCloseTargetOf(listing(row()), "t-1")).toEqual({
+      kind: "held",
+      closeClass: "requires-person",
+      agentId: "claude",
+      heldReason: "host-ended-uncleanly",
+      restoredAt: 5_000,
+      lastSeen: { agentState: "working", at: 4_000 },
+      title: "Review the auth change",
+      worktreeId: "/wt/a",
+    });
+  });
+
+  it("reads one with nothing seen before the hold, no title and no worktree", () => {
+    const bare = row({ title: null, worktreeId: null }, { lastSeen: undefined });
+    expect(heldCloseTargetOf(listing(bare), "t-1")).toEqual({
+      kind: "held",
+      closeClass: "requires-person",
+      agentId: "claude",
+      heldReason: "host-ended-uncleanly",
+      restoredAt: 5_000,
+    });
+  });
+
+  it.each([
+    ["no row for the id", listing(row({ id: "t-2" }))],
+    ["two rows for it", listing(row(), row())],
+    ["a pane in the trash", listing(row({ location: "trash" }))],
+    ["a pane restore resumed", listing(row({}, { disposition: "resume", heldReason: undefined }))],
+    ["a row resumed that still names a reason", listing(row({}, { disposition: "resume" }))],
+    ["a hold with no reason", listing(row({}, { heldReason: "" }))],
+    ["a pane no agent was launched in", listing(row({ agentId: null }))],
+    ["a pane restore never rebuilt", listing(row({ restored: undefined }))],
+    ["a malformed listing", { terminals: "nope" }],
+    ["no listing", null],
+  ])("reads nothing held in %s", (_what, answer) => {
+    expect(heldCloseTargetOf(answer, "t-1")).toBeNull();
+  });
+});
+
+describe("the global close's question about a held pane (#18406)", () => {
+  it("says it's held, why, what was last seen and when, and that nothing runs there", () => {
+    const question = globalCloseQuestion("t-1", HELD);
+    expect(question.subject).toBe("Review the auth change");
+    expect(question.lines[1]).toMatch(
+      /^Agent: [^,]+, held on restart: Daintree ended uncleanly while it ran; last seen working since 2026-12-08 14:32 UTC$/
+    );
+    expect(question.lines.join("\n")).not.toContain("input box");
+    expect(question.lines.join("\n")).toContain("no process behind it");
+  });
+
+  it("says a held pane may leave its saved layout outright, past the trash", () => {
+    const heldLast = globalCloseQuestion("t-1", HELD).lines.at(-1)!;
+    const liveLast = globalCloseQuestion("t-1", TARGET).lines.at(-1)!;
+    expect(heldLast).toMatch(
+      /^A closed panel goes to the trash, .*removed from its project's saved layout outright, leaving nothing to recover\.$/
+    );
+    expect(liveLast).not.toContain("saved layout");
+    const mixed = globalCloseBatchQuestion(
+      [
+        { terminalId: "t-1", target: TARGET },
+        { terminalId: "t-2", target: HELD },
+      ],
+      0
+    ).lines.at(-1);
+    expect(mixed).toBe(heldLast);
+  });
+
+  it("says when nothing was seen before the hold, or not when", () => {
+    const line = (target: GlobalHeldCloseTarget) => globalCloseQuestion("t-1", target).lines[1];
+    expect(line({ ...HELD, lastSeen: undefined })).toMatch(
+      /nothing was recorded of it before the hold$/
+    );
+    expect(line({ ...HELD, lastSeen: { agentState: "completed" } })).toMatch(
+      /last seen completed before the hold$/
+    );
+  });
+
+  it("names a reason it has no words for, clipped", () => {
+    const line = globalCloseQuestion("t-1", { ...HELD, heldReason: "r".repeat(500) }).lines[1]!;
+    expect(line).toContain("its hold says rrr");
+    expect(line.length).toBeLessThan(250);
+  });
+
+  it("keeps every line inside what the relay carries, whatever the id, title or state", () => {
+    const longId = `terminal-${"x".repeat(1_500)}`;
+    const target: GlobalHeldCloseTarget = {
+      ...HELD,
+      title: "t".repeat(2_000),
+      heldReason: "r".repeat(2_000),
+      lastSeen: { agentState: "s".repeat(2_000), at: 1 },
+    };
+    const single = globalCloseQuestion(longId, target);
+    const batch = globalCloseBatchQuestion([{ terminalId: longId, target }], 2);
+    for (const line of [...single.lines, ...batch.lines]) {
+      expect(line.length).toBeLessThanOrEqual(RELAY_LINE_MAX_CHARS);
+    }
+  });
+
+  it("says what a batch's panels hold in common, by which kinds it asks about", () => {
+    const last = (targets: Array<typeof TARGET | GlobalHeldCloseTarget>) =>
+      globalCloseBatchQuestion(
+        targets.map((target, index) => ({ terminalId: `t-${index}`, target })),
+        0
+      ).lines.at(-2);
+    expect(last([TARGET, TARGET])).toBe("None of their input boxes holds anything typed.");
+    expect(last([HELD, HELD])).toBe("None of them has a process behind it.");
+    expect(last([TARGET, HELD])).toMatch(/^The held ones have no process behind them, and none/);
+  });
+});
+
+describe("sameGlobalCloseTarget for a held pane (#18406)", () => {
+  it.each([
+    ["reason", { heldReason: "held-by-plugin" }],
+    ["restore", { restoredAt: 6_000 }],
+    ["last state", { lastSeen: { agentState: "completed", at: HELD.lastSeen!.at } }],
+    ["last sight's time", { lastSeen: { agentState: "working" } }],
+    ["agent", { agentId: "codex" }],
+    ["worktree", { worktreeId: "/wt/b" }],
+  ])("tells a changed %s apart", (_what, change) => {
+    expect(sameGlobalCloseTarget(HELD, { ...HELD, ...change })).toBe(false);
+  });
+
+  it("takes an unchanged hold as the same, and never a live run for it", () => {
+    expect(sameGlobalCloseTarget(HELD, { ...HELD })).toBe(true);
+    expect(sameGlobalCloseTarget(HELD, TARGET)).toBe(false);
+    expect(sameGlobalCloseTarget(TARGET, HELD)).toBe(false);
   });
 });

@@ -32,6 +32,7 @@ describe("submit (#15521)", () => {
       { text: "Fix the login bug", truncated: true },
       undefined,
       undefined,
+      undefined,
       undefined
     );
   });
@@ -71,6 +72,16 @@ describe("submit (#15521)", () => {
       "no-choice-dialog",
       undefined,
     ]);
+  });
+
+  it("passes on who sent a line, and nobody for a sender it can't read (#18528)", () => {
+    const { ptyManager, handler } = setup();
+    const writer = { source: "plugin", principal: "acme" } as const;
+
+    handler({ type: "submit", id: "t1", text: "go", writer });
+    handler({ type: "submit", id: "t1", text: "go", writer: { source: "human" } as never });
+
+    expect(ptyManager.submit.mock.calls.map((call) => call[10])).toEqual([writer, undefined]);
   });
 
   it("passes on whose prompt a line carries, only as a string (#16187)", () => {

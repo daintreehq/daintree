@@ -26,7 +26,8 @@ export interface PlannedAccountRow {
 }
 
 export type AccountAddPlan =
-  { ok: true; rows: PlannedAccountRow[] } | { ok: false; message: string };
+  | { ok: true; rows: PlannedAccountRow[] }
+  | { ok: false; message: string };
 
 /** The checkbox id of a row; the run adds only the rows whose id the dialog kept. */
 export function accountRowId(index: number): string {

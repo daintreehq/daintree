@@ -113,6 +113,7 @@ export function ContentDock({ density = "normal" }: ContentDockProps) {
   );
 
   const activeWorktreeId = useWorktreeSelectionStore((state) => state.activeWorktreeId);
+  const deletedWorktreeIds = useWorktreeSelectionStore((state) => state.deletedWorktrees);
 
   // Every lane, not the focused one (#12108): all assistant terminals render
   // inside HelpPanel, so all must stay out of the dock.
@@ -381,7 +382,12 @@ export function ContentDock({ density = "normal" }: ContentDockProps) {
           agentId,
           location: "dock",
           cwd,
-          worktreeId: activeWorktreeId || undefined,
+          // A deleted worktree's row isn't named: inherited, the launch opens
+          // in a live worktree instead of erroring on a named one (#18436).
+          worktreeId:
+            activeWorktreeId && !deletedWorktreeIds.has(activeWorktreeId)
+              ? activeWorktreeId
+              : undefined,
           activateDockOnCreate: true,
           // Spread rather than passed as `presetId: presetId`: `null` is the
           // explicit-default sentinel the launcher relies on, and `undefined`
@@ -395,7 +401,7 @@ export function ContentDock({ density = "normal" }: ContentDockProps) {
         { source }
       );
     },
-    [activeWorktreeId, cwd]
+    [activeWorktreeId, deletedWorktreeIds, cwd]
   );
 
   // The trash control unmounts when its last entry expires and a status pill is

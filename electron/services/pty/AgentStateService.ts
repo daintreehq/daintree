@@ -509,6 +509,7 @@ export class AgentStateService {
       terminal.hysteresisLockedUntil = performance.now() + HYSTERESIS_WINDOW_MS;
     }
 
+    delete terminal.approvalHeldSince;
     if (newState === "waiting") {
       terminal.waitingReason = waitingReason;
       terminal.approvalKind = waitingReason === "approval" ? approvalKind : undefined;
@@ -559,6 +560,16 @@ export class AgentStateService {
     acceptTie = false
   ): boolean {
     if (terminal.agentState !== "waiting") return false;
+    // A dialog read after the hold, even one dropped below as no news, is a
+    // dialog (#18538): a monitor rebuilt since the hold never knew of it. One
+    // read before it, queued from a slot since replaced, is not.
+    if (
+      waitingReason === "approval" &&
+      terminal.approvalHeldSince !== undefined &&
+      observedAt > terminal.approvalHeldSince
+    ) {
+      delete terminal.approvalHeldSince;
+    }
     const kind = waitingReason === "approval" ? approvalKind : undefined;
     const firstSight = seesPromptFirst(terminal, waitingReason, promptDrawnAt);
     if (terminal.waitingReason === waitingReason && terminal.approvalKind === kind && !firstSight) {
@@ -611,6 +622,7 @@ export class AgentStateService {
 
     terminal.waitingReason = waitingReason;
     terminal.approvalKind = kind;
+    if (waitingReason !== "approval") delete terminal.approvalHeldSince;
     terminal.lastStateChange = observedAt;
     notePromptSeen(terminal, promptDrawnAt);
     events.emit("agent:state-changed", validated.data);
@@ -802,6 +814,7 @@ export class AgentStateService {
       inputRowEmpty?: true;
       workingDialog?: boolean;
       readAt?: number;
+      approvalHeld?: boolean;
     }
   ): void {
     // The ActivityMonitor emits a synthetic `idle` observation with
@@ -824,6 +837,24 @@ export class AgentStateService {
         currentState: terminal.agentState || "idle",
         reason: "dispose observation suppressed at teardown",
       });
+      return;
+    }
+
+    // Only input provenance reads it (#18538): the approval itself stands.
+    if (metadata?.approvalHeld !== undefined) {
+      if (
+        metadata.approvalHeld &&
+        terminal.agentState === "waiting" &&
+        terminal.waitingReason === "approval"
+      ) {
+        terminal.approvalHeldSince ??= metadata.readAt ?? Date.now();
+      } else if (
+        terminal.approvalHeldSince !== undefined &&
+        (metadata.readAt ?? Number.POSITIVE_INFINITY) > terminal.approvalHeldSince
+      ) {
+        // Only a read after the hold ends it, as for an approval reread.
+        delete terminal.approvalHeldSince;
+      }
       return;
     }
 

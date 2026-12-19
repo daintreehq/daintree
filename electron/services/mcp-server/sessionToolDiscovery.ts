@@ -1,4 +1,7 @@
-import { globalAssistantListsTool } from "../../../shared/config/globalAssistant.js";
+import {
+  globalAssistantListsTool,
+  sessionListsGlobalOnlyTool,
+} from "../../../shared/config/globalAssistant.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListToolsRequestSchema, McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { MCP_EXTERNAL_OMITTED_ARGS } from "../../../shared/config/mcpExternalTierAllowlist.js";
@@ -17,6 +20,9 @@ import {
   buildToolOutputSchema,
 } from "./tierAuth.js";
 import type { SessionContext } from "./sessionContext.js";
+import type { ToolNameAliases } from "./toolNameAliases.js";
+import type { ActionManifestEntry } from "../../../shared/types/actions.js";
+import type { McpTier } from "./shared.js";
 import type { SessionServerDeps } from "./sessionServerDepsContract.js";
 import { routeBindingMcpError, sessionGoneError } from "./sessionRouteErrors.js";
 
@@ -102,14 +108,45 @@ export function createManifestResolver(
   return resolveManifest;
 }
 
+/**
+ * The entries a session's `tools/list` shows, under the tier it was read at.
+ * Shared with the call path's lookup of a name it has not handed out yet
+ * (#18461), so the two never name a different set.
+ */
+export function selectListedEntries(
+  manifest: readonly ActionManifestEntry[],
+  tier: McpTier,
+  session: SessionContext,
+  deps: Pick<SessionServerDeps, "sessionStore">
+): ActionManifestEntry[] {
+  const { sessionId, sessionSurface, isGlobalSession, hostCallOffered, assistantCallerNow } =
+    session;
+  // Origin read once for the whole listing, and the same way the dispatch
+  // gate reads it, so a tool withheld here is refused there (#12407).
+  const listSurface: SessionSurfacePolicy = {
+    ...sessionSurface,
+    rendererOwnedOrigin: deps.sessionStore.isRendererOwnedOrigin(sessionId),
+    hostCall: hostCallOffered(),
+    assistantCaller: assistantCallerNow() !== null,
+  };
+  const globalSession = isGlobalSession();
+  return manifest.filter(
+    (entry) =>
+      shouldExposeTool(entry, tier, listSurface) &&
+      sessionListsGlobalOnlyTool(entry.id, globalSession) &&
+      (!globalSession || globalAssistantListsTool(entry.id, listSurface.assistantCaller === true))
+  );
+}
+
 export function registerListToolsHandler(
   server: Server,
   session: SessionContext,
   deps: Pick<SessionServerDeps, "sessionStore" | "noteToolListRoute">,
-  resolveManifest: ResolveManifest
+  resolveManifest: ResolveManifest,
+  // A client that refuses dotted names is listed under this session's aliases (#18461).
+  toolNames: ToolNameAliases | null = null
 ): void {
-  const { sessionId, sessionSurface, isGlobalSession, hostCallOffered, assistantCallerNow } =
-    session;
+  const { sessionId } = session;
   const { sessionStore } = deps;
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -140,43 +177,68 @@ export function registerListToolsHandler(
       if (attempt === 1 && routeMoved?.()) continue;
       break;
     }
-    // Origin read once for the whole listing, and the same way the dispatch
-    // gate reads it, so a tool withheld here is refused there (#12407).
-    const listSurface: SessionSurfacePolicy = {
-      ...sessionSurface,
-      rendererOwnedOrigin: sessionStore.isRendererOwnedOrigin(sessionId),
-      hostCall: hostCallOffered(),
-      assistantCaller: assistantCallerNow() !== null,
-    };
-    const globalSession = isGlobalSession();
-    const tools = manifest
-      .filter(
-        (entry) =>
-          shouldExposeTool(entry, tier, listSurface) &&
-          (!globalSession ||
-            globalAssistantListsTool(entry.id, listSurface.assistantCaller === true))
-      )
-      .map((entry) => {
-        const outputSchema = buildToolOutputSchema(entry);
-        const _meta =
-          entry.examples && entry.examples.length > 0 ? { examples: entry.examples } : undefined;
-        return {
-          name: entry.id,
-          description: entry.description,
-          // An api-key client is not shown arguments that need a pane of its
-          // own; it would be refused them anyway.
-          inputSchema: buildToolInputSchema(
-            entry,
-            tier === "external" ? MCP_EXTERNAL_OMITTED_ARGS[entry.id] : undefined
-          ),
-          annotations: buildAnnotations(entry),
-          ...(outputSchema ? { outputSchema } : {}),
-          ...(_meta ? { _meta } : {}),
-        };
-      });
+    const listed = selectListedEntries(manifest, tier, session, deps);
+    toolNames?.assign(listed.map((entry) => entry.id));
+    const tools = listed.map((entry) => {
+      const outputSchema = buildToolOutputSchema(entry);
+      const _meta =
+        entry.examples && entry.examples.length > 0 ? { examples: entry.examples } : undefined;
+      return {
+        name: toolNames ? toolNames.aliasOf(entry.id) : entry.id,
+        description: entry.description,
+        // An api-key client is not shown arguments that need a pane of its
+        // own; it would be refused them anyway.
+        inputSchema: buildToolInputSchema(
+          entry,
+          tier === "external" ? MCP_EXTERNAL_OMITTED_ARGS[entry.id] : undefined
+        ),
+        annotations: buildAnnotations(entry),
+        ...(outputSchema ? { outputSchema } : {}),
+        ...(_meta ? { _meta } : {}),
+      };
+    });
 
     return { tools };
   });
+}
+
+/**
+ * The canonical id a `tools/call` name stands for (#18461). Without a table the
+ * name is the id. With one, a name the session handed out resolves through it;
+ * a name it has not handed out yet (a call before any listing, or a tool added
+ * since) is looked up once against the surface the session would be listed
+ * now. Anything else, a canonical dotted id included, passes through as sent,
+ * and the dispatch path answers for it as for any other name. A lookup whose
+ * manifest read fails with an MCP error throws that error, as a listing would.
+ */
+export async function resolveCalledToolName(
+  name: string,
+  toolNames: ToolNameAliases | null,
+  session: SessionContext,
+  deps: Pick<SessionServerDeps, "sessionStore">,
+  resolveManifest: ResolveManifest
+): Promise<string> {
+  if (toolNames === null) return name;
+  const known = toolNames.idOf(name);
+  if (known !== undefined) return known;
+  // A name with a dot in it is no alias, so it costs no manifest fetch.
+  if (!/^[a-zA-Z0-9_-]+$/.test(name)) return name;
+  const tier = deps.sessionStore.getTier(session.sessionId);
+  if (tier === null) return name;
+  let manifest: ActionManifestEntry[];
+  try {
+    manifest = await resolveManifest("tools/call");
+  } catch (err) {
+    // A route that is gone, or no manifest at all, is the answer itself: a
+    // name passed on unresolved would be refused as an unknown tool instead.
+    if (err instanceof McpError) throw err;
+    return name;
+  }
+  // Re-read after the await: a session that ended meanwhile names nothing new.
+  const liveTier = deps.sessionStore.getTier(session.sessionId);
+  if (liveTier === null) return name;
+  toolNames.assign(selectListedEntries(manifest, liveTier, session, deps).map((e) => e.id));
+  return toolNames.idOf(name) ?? name;
 }
 
 export async function lookupManifestEntry(

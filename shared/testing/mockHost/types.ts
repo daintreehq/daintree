@@ -56,9 +56,12 @@ import type {
   PluginWorktreeSetupStepHandler,
   PluginWorktreesResult,
   PluginAgentSnapshot,
+  PluginTerminalInputEvent,
   PluginTerminalLifecycleEvent,
   PluginAgentPane,
   PluginAllAgentsSnapshot,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginRemoteHost,
   PluginFocusedPanel,
   PluginProjectPresence,
@@ -550,6 +553,15 @@ export interface MockHostState {
   simulateTerminalLifecycleChange(event: PluginTerminalLifecycleEvent): void;
 
   /**
+   * Push one write's sender to every `onDidReceiveTerminalInput` subscriber,
+   * frozen and re-projected through the production allowlist: a source it
+   * doesn't recognise arrives as `unknown`, and `dialogBeforeWrite` reaches only a
+   * plugin that declares `agent:read`. A project plugin's mock drops input
+   * to any other workspace's terminals, and input with no `workspaceId`.
+   */
+  simulateTerminalInput(event: PluginTerminalInputEvent): void;
+
+  /**
    * Push a panel lifecycle transition to every `onDidChangePanelLifecycle`
    * subscriber. Use it to prove a plugin releases durable resources on
    * `"removed"` and survives `"hidden"` — the distinction the single
@@ -668,13 +680,25 @@ export interface MockHostState {
    */
   simulateAllAgentsChange(snapshot: PluginAllAgentsSnapshot): void;
   /**
+   * Replace what a project plugin's `agents.snapshot()` reports. Each run's
+   * `launchedByThisPlugin` is the mock's own, as for `agents.list()`, and an
+   * `unavailable` answer lists nothing whatever runs it is given. Independent
+   * of the panes {@link simulateAgentsChange} sets, as production's two reads
+   * are.
+   */
+  simulateProjectAgentsChange(snapshot: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  }): void;
+  /**
    * Move focus and push it, reduced to the allowlist and frozen like
    * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
    * the one a subscriber last received is not repeated, as in production. The
    * deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or
-   * not at all after one.
+   * not at all after one. Subscribers receive `observedAt` (default
+   * `Date.now()`) as the change's observation time.
    */
-  simulateFocusedPanelChange(focus: PluginFocusedPanel): void;
+  simulateFocusedPanelChange(focus: PluginFocusedPanel, observedAt?: number): void;
   /**
    * Move a project and push it, frozen, to every `onDidChangeProjectPresence`
    * subscriber that sees it — a project plugin only its own project. `"closed"`
@@ -866,6 +890,15 @@ export interface CreateMockHostOptions {
    * on a run is kept only when the manifest declares `terminal:read`.
    */
   allAgents?: PluginAllAgentsSnapshot;
+  /**
+   * What a project plugin's `agents.snapshot()` reports. Defaults to a
+   * complete read of an empty project (`{ coverage: "complete", agents: [] }`).
+   * Each run's `launchedByThisPlugin` is the mock's own, as for `agents`.
+   */
+  projectAgents?: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  };
   /**
    * What `remoteHosts.list()` reports for an installed plugin that declares
    * `host:dispatch` (#16767). Defaults to none.

@@ -51,6 +51,10 @@ async function openIssuesDropdown(window: Page): Promise<void> {
   // re-fetches with the freshly seeded token — wait out that propagation
   // window before clicking.
   await expect(pill).not.toHaveAttribute("aria-label", /Configure/, { timeout: T_MEDIUM });
+  // The dropdown stays mounted and refetches when it is shown again, which needs
+  // it hidden first. Reopened inside its 120ms exit animation, as a fast runner
+  // does after the previous test's Escape, it keeps that test's rows.
+  await expect(window.locator(SEL.github.searchIssues)).toBeHidden({ timeout: T_MEDIUM });
   await clickForgeStat(window, "issues");
 }
 
@@ -338,6 +342,15 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
       // Empty list so the rate-limit empty-state (not a data row) is the surface.
       await stubListIssues(ctx!.app, []);
 
+      // An earlier test's rows can still be cached, and a list fetched in the last
+      // 10s is reopened without a refetch unless the count has moved off it. Open
+      // only once the 0 has landed, or those rows stay up and the list never empties.
+      await expect(window.locator(SEL.github.statPillIssues)).toHaveAttribute(
+        "aria-label",
+        /^0 open issues/,
+        { timeout: T_MEDIUM }
+      );
+
       // Let the dropdown complete its initial (empty) fetch first. `fetchData`
       // skips entirely while a block is active and never flips `loading` off, so
       // blocking before the first fetch would strand the skeleton. Open, let it
@@ -396,8 +409,8 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
             const start = performance.now();
             const tick = () => {
               if (document.querySelector(calloutSelector)) return resolve("pill callout");
-              if (document.body.innerText.includes("GitHub token expired")) {
-                return resolve("token-expired banner");
+              if (document.body.innerText.includes("GitHub token rejected")) {
+                return resolve("token-rejected banner");
               }
               if (performance.now() - start >= dwellMs) return resolve(null);
               requestAnimationFrame(tick);
@@ -407,7 +420,7 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
         { calloutSelector: SEL.github.tokenCallout, dwellMs: TOKEN_HEALTH_DWELL_MS }
       );
       expect(firstSeen, "token-health push must not surface UI").toBeNull();
-      await expect(window.getByText("GitHub token expired")).toHaveCount(0, { timeout: T_MEDIUM });
+      await expect(window.getByText("GitHub token rejected")).toHaveCount(0, { timeout: T_MEDIUM });
       await expect(window.locator(SEL.github.tokenCallout)).toHaveCount(0);
 
       await pushTokenHealthHealthy(ctx!.app);

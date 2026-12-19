@@ -691,9 +691,9 @@ function sanitizeForFilename(value: string): string {
  *
  * Metric stats are flattened to `<metric>.max` / `<metric>.sum` scalars rather
  * than nested as an array or a sub-object. Two reasons, same root: an array
- * here is re-wrapped by prettier, so every regenerated file would fail
+ * here is re-wrapped by the formatter, so every regenerated file would fail
  * `format:check` the moment it was committed; a sub-object costs four lines per
- * metric. Array-free `JSON.stringify(…, 2)` output is already prettier-clean —
+ * metric. Array-free `JSON.stringify(…, 2)` output is already formatter-clean —
  * `config/baseline.*.json` has always relied on that.
  */
 function writeHistory(summary: PerfRunSummary): string {

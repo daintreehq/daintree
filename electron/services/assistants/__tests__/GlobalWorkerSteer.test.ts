@@ -6,6 +6,12 @@ import {
 } from "../../../../shared/utils/terminalInputProvenance.js";
 import { AssistantTargetError } from "../AssistantTerminalControl.js";
 import {
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
+import { captureTerminalTail } from "../../../../shared/utils/terminalInputLine.js";
+import { serializeOutput } from "../../__tests__/replay/serializedScreen.js";
+import {
   HoldRefusedError,
   type HoldSteerRequest,
   type HoldSteerResult,
@@ -900,6 +906,29 @@ describe("GlobalWorkerSteer (#14551)", () => {
       await expect(read.closeTarget(PROJECT, WORKER)).resolves.not.toBeNull();
     });
 
+    it("never admits a close on a plugin agent's editor reading (#18476)", async () => {
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          inputLine: { reader: "pi-editor" },
+        },
+      ]);
+      try {
+        const edge = "\x1b[38;5;8m────────\x1b[39m";
+        fake.screen = `Done.\r\n${edge}\r\n\x1b[7m \x1b[27m\r\n${edge}\r\n~/proj`;
+        fake.record = atPrompt({ detectedAgentId: "pi" });
+        const serialized = await serializeOutput(fake.screen);
+        expect(captureTerminalTail(serialized, 20, true, "pi").inputLine.state).toBe("empty");
+        await expect(steer.closeTarget(PROJECT, WORKER)).resolves.toBeNull();
+      } finally {
+        unregisterPluginAgents("acme.pi");
+      }
+    });
+
     it("takes one whose input box holds only the CLI's own suggestion", async () => {
       fake.screen = box("❯ \x1b[2mopen the PR\x1b[22m");
       await expect(steer.closeTarget(PROJECT, WORKER)).resolves.not.toBeNull();
@@ -1045,6 +1074,37 @@ describe("GlobalWorkerSteer (#14551)", () => {
 });
 
 describe("liveGlobalWorkerSteer (#14551)", () => {
+  // #18406: what a held pane's close leans on, read straight off the pty-host.
+  describe("noProcess", () => {
+    const ptyWith = (projectOf: string | null, generation: number | null, assistant = false) => ({
+      getTerminalProjectId: () => projectOf,
+      getLiveGeneration: () => generation,
+      isAssistantTerminal: () => assistant,
+    });
+    const steerOver = (
+      pty: ReturnType<typeof ptyWith> | null,
+      assistantStamp = false
+    ): GlobalWorkerSteer =>
+      liveGlobalWorkerSteer({
+        pty: () => pty as never,
+        isAssistantTerminal: () => assistantStamp,
+      });
+
+    it("sees no process under an id no spawn placed and no run holds", () => {
+      expect(steerOver(ptyWith(null, null)).noProcess(WORKER)).toBe(true);
+    });
+
+    it.each([
+      ["the pty-host can't be asked", () => steerOver(null)],
+      ["a spawn placed the id in a project", () => steerOver(ptyWith(PROJECT, null))],
+      ["a run is live under it", () => steerOver(ptyWith(null, 3))],
+      ["the pty-host stamps it an assistant", () => steerOver(ptyWith(null, null, true))],
+      ["main stamps it an assistant", () => steerOver(ptyWith(null, null), true)],
+    ])("never says so when %s", (_when, make) => {
+      expect(make().noProcess(WORKER)).toBe(false);
+    });
+  });
+
   it("submits under the pty-host's strict settled-prompt guard", async () => {
     const pty = {
       getTerminalProjectId: () => PROJECT,

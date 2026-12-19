@@ -206,6 +206,7 @@ vi.mock("@/components/icons/DaintreeIcon", () => ({
   DaintreeIcon: () => null,
 }));
 
+vi.mock("@/components/Panel/TerminalRedrawFlash", () => ({ TerminalRedrawFlash: () => null }));
 vi.mock("@/components/Terminal/XtermAdapter", () => ({
   XtermAdapter: () => <div data-testid="xterm-adapter" />,
 }));
@@ -907,7 +908,8 @@ describe("HelpPanel — resume from main-captured hibernation (eviction recovery
 
     expect(mockTakePendingHibernation).toHaveBeenCalledWith(
       projectStoreState.currentProject?.id,
-      0
+      0,
+      "tok-default"
     );
     expect(helpPanelState.setHibernateSession).toHaveBeenCalledWith(
       projectStoreState.currentProject?.id,

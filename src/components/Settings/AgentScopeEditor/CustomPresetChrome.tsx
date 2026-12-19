@@ -134,6 +134,11 @@ export function CustomPresetChrome({
         }
         labelText={selectedPreset.name}
         description="The colour marks this preset on its launch button and panel tab"
+        note={
+          selectedPreset.inferenceEndpoint
+            ? "Linked to an inference endpoint, which sets its URL, model and key at every launch, over this preset's own variables. Change them under Inference endpoints on the General page"
+            : undefined
+        }
         error={
           isEditing && renameError ? (
             // The row supplies the glyph and the neutral words; this id is what the

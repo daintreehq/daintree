@@ -505,6 +505,51 @@ describe("ai handler payload validation", () => {
     });
   });
 
+  it("lets no settings write mint, move or drop an endpoint link (#18446)", async () => {
+    const link = { endpointId: "gw-1", family: "anthropic-messages" };
+    (storeMock.get as Mock).mockImplementation((key: string, defaultValue?: unknown) =>
+      key === "agentSettings"
+        ? {
+            agents: {
+              claude: {
+                customPresets: [
+                  { id: "linked", name: "Gateway", inferenceEndpoint: link },
+                  { id: "plain", name: "Plain" },
+                ],
+              },
+            },
+          }
+        : defaultValue
+    );
+    const handler = getInvokeHandler(CHANNELS.AGENT_SETTINGS_SET);
+
+    await handler(
+      {} as never,
+      {
+        agentType: "claude",
+        settings: {
+          customPresets: [
+            // Renamed, with its link left out: the link stays.
+            { id: "linked", name: "Gateway (renamed)" },
+            // A link written onto an ordinary preset is dropped.
+            { id: "plain", name: "Plain", inferenceEndpoint: { ...link, endpointId: "gw-2" } },
+            { id: "new", name: "New", inferenceEndpoint: link },
+          ],
+        },
+      } as never
+    );
+
+    expect(storeMock.set).toHaveBeenLastCalledWith("agentSettings.agents", {
+      claude: {
+        customPresets: [
+          { id: "linked", name: "Gateway (renamed)", inferenceEndpoint: link },
+          { id: "plain", name: "Plain" },
+          { id: "new", name: "New" },
+        ],
+      },
+    });
+  });
+
   it("trims AGENT_SETTINGS_RESET agentType and blocks reserved values after trimming", async () => {
     const handler = getInvokeHandler(CHANNELS.AGENT_SETTINGS_RESET);
 

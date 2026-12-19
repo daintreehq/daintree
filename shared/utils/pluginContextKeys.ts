@@ -16,7 +16,8 @@ const CONTEXT_KEY_RE = /^[A-Za-z_][\w-]*$/;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export type PluginContextEntryResult =
-  { ok: true; key: string; value: PluginContextValue | null } | { ok: false; error: string };
+  | { ok: true; key: string; value: PluginContextValue | null }
+  | { ok: false; error: string };
 
 /**
  * Vet one `host.setContext(key, value)` call (#13506). `null` and `undefined`
@@ -54,7 +55,8 @@ export function validatePluginContextEntry(key: unknown, value: unknown): Plugin
 }
 
 export type PluginContextApplyResult =
-  { ok: true; changed: boolean } | { ok: false; error: string };
+  | { ok: true; changed: boolean }
+  | { ok: false; error: string };
 
 /**
  * Write a vetted entry into one plugin's key map: `null` deletes, a new key

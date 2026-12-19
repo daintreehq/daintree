@@ -31,6 +31,7 @@ import type {
   TerminalStatusPayload,
 } from "../../../shared/types/pty-host.js";
 import type { TerminalFirstPrompt } from "../../../shared/types/panel.js";
+import type { TerminalInputWritten } from "../../../shared/types/terminalInputWriter.js";
 import type { TerminalSnapshot } from "../PtyManager.js";
 import { bridgePtyEvent } from "./PtyEventsBridge.js";
 
@@ -125,6 +126,8 @@ export interface PtyEventRouterCallbacks {
     launchGeneration: number | undefined,
     firstPrompt: TerminalFirstPrompt
   ) => void;
+  /** Optional. The pty took a write while input is observed (#18528). */
+  onInputWritten?: (id: string, projectId: string | null, input: TerminalInputWritten) => void;
 }
 
 export interface PtyEventRouterDeps {
@@ -304,6 +307,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       callbacks.onFirstPromptWritten?.(event.id, event.launchGeneration, event.firstPrompt);
       return true;
 
+    case "input-written":
+      callbacks.onInputWritten?.(event.id, event.projectId, event.input);
+      return true;
+
     case "snapshot":
       broker.resolve<TerminalSnapshot | null>(event.requestId, event.snapshot ?? null);
       return true;
@@ -344,6 +351,10 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       broker.resolve(event.requestId, event.reset === true);
       return true;
 
+    case "check-limit-stop-result":
+      broker.resolve(event.requestId, typeof event.shown === "boolean" ? event.shown : null);
+      return true;
+
     case "continue-codex-limit-result":
       broker.resolve(event.requestId, event.result);
       return true;
@@ -365,7 +376,9 @@ export function routeHostEvent(event: PtyHostEvent, deps: PtyEventRouterDeps): b
       return true;
 
     case "all-terminals":
-      broker.resolve(event.requestId, event.terminals ?? []);
+      // Passed on as sent: the completeness read counts a reply with no list as
+      // a host that failed, never as one that holds nothing.
+      broker.resolve(event.requestId, event.terminals);
       return true;
 
     case "semantic-search-result":

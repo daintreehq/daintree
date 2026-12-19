@@ -1,5 +1,6 @@
 import type { BrowserWindow, WebContents, WebContentsView } from "electron";
 import type { CreateWindowResult, SetupBrowserWindowOptions } from "./createWindow.js";
+import { dropCanopyTrashReview } from "./canopyTrashReview.js";
 import { setCanopyWindowOpen } from "./openWindowsTracker.js";
 import { getWindowRegistry } from "./windowRef.js";
 
@@ -62,6 +63,13 @@ export function focusLastProjectWindow(): boolean {
  */
 export function isCanopyWindowView(webContentsId: number): boolean {
   return liveCanopyWindow() !== null && canopyViewWebContents?.id === webContentsId;
+}
+
+/** The Canopy window's view, while one stands and hasn't been torn down. */
+export function canopyWindowWebContents(): WebContents | null {
+  if (liveCanopyWindow() === null) return null;
+  const webContents = canopyViewWebContents;
+  return webContents && !webContents.isDestroyed() ? webContents : null;
 }
 
 export function closeCanopyWindow(): void {
@@ -155,6 +163,7 @@ export function openCanopyWindow(
     stopWatchingMode();
     // A window replaced since no longer speaks for the one standing.
     if (canopyWindow !== win) return;
+    dropCanopyTrashReview();
     canopyWindow = null;
     canopyViewWebContents = null;
     setCanopyWindowOpen(false);

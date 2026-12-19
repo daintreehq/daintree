@@ -1,4 +1,5 @@
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron";
+import { runAsLinkCall } from "./linkCaller.js";
 import type { IpcEnvelope } from "../../shared/types/ipc/errors.js";
 import { isIpcEnvelope } from "../../shared/types/ipc/errors.js";
 import { deserializeError, wrapError } from "../../shared/utils/ipcErrorSerialization.js";
@@ -260,7 +261,7 @@ export class IpcDispatcherImpl implements IpcDispatcher<IpcContext> {
     return this.enveloper(channel, args, () =>
       afterLease(this.checkLinkCallScope(channel, invocation.endpoint, args), () =>
         afterLease(this.checkLinkCallLease(channel, invocation.endpoint, args), () =>
-          listener(ctx, ...args)
+          runAsLinkCall(invocation.endpoint, () => listener(ctx, ...args))
         )
       )
     );

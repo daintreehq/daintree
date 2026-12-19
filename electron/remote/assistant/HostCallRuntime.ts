@@ -44,6 +44,8 @@ import {
   type HostSettingsResult,
   type HostSshHostKeysArgs,
   type HostSshHostKeysResult,
+  type HostReviewTrashArgs,
+  type HostReviewTrashResult,
   type HostStartAgentSignInArgs,
   type HostStartAgentSignInResult,
   type HostStatusArgs,
@@ -182,6 +184,29 @@ interface Sampled {
   earlier?: boolean;
 }
 
+/** A reading of this machine taken for one `host.list` call (#18475). */
+export interface LocalReading {
+  summary: HostMetricsSummary;
+  receipt: SummaryReceipt;
+}
+
+/** How long a held sample must stay fresh to answer a call asking for this machine's load. */
+const HELD_LOAD_MARGIN_MS = 3_000;
+
+function aheadBy(stamp: ElapsedStamp, ms: number): ElapsedStamp {
+  return { wall: stamp.wall + ms, mono: stamp.mono + ms };
+}
+
+/** A held sample that already answers a call asking for this machine's load: fresh, with CPU measured. */
+function answersLoad(
+  summary: HostMetricsSummary | null,
+  receipt: SummaryReceipt | null,
+  now: ElapsedStamp
+): boolean {
+  if (!summary || typeof summary.cpuPercent !== "number") return false;
+  return !sampleFreshness(summary, receipt, now).stale;
+}
+
 /** One host as this Shell observes it: its registry entry, its link, its last summary. */
 export interface ObservedHost {
   hostId: HostId;
@@ -219,6 +244,12 @@ export interface LocalHostReach {
   latestSummary?(): HostMetricsSummary | null;
   /** When this machine took that sample, on its own clocks. */
   summaryReceipt?(summary: HostMetricsSummary): SummaryReceipt | null;
+  /**
+   * One reading of this machine taken for the asking (#18475), within a fixed
+   * budget and leaving nothing sampling; null when none came. Absent where
+   * the contract has no platform for this machine.
+   */
+  sampleLoad?(): Promise<LocalReading | null>;
   relayCall(request: RelayCallRequest): Promise<McpCallAnswer>;
   /** Stops one of its relayed calls (#17985); false when it couldn't. Absent, nothing stops one. */
   cancelCall?(helpSessionId: string, callId: string): boolean;
@@ -257,7 +288,11 @@ export interface OpenRun {
  * terminal isn't running.
  */
 export type HostCallerRefusal =
-  "ended" | "replaced" | "remote-view" | "no-window" | "terminal-down";
+  | "ended"
+  | "replaced"
+  | "remote-view"
+  | "no-window"
+  | "terminal-down";
 
 export interface HostCallRuntimeDeps {
   /** The lane a live help session was provisioned for; null once it is revoked or ending. */
@@ -343,6 +378,12 @@ export interface HostCallRuntimeDeps {
     agentId: string;
     signal?: AbortSignal;
   }): Promise<SignInOfferAnswer>;
+  /**
+   * Hands runs on this machine to the person's Trash review in the Canopy
+   * window, nothing ticked (#18494), answered once that window has it to show.
+   * Absent, `host.reviewTrash` is unsupported.
+   */
+  offerTrashReview?(runs: HostReviewTrashArgs["runs"]): Promise<"ok" | "canopy_off" | "no_window">;
   /**
    * The Shell's reader of a connected host's SSH host keys (#18258), the one
    * Settings → Hosts reads through; null or absent, `host.sshHostKeys` is unsupported.
@@ -797,6 +838,24 @@ function notCoordinatingSignInDetail(slot: number): string {
     : "This global assistant session";
   return `${name} isn't coordinating, so it starts nothing on hosts and no sign-in was started. The person can hand coordination to it from the Assistant panel.`;
 }
+function notCoordinatingReviewDetail(slot: number): string {
+  const name = isGlobalAssistantSlot(slot)
+    ? `Global assistant session ${globalAssistantSessionNumber(slot)}`
+    : "This global assistant session";
+  return `${name} isn't coordinating, so nothing was handed to the person. The person can hand coordination to it from the Assistant panel.`;
+}
+const REVIEW_TRASH_GLOBAL_ONLY_DETAIL =
+  "Only the global Assistant hands runs to the person's Trash review. Close what you launched with terminal.closeOwned.";
+const REVIEW_TRASH_LOCAL_ONLY_DETAIL =
+  "Only this machine's runs (hostId \"local\") go to a Trash review for now. Ask the person to trash a host's runs from Canopy themselves.";
+const REVIEW_TRASH_UNSUPPORTED_DETAIL =
+  "This Daintree can't show a Trash review. Ask the person to trash the runs from Canopy themselves.";
+const REVIEW_TRASH_CANOPY_OFF_DETAIL =
+  "Canopy isn't on on this computer, so there's nowhere to show the review. Ask the person to turn it on in Settings > Canopy, or to trash the runs themselves.";
+const REVIEW_TRASH_NO_WINDOW_DETAIL =
+  "Canopy's window didn't open, so nothing was shown. Try again, or ask the person to open Canopy.";
+const REVIEW_TRASH_OK_DETAIL =
+  "Canopy shows the person the runs it lists, none ticked; any it doesn't list are left out there. They choose what goes to the Trash, and you aren't told what they chose: read terminal.list or host.status later.";
 const CALL_AMBIGUOUS_DETAIL =
   "No answer came back, so the call may have reached the host and run. Resend it under this callId, which never runs it twice.";
 const CALL_NOT_SENT_DETAIL =
@@ -981,9 +1040,15 @@ const REFUSAL_MESSAGES = {
     "That projectCursor isn't one host.list gave, or names another host or query than the call does.",
 } as const;
 
+const SAMPLE_SCOPE_MESSAGE =
+  'sampleLocalLoad reads this machine alone: call host.list with hostId "local" for it.';
+
 class RefusalError extends Error {
-  constructor(readonly code: keyof typeof REFUSAL_MESSAGES) {
-    super(REFUSAL_MESSAGES[code]);
+  constructor(
+    readonly code: keyof typeof REFUSAL_MESSAGES,
+    message: string = REFUSAL_MESSAGES[code]
+  ) {
+    super(message);
   }
 }
 
@@ -2808,6 +2873,38 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   }
 
   /**
+   * Hands the runs the global Assistant names to the person's Trash review in
+   * Canopy (#18494). Its answer is the same whichever runs it names, listed
+   * there or not, so it tells nothing a refused close didn't (#12980).
+   */
+  reviewTrash(
+    helpSessionId: string,
+    args: HostReviewTrashArgs
+  ): Promise<HostControlOutcome<HostReviewTrashResult>> {
+    return this.settle(helpSessionId, async (caller) => {
+      if (!isGlobalAssistantId(caller.projectId)) {
+        return this.outcomeWith("policy_rejected", REVIEW_TRASH_GLOBAL_ONLY_DETAIL);
+      }
+      if (caller.standby === true) {
+        return this.outcomeWith("policy_rejected", notCoordinatingReviewDetail(caller.slot));
+      }
+      if (args.hostId !== LOCAL_HOST_ID) {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_LOCAL_ONLY_DETAIL);
+      }
+      const offer = this.deps.offerTrashReview;
+      if (!offer) return this.outcomeWith("unsupported", REVIEW_TRASH_UNSUPPORTED_DETAIL);
+      const answer = await offer(args.runs);
+      if (answer === "canopy_off") {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_CANOPY_OFF_DETAIL);
+      }
+      if (answer === "no_window") {
+        return this.outcomeWith("unsupported", REVIEW_TRASH_NO_WINDOW_DETAIL);
+      }
+      return { outcome: "ok", detail: REVIEW_TRASH_OK_DETAIL, retryAfterMs: null };
+    });
+  }
+
+  /**
    * A connected host's SSH host public keys, read there over the link with the
    * trust that link rests on (#18258). A read: a standby assistant may make it too.
    */
@@ -2882,6 +2979,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     const agentsOf = args.includeAgents === true ? { projectId: args.projectId } : null;
     return this.settle(helpSessionId, async (caller) => {
       const scope = projectScope(args);
+      // Scoped to this machine, so asking for a reading never dials a host.
+      if (args.sampleLocalLoad === true && scope.hostId !== LOCAL_HOST_ID) {
+        throw new RefusalError("INVALID_ARGS", SAMPLE_SCOPE_MESSAGE);
+      }
       const wanted = (hostId: string) => scope.hostId === null || scope.hostId === hostId;
       const local = wanted(LOCAL_HOST_ID) ? this.deps.local : undefined;
       // Each load is projected after every read below settles, against one clock
@@ -2891,7 +2992,14 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       // Pages are cut to fit once every host has answered, so one host's long
       // names can't take the whole answer's room.
       const paged = new Map<HostListEntry, ProjectPage>();
-      const here = local ? this.localEntry(local, caller, agentsOf, sampled, scope, paged) : null;
+      // A reading taken for this call: its load, never its CLIs, which it doesn't read.
+      const probed = new Map<HostListEntry, LocalReading>();
+      const here = local
+        ? this.localEntry(local, caller, agentsOf, sampled, scope, paged, {
+            wanted: args.sampleLocalLoad === true,
+            into: probed,
+          })
+        : null;
       const observed = this.deps.hosts();
       this.forgetUnreadableHosts(observed);
       // Cached reads are pruned against every host, not only the one listed.
@@ -2950,6 +3058,21 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
           : measured;
         entry.load = projectHostLoad(held.summary, freshness);
         entry.agentClis = projectHostAgentClis(held.summary, live, !freshness.stale);
+      }
+      for (const [entry, reading] of probed) {
+        const held = sampled.get(entry);
+        // A reading that couldn't measure CPU doesn't displace a held sample that still has it fresh.
+        if (
+          typeof reading.summary.cpuPercent !== "number" &&
+          held &&
+          answersLoad(held.summary, held.receipt, now)
+        ) {
+          continue;
+        }
+        entry.load = projectHostLoad(
+          reading.summary,
+          sampleFreshness(reading.summary, reading.receipt, now)
+        );
       }
       fitProjectPages([...paged.values()], projectBudget(entries, paged));
       for (const [entry, page] of paged) {
@@ -3036,7 +3159,9 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
   /**
    * This machine, first (#14024): the projects of its own a call under
    * `local` reaches, which are all but the caller's own, or null when they
-   * couldn't be read in time. Nothing about it is sampled or tallied here; its load is the sample already held.
+   * couldn't be read in time. Nothing about it is sampled or tallied here; its
+   * load is the sample already held, unless the caller asked for a reading
+   * (#18475) and none held is fresh with a CPU figure.
    */
   private async localEntry(
     local: LocalHostReach,
@@ -3044,10 +3169,23 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
     agentsOf: { projectId?: string } | null,
     sampled: Map<HostListEntry, Sampled>,
     scope: ProjectScope,
-    paged: Map<HostListEntry, ProjectPage>
+    paged: Map<HostListEntry, ProjectPage>,
+    reading: { wanted: boolean; into: Map<HostListEntry, LocalReading> }
   ): Promise<HostListEntry> {
     const summary = local.latestSummary?.() ?? null;
     const receipt = summary ? (local.summaryReceipt?.(summary) ?? null) : null;
+    const sampleLoad = local.sampleLoad;
+    // Judged ahead by how long the reads below may take, so a held sample this
+    // answer would give out stale doesn't stand in for a reading.
+    const needsReading = (marginMs: number) =>
+      reading.wanted &&
+      sampleLoad !== undefined &&
+      !answersLoad(summary, receipt, aheadBy(this.clock(), marginMs));
+    const takeReading = () =>
+      Promise.resolve()
+        .then(() => sampleLoad!.call(local))
+        .catch(() => null);
+    let probe = needsReading(HELD_LOAD_MARGIN_MS) ? takeReading() : null;
     const projects = await withinMs(
       Promise.resolve()
         .then(() => local.projects())
@@ -3073,6 +3211,10 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       ...(agentsOf ? { agents: await this.localAgents(local, agentsOf) } : {}),
     };
     if (summary) sampled.set(entry, { summary, receipt });
+    // The reads above can outlast the margin; the answer goes out as soon as they're done.
+    probe ??= needsReading(0) ? takeReading() : null;
+    const taken = probe ? await probe : null;
+    if (taken) reading.into.set(entry, taken);
     if (projects !== null) {
       // The caller's own project is left out before paging, so its cursor's
       // revision is of the list this caller sees.

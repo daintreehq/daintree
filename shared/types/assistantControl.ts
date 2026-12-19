@@ -5,6 +5,7 @@ import {
   CLAUDE_USAGE_WINDOWS,
   CODEX_QUOTA_UNAVAILABLE_REASONS,
 } from "./ipc/agentQuota.js";
+import { KEPT_PREFERENCE_MAX_CHARS } from "./assistantKeptPreferences.js";
 
 /**
  * One assistant addressing another (#13496): a help session here, or another
@@ -36,12 +37,21 @@ export const ASSISTANT_FORGET_TOOL = "assistant.forget";
  */
 export const AGENT_READ_QUOTA_TOOL = "agent.readQuota";
 
+/**
+ * Keeps a standing preference the person told their assistant to keep
+ * (#18415), for every later session of the caller's own assistant: its
+ * project's, or every project's for the global one. Only this machine's own
+ * assistants keep one; a relayed caller is refused.
+ */
+export const ASSISTANT_KEEP_PREFERENCE_TOOL = "assistant.keepPreference";
+
 /** Offered only to an assistant caller, at any in-app tier. */
 export const ASSISTANT_CONTROL_TOOL_IDS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_FORGET_TOOL,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   AGENT_READ_QUOTA_TOOL,
 ]);
 
@@ -50,6 +60,12 @@ const slotSchema = z
   .int()
   .min(0)
   .max(MAX_ASSISTANT_SLOTS - 1);
+
+/**
+ * When its pane last showed a usage-limit banner, held until it works again
+ * (#18511). Printed text, not an account fact; absent when not observed.
+ */
+const usageLimitObservedAtSchema = z.number().optional();
 
 export const AssistantListArgsSchema = z.object({});
 export type AssistantListArgs = z.infer<typeof AssistantListArgsSchema>;
@@ -66,6 +82,7 @@ export const AssistantEntrySchema = z.object({
     .nullable()
     .describe("As last observed; not proof of what it is doing."),
   waitingReason: z.enum(["prompt", "question", "approval", "error"]).nullable(),
+  usageLimitObservedAt: usageLimitObservedAtSchema,
   /** Shown in a window here; false while it runs with no view. */
   attached: z.boolean(),
   /** Started by this caller, so this caller may close it. */
@@ -82,6 +99,7 @@ export const GlobalAssistantEntrySchema = z.object({
   terminalId: z.string(),
   generation: z.number(),
   agentState: AssistantEntrySchema.shape.agentState,
+  usageLimitObservedAt: usageLimitObservedAtSchema,
 });
 export type GlobalAssistantEntry = z.infer<typeof GlobalAssistantEntrySchema>;
 
@@ -111,6 +129,7 @@ export const AssistantSelfSchema = z.object({
   agentId: z.string(),
   /** A global session's side as of this listing (#18280); absent for a project's lane. */
   role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+  usageLimitObservedAt: usageLimitObservedAtSchema,
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
 
@@ -173,6 +192,22 @@ export const AssistantForgetResultSchema = z.object({
   capturedAt: z.number(),
 });
 export type AssistantForgetResult = z.infer<typeof AssistantForgetResultSchema>;
+
+export const AssistantKeepPreferenceArgsSchema = z.object({
+  text: z
+    .string()
+    .min(1)
+    .max(KEPT_PREFERENCE_MAX_CHARS)
+    .describe("One preference, in the user's words."),
+});
+export type AssistantKeepPreferenceArgs = z.infer<typeof AssistantKeepPreferenceArgsSchema>;
+
+export const AssistantKeepPreferenceResultSchema = z.object({
+  kept: z.string(),
+  scope: z.enum(["project", "global"]).describe("This project, or every project."),
+  alreadyKept: z.boolean(),
+});
+export type AssistantKeepPreferenceResult = z.infer<typeof AssistantKeepPreferenceResultSchema>;
 
 export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error"] as const;
 
@@ -285,8 +320,28 @@ export const WORKER_STEER_REFUSALS = {
  * How a finished agent the global Assistant didn't launch may be closed
  * (#16750), as the host it runs on read it. `handback`: its stop handed the
  * work back, so the person's Daintree confirmations decide. `requires-person`:
- * it stopped on an error, such as a usage limit it can resume from, so only the
- * person's own yes closes it: neither Never ask nor a tick reaches it.
+ * it stopped on an error, such as a usage limit it can resume from, or it is a
+ * held pane with no process behind it (#18406), so only the person's own yes
+ * closes it: neither Never ask nor a tick reaches it.
  */
 export const GLOBAL_CLOSE_CLASSES = ["handback", "requires-person"] as const;
 export type GlobalCloseClass = (typeof GLOBAL_CLOSE_CLASSES)[number];
+
+/**
+ * The hold the person said yes to closing (#18406): its reason and when
+ * restore held the pane, as its listing reported them. Main sends it with the
+ * owned close it dispatches for a held pane, and the pane's view or its saved
+ * layout closes the pane only while it is still held exactly so, checked in the
+ * same step as the close, so a pane started since is never closed.
+ */
+export const GlobalHeldCloseGuardSchema = z.object({
+  reason: z.string().min(1),
+  restoredAt: z.number(),
+});
+export type GlobalHeldCloseGuard = z.infer<typeof GlobalHeldCloseGuardSchema>;
+
+/** The owned close main dispatches for a held pane: the pane and its hold. */
+export const GlobalHeldCloseArgsSchema = z.object({
+  terminalId: z.string().min(1),
+  held: GlobalHeldCloseGuardSchema,
+});

@@ -94,7 +94,8 @@ function failToOpenRun(error: unknown, message: string, action?: NotificationAct
  * toggle has to be able to tell them apart.
  */
 type PilotChordTarget =
-  { kind: "project"; workspaceId: string } | { kind: "fleet"; explain: string | null };
+  | { kind: "project"; workspaceId: string }
+  | { kind: "fleet"; explain: string | null };
 
 const resolveProjectId = (projectId: string | undefined): string => {
   const id = projectId ?? useProjectStore.getState().currentProject?.id;
@@ -801,10 +802,12 @@ export const projectActionRuns = {
         const current = await window.electron?.notification?.getSettings();
         if (current) {
           priorValue = (current as unknown as Record<string, unknown>)[settingKey] as
-            boolean | undefined;
+            | boolean
+            | undefined;
           priorGlobalSnapshot = {
             [settingKey]: (current as unknown as Record<string, unknown>)[settingKey] as
-              boolean | undefined,
+              | boolean
+              | undefined,
           };
           await window.electron.notification.setSettings({ [settingKey]: false });
         }

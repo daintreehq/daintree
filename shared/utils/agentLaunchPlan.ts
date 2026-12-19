@@ -356,6 +356,12 @@ export async function buildAgentLaunchPlan(input: AgentLaunchPlanInput): Promise
     const baseCommand = input.resolveBaseCommand(agentConfig.command, cliDetail);
     const globalSkipPermissions = input.settings?.globalSkipPermissions ?? false;
     assignedSessionId = isAgent ? mintAssignedSessionId(agentId) : undefined;
+    // The command already names the subcommand (#18473), so a caller's flags
+    // that lead with it, as they had to before, don't name it a second time.
+    const callerFlags = withoutLeadingSubcommand(
+      options?.agentLaunchFlags?.filter(Boolean),
+      agentConfig.launchSubcommand
+    );
     command = generateAgentCommand(baseCommand, effectiveEntry, agentId, {
       initialPrompt: options?.prompt,
       interactive,
@@ -364,7 +370,7 @@ export async function buildAgentLaunchPlan(input: AgentLaunchPlanInput): Promise
       systemPromptArgs: options?.systemPromptArgs,
       presetArgs: preset?.args,
       globalSkipPermissions,
-      callerArgs: options?.agentLaunchFlags,
+      callerArgs: callerFlags,
       sessionId: assignedSessionId,
     });
 
@@ -375,7 +381,7 @@ export async function buildAgentLaunchPlan(input: AgentLaunchPlanInput): Promise
         systemPromptArgs: options?.systemPromptArgs,
         presetArgs: preset?.args,
         globalSkipPermissions,
-        callerArgs: options?.agentLaunchFlags,
+        callerArgs: callerFlags,
       });
     }
 
@@ -385,7 +391,7 @@ export async function buildAgentLaunchPlan(input: AgentLaunchPlanInput): Promise
     // persisted flags so resume reproduces the same configuration, and recorded
     // separately too (#13046): recovery paths that rebuild or reconcile the
     // settings-derived flags re-append exactly these.
-    const extraFlags = options?.agentLaunchFlags?.filter(Boolean);
+    const extraFlags = callerFlags;
     if (extraFlags?.length) {
       command = appendCallerLaunchFlagsToCommand(command, extraFlags, input.shellDialect);
       if (isAgent) {
@@ -503,4 +509,11 @@ export function buildLaunchIdentity(
           )
         : null,
   };
+}
+
+function withoutLeadingSubcommand(
+  flags: string[] | undefined,
+  subcommand: string | undefined
+): string[] | undefined {
+  return subcommand && flags?.[0] === subcommand ? flags.slice(1) : flags;
 }

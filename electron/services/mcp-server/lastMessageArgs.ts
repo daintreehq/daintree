@@ -7,7 +7,8 @@ import {
 import { decodeMessageCursor } from "../claude/ClaudeMessageCursor.js";
 
 export type LastMessageReadArgs =
-  { ok: true; options: AgentLastMessageReadOptions } | { ok: false; message: string };
+  | { ok: true; options: AgentLastMessageReadOptions }
+  | { ok: false; message: string };
 
 function integerWithin(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;

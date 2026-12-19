@@ -35,6 +35,7 @@ import {
   type SidebarFlatItem,
 } from "./sidebarWorktreeModel";
 import { useRenderTime } from "./useRenderTime";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 import type { SidebarKeyboardItem } from "./useWorktreeSidebarKeyboard";
 import { worktreeProblemTone, type WorktreeProblemTone } from "./worktreeProblems";
 
@@ -136,6 +137,8 @@ export function useSidebarWorktreeModel({
   const collapsedWorktrees = useWorktreeFilterStore((state) => state.collapsedWorktrees);
   const worktreeLabelColors = useWorktreeFilterStore((state) => state.worktreeLabelColors);
   const worktreeCustomTitles = useWorktreeFilterStore((state) => state.worktreeCustomTitles);
+  // Main's card is named for the project, so the query finds it by that too (#18533).
+  const mainProjectName = useViewProjectName();
   const pruneStaleWorktreeIds = useWorktreeFilterStore((state) => state.pruneStaleWorktreeIds);
   const setQuickStateFilter = useWorktreeFilterStore((state) => state.setQuickStateFilter);
 
@@ -324,6 +327,7 @@ export function useSidebarWorktreeModel({
     activityFilters,
     devServerFilters,
     customTitles: worktreeCustomTitles,
+    mainProjectName,
   };
   const isNarrowed = deferredQuery.trim().length > 0 || hasFacetFiltersActive;
   const narrowedWorktrees = isNarrowed
@@ -407,6 +411,7 @@ export function useSidebarWorktreeModel({
         activityFilters,
         devServerFilters,
         customTitles: worktreeCustomTitles,
+        mainProjectName,
       },
       devServerSessions
     );
@@ -424,6 +429,7 @@ export function useSidebarWorktreeModel({
     devServerFilters,
     devServerSessions,
     worktreeCustomTitles,
+    mainProjectName,
   ]);
 
   const {

@@ -7,6 +7,8 @@ import {
   RpcKind,
   frameToMessage,
   messageToFrame,
+  type GoodbyeMessage,
+  type HelloMessage,
   type HostSummaryFrame,
 } from "../messages.js";
 import { parseInboundFrame } from "../schemas.js";
@@ -44,6 +46,49 @@ const hostSummary = (extra: object) =>
   ).body as HostMetricsSummary;
 
 describe("link messages", () => {
+  it("reads a reconnect ask's Disconnect number, an unknown one, and an older Shell's ask with none", () => {
+    const hello = (extra: object) =>
+      parseInboundFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.HELLO,
+          body: {
+            handshake: TEST_HANDSHAKE,
+            token: "t",
+            client: { clientId: "c", clientName: "n", platform: "linux" },
+            resumeSessionId: null,
+            reconnect: true,
+            ...extra,
+          },
+        } as never)
+      ).body as HelloMessage;
+    expect(hello({ reconnectEpoch: 7 }).reconnectEpoch).toBe(7);
+    expect(hello({ reconnectEpoch: null }).reconnectEpoch).toBeNull();
+    expect(hello({})).not.toHaveProperty("reconnectEpoch");
+    // One this side can't read names no Disconnect it knows, which isn't an older Shell's none.
+    for (const unreadable of [-1, 1.5, "7", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(hello({ reconnectEpoch: unreadable }).reconnectEpoch).toBeNull();
+    }
+  });
+
+  it("reads a GOODBYE's Disconnect number, and drops one it can't read", () => {
+    const goodbye = (extra: object) =>
+      parseInboundFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.GOODBYE,
+          body: { reason: "disconnected by host", ...extra },
+        } as never)
+      ).body as GoodbyeMessage;
+    expect(goodbye({ disconnectEpoch: 3 })).toEqual({
+      reason: "disconnected by host",
+      disconnectEpoch: 3,
+    });
+    expect(goodbye({})).not.toHaveProperty("disconnectEpoch");
+    expect(goodbye({ disconnectEpoch: -2 }).disconnectEpoch).toBeUndefined();
+    expect(goodbye({ disconnectEpoch: "3" }).disconnectEpoch).toBeUndefined();
+  });
+
   it("frames a structured message's encoded body without copying it", () => {
     const frame = messageToFrame({
       lane: Lane.CONTROL,
@@ -234,6 +279,64 @@ describe("link messages", () => {
     }
     expect(() => hostSummary({ agentUsage: "none" })).toThrow();
     expect(() => hostSummary({ agentUsage: Array.from({ length: 17 }, () => codex) })).toThrow();
+  });
+
+  it("carries a host's Antigravity reading, failed or not, and drops one it can't read (#18414)", () => {
+    const antigravity = {
+      agentId: "antigravity",
+      accountNames: [],
+      isDefault: true,
+      resetsAt: null,
+      observedAt: 30,
+      quota: {
+        status: "ok",
+        groups: [
+          {
+            name: "Gemini Models",
+            windows: [
+              { window: "weekly", usedPercent: 67.4, resetsAt: 1_800_000 },
+              { window: "5h", usedPercent: 23.2, resetsAt: null },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            windows: [{ window: "5h", usedPercent: 0, resetsAt: null }],
+          },
+        ],
+      },
+    };
+    const failed = { ...antigravity, quota: { status: "unavailable", reason: "timeout" } };
+    const codex = {
+      agentId: "codex",
+      accountNames: [],
+      isDefault: true,
+      windowDurationMins: 300,
+      usedPercent: 40,
+      resetsAt: null,
+      observedAt: 10,
+    };
+    expect(hostSummary({ agentUsage: [antigravity, failed, codex] }).agentUsage).toEqual([
+      antigravity,
+      failed,
+      codex,
+    ]);
+    const group = antigravity.quota.groups[0]!;
+    for (const bad of [
+      { ...failed, quota: { status: "unavailable", reason: "exploded" } },
+      { ...antigravity, resetsAt: 5 },
+      { ...antigravity, quota: { status: "ok", groups: [] } },
+      { ...antigravity, quota: { status: "ok", groups: [{ ...group, windows: [] }] } },
+      { ...antigravity, quota: { status: "ok", groups: [{ ...group, name: "x".repeat(129) }] } },
+      {
+        ...antigravity,
+        quota: {
+          status: "ok",
+          groups: [{ ...group, windows: [{ window: "5h", usedPercent: 101, resetsAt: null }] }],
+        },
+      },
+    ]) {
+      expect(hostSummary({ agentUsage: [bad, codex] }).agentUsage).toEqual([codex]);
+    }
   });
 
   it("carries a host's name for its default login, and a reading from a host that sends none (#17080)", () => {

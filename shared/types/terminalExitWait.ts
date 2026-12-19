@@ -17,7 +17,7 @@ export const TerminalWaitForExitArgsSchema = z.object({
     .array(z.string().min(1))
     .min(1)
     .max(MAX_BATCH_SENDS)
-    .describe("1-16 panels this session closed."),
+    .describe("1-16 closed panels marked waitable."),
   timeoutMs: z
     .number()
     .int()

@@ -96,7 +96,8 @@ function record(key: string): void {
 function syncCommandKey(file: unknown, args: unknown, options: unknown): string {
   const argv = Array.isArray(args) ? args : [];
   const opts = (Array.isArray(args) || args == null ? options : args) as
-    { shell?: unknown } | undefined;
+    | { shell?: unknown }
+    | undefined;
   if (!opts?.shell) return commandKey(file, argv);
   const shell =
     typeof opts.shell === "string" ? opts.shell : process.platform === "win32" ? "cmd.exe" : "sh";

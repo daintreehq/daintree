@@ -70,6 +70,7 @@ vi.mock("../../viewless/index.js", () => viewless);
 
 import {
   createRendererBridge,
+  DispatchNotSentError,
   DriveHolderUnavailableError,
   NoFrontendAttachedError,
   RelayDrivenElsewhereError,
@@ -229,6 +230,8 @@ describe("rendererBridge — drive target and no-frontend dispatch", () => {
         args: {},
         confirmed: false,
         sessionOrigin: "external",
+        // Whatever it writes to a terminal is the assistant's (#18528).
+        inputWriter: { source: "assistant" },
         context,
         // In Host mode the lease hears of each change it makes (#15918).
         checkWrite: expect.any(Function),
@@ -599,6 +602,10 @@ describe("rendererBridge — drive target and no-frontend dispatch", () => {
         const leastSent = MCP_DISPATCH_TIMEOUT_MS + MCP_REMOTE_CONFIRM_MARGIN_MS;
 
         await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toThrow(/timed out/);
+        // Typed as never sent (#18468), so a status read reports the clock, not a refusal.
+        await expect(dispatch(relayed(Date.now() + leastSent - 1))).rejects.toBeInstanceOf(
+          DispatchNotSentError
+        );
         expect(endpoint.request).not.toHaveBeenCalled();
 
         await dispatch(relayed(Date.now() + leastSent));

@@ -409,7 +409,9 @@ export function NotificationCenterEntry({
         {entry.title && entry.message === "" ? null : (
           <p
             className={cn(
-              "text-xs leading-snug break-words",
+              // pre-line: a row that lists several items, one per line,
+              // keeps its line breaks (#18440).
+              "text-xs leading-snug break-words whitespace-pre-line",
               entry.title
                 ? "col-span-2 row-start-2 text-text-secondary"
                 : cn(

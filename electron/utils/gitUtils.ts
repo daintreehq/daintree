@@ -388,7 +388,8 @@ export function probeGitCommonDir(
  * (timeout, spawn error, any other fatal), which says nothing about the branch.
  */
 export type GitBranchReading =
-  { branch: string | null; unreadable: false } | { branch: null; unreadable: true };
+  | { branch: string | null; unreadable: false }
+  | { branch: null; unreadable: true };
 
 /**
  * Older git says "not a git repository: <target>" for a `.git` file whose

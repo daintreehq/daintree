@@ -110,38 +110,31 @@ describe("validateIpcInvokeEnvelope", () => {
   });
   test("terminal:spawn env (40 vars)", async ({ bench }) => {
     await bench("terminal:spawn env (40 vars)", () =>
-      validateIpcInvokeEnvelope("terminal:spawn", terminalSpawn)
-    ).run();
+      validateIpcInvokeEnvelope("terminal:spawn", terminalSpawn)).run();
   });
   test("nested array (500 objects)", async ({ bench }) => {
     await bench("nested array (500 objects)", () =>
-      validateIpcInvokeEnvelope("app:set-state", nested)
-    ).run();
+      validateIpcInvokeEnvelope("app:set-state", nested)).run();
   });
   test("10 KB source string", async ({ bench }) => {
     await bench("10 KB source string", () =>
-      validateIpcInvokeEnvelope("clipboard:write-text", save10k)
-    ).run();
+      validateIpcInvokeEnvelope("clipboard:write-text", save10k)).run();
   });
   test("100 KB source string", async ({ bench }) => {
     await bench("100 KB source string", () =>
-      validateIpcInvokeEnvelope("clipboard:write-text", save100k)
-    ).run();
+      validateIpcInvokeEnvelope("clipboard:write-text", save100k)).run();
   });
   test("1 MB source string (artifactOps)", async ({ bench }) => {
     await bench("1 MB source string (artifactOps)", () =>
-      validateIpcInvokeEnvelope("artifact:save-to-file", save1m)
-    ).run();
+      validateIpcInvokeEnvelope("artifact:save-to-file", save1m)).run();
   });
   test("worst case: 1 MB string, control char at the end", async ({ bench }) => {
     await bench("worst case: 1 MB string, control char at the end", () =>
-      validateIpcInvokeEnvelope("artifact:save-to-file", save1mTrailingControl)
-    ).run();
+      validateIpcInvokeEnvelope("artifact:save-to-file", save1mTrailingControl)).run();
   });
   test("worst case: nested array, Date as the last key", async ({ bench }) => {
     await bench("worst case: nested array, Date as the last key", () =>
-      validateIpcInvokeEnvelope("app:set-state", nestedWithDate)
-    ).run();
+      validateIpcInvokeEnvelope("app:set-state", nestedWithDate)).run();
   });
   test("weighted mix (100 invokes)", async ({ bench }) => {
     await bench("weighted mix (100 invokes)", () => {

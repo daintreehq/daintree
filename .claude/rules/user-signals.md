@@ -20,6 +20,7 @@ Counts through `pluralize` (`src/lib/pluralize.ts`), never a local `plural()`. E
 - **Confirm dialogs** — a question naming the entity (`Delete 'foo'?`); the body states the specific consequence, never "Are you sure"; verb-noun button.
 - **Recovery verbs** — `Try again` in error boundaries, `Retry` in inline banners.
 - **Toast titles** — past-tense verb for a discrete action ("Token saved", never "successfully"), noun phrase for ambient state ("Connection lost"). The body never restates the title.
+- **Toast bodies** — one or two short sentences: outcome, consequence, next step. Paths, commit subjects, raw errors, stack traces and per-item breakdowns go in `inboxMessage` (the Notification Center row), from main too (`MainProcessToastPayload.inboxMessage`). Never a character cap. Detail: `docs/architecture/notification-system.md` → Toast copy.
 
 Action-free error toasts opt out via `// eslint-disable-next-line no-restricted-syntax -- notify-no-action: ok`.
 

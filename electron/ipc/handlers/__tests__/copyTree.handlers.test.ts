@@ -2244,6 +2244,9 @@ describe("context injection paste boundary (#15629)", () => {
 
     expect(result).toMatchObject({ fileCount: 0, error: "Injection cancelled" });
     expect(writes).toEqual([PASTE_START, bundle.slice(0, 4096), PASTE_END]);
+    expect(ptyClient.write.mock.calls.map((call) => call[4])).toEqual(
+      Array(3).fill({ source: "daintree" })
+    );
     expect(copyTreeHistoryMock.recordCopyTreeRun).not.toHaveBeenCalled();
   });
 

@@ -649,7 +649,29 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // CLI's folder-trust prompt from a tool approval without reading the screen.
   // The result schema is closed, so the field must be advertised; its one
   // description was cut to a clause first.
-  const MAX_EXTERNAL_PAYLOAD_BYTES = 64_700;
+  // 64_700 → 65_500 for #18407, measured at 65_445 B (+746 over develop's
+  // 64_699): `creationHeldBy` on `terminal.list` and `terminal.getStatus`,
+  // whose Assistant conversation holds each pane's creation record, so the
+  // global Assistant can route a close to the lane that can make it. Main adds
+  // it only for Assistant callers, but the result schemas are closed and shared
+  // across tiers, so it is advertised on both; it is one flat object rather than
+  // a union, its kinds were shortened and its description cut to a sentence.
+  // 65_500 → 65_900 for #18463, measured at 65_815 B (+370 over develop's
+  // 65_445): `worktree.list`'s `branch`, `offset`, `limit` and
+  // `setFingerprint`, so a caller can page a project whose worktrees overflow
+  // one response and prove a branch has none in one call. Its description was
+  // cut by 4 B while gaining how to continue.
+  // 65_900 → 66_200 for #18466, measured at 66_103 B (+288 over develop's
+  // 65_815): `agent.listAvailable` says when the CLI check it reports ran
+  // (`checkedAt`) and takes `recheck`, which waits for a new check after an
+  // install, with `recheckError` when that fails. Two views of one host could
+  // otherwise report opposite results, both complete, with nothing to tell which
+  // was current. The result schema is closed, so both fields are advertised; a
+  // `done`/`failed` enum was dropped and the descriptions cut first.
+  // 66_200 → 66_300 for #18511, measured at 66_226 (+123 over 66_103):
+  // `usageLimitObservedAt` on `terminal.getStatus` and both idle waits, with
+  // no field description.
+  const MAX_EXTERNAL_PAYLOAD_BYTES = 66_300;
   // 190_000 → 192_700 for the same 2_048 B the external half above pays for.
   // Every byte #11909 spends sits on an externally advertised tool, so both
   // totals moved by the identical amount. Only this one needed the ratchet
@@ -1169,7 +1191,35 @@ describe("MCP wire budget — aggregate ratchets (§9)", () => {
   // tool of its own with closed args and result schemas, and `keptSlots`'
   // `hasConversationId` on `assistant.list`, which says why a kept slot's resume
   // is refused. In-app only; both descriptions were trimmed first.
-  const MAX_COHORT_PAYLOAD_BYTES = 211_400;
+  // 211_400 → 212_500 for #18407, measured at 212_426 B (+1_119 over develop's
+  // 211_307): the same `creationHeldBy`, counted three times across the cohort
+  // since `host.status` carries the status row too.
+  // 212_500 → 213_100 for #18415, measured at 213_063 B (+637 over develop's
+  // 212_426): `assistant.keepPreference`, a tool of its own with closed args and
+  // result schemas, so an Assistant can keep what the person asked it to
+  // remember for its later sessions. In-app only; its description and field
+  // descriptions were trimmed first.
+  // 213_100 → 213_700 for #18463 and #18475: #18463's `worktree.list` paging
+  // arguments (+370 over 213_063, measured 213_433) plus #18475's `host.list`
+  // `sampleLocalLoad` (+157 on its own base), so an Assistant can ask for one
+  // bounded reading of this machine when nothing is sampling it, and the `load`
+  // description saying a local null means exactly that. Expected near 213_590;
+  // the ceiling leaves slack for the two not being exactly additive.
+  // 213_700 → 214_000 for #18466: `agent.listAvailable` recheck fields, +288 B
+  // measured on its own base (213_433 → 213_721); added to this ceiling's
+  // expected ~213_590 that is ~213_880.
+  // 214_000 → 215_100 for #18494, measured at 215_029: `host.reviewTrash`, a
+  // global-only tool with closed args (each run's project, terminal and
+  // incarnation, bounded) and the shared outcome result, so the global
+  // Assistant can hand agents to the person's Trash review. In-app only; its
+  // description and field descriptions were trimmed first.
+  // 215_100 → 215_500 for #18511, measured at 215_439 (+410 over 215_029):
+  // `usageLimitObservedAt` on `assistant.list`'s entries, self and global
+  // pointer, `terminal.getStatus`, both idle waits, and `host.list` agent
+  // entries, so an Assistant sees a pane stopped on a usage limit without
+  // reading its screen. Advertised with no field description, which would
+  // have cost ~700 more.
+  const MAX_COHORT_PAYLOAD_BYTES = 215_500;
 
   const wireBytes = (t: WireTool) => t.descriptionBytes + t.paramsBytes + t.outputBytes;
 

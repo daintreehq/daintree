@@ -570,7 +570,8 @@ async function runShutdownChain(deps: ShutdownDeps): Promise<ShutdownOutcome> {
       // session ever ran.
       let assistantLanes = new Map<string, AssistantLaneSnapshot>();
       let helpSessions:
-        typeof import("../services/HelpSessionService.js").helpSessionService | null = null;
+        | typeof import("../services/HelpSessionService.js").helpSessionService
+        | null = null;
       try {
         helpSessions = (await import("../services/HelpSessionService.js")).helpSessionService;
         assistantLanes = helpSessions.snapshotLaneTerminals();

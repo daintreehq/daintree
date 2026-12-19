@@ -233,7 +233,8 @@ const allResume = vi.hoisted(
     terminals.map((terminal) => ({
       terminalId: terminal.id,
       verdict: { resumesExactly: true } as
-        { resumesExactly: true } | { resumesExactly: false; reason: string },
+        | { resumesExactly: true }
+        | { resumesExactly: false; reason: string },
     }))
 );
 const exactResumeMock = vi.hoisted(() => ({

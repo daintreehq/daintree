@@ -5,6 +5,10 @@ import {
   parsePartialSuccessMessage,
 } from "../../../../shared/utils/partialSuccess.js";
 import { MAX_WAIT_UNTIL_READY_TIMEOUT_MS } from "../../../../shared/utils/worktreeSummary.js";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import { runLaunchInNewWorktree } from "../launchInNewWorktree.js";
 import { buildToolError } from "../shared.js";
 import { buildToolCallResult } from "../toolCallResult.js";
@@ -462,6 +466,73 @@ describe("runLaunchInNewWorktree (#15738)", () => {
       await expect(refused).rejects.toThrow(message);
       await expect(refused).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
       expect(runner.callTool).not.toHaveBeenCalled();
+    });
+
+    it("refuses a resume-latest flag beside a reopening assigned id before anything is created (#18512)", async () => {
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          resume: {
+            kind: "session-id",
+            args: ["--session-id", "{sessionId}"],
+            assignSessionIdArgs: ["--session-id", "{sessionId}"],
+            resumeLatestArgs: ["--continue"],
+          },
+        },
+      ]);
+      try {
+        const runner = run();
+        const refused = runLaunchInNewWorktree(
+          { source: SOURCE, agentId: "pi", agentLaunchFlags: ["--continue"] },
+          { callTool: runner.callTool, signal: live() }
+        );
+        await expect(refused).rejects.toThrow(
+          /continue its latest conversation \(--continue\).*at 'agentLaunchFlags'/
+        );
+        await expect(refused).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+        expect(runner.callTool).not.toHaveBeenCalled();
+      } finally {
+        clearPluginAgentRegistryForTests();
+      }
+    });
+
+    it("refuses a prompt the agent declines in its mode before anything is created (#18536)", async () => {
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["{prompt}"] },
+            headless: { supported: false },
+          },
+        },
+      ]);
+      try {
+        const runner = run();
+        const refused = runLaunchInNewWorktree(
+          { source: SOURCE, agentId: "oneway", prompt: "Fix it", interactive: false },
+          { callTool: runner.callTool, signal: live() }
+        );
+        await expect(refused).rejects.toThrow(/'oneway'.*headless mode.*at 'prompt'/);
+        await expect(refused).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+        expect(runner.callTool).not.toHaveBeenCalled();
+
+        const blank = steps({});
+        await runLaunchInNewWorktree(
+          { source: SOURCE, agentId: "oneway", prompt: " ", interactive: false },
+          { callTool: blank.callTool, signal: live() }
+        ).catch(() => undefined);
+        expect(blank.callTool).toHaveBeenCalled();
+      } finally {
+        clearPluginAgentRegistryForTests();
+      }
     });
 
     it("holds setup and reply waits to 1800 s together, and only with waitForReply", async () => {

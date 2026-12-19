@@ -30,7 +30,8 @@ const FRONTMATTER_PATTERN = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\
 const FrontmatterSchema = PromptTemplateContributionSchema.omit({ id: true, body: true });
 
 export type ParsedUserPromptTemplate =
-  { template: PromptTemplateContribution } | { reason: string };
+  | { template: PromptTemplateContribution }
+  | { reason: string };
 
 export function getUserPromptTemplatesDir(): string {
   return path.join(os.homedir(), ".daintree", "templates");

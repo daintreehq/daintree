@@ -525,7 +525,9 @@ export interface StartSshSignInPayload {
  * there. `failed` carries ssh's own words, one line, when it said any.
  */
 export type SshSignInResult =
-  { status: "signed-in" } | { status: "cancelled" } | { status: "failed"; detail: string | null };
+  | { status: "signed-in" }
+  | { status: "cancelled" }
+  | { status: "failed"; detail: string | null };
 
 export interface AnswerSshSignInPayload {
   attemptId: string;

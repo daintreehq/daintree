@@ -1,4 +1,5 @@
 import type { AgentConfig } from "../agentRegistry.js";
+import { DAINTREE_INFERENCE_KEY_ENV } from "../inferenceEndpoints.js";
 
 export const config: AgentConfig = {
   id: "codex",
@@ -278,6 +279,14 @@ export const config: AgentConfig = {
   // CODEX_HOME moves auth.json, config.toml and sessions together; a home it is
   // handed has to exist already (CodexQuotaProfiles).
   account: { kind: "config-folder", envVar: "CODEX_HOME", defaultDir: ".codex" },
+  // A `model_providers` table passed as Codex's own `-c` overrides, whose
+  // `wire_api` takes only "responses", and whose `env_key` reads the key from
+  // the pane's environment (learn.chatgpt.com/docs/config-file/config-reference).
+  inferenceEndpoints: {
+    routes: [
+      { kind: "codex-config", family: "openai-responses", keyEnv: DAINTREE_INFERENCE_KEY_ENV },
+    ],
+  },
   prerequisites: [
     {
       tool: "codex",

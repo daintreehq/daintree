@@ -20,12 +20,19 @@
  *   npm run lint:ratchet -- --update                # write current counts as new baseline
  *   npm run lint:ratchet -- --update --force        # bypass the shrinkage / disappeared guards
  *
- * ESLint options live in scripts/lint-ratchet-options.mjs.
+ * Two linters feed it. ESLint runs untyped, with its options in
+ * scripts/lint-ratchet-options.mjs. oxlint (`--type-aware`, through
+ * oxlint-tsgolint) runs the type-aware rules in .oxlintrc.json, in seconds and
+ * one process, where a typed program in every ESLint worker took minutes and
+ * 15 GB. Its findings are counted under the ids ESLint gave those rules
+ * (`typescript(x)` becomes `@typescript-eslint/x`), so the baseline carries over.
  */
 
 import { readFileSync, writeFileSync, existsSync } from "fs";
+import { spawnSync } from "child_process";
+import { createRequire } from "module";
 import { fileURLToPath } from "url";
-import { dirname, join } from "path";
+import { dirname, join, relative, resolve, sep } from "path";
 import { TEST_FILE_PATTERN, TEST_FILE_SKIPPED_RULES } from "./lint-ratchet-options.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -143,6 +150,185 @@ export async function findErrorLevelSkips(filePaths, getConfig) {
   );
 }
 
+// The rules .oxlintrc.json runs, by oxlint's diagnostic code, with the id
+// ESLint gave each one so the baseline keys carry over. A code missing here
+// fails the ratchet, so a rule added to oxlint is a deliberate change here too.
+export const OXLINT_RULES = {
+  "typescript(no-floating-promises)": "@typescript-eslint/no-floating-promises",
+  "typescript(no-unsafe-type-assertion)": "@typescript-eslint/no-unsafe-type-assertion",
+};
+
+// 3.3 MB today, nearly all of it warnings on test files.
+const OXLINT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+// Seconds in practice; a hung tsgolint must not hold a CI job to its limit.
+const OXLINT_TIMEOUT_MS = 10 * 60 * 1000;
+
+function repoRelative(root, filePath) {
+  return relative(root, resolve(root, filePath)).split(sep).join("/");
+}
+
+/**
+ * Turn oxlint's `-f json` report into ESLint-shaped results, so the counting
+ * below treats both linters alike. An unused oxlint-disable or oxlint-enable
+ * becomes a rule-less warning, the way ESLint counts an unused eslint-disable.
+ */
+export function oxlintResultsFromReport(report, root) {
+  if (!isPlainObject(report) || !Array.isArray(report.diagnostics)) {
+    throw new Error("oxlint report has no diagnostics array");
+  }
+  const byFile = new Map();
+  for (const diagnostic of report.diagnostics) {
+    let ruleId = null;
+    if (diagnostic.code !== undefined) {
+      if (!Object.hasOwn(OXLINT_RULES, diagnostic.code)) {
+        throw new Error(
+          `oxlint reported ${diagnostic.code}, which OXLINT_RULES in scripts/lint-ratchet.mjs does not map`
+        );
+      }
+      ruleId = OXLINT_RULES[diagnostic.code];
+    } else if (
+      diagnostic.severity === "warning" &&
+      !/^Unused oxlint-(disable|enable) directive/.test(diagnostic.message ?? "")
+    ) {
+      // A rule-less warning would count in the total but in no rule; only
+      // the unused-directive ones are expected.
+      const line = diagnostic.labels?.[0]?.span?.line;
+      throw new Error(
+        `oxlint reported a warning without a rule at ${diagnostic.filename}:${line}: ${diagnostic.message}`
+      );
+    }
+    if (typeof diagnostic.filename !== "string" || diagnostic.filename === "") {
+      throw new Error(`oxlint diagnostic without a file: ${diagnostic.message}`);
+    }
+    const filePath = resolve(root, diagnostic.filename);
+    const span = diagnostic.labels?.[0]?.span;
+    if (!byFile.has(filePath)) byFile.set(filePath, { filePath, messages: [] });
+    byFile.get(filePath).messages.push({
+      ruleId,
+      severity: diagnostic.severity === "warning" ? 1 : 2,
+      message: diagnostic.message,
+      line: span?.line ?? 0,
+      column: span?.column ?? 0,
+    });
+  }
+  return [...byFile.values()];
+}
+
+/**
+ * The TypeScript files under src/ (where .oxlintrc.json enables its rules)
+ * that one linter covered and the other did not. oxlint walks src/ honouring
+ * .gitignore and its own skips (`*.min.*`); ESLint honours its config's
+ * ignores. A file only ESLint saw would lose the typed rules without moving
+ * any count.
+ */
+export function compareSrcFileSets(eslintFilePaths, oxlintFilePaths, root) {
+  const inSrc = (paths) =>
+    new Set(
+      paths
+        .map((filePath) => repoRelative(root, filePath))
+        .filter((p) => p.startsWith("src/") && /\.tsx?$/.test(p))
+    );
+  const eslintFiles = inSrc(eslintFilePaths);
+  const oxlintFiles = inSrc(oxlintFilePaths);
+  return {
+    onlyEslint: [...eslintFiles].filter((p) => !oxlintFiles.has(p)).sort(),
+    onlyOxlint: [...oxlintFiles].filter((p) => !eslintFiles.has(p)).sort(),
+  };
+}
+
+/**
+ * ESLint's unused-directive warnings that name a rule oxlint runs. ESLint has
+ * the rule off and oxlint ignores eslint-disable comments, so the comment
+ * suppresses nothing. ESLint lists several unused rules of one comment as
+ * `'a' or 'b'`.
+ */
+export function findMisplacedDirectives(eslintResults) {
+  const found = [];
+  for (const file of eslintResults) {
+    for (const msg of file.messages) {
+      if (msg.ruleId) continue;
+      const match = /^Unused eslint-disable directive \(no problems were reported from (.+)\)/.exec(
+        msg.message ?? ""
+      );
+      if (!match) continue;
+      for (const [, ruleId] of match[1].matchAll(/'([^']+)'/g)) {
+        if (Object.values(OXLINT_RULES).includes(ruleId)) {
+          found.push({ filePath: file.filePath, line: msg.line, ruleId });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** oxlint's Node entry point, run through `process.execPath`: no shell, on any OS. */
+export function resolveOxlintBin() {
+  const require = createRequire(import.meta.url);
+  const manifestPath = require.resolve("oxlint/package.json");
+  const { bin } = JSON.parse(readFileSync(manifestPath, "utf8"));
+  return join(dirname(manifestPath), typeof bin === "string" ? bin : bin.oxlint);
+}
+
+function oxlint(args) {
+  const run = spawnSync(
+    process.execPath,
+    [resolveOxlintBin(), "--config", ".oxlintrc.json", ...args, "src"],
+    {
+      cwd: ROOT,
+      encoding: "utf8",
+      maxBuffer: OXLINT_MAX_OUTPUT_BYTES,
+      timeout: OXLINT_TIMEOUT_MS,
+    }
+  );
+  if (run.error) {
+    throw new Error(`oxlint ${args.join(" ")} failed: ${run.error.message}`);
+  }
+  return run;
+}
+
+/**
+ * Runs the type-aware rules. .oxlintrc.json enables rules on src/ only, so
+ * nothing else is walked. Returns ESLint-shaped results and every file linted.
+ */
+function runOxlint() {
+  const run = oxlint(["--type-aware", "--report-unused-disable-directives", "--format", "json"]);
+  let report;
+  try {
+    report = JSON.parse(run.stdout);
+  } catch {
+    throw new Error(
+      `oxlint exited ${run.status ?? run.signal} without a JSON report:\n${run.stderr}\n${run.stdout.slice(0, 2000)}`
+    );
+  }
+  const results = oxlintResultsFromReport(report, ROOT);
+  // oxlint exits 1 when it reports an error, which the error gate below
+  // fails on with the rest; any other non-zero exit is oxlint itself failing.
+  const hasError = results.some((file) => file.messages.some((msg) => msg.severity === 2));
+  if (run.status !== 0 && !(run.status === 1 && hasError)) {
+    throw new Error(`oxlint exited ${run.status ?? run.signal}:\n${run.stderr}`);
+  }
+  const expectedRules = Object.keys(OXLINT_RULES).length;
+  if (report.number_of_rules !== expectedRules) {
+    throw new Error(
+      `oxlint ran ${report.number_of_rules} rules where OXLINT_RULES maps ${expectedRules}; .oxlintrc.json and scripts/lint-ratchet.mjs disagree`
+    );
+  }
+
+  const listed = oxlint(["--debug", "files"]);
+  if (listed.status !== 0) {
+    throw new Error(
+      `oxlint --debug files exited ${listed.status ?? listed.signal}:\n${listed.stderr}`
+    );
+  }
+  const files = listed.stdout.split(/\r?\n/).filter(Boolean);
+  if (files.length === 0 || files.length !== report.number_of_files) {
+    throw new Error(
+      `oxlint linted ${report.number_of_files} files but listed ${files.length}; check .oxlintrc.json`
+    );
+  }
+  return { results, files: files.map((file) => resolve(ROOT, file)) };
+}
+
 async function main() {
   const isUpdate = process.argv.includes("--update");
   const force = process.argv.includes("--force");
@@ -151,11 +337,35 @@ async function main() {
   const eslint = await ESLint.fromOptionsModule(
     new URL("./lint-ratchet-options.mjs", import.meta.url)
   );
-  const results = await eslint.lintFiles(["."]);
+  // oxlint first, so its process has exited before ESLint's workers start.
+  const { results: oxlintResults, files: oxlintFiles } = runOxlint();
+  const eslintResults = await eslint.lintFiles(["."]);
+  const results = [...eslintResults, ...oxlintResults];
+
+  const { onlyEslint, onlyOxlint } = compareSrcFileSets(
+    eslintResults.map((file) => file.filePath),
+    oxlintFiles,
+    ROOT
+  );
+  if (onlyEslint.length > 0 || onlyOxlint.length > 0) {
+    for (const [linter, paths] of [
+      ["ESLint", onlyEslint],
+      ["oxlint", onlyOxlint],
+    ]) {
+      if (paths.length === 0) continue;
+      console.error(
+        `::error::${paths.length} file(s) under src/ only ${linter} linted, e.g. ${paths.slice(0, 5).join(", ")}`
+      );
+    }
+    console.error(
+      "   ESLint and oxlint must cover the same src/ files, or the type-aware rules silently skip some. Align eslint.config.js ignores with .gitignore and .oxlintrc.json."
+    );
+    process.exit(1);
+  }
 
   const baseConfig = new ESLint({ cwd: ROOT });
   const errorLevelSkips = await findErrorLevelSkips(
-    results.map((file) => file.filePath),
+    eslintResults.map((file) => file.filePath),
     (filePath) => baseConfig.calculateConfigForFile(filePath)
   );
   if (errorLevelSkips.length > 0) {
@@ -173,11 +383,8 @@ async function main() {
   const productionResults = results.filter((file) => !TEST_FILE_PATTERN.test(file.filePath));
 
   // `warningCount` counts every severity-1 message; `byRule` (below) only counts
-  // those with a non-null ruleId. They stay in sync because ESLint emits
-  // null-ruleId messages as severity 2 (parse errors) under the current
-  // invocation — this divergence assumption only breaks if a flag like
-  // --report-unused-disable-directives is added, which would emit severity-1
-  // null-ruleId messages. `count` remains the canonical total either way.
+  // those with a non-null ruleId. The difference is unused disable directives
+  // (ESLint's and oxlint's), which have no rule. `count` is the canonical total.
   const warningCount = productionResults.reduce((sum, file) => {
     return sum + file.messages.filter((msg) => msg.severity === 1).length;
   }, 0);
@@ -188,14 +395,30 @@ async function main() {
 
   const byRule = aggregateByRule(productionResults);
 
-  console.log(`📊 Current ESLint warnings: ${warningCount}`);
+  console.log(`📊 Current lint warnings (ESLint + oxlint): ${warningCount}`);
+
+  // Fails on test files too, where the unused-directive warning itself would
+  // be discarded: the comment suppresses nothing wherever it is.
+  const misplaced = findMisplacedDirectives(eslintResults);
+  for (const { filePath, line, ruleId } of misplaced) {
+    console.error(
+      `::error::${filePath}:${line} disables "${ruleId}" with eslint-disable, but oxlint runs that rule and ignores eslint-disable. Change that comment's eslint- prefix to oxlint- and name the rule ${ruleId.replace("@typescript-eslint/", "typescript/")} (see .oxlintrc.json).`
+    );
+  }
 
   // Always fail if there are errors
   if (errorCount > 0) {
-    console.error(`❌ ESLint errors detected: ${errorCount}`);
+    console.error(`❌ Lint errors detected: ${errorCount}`);
+    const located = results.flatMap((file) =>
+      file.messages
+        .filter((msg) => msg.severity === 2)
+        .map((msg) => `${file.filePath}:${msg.line} ${msg.ruleId ?? ""} ${msg.message}`)
+    );
+    for (const entry of located.slice(0, 50)) console.error(`   ${entry}`);
     console.error("   Fix all errors before proceeding");
     process.exit(1);
   }
+  if (misplaced.length > 0) process.exit(1);
 
   // Update mode: save current counts as new baseline
   if (isUpdate) {

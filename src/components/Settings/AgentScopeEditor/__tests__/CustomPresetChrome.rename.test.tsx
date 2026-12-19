@@ -96,3 +96,21 @@ describe("custom preset rename", () => {
     expect(input.getAttribute("autocorrect")).toBe("off");
   });
 });
+
+describe("a preset linked to an inference endpoint (#18446)", () => {
+  it("says the endpoint sets its URL, model and key, and where to change them", () => {
+    renderChrome({
+      isEditing: false,
+      selectedPreset: {
+        ...preset,
+        inferenceEndpoint: { endpointId: "gw-1", family: "anthropic-messages" },
+      },
+    });
+    expect(screen.getByText(/Linked to an inference endpoint/)).toBeTruthy();
+  });
+
+  it("says nothing of endpoints for an ordinary preset", () => {
+    renderChrome({ isEditing: false });
+    expect(screen.queryByText(/inference endpoint/)).toBeNull();
+  });
+});

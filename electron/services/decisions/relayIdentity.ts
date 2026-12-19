@@ -51,7 +51,8 @@ export type DecisionsConnectFailure = Exclude<DecisionsConnectResult, { result: 
  * stopped it. Only a restore's kit can count; a claim has none yet.
  */
 export type RelaySetupOutcome =
-  { identity: RelayConfig; kitVerified: boolean } | { failure: DecisionsConnectFailure };
+  | { identity: RelayConfig; kitVerified: boolean }
+  | { failure: DecisionsConnectFailure };
 
 export interface RelaySetupOptions {
   keys: SetupKeyStore;

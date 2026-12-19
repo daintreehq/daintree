@@ -49,6 +49,19 @@ describe("search result breadcrumbs", () => {
     }
   });
 
+  it("files a subtab shown as a page under its page, and other pages as pages", () => {
+    const page = {
+      kind: "tab-nav",
+      tabLabel: "Code forge",
+      section: "x",
+      title: "Code forge",
+    } as const;
+    expect(resultBreadcrumb(page)).toEqual(["Page"]);
+    expect(resultBreadcrumb({ ...page, title: "GitHub", subtabLabel: "GitHub" })).toEqual([
+      "Code forge",
+    ]);
+  });
+
   it("starts at the page the sidebar names", () => {
     for (const entry of sections) {
       expect(resultBreadcrumb(entry)[0], entry.id).toBe(entry.tabLabel);

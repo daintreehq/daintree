@@ -274,7 +274,19 @@ export class TerminalWriteController {
       return;
     }
 
-    this.deps.onWrite?.(id);
+    // Counted before onWrite: it can promote the pane and run its wake
+    // resync, and this batch has already left the ingest queue, so without the
+    // count nothing would tell that resync the batch is still to parse at the
+    // grid the pane holds now.
+    managed.pendingWrites = (managed.pendingWrites ?? 0) + 1;
+    try {
+      this.deps.onWrite?.(id);
+    } catch (error) {
+      // No write follows, so nothing would ever take the count back, and a
+      // stuck count holds every automatic resize of this pane.
+      managed.pendingWrites = Math.max(0, managed.pendingWrites - 1);
+      throw error;
+    }
 
     // First real byte to paint for this terminal — anchors the open→first-write
     // segment of the cold path (#9809). Gated to once; cheap no-op in prod
@@ -315,7 +327,6 @@ export class TerminalWriteController {
     }
 
     const terminal = managed.terminal;
-    managed.pendingWrites = (managed.pendingWrites ?? 0) + 1;
     const writeQueuedAt = shouldSample
       ? typeof performance !== "undefined"
         ? performance.now()

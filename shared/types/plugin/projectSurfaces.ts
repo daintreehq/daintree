@@ -230,7 +230,8 @@ export function fileEditorSlotClaimData(
  * today. A data claim carries a JSON value the slot's own consumer validates.
  */
 export type ProjectSurfaceClaimValue =
-  { kind: "view"; viewId: string; panelKindId?: string } | { kind: "data"; data: unknown };
+  | { kind: "view"; viewId: string; panelKindId?: string }
+  | { kind: "data"; data: unknown };
 
 /** One plugin's claim on one slot, as the registry arbitrates it. */
 export interface ProjectSurfaceSlotClaim {
@@ -252,7 +253,10 @@ export interface ProjectSurfaceSlotClaim {
  * - `unresolved-view` — the claimed view registered nothing the host can mount.
  */
 export type ProjectSurfaceRefusalReason =
-  "outranked" | "installed-exclusive" | "claim-kind" | "unresolved-view";
+  | "outranked"
+  | "installed-exclusive"
+  | "claim-kind"
+  | "unresolved-view";
 
 /** A claim the host did not apply, attributed so the user and author can see why. */
 export interface ProjectSurfaceRefusal {

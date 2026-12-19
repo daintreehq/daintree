@@ -260,6 +260,15 @@ const mockMarkTerminalForToken = vi.hoisted(() =>
 );
 
 const mockUnbindTerminal = vi.hoisted(() => vi.fn<(terminalId: string) => void>());
+const mockRefuseStaleLaunch = vi.hoisted(() =>
+  vi.fn<
+    (
+      token: string,
+      agentSessionId: string,
+      stillDriving: (projectId: string) => boolean
+    ) => "session-ended" | "conversation-gone" | "driven-elsewhere" | null
+  >(() => null)
+);
 
 const mockGetBypassPermissions = vi.hoisted(() => vi.fn<(token: string) => boolean>(() => false));
 
@@ -302,6 +311,8 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     markTerminalForToken: (token: string, terminalId: string, expectedAgentId?: string) =>
       mockMarkTerminalForToken(token, terminalId, expectedAgentId),
     unbindTerminal: (terminalId: string) => mockUnbindTerminal(terminalId),
+    refuseStaleLaunch: (...args: Parameters<typeof mockRefuseStaleLaunch>) =>
+      mockRefuseStaleLaunch(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
@@ -388,6 +399,7 @@ import { CHANNELS } from "../../../channels.js";
 import { TRASH_TTL_MS } from "../../../../../shared/config/trash.js";
 import { registerTerminalLifecycleHandlers } from "../lifecycle.js";
 import { registerRemoteService } from "../../../../remote/runtime.js";
+import { setAgentVersionService } from "../../../../window/serviceRefs.js";
 import {
   _resetRelayRemovalLaunchesForTesting,
   noteRelayRemovalLaunch,
@@ -1432,6 +1444,69 @@ describe("terminal spawn handler - cwd fallback (#5139: worktree is now renderer
 
       expect(spawnArgs.command).toContain(`--resume ${SESSION}`);
       expect(spawnArgs.command).not.toContain("--session-id");
+    });
+
+    describe("an assistant launch, judged again at dispatch (#14981)", () => {
+      const asAssistant = {
+        shell: "/usr/bin/nu",
+        agentSessionId: SESSION,
+        exactResume: true,
+        env: { DAINTREE_MCP_TOKEN: "help-token" },
+      };
+      beforeEach(() => {
+        mockValidateToken.mockImplementation((token) => (token === "help-token" ? "core" : false));
+      });
+
+      it("asks main for the last word right before dispatch, and starts what it lets through", async () => {
+        await spawnClaude(asAssistant);
+
+        expect(mockRefuseStaleLaunch).toHaveBeenCalledWith(
+          "help-token",
+          SESSION,
+          expect.any(Function)
+        );
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ["driven-elsewhere", "took control"],
+        ["conversation-gone", "discarded or replaced"],
+        ["session-ended", "ended before it started"],
+      ] as const)("spawns nothing main refuses as %s, and unbinds it", async (refusal, says) => {
+        mockRefuseStaleLaunch.mockReturnValueOnce(refusal);
+
+        await expect(spawnClaude(asAssistant)).rejects.toThrow(says);
+        expect(ptyClient.spawn).not.toHaveBeenCalled();
+        expect(mockUnbindTerminal).toHaveBeenCalled();
+      });
+
+      it("asks of any other assistant launch without a conversation to check", async () => {
+        await spawnClaude({ ...asAssistant, exactResume: undefined });
+
+        expect(mockRefuseStaleLaunch).toHaveBeenCalledWith(
+          "help-token",
+          undefined,
+          expect.any(Function)
+        );
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it("spawns no other assistant launch whose view lost control of the project", async () => {
+        mockRefuseStaleLaunch.mockReturnValueOnce("driven-elsewhere");
+
+        await expect(spawnClaude({ ...asAssistant, exactResume: undefined })).rejects.toThrow(
+          "took control"
+        );
+        expect(ptyClient.spawn).not.toHaveBeenCalled();
+      });
+
+      it("asks nothing of a launch that isn't an assistant's", async () => {
+        mockValidateToken.mockImplementation(() => false);
+        await spawnClaude({ ...asAssistant, exactResume: undefined, env: {} });
+
+        expect(mockRefuseStaleLaunch).not.toHaveBeenCalled();
+        expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("still spawns the resume when the lookup throws", async () => {
@@ -2688,7 +2763,8 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
       );
 
       const binding = mockRegisterPaneWorkspaceBinding.mock.calls.at(-1)?.[1] as
-        Record<string, unknown> | undefined;
+        | Record<string, unknown>
+        | undefined;
       expect(binding).toBeDefined();
       expect(binding?.skipConfirmations === true).toBe(expected);
     }
@@ -2771,8 +2847,6 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
       token === "help-token"
         ? [
             "-c",
-            'mcp_servers.daintree.transport="http"',
-            "-c",
             'mcp_servers.daintree.url="http://127.0.0.1:45454/mcp"',
             "-c",
             'mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"',
@@ -2800,7 +2874,6 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     // Args are shell-quoted with single quotes; the inner double quotes
     // (from TOML literals) are preserved as-is inside the single-quote
     // wrapping.
-    expect(spawnArgs.command).toContain(`'mcp_servers.daintree.transport="http"'`);
     expect(spawnArgs.command).toContain(`'mcp_servers.daintree.url="http://127.0.0.1:45454/mcp"'`);
     expect(spawnArgs.command).toContain(
       `'mcp_servers.daintree.bearer_token_env_var="DAINTREE_MCP_TOKEN"'`
@@ -3846,6 +3919,250 @@ describe("terminal spawn handler - plugin agent ${settings:*} resolution (#10619
     expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
     const spawnArgs = ptyClient.spawn.mock.calls[0][1];
     expect(spawnArgs.command).toBe("acme-cli --interactive");
+  });
+});
+
+describe("terminal spawn handler - plugin agent env (#18449)", () => {
+  let ptyClient: {
+    spawn: ReturnType<typeof vi.fn>;
+    hasTerminal: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+  };
+  let tmpDir: string;
+  const SECRET = "sk-live-sentinel-18449";
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const os = await import("os");
+    tmpDir = os.tmpdir();
+    ptyClient = { spawn: vi.fn(), hasTerminal: vi.fn(() => false), write: vi.fn() };
+    mockGetCurrentProject.mockReturnValue({ id: "p1", path: tmpDir, name: "p" });
+    mockGetProjectById.mockReturnValue(null);
+    mockGetProjectSettings.mockResolvedValue({});
+    mockValidateToken.mockReturnValue(false);
+    mockResolveSettingTemplate.mockReset();
+    mockRevokePaneConfig.mockResolvedValue(undefined);
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_API_TOKEN: "${settings:apiToken}", ACME_URL: "https://${settings:host}/v1" },
+      },
+    ]);
+  });
+
+  afterEach(() => {
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+  });
+
+  async function spawnAgent(env?: Record<string, string>) {
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    return handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command: "acme-cli --interactive",
+        launchAgentId: "acme.myagent",
+        ...(env ? { env } : {}),
+      } as unknown as Parameters<typeof handler>[1]
+    );
+  }
+
+  it("hands the resolved env to the PTY apart from the command and the launch env", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? SECRET : "api.acme.test"
+    );
+
+    const result = await spawnAgent({ PROJECT_VAR: "1" });
+
+    expect(mockResolveSettingTemplate).toHaveBeenCalledWith("acme.plugin", "apiToken");
+    const spawnArgs = ptyClient.spawn.mock.calls[0][1];
+    expect(spawnArgs.pluginLaunchEnv).toEqual({
+      ACME_API_TOKEN: SECRET,
+      ACME_URL: "https://api.acme.test/v1",
+    });
+    expect(spawnArgs.env).toEqual({ PROJECT_VAR: "1" });
+    expect(JSON.stringify({ ...spawnArgs, pluginLaunchEnv: undefined })).not.toContain(SECRET);
+    expect(JSON.stringify(ptyClient.write.mock.calls)).not.toContain(SECRET);
+    expect(JSON.stringify(result ?? null)).not.toContain(SECRET);
+  });
+
+  it("refuses the launch when a referenced setting is unset", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "" : "api.acme.test"
+    );
+
+    await expect(spawnAgent()).rejects.toThrow(/Unmatched setting template "apiToken"/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses even when a higher layer sets the same variable", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "" : "api.acme.test"
+    );
+
+    await expect(spawnAgent({ ACME_API_TOKEN: "from-preset" })).rejects.toThrow(
+      /Unmatched setting template "apiToken"/
+    );
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a resolved value holding a NUL, naming the variable and not the value", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? "sk-head\0tail-secret" : "api.acme.test"
+    );
+
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/ACME_API_TOKEN/);
+    expect(error?.message).not.toMatch(/sk-head|tail-secret/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a setting over the per-value bound before substituting it", async () => {
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiToken" ? `sk-${"x".repeat(8189)}` : "api.acme.test"
+    );
+
+    const error = await spawnAgent().then(
+      () => null,
+      (err: unknown) => err as Error
+    );
+    expect(error?.message).toMatch(/"apiToken" is over 8191 characters/);
+    expect(error?.message).not.toMatch(/sk-x/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("reads each setting once per launch, and stops at the first entry out of bounds", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: {
+          ACME_CLIENT: "${settings:apiToken}",
+          ACME_BROKER: "${settings:apiToken}",
+          ACME_BIG: "${settings:big}${settings:big}",
+          ACME_LATER: "${settings:later}",
+        },
+      },
+    ]);
+    let reads = 0;
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) => {
+      if (settingId === "apiToken") return `token-${++reads}`;
+      return settingId === "big" ? "x".repeat(5000) : "later-value";
+    });
+
+    await expect(spawnAgent()).rejects.toThrow(/ACME_BIG/);
+    expect(reads).toBe(1);
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalledWith("acme.plugin", "later");
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("counts the total in bytes, not characters", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 3 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("€".repeat(8000));
+
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("accepts a value at the per-value bound but refuses a set past the total bound", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: Object.fromEntries(
+          Array.from({ length: 9 }, (_, index) => [`ACME_${index}`, "${settings:apiToken}"])
+        ),
+      },
+    ]);
+    mockResolveSettingTemplate.mockResolvedValue("x".repeat(8191));
+
+    await expect(spawnAgent()).rejects.toThrow(/KiB of environment/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_0: "${settings:apiToken}" },
+      },
+    ]);
+    await spawnAgent();
+    expect(ptyClient.spawn.mock.calls[0][1].pluginLaunchEnv.ACME_0).toHaveLength(8191);
+  });
+
+  it("gives an agent the user's own registry redefines none of the plugin's env", async () => {
+    setUserRegistry({
+      "acme.myagent": {
+        id: "acme.myagent",
+        name: "Mine",
+        command: "acme-cli",
+        color: "#000000",
+        iconId: "terminal",
+        supportsContextInjection: false,
+      },
+    });
+
+    await spawnAgent();
+
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    expect(ptyClient.spawn.mock.calls[0][1]).not.toHaveProperty("pluginLaunchEnv");
+  });
+
+  it("leaves a plain terminal and an agent without env off the plugin path", async () => {
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    await handler(
+      {} as Electron.IpcMainInvokeEvent,
+      { cols: 80, rows: 24, cwd: tmpDir } as unknown as Parameters<typeof handler>[1]
+    );
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+      },
+    ]);
+    await spawnAgent();
+
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    for (const call of ptyClient.spawn.mock.calls) {
+      expect(call[1]).not.toHaveProperty("pluginLaunchEnv");
+    }
   });
 });
 
@@ -5140,5 +5457,165 @@ describe("graceful kill of an Assistant's PTY (#17919)", () => {
     await kill({}, "term-help");
 
     expect(mockNoteQuitCapture).not.toHaveBeenCalled();
+  });
+});
+
+describe("terminal spawn handler - OpenCode major gate (#18472)", () => {
+  const BREW = "/opt/homebrew/bin/opencode";
+  let ptyClient: {
+    spawn: ReturnType<typeof vi.fn>;
+    hasTerminal: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+  };
+  let tmpDir: string;
+  // What the executable says now; discovery's cached reading stays at 1.19.4.
+  const onDisk: Record<string, string> = {};
+  const versions = {
+    getInstalledVersionForLaunch: vi.fn(async () => "1.19.4"),
+    readLaunchExecutableVersion: vi.fn(
+      async (_agentId: string, executable: string) => onDisk[executable] ?? null
+    ),
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const os = await import("os");
+    tmpDir = os.tmpdir();
+    ptyClient = {
+      spawn: vi.fn(),
+      hasTerminal: vi.fn(() => false),
+      write: vi.fn(),
+    };
+    mockGetCurrentProject.mockReturnValue({
+      id: "p1",
+      path: tmpDir,
+      name: "p",
+    });
+    mockGetProjectById.mockReturnValue(null);
+    mockGetProjectSettings.mockResolvedValue({});
+    mockValidateToken.mockReturnValue(false);
+    mockRevokePaneConfig.mockResolvedValue(undefined);
+    onDisk[BREW] = "1.19.4";
+    setAgentVersionService(versions as unknown as Parameters<typeof setAgentVersionService>[0]);
+  });
+
+  afterEach(() => {
+    setAgentVersionService(null);
+  });
+
+  async function spawnOpenCode(command: string) {
+    registerTerminalLifecycleHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    return handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        command,
+        launchAgentId: "opencode",
+      } as unknown as Parameters<typeof handler>[1]
+    );
+  }
+
+  it("refuses a relinked 2.x before anything is spawned, written or minted", async () => {
+    await spawnOpenCode(`${BREW} --mini -m anthropic/claude-sonnet-4`);
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+
+    onDisk[BREW] = "2.5.1";
+    await expect(
+      spawnOpenCode(`${BREW} --mini -m anthropic/claude-sonnet-4`)
+    ).rejects.toMatchObject({
+      code: "AGENT_VERSION_UNSUPPORTED",
+      userMessage: expect.stringContaining("2.5.1"),
+    });
+
+    expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith(
+      "opencode",
+      BREW,
+      expect.objectContaining({ cwd: tmpDir })
+    );
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+    expect(ptyClient.write).not.toHaveBeenCalled();
+    expect(mockPreparePaneConfig).not.toHaveBeenCalled();
+  });
+
+  it("starts a headless one-shot on 2.x as before, without asking", async () => {
+    onDisk[BREW] = "2.5.1";
+
+    await spawnOpenCode(`${BREW} run 'Fix it'`);
+
+    expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
+    expect(versions.readLaunchExecutableVersion).not.toHaveBeenCalled();
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "asks from the PATH the pane's shell reads when its launch env sets one",
+    async () => {
+      registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+      const handler = getSpawnHandler();
+      await handler(
+        {} as Electron.IpcMainInvokeEvent,
+        {
+          cols: 80,
+          rows: 24,
+          cwd: tmpDir,
+          command: `${BREW} --mini`,
+          launchAgentId: "opencode",
+          // POSIX reads `PATH` alone; `Path` is just another variable there.
+          env: { Path: "/v2/bin", PATH: "/pane/bin:/usr/bin" },
+        } as unknown as Parameters<typeof handler>[1]
+      );
+
+      expect(versions.readLaunchExecutableVersion).toHaveBeenCalledWith("opencode", BREW, {
+        cwd: tmpDir,
+        lookupEnv: { PATH: "/pane/bin:/usr/bin" },
+      });
+    }
+  );
+
+  it("settles a scheduled run as refused with the reason, at once", async () => {
+    onDisk[BREW] = "2.5.1";
+    mockGetProjectById.mockReturnValue({ id: "project-1", path: tmpDir, name: "p" });
+    const admit = vi.fn();
+    const reserved = reserveScheduledLaunch({
+      runId: "run-1",
+      scheduleId: "schedule-1",
+      projectId: "project-1",
+      terminalId: "terminal-run-1",
+      agentId: "opencode",
+      admit,
+    });
+    registerTerminalLifecycleHandlers({ ptyClient } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+
+    try {
+      await expect(
+        handler(
+          {} as Electron.IpcMainInvokeEvent,
+          {
+            id: "terminal-run-1",
+            projectId: "project-1",
+            cols: 80,
+            rows: 24,
+            cwd: tmpDir,
+            command: `${BREW} --mini --prompt 'Check the build'`,
+            launchAgentId: "opencode",
+            scheduledRun: { scheduleId: "schedule-1", runId: "run-1" },
+          } as unknown as Parameters<typeof handler>[1]
+        )
+      ).rejects.toMatchObject({ code: "AGENT_VERSION_UNSUPPORTED" });
+
+      const state = reserved.state();
+      expect(state.kind).toBe("refused");
+      expect(state.kind === "refused" ? state.message : "").toContain("OpenCode 2.5.1");
+      expect(admit).not.toHaveBeenCalled();
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    } finally {
+      _resetScheduledRunAdmissionForTest();
+    }
   });
 });

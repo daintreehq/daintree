@@ -341,7 +341,8 @@ async function writeJournal(filePath: string, records: AgentSessionRecord[]): Pr
  *   this rather than overwrite the still-present on-disk records with `[]`.
  */
 type SessionHistoryReadResult =
-  { status: "ok"; records: AgentSessionRecord[] } | { status: "unreadable"; error: unknown };
+  | { status: "ok"; records: AgentSessionRecord[] }
+  | { status: "unreadable"; error: unknown };
 
 /**
  * Best-effort archive of a corrupt journal to a timestamped sidecar, matching

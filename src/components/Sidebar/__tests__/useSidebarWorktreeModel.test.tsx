@@ -222,7 +222,7 @@ describe("useSidebarWorktreeModel — quick-state counts", () => {
   function seedAgentPanel(id: string, worktreeId: string): void {
     usePanelStore.setState({
       panelIds: [id],
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only the fields the sidebar selectors read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only the fields the sidebar selectors read
       panelsById: {
         [id]: {
           id,

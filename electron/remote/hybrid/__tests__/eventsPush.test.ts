@@ -25,6 +25,30 @@ describe("toast routing for a remote-bound view (#16409)", () => {
     );
   });
 
+  it("takes a host's duplicate-install toast that joins a group (#18441)", () => {
+    const grouped = {
+      ...copiesToast,
+      group: { key: "agent-cli-copies", title: "Found", singular: "agent", plural: "agents" },
+    };
+    expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [grouped])).toBe(true);
+  });
+
+  it.each([
+    [null],
+    ["agent-cli-copies"],
+    [{ key: "k", title: "t", singular: "s" }],
+    [{ key: "", title: "t", singular: "s", plural: "p" }],
+    [{ key: "k", title: "t", singular: "s", plural: 2 }],
+    [{ key: "k", title: "t", singular: "s", plural: "p", action: { label: "Run" } }],
+  ])("drops a host's duplicate-install toast whose group is %j", (group) => {
+    expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [{ ...copiesToast, group }])).toBe(
+      false
+    );
+    expect(
+      acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [{ ...copiesToast, group }])
+    ).toBe(false);
+  });
+
   it("leaves every other toast as this machine's to raise", () => {
     expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(false);
     expect(acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [ordinaryToast])).toBe(
@@ -42,6 +66,10 @@ describe("toast routing for a remote-bound view (#16409)", () => {
     expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [{ ...copiesToast, ...extra }])).toBe(
       false
     );
+    // Nor does this machine's own reach a remote view as an ordinary toast.
+    expect(
+      acceptLocalPushForRemoteView(CHANNELS.NOTIFICATION_SHOW_TOAST, [{ ...copiesToast, ...extra }])
+    ).toBe(false);
   });
 
   it.each([
@@ -110,5 +138,38 @@ describe("memory episode routing for a remote-bound view (#18275)", () => {
         systemMemoryEpisodeOf(CHANNELS.EVENTS_PUSH, [{ name: "system:memory-pressure", payload }])
       ).toBe("unsupported");
     }
+  });
+});
+
+describe("token health routing for a remote-bound view (#18513)", () => {
+  const github = { providerId: "daintree.github.github", isUnhealthy: true };
+  const gitea = { providerId: "acme.gitea.gitea", isUnhealthy: true };
+
+  it("takes GitHub's health from this machine, whose token the host's requests use", () => {
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [github])).toBe(true);
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [github])).toBe(false);
+  });
+
+  it("takes every other provider's health from the host", () => {
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [gitea])).toBe(true);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [gitea])).toBe(false);
+  });
+
+  it("drops a push that names no provider", () => {
+    expect(acceptHostPush(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [{}])).toBe(false);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_TOKEN_HEALTH_CHANGED, [{}])).toBe(false);
+  });
+});
+
+describe("rate limit routing for a remote-bound view (#18513)", () => {
+  const state = { limit: 5000, remaining: 0, resetAt: 1 };
+
+  it("takes GitHub's rate limit from this machine and the others' from the host", () => {
+    const github = { providerId: "daintree.github.github", state };
+    const gitea = { providerId: "acme.gitea.gitea", state };
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [github])).toBe(true);
+    expect(acceptHostPush(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [github])).toBe(false);
+    expect(acceptHostPush(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [gitea])).toBe(true);
+    expect(acceptLocalPushForRemoteView(CHANNELS.FORGE_RATE_LIMIT_CHANGED, [gitea])).toBe(false);
   });
 });

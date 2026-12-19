@@ -16,7 +16,11 @@ export type DecisionsInvolvementSetOn = "computer" | "phone";
  * removed; `device-revoked`, this computer was removed from the relay.
  */
 export type DecisionsInvolvementUnavailableReason =
-  "not-synced" | "not-set" | "unsupported" | "signer-revoked" | "device-revoked";
+  | "not-synced"
+  | "not-set"
+  | "unsupported"
+  | "signer-revoked"
+  | "device-revoked";
 
 export interface DecisionsInvolvementOverride {
   mode: DecisionsInvolvementMode;

@@ -977,7 +977,7 @@ describe("layoutUndoStore", () => {
       // write it back into the dock — the dock filters it out and the grid
       // excludes it while location stays "dock", so it would strand invisibly.
       const docked = makeTerminal({ id: "t1", location: "dock", worktreeId: "wt-1" });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
       (docked as { kind: string }).kind = "review";
       seedTerminals([docked]);
       useLayoutUndoStore.getState().pushLayoutSnapshot();
@@ -993,7 +993,7 @@ describe("layoutUndoStore", () => {
 
     it("adopts the active worktree when a rescued dock panel is worktree-less", () => {
       const docked = makeTerminal({ id: "t1", location: "dock" });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
       (docked as { kind: string }).kind = "review";
       delete (docked as { worktreeId?: string }).worktreeId;
       seedTerminals([docked]);
@@ -1011,7 +1011,7 @@ describe("layoutUndoStore", () => {
 
     it("clears a snapshot activeDockTerminalId that no longer identifies a dock panel", () => {
       const docked = makeTerminal({ id: "t1", location: "dock", worktreeId: "wt-1" });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: a non-dockable kind on a PTY-shaped panel
       (docked as { kind: string }).kind = "review";
       seedTerminals([docked]);
       usePanelStore.setState({ activeDockTerminalId: "t1" });
@@ -1031,7 +1031,7 @@ describe("layoutUndoStore", () => {
     it("adopts the active worktree on the group RECORD and members when a global dock group is rescued", () => {
       const a = makeTerminal({ id: "ga", location: "dock" });
       const b = makeTerminal({ id: "gb", location: "dock" });
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: non-dockable kind on a PTY-shaped panel
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: non-dockable kind on a PTY-shaped panel
       (b as { kind: string }).kind = "review"; // one non-dockable member
       delete (a as { worktreeId?: string }).worktreeId;
       delete (b as { worktreeId?: string }).worktreeId;

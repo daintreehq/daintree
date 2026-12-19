@@ -73,6 +73,7 @@ import {
   type SerializeReadOptions,
   type SerializedTerminalSnapshot,
 } from "../../shared/types/terminal.js";
+import type { TerminalInputWriter } from "../../shared/types/terminalInputWriter.js";
 import { SCROLLBACK_MIN } from "../../shared/config/scrollback.js";
 
 import { shouldTrimAnalysisSession } from "../../shared/utils/workerGovernancePolicy.js";
@@ -133,6 +134,7 @@ export class PtyManager extends EventEmitter {
   >();
   // Drive leases a remote client is party to, by project (pushed by Main).
   private driveLeases = new Map<string, PtyHostDriveLease>();
+  private inputObserved = false;
   // Processes a session-preserving project teardown is ending. Their exits are
   // tagged so the renderer keeps the pane in the layout it will be restored
   // into, rather than treating a signal kill's code 0 as the user's own `exit`
@@ -708,6 +710,11 @@ export class PtyManager extends EventEmitter {
             }
             this.emit("first-prompt-written", termId, options.launchGeneration, firstPrompt);
           },
+          isInputObserved: () => this.inputObserved,
+          onInputWritten: (termId, input) => {
+            if (this.registry.get(termId) !== terminalProcess) return;
+            this.emit("input-written", termId, options.projectId || null, input);
+          },
           onObservedTitle: (termId, title) => {
             if (this.registry.get(termId) !== terminalProcess) return;
             this.emit("observed-title", termId, title);
@@ -795,13 +802,19 @@ export class PtyManager extends EventEmitter {
   /**
    * Write data to terminal stdin.
    */
-  write(id: string, data: string, traceId?: string, inputOwner?: string): void {
+  write(
+    id: string,
+    data: string,
+    traceId?: string,
+    inputOwner?: string,
+    writer?: TerminalInputWriter
+  ): void {
     const terminal = this.registry.get(id);
     if (!terminal) {
       logWarn(`Terminal ${id} not found, cannot write data`);
       return;
     }
-    terminal.write(data, traceId, inputOwner);
+    terminal.write(data, traceId, inputOwner, writer);
   }
 
   /**
@@ -813,7 +826,8 @@ export class PtyManager extends EventEmitter {
   tryWrite(
     id: string,
     data: string,
-    traceId?: string
+    traceId?: string,
+    writer?: TerminalInputWriter
   ): { ok: boolean; error?: NodeJS.ErrnoException } {
     const terminal = this.registry.get(id);
     if (!terminal) {
@@ -822,7 +836,7 @@ export class PtyManager extends EventEmitter {
         error: Object.assign(new Error(`terminal ${id} not found`), { code: "EBADF" }),
       };
     }
-    return terminal.tryWrite(data, traceId);
+    return terminal.tryWrite(data, traceId, writer);
   }
 
   /**
@@ -839,7 +853,8 @@ export class PtyManager extends EventEmitter {
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
     promptOwner?: string,
-    readsPaused?: () => boolean
+    readsPaused?: () => boolean,
+    writer?: TerminalInputWriter
   ): void {
     const terminal = this.registry.get(id);
     if (!terminal) {
@@ -859,7 +874,8 @@ export class PtyManager extends EventEmitter {
       firstPrompt,
       handbackInstruction,
       promptOwner,
-      readsPaused
+      readsPaused,
+      writer
     );
   }
 
@@ -925,6 +941,17 @@ export class PtyManager extends EventEmitter {
     );
   }
 
+  /**
+   * Whether the terminal still shows the limit stop it reported (#18510);
+   * false for none, null when its screen couldn't be read just now.
+   */
+  async limitStopShown(id: string, stop: CodexLimitStopRef): Promise<boolean | null> {
+    const terminal = this.registry.get(id);
+    if (!terminal || this.isInTrash(id)) return false;
+    const shown = await terminal.limitStopShown(stop);
+    return this.isInTrash(id) ? false : shown;
+  }
+
   /** Undefined when the registry holds no such terminal. */
   hasPendingSubmission(id: string): boolean | undefined {
     return this.registry.get(id)?.hasPendingSubmission();
@@ -939,13 +966,18 @@ export class PtyManager extends EventEmitter {
    * Stage text into a terminal's input without submitting it (no Enter). The
    * no-execute counterpart to {@link submit}; see {@link TerminalProcess.stage}.
    */
-  stage(id: string, text: string): void {
+  stage(id: string, text: string, writer?: TerminalInputWriter): void {
     const terminal = this.registry.get(id);
     if (!terminal) {
       logWarn(`Terminal ${id} not found, cannot stage`);
       return;
     }
-    terminal.stage(text);
+    terminal.stage(text, writer);
+  }
+
+  /** Report who sends each terminal's input while main observes it (#18528). */
+  setInputObserved(observed: boolean): void {
+    this.inputObserved = observed;
   }
 
   /**

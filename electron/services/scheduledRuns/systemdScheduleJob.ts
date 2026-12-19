@@ -61,7 +61,8 @@ export interface SystemdScheduleTarget {
 }
 
 export type SystemdScheduleTargetResult =
-  { ok: true; target: SystemdScheduleTarget } | { ok: false; unavailable: string };
+  | { ok: true; target: SystemdScheduleTarget }
+  | { ok: false; unavailable: string };
 
 /** What this running Daintree's app unit should start, or why there can't be one. */
 export function systemdScheduleTargetFor(input: {

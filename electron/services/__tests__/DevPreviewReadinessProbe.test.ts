@@ -105,7 +105,8 @@ describe("waitForServerReady", () => {
 
         setTimeout(() => {
           const errorHandler = req.on.mock.calls.find((c: unknown[]) => c[0] === "error")?.[1] as
-            ((err: Error) => void) | undefined;
+            | ((err: Error) => void)
+            | undefined;
           errorHandler?.(new Error("ECONNREFUSED"));
         }, 0);
         return req;
@@ -214,7 +215,8 @@ describe("waitForServerReady", () => {
           const req: MockRequest = { on: vi.fn(), end: vi.fn(), destroy: vi.fn() };
           setTimeout(() => {
             const errorHandler = req.on.mock.calls.find((c: unknown[]) => c[0] === "error")?.[1] as
-              ((err: Error) => void) | undefined;
+              | ((err: Error) => void)
+              | undefined;
             errorHandler?.(new Error("ECONNREFUSED"));
           }, 20);
           return req;

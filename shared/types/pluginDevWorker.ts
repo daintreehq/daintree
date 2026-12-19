@@ -60,6 +60,8 @@ import type {
   PluginWorktreeSnapshot,
   PluginWorktreesChange,
   PluginWorktreeSetupStepContext,
+  PluginFocusedPanel,
+  PluginFocusedPanelObservation,
 } from "./plugin.js";
 import type { PluginServiceCaller } from "./pluginServices.js";
 import type { CloudProviderMethod } from "./pluginCloudProvider.js";
@@ -74,6 +76,7 @@ export type PluginHostCallMethod =
   | "sendToActiveAgent"
   | "agents.list"
   | "agents.listAll"
+  | "agents.snapshot"
   | "agents.interrupt"
   | "agents.sendKeys"
   | "agents.submit"
@@ -222,6 +225,7 @@ export type PluginWorkerSubscriptionKind =
   | "account"
   | "agent-state"
   | "terminal-lifecycle"
+  | "terminal-input"
   | "all-agents"
   | "focused-panel"
   | "project-presence"
@@ -990,6 +994,12 @@ export interface PluginWorkerWorktreesEvent {
   change: PluginWorktreesChange;
 }
 
+/** Payload of a `focused-panel` `subscription-event`: both callback arguments. */
+export interface PluginWorkerFocusedPanelEvent {
+  focus: PluginFocusedPanel;
+  observation: PluginFocusedPanelObservation;
+}
+
 /** Params for `fs.writeFile` (`host-call`). */
 export interface FsWriteFileParams {
   path: string;
@@ -1075,7 +1085,9 @@ export interface ArtifactsListParams {
 export interface ProcessSpawnParams {
   command: string;
   options?:
-    PluginProcessSpawnOptions | PluginDuplexProcessSpawnOptions | PluginPtyProcessSpawnOptions;
+    | PluginProcessSpawnOptions
+    | PluginDuplexProcessSpawnOptions
+    | PluginPtyProcessSpawnOptions;
 }
 
 /**

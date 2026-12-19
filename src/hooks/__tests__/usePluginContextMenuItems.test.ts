@@ -63,7 +63,8 @@ describe("usePluginContextMenuItems", () => {
 
   it("drops the mount-time pull if a push has already resolved (pushReceived guard)", async () => {
     let resolvePull:
-      ((v: Array<{ pluginId: string; item: ContextMenuContribution }>) => void) | null = null;
+      | ((v: Array<{ pluginId: string; item: ContextMenuContribution }>) => void)
+      | null = null;
     contextMenuItemsMock.mockImplementation(
       () =>
         new Promise<Array<{ pluginId: string; item: ContextMenuContribution }>>((res) => {
@@ -255,8 +256,8 @@ describe("usePluginContextMenuItems", () => {
 
   it("re-filters on plugin context keys, with the caller's own keys winning a clash", async () => {
     let emitKeys:
-      ((p: { pluginId: string; keys: Record<string, boolean | string> | null }) => void) | null =
-      null;
+      | ((p: { pluginId: string; keys: Record<string, boolean | string> | null }) => void)
+      | null = null;
     onContextKeysChangedMock.mockImplementation(
       (cb: (p: { pluginId: string; keys: Record<string, boolean | string> | null }) => void) => {
         emitKeys = cb;

@@ -12,6 +12,7 @@ import type {
 } from "../shared/types/index.js";
 import type { PendingUpdateInstallStage } from "./utils/updateInstallStages.js";
 import type { TerminalConfig } from "../shared/types/ipc/config.js";
+import type { StoredInferenceEndpoint } from "../shared/types/ipc/inferenceEndpoints.js";
 import type { HostDescriptor } from "../shared/types/remoteHosts.js";
 import type { DeviceAnswerSettings } from "../shared/types/ipc/deviceAnswer.js";
 import type { DecisionsSettings } from "../shared/types/decisions.js";
@@ -308,6 +309,12 @@ export interface StoreSchema {
    */
   agentToolbarPins?: Record<string, boolean>;
   /**
+   * Inference endpoints (#18446), each key sealed by this host's keychain.
+   * Absent until the first one is added; see
+   * `electron/services/InferenceEndpointService.ts`.
+   */
+  inferenceEndpoints?: StoredInferenceEndpoint[];
+  /**
    * The agent each global assistant session was started on by choice
    * (#18142), by slot, kept until that session is stopped. See
    * `electron/services/globalAssistant.ts`.
@@ -318,6 +325,11 @@ export interface StoreSchema {
    * See `electron/services/agentUsage/AgentUsageTracking.ts`.
    */
   agentUsageTrackingEnabled?: boolean;
+  /**
+   * Per machine and agent, the newest observation this device's sidebar
+   * no longer shows (#18425). See `electron/services/agentUsage/AgentUsageTracking.ts`.
+   */
+  agentUsageSidebarClears?: Record<string, Record<string, number>>;
   /** Sounds imported on this device, by id; the WAVs live under `<userData>/sounds/custom/`. */
   customNotificationSounds?: CustomNotificationSound[];
   notificationSettings: {
@@ -482,6 +494,8 @@ export interface StoreSchema {
     daintreeConfirmationsExcept?: string[];
     /** Absent in stores written before #13493; read as on. */
     acceptRemoteControl?: boolean;
+    /** Absent in stores written before #18510; read as `"ask"`. */
+    coordinatorUsageLimit?: "ask" | "hand-over";
     /**
      * The agent the assistant runs on (#13345). Absent means never set on this
      * host; `null` is an explicit clear. Written only through

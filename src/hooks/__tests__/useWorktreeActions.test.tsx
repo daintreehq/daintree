@@ -16,7 +16,9 @@ const {
   // Typed so `mock.lastCall` is a labeled tuple rather than `[]` — reading the
   // progress message back is how the file-vs-folder distinction is asserted
   // without pinning either literal string.
-  addNotificationMock: vi.fn<(notification: { message: string }) => string>(() => "toast-123"),
+  addNotificationMock: vi.fn<
+    (notification: { message: string; context?: Record<string, unknown> }) => string
+  >(() => "toast-123"),
   updateNotificationMock: vi.fn(),
   addErrorStoreMock: vi.fn(),
   captureRecipeMock: vi.fn((): { terminals: unknown[]; omitted: unknown } => ({
@@ -60,6 +62,7 @@ import {
   useWorktreeActions,
   formatCopyResultMessage,
   copyContextWithFeedback,
+  replayCopyTreeWithFeedback,
   describeEmptyFileCopy,
   describeEmptyFolderCopy,
 } from "../useWorktreeActions";
@@ -158,125 +161,6 @@ describe("useWorktreeActions", () => {
     });
   });
 
-  describe("handleCopyTreeWithOptions — replaying a recent (#11733)", () => {
-    // Every field `CopyTreeOptions` carries. The point of the fixture is that
-    // it is wider than `worktree.copyTree`'s flat args schema, which accepts
-    // only worktreeId/format/modified/includePaths/scopePaths and — because Zod
-    // object parsing strips rather than rejects unknown keys — would drop the
-    // rest without erroring.
-    const storedOptions = {
-      format: "markdown" as const,
-      filter: ["src/auth/**"],
-      exclude: ["**/*.snap"],
-      always: ["README.md"],
-      includePaths: ["src/index.ts"],
-      scopePaths: ["src"],
-      modified: true,
-      changed: "HEAD~3",
-      maxFileSize: 1024,
-      maxTotalSize: 4096,
-      maxFileCount: 50,
-      withLineNumbers: true,
-      charLimit: 10_000,
-      sort: "size" as const,
-    };
-
-    it("routes through the action that accepts the whole options object", async () => {
-      dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
-
-      const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions, "toolbar");
-
-      const [actionId, args] = dispatchMock.mock.calls[0]!;
-      expect(actionId).toBe("copyTree.generateAndCopyFile");
-      // Nested, not spread: flattening would put the options through the wrong
-      // schema and silently lose most of them. The representative flattened
-      // fields are the ones `worktree.copyTree` would have accepted, so their
-      // presence at the top level is exactly what a regression looks like.
-      expect(args.options).toEqual(storedOptions);
-      expect(args.format).toBeUndefined();
-      expect(args.modified).toBeUndefined();
-      expect(args.scopePaths).toBeUndefined();
-    });
-
-    it("targets the supplied worktree rather than anything carried on the record", async () => {
-      dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
-
-      const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions);
-
-      expect(dispatchMock.mock.calls[0]![1].worktreeId).toBe(worktree.id);
-    });
-
-    it("replays against the workspace root when there is no worktree (#13210)", async () => {
-      dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
-
-      const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(null, storedOptions, "toolbar");
-
-      const [actionId, args] = dispatchMock.mock.calls[0]!;
-      expect(actionId).toBe("copyTree.generateAndCopyFile");
-      expect(args).toEqual({ options: storedOptions });
-    });
-
-    it("forwards the run source so history attributes the replay to the toolbar", async () => {
-      dispatchMock.mockResolvedValueOnce({ ok: true, result: {} });
-
-      const { result } = renderHook(() => useWorktreeActions());
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions, "toolbar");
-
-      expect(dispatchMock.mock.calls[0]![2]).toEqual({
-        source: "user",
-        copyTreeRunSource: "toolbar",
-      });
-    });
-
-    it("classifies and phrases a failed replay exactly like a failed full copy", async () => {
-      // A user cannot tell the two routes apart, so the error surface must not
-      // either. Compared side by side rather than restated, so a change to one
-      // path's classification without the other fails here. `source` is the one
-      // field that legitimately differs — the Problems panel shows it verbatim,
-      // and the replay only ever comes from the toolbar.
-      const failure = { ok: false, error: { message: "permission denied" } };
-
-      const { result } = renderHook(() => useWorktreeActions());
-
-      dispatchMock.mockResolvedValueOnce(failure);
-      await result.current.handleCopyTree(worktree);
-      const fullCopyError = addErrorMock.mock.calls.at(-1)![0];
-
-      dispatchMock.mockResolvedValueOnce(failure);
-      await result.current.handleCopyTreeWithOptions(worktree, storedOptions);
-      const replayError = addErrorMock.mock.calls.at(-1)![0];
-
-      // `correlationId` is a fresh UUID per report and `details` is a stack
-      // trace naming the calling function, so neither can match across paths.
-      // What must match is the classification and the words the user reads.
-      const comparable = ({
-        correlationId: _id,
-        source: _source,
-        details: _details,
-        ...rest
-      }: typeof replayError) => rest;
-      expect(comparable(replayError)).toEqual(comparable(fullCopyError));
-      expect(replayError.source).not.toBe(fullCopyError.source);
-    });
-
-    it("settles after a synchronous throw so the caller's spinner can clear", async () => {
-      // Not mockRejectedValue: a throw *before* a promise is returned is the
-      // case that would escape a `.finally()` on the returned value.
-      dispatchMock.mockImplementationOnce(() => {
-        throw new Error("boom");
-      });
-
-      const { result } = renderHook(() => useWorktreeActions());
-      await expect(
-        result.current.handleCopyTreeWithOptions(worktree, storedOptions)
-      ).resolves.toBeUndefined();
-      expect(addErrorMock).toHaveBeenCalled();
-    });
-  });
-
   it("records a failed copy in the error store without rejecting", async () => {
     dispatchMock.mockResolvedValueOnce({
       ok: false,
@@ -358,6 +242,25 @@ describe("copyContextWithFeedback", () => {
     expect(updateNotificationMock).toHaveBeenCalledWith(
       "toast-123",
       expect.objectContaining({ type: "success", duration: 3000 })
+    );
+  });
+
+  it("names no worktree when copying a workspace root, so main resolves the view's own (#13210, #18514)", async () => {
+    dispatchMock.mockResolvedValueOnce({
+      ok: true,
+      result: { fileCount: 4, stats: null, format: "xml" },
+    });
+
+    await copyContextWithFeedback(null, "context-menu", undefined, "file-browser");
+
+    const [actionId, args, options] = dispatchMock.mock.calls[0]!;
+    expect(actionId).toBe("worktree.copyTree");
+    expect(args).not.toHaveProperty("worktreeId");
+    expect(options).toEqual({ source: "context-menu", copyTreeRunSource: "file-browser" });
+    expect(addNotificationMock.mock.calls[0]![0].context).toEqual({});
+    expect(updateNotificationMock).toHaveBeenCalledWith(
+      "toast-123",
+      expect.objectContaining({ type: "success", title: "Context copied" })
     );
   });
 
@@ -737,5 +640,134 @@ describe("copyContextWithFeedback", () => {
         message: "Copy context failed: Network error",
       })
     );
+  });
+});
+
+describe("replayCopyTreeWithFeedback — replaying a recent (#11733, #18514)", () => {
+  // Every field `CopyTreeOptions` carries. The point of the fixture is that
+  // it is wider than `worktree.copyTree`'s flat args schema, which accepts
+  // only worktreeId/format/modified/includePaths/scopePaths and — because Zod
+  // object parsing strips rather than rejects unknown keys — would drop the
+  // rest without erroring.
+  const storedOptions = {
+    format: "markdown" as const,
+    filter: ["src/auth/**"],
+    exclude: ["**/*.snap"],
+    always: ["README.md"],
+    includePaths: ["src/index.ts"],
+    scopePaths: ["src"],
+    modified: true,
+    changed: "HEAD~3",
+    maxFileSize: 1024,
+    maxTotalSize: 4096,
+    maxFileCount: 50,
+    withLineNumbers: true,
+    charLimit: 10_000,
+    sort: "size" as const,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    addNotificationMock.mockReturnValue("toast-123");
+  });
+
+  it("routes through the action that accepts the whole options object", async () => {
+    dispatchMock.mockResolvedValueOnce({ ok: true, result: { fileCount: 3 } });
+
+    await replayCopyTreeWithFeedback("wt-browsed", storedOptions, "context-menu", "file-browser");
+
+    const [actionId, args] = dispatchMock.mock.calls[0]!;
+    expect(actionId).toBe("copyTree.generateAndCopyFile");
+    // Nested, not spread: flattening would put the options through the wrong
+    // schema and silently lose most of them. The representative flattened
+    // fields are the ones `worktree.copyTree` would have accepted, so their
+    // presence at the top level is exactly what a regression looks like.
+    expect(args.options).toEqual(storedOptions);
+    expect(args.worktreeId).toBe("wt-browsed");
+    expect(args.format).toBeUndefined();
+    expect(args.modified).toBeUndefined();
+    expect(args.scopePaths).toBeUndefined();
+  });
+
+  it("names no worktree to replay against the workspace root (#13210)", async () => {
+    dispatchMock.mockResolvedValueOnce({ ok: true, result: { fileCount: 3 } });
+
+    await replayCopyTreeWithFeedback(null, storedOptions, "context-menu", "file-browser");
+
+    expect(dispatchMock.mock.calls[0]![1]).toEqual({ options: storedOptions });
+    expect(addNotificationMock.mock.calls[0]![0].context).toEqual({});
+  });
+
+  it.each(["file-browser", "mcp"] as const)(
+    "passes its dispatch source and the %s run source through",
+    async (runSource) => {
+      dispatchMock.mockResolvedValueOnce({ ok: true, result: { fileCount: 3 } });
+
+      await replayCopyTreeWithFeedback("wt-browsed", storedOptions, "context-menu", runSource);
+
+      expect(dispatchMock.mock.calls[0]![2]).toEqual({
+        source: "context-menu",
+        copyTreeRunSource: runSource,
+      });
+    }
+  );
+
+  it("turns its progress toast into the result, whatever the notification settings", async () => {
+    // Straight to the store, not notify(): quiet hours would otherwise
+    // swallow the only sign a click from a closed menu changed the clipboard.
+    dispatchMock.mockResolvedValueOnce({
+      ok: true,
+      result: { fileCount: 7, stats: { totalSize: 2048 } },
+    });
+
+    await replayCopyTreeWithFeedback("wt-browsed", storedOptions, "context-menu", "file-browser");
+
+    expect(addNotificationMock).toHaveBeenCalledTimes(1);
+    expect(updateNotificationMock).toHaveBeenCalledWith(
+      "toast-123",
+      expect.objectContaining({
+        type: "success",
+        title: "Context copied",
+        message: formatCopyResultMessage({
+          fileCount: 7,
+          stats: { totalSize: 2048 },
+          format: "markdown",
+        }),
+      })
+    );
+  });
+
+  it("reports a failed replay on the toast and against the file browser", async () => {
+    dispatchMock.mockResolvedValueOnce({ ok: false, error: { message: "permission denied" } });
+
+    await replayCopyTreeWithFeedback("wt-browsed", storedOptions, "context-menu", "file-browser");
+
+    expect(updateNotificationMock).toHaveBeenCalledWith(
+      "toast-123",
+      expect.objectContaining({ type: "error" })
+    );
+    expect(updateNotificationMock).not.toHaveBeenCalledWith(
+      "toast-123",
+      expect.objectContaining({ type: "success" })
+    );
+    expect(addErrorStoreMock).toHaveBeenCalledTimes(1);
+    expect(addErrorStoreMock.mock.calls[0]![0]).toMatchObject({
+      type: "filesystem",
+      source: "File browser",
+      context: { worktreeId: "wt-browsed" },
+    });
+  });
+
+  it("settles after a synchronous throw", async () => {
+    // Not mockRejectedValue: a throw *before* a promise is returned is the
+    // case that would escape a `.finally()` on the returned value.
+    dispatchMock.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+
+    await expect(
+      replayCopyTreeWithFeedback("wt-browsed", storedOptions, "context-menu", "file-browser")
+    ).resolves.toBeUndefined();
+    expect(addErrorStoreMock).toHaveBeenCalledTimes(1);
   });
 });

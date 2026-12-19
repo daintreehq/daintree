@@ -940,7 +940,13 @@ export function filterPilotGroups<T extends PilotGroupCore>(
  * count under it can never drift apart.
  */
 export type PilotBandFilter =
-  "all" | "needs-you" | "quiet" | "working" | "finished" | "parked" | "other";
+  | "all"
+  | "needs-you"
+  | "quiet"
+  | "working"
+  | "finished"
+  | "parked"
+  | "other";
 
 /**
  * Which bands each segment admits.

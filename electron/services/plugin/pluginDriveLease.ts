@@ -32,7 +32,8 @@ function callerOf(pluginId: string): PluginCaller | null {
 
 /** What a plugin's host call is about to change: paths on disk, or a terminal it types into. */
 export type PluginWriteTarget =
-  { readonly paths: readonly string[] } | { readonly terminalId: string };
+  | { readonly paths: readonly string[] }
+  | { readonly terminalId: string };
 
 /**
  * Refuse a plugin's change to a project when the call it runs in came from a

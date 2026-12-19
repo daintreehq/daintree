@@ -79,7 +79,7 @@ describe("ReviewPane opening mode", () => {
     });
     expect(defaults).toMatchObject({ initialMode: "since-review", autoStageOnOpen: false });
     usePanelStore.setState({
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the pane reads only these fields
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the pane reads only these fields
       panelsById: {
         "review-1": { id: "review-1", kind: "review", worktreeId: "wt-1", ...defaults },
       } as never,

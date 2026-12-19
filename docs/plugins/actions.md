@@ -40,7 +40,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `agent.kiro` | Launch Kiro | safe | `focusPolicy?`, `location?`, `spawnedBy?` |
 | `agent.launch` | Launch agent | safe | `agentId`, `accountId?`, `activateDockOnCreate?`, `agentLaunchFlags?`, `cwd?`, `env?`, `excludeFromPersistence?`, `focusPolicy?`, `force?`, `handback?`, `holdOnRestart?`, `interactive?`, `location?`, `model?`, `name?`, `notify?`, `presetId?`, `prompt?`, `removeOnExit?`, `replyLines?`, `requestedId?`, `spawnedBy?`, `systemPrompt?`, `waitForReply?`, `waitSeconds?`, `worktreeId?` |
 | `agent.listAccounts` | List agent accounts | safe | `agentId`, `worktreeId?` |
-| `agent.listAvailable` | List available agents | safe | — |
+| `agent.listAvailable` | List available agents | safe | `recheck?` |
 | `agent.listModels` | List agent models | safe | `agentId?` |
 | `agent.listPresets` | List agent presets | safe | `agentId`, `projectId?` |
 | `agent.listToolbar` | List toolbar agents | safe | — |
@@ -580,7 +580,6 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `voiceInput.openRecentDictations` | Recover a recent dictation | safe | — |
 | `voiceInput.recallRecentTarget` | Toggle voice dictation on recent target | safe | `panelId` |
 | `voiceInput.rewriteSelection` | Rewrite selection by voice | safe | — |
-| `voiceInput.stopAndSend` | Stop voice dictation and send | safe | — |
 | `voiceInput.toggle` | Toggle voice dictation | safe | — |
 | `voiceInput.toggleAssistant` | Toggle voice dictation in assistant | safe | — |
 | `voiceInput.togglePause` | Pause or resume voice dictation | safe | — |
@@ -623,7 +622,7 @@ An argument shown as `name?` is optional. Argument names come from each action's
 | `worktree.home` | Worktree home | safe | — |
 | `worktree.inject` | Inject worktree context into focused terminal | safe | `worktreeId?` |
 | `worktree.lifecycle.retrySetup` | Retry setup | safe | `worktreeId?` |
-| `worktree.list` | List worktrees | safe | — |
+| `worktree.list` | List worktrees | safe | `branch?`, `limit?`, `offset?`, `setFingerprint?` |
 | `worktree.listBranches` | List branches | safe | `limit?`, `offset?`, `rootPath?`, `worktreeId?`, `worktreePath?` |
 | `worktree.markReviewed` | Mark reviewed | safe | `worktreeId?` |
 | `worktree.next` | Next worktree | safe | — |

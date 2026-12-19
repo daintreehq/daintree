@@ -38,7 +38,7 @@ describe("getGitStatusPresentation", () => {
   it("falls back rather than leaving a changed row unmarked", () => {
     // The assertion is deliberately unsafe: a value the union forbids but IPC
     // can still deliver is the entire scenario under test.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- exercising an out-of-union runtime value
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- exercising an out-of-union runtime value
     const rogue = getGitStatusPresentation("something-new" as GitStatus);
 
     expect(rogue).toBe(getGitStatusPresentation("untracked"));

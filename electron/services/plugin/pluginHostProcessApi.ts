@@ -36,7 +36,9 @@ export function buildProcessApi(
   const spawn = async (
     command: string,
     options?:
-      PluginProcessSpawnOptions | PluginDuplexProcessSpawnOptions | PluginPtyProcessSpawnOptions
+      | PluginProcessSpawnOptions
+      | PluginDuplexProcessSpawnOptions
+      | PluginPtyProcessSpawnOptions
   ): Promise<PluginProcessHandle | PluginDuplexProcessHandle | PluginPtyProcessHandle> => {
     if (!deps.plugins.has(pluginId)) {
       throw new Error(`Plugin "${pluginId}" process.spawn: plugin is no longer loaded`);

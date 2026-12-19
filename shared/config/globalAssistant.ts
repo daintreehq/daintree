@@ -2,6 +2,7 @@ import {
   HOST_BRING_BACK_TOOL,
   HOST_CALL_TOOL,
   HOST_LIST_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
   HOST_SETTINGS_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
@@ -54,16 +55,31 @@ export function isGlobalAssistantId(projectId: string): boolean {
  * host, never a project, and opens an agent CLI's own sign-in there in the
  * window showing it, for the person to finish (#18197). `host.sshHostKeys`
  * reads one connected host's SSH host public keys over the link, with the
- * trust that link rests on (#18258). `mcp.surface` reports its own
+ * trust that link rests on (#18258). `host.reviewTrash` hands runs it names to
+ * the person's own Trash review in Canopy, nothing ticked (#18494): the
+ * person closes them, never it. `mcp.surface` reports its own
  * session, `role` included, so it can tell when the `daintree` server it
  * reached took it for something other than the global assistant (#16765).
  * `assistant.list` and `terminal.sendCommand` are the one channel between
  * this machine's global sessions (#18280, #18322): the listing names the
  * session itself and every other one, and the send reaches one of those and
- * no terminal else.
+ * no terminal else. A send held for a peer mid-turn (#18509) is read back and
+ * withdrawn by its token alone: the status read here takes nothing else, so
+ * it quotes nothing of the peer.
  */
 /** The one send a global session makes itself: to another global session (#18280). */
 export const GLOBAL_PEER_SEND_TOOL = "terminal.sendCommand";
+/** What became of a send held for a peer, by its `queuedSendToken` only (#18509). */
+export const GLOBAL_PEER_STATUS_TOOL = "terminal.getStatus";
+/** Withdraws a send held for a peer (#18509). */
+export const GLOBAL_PEER_CANCEL_TOOL = "terminal.cancelQueuedSend";
+
+/** The tools that exist only for the channel between global sessions, listed with it. */
+const GLOBAL_PEER_TOOL_IDS: ReadonlySet<string> = new Set([
+  GLOBAL_PEER_SEND_TOOL,
+  GLOBAL_PEER_STATUS_TOOL,
+  GLOBAL_PEER_CANCEL_TOOL,
+]);
 
 export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_LIST_TOOL,
@@ -74,18 +90,33 @@ export const GLOBAL_ASSISTANT_TOOL_IDS: ReadonlySet<string> = new Set([
   HOST_STATUS_TOOL,
   HOST_START_AGENT_SIGN_IN_TOOL,
   HOST_SSH_HOST_KEYS_TOOL,
+  HOST_REVIEW_TRASH_TOOL,
   "mcp.surface",
   "assistant.list",
-  GLOBAL_PEER_SEND_TOOL,
+  // Kept for every project, from the global Assistant's own session (#18415).
+  "assistant.keepPreference",
+  ...GLOBAL_PEER_TOOL_IDS,
 ]);
 
 /**
  * Whether a global session is shown `id` from its root set. The send to
- * another session goes with the listing that names it (#18280), so a session
- * with no assistant control has neither.
+ * another session, and the reads of what it held, go with the listing that
+ * names it (#18280), so a session with no assistant control has none of them.
  */
 export function globalAssistantListsTool(id: string, assistantCaller: boolean): boolean {
-  return GLOBAL_ASSISTANT_TOOL_IDS.has(id) && (id !== GLOBAL_PEER_SEND_TOOL || assistantCaller);
+  return GLOBAL_ASSISTANT_TOOL_IDS.has(id) && (!GLOBAL_PEER_TOOL_IDS.has(id) || assistantCaller);
+}
+
+/**
+ * Host tools only the global Assistant is offered (#18494): a project's
+ * assistant closes what it launched itself, and hands nothing to the person's
+ * Trash review in Canopy, which spans every project.
+ */
+export const GLOBAL_ONLY_HOST_TOOLS: ReadonlySet<string> = new Set([HOST_REVIEW_TRASH_TOOL]);
+
+/** Whether a session is shown `id`: a global-only host tool to a global session alone. */
+export function sessionListsGlobalOnlyTool(id: string, globalSession: boolean): boolean {
+  return globalSession || !GLOBAL_ONLY_HOST_TOOLS.has(id);
 }
 
 /**

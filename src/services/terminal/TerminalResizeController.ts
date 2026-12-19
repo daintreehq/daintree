@@ -11,11 +11,16 @@ import { getEffectiveScrollbarWidth } from "@/config/xtermConfig";
 import { logError, logWarn } from "@/utils/logger";
 import type { ManagedTerminal, TerminalResyncOptions } from "./types";
 import type { TerminalOutputIngestService } from "./TerminalOutputIngestService";
+import {
+  getGridCellDimensions,
+  getLiveCellDimensions,
+  proposeGridDimensions,
+} from "./terminalGridMetrics";
 
 const START_DEBOUNCING_THRESHOLD = 200;
 const RESIZE_DEBOUNCE_MS = 100;
 const RESIZE_LOCK_TTL_MS = 5000;
-const SETTLED_RESIZE_DELAY_MS = 500;
+export const SETTLED_RESIZE_DELAY_MS = 500;
 
 /**
  * Smallest a container may report on either axis before its pixel box stops
@@ -63,53 +68,15 @@ import { exceedsResizeFlushSyncBudget, RESIZE_FLUSH_SYNC_BUDGET_BYTES } from "./
 
 export { RESIZE_FLUSH_SYNC_BUDGET_BYTES };
 
-/** Narrow structural type for the private xterm.js internals we access. */
-interface XtermCoreRenderDimensions {
-  _renderService?: {
-    dimensions?: {
-      css?: {
-        cell?: { width?: number; height?: number };
-      };
-    };
-  };
-}
-
 /**
- * Returns the CSS pixel dimensions of a single terminal cell.
- *
- * xterm 6.0 has no public cell-dimension API (verified against installed
- * `@xterm/xterm` typings). The only available path is the private
- * `_core._renderService.dimensions.css.cell` property — the same approach
- * `@xterm/addon-fit` 0.11 uses in its `proposeDimensions()` method.
- *
- * Uses a narrow structural type instead of `any` and rejects non-finite,
- * zero, or negative values. Returns `null` on any failure so callers can
- * fall back to FitAddon's proposed dimensions.
- *
- * Upstream tracking: xtermjs/xterm.js#702 (no public API in 6.0).
- * Replace with a public API when one becomes available.
+ * The CSS cell size of the renderer attached right now. Grid math doesn't use
+ * this: it counts in the cell of the renderer the pane is shown with
+ * ({@link getGridCellDimensions}), since the two renderers' widths differ.
  */
 export function getXtermCellDimensions(
   terminal: Terminal
 ): { width: number; height: number } | null {
-  try {
-    const core = (terminal as Terminal & { _core?: XtermCoreRenderDimensions })._core;
-    const dimensions = core?._renderService?.dimensions?.css?.cell;
-    if (
-      dimensions &&
-      typeof dimensions.width === "number" &&
-      typeof dimensions.height === "number" &&
-      Number.isFinite(dimensions.width) &&
-      Number.isFinite(dimensions.height) &&
-      dimensions.width > 0 &&
-      dimensions.height > 0
-    ) {
-      return { width: dimensions.width, height: dimensions.height };
-    }
-  } catch {
-    // Fall through to null — terminal may not be fully initialized
-  }
-  return null;
+  return getLiveCellDimensions(terminal);
 }
 
 /** Narrow structural type for the private viewport scroll cache we invalidate. */
@@ -288,7 +255,37 @@ function normalizeProposal(proposal: { cols: number; rows: number }): {
  * Letting a boundary-crosser through is cheap: when the grid really is
  * unchanged, the cols/rows dedup downstream returns before anything mutates.
  */
+/** The renderer the pane is shown with now, or null when nothing says. */
+function gridRendererNow(managed: ManagedTerminal): boolean | null {
+  if (!managed.rendersWithWebGLWhenShown) return null;
+  try {
+    return managed.rendersWithWebGLWhenShown();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pane's last measurement was counted in a cell it no longer shows: a
+ * notification said so, or the renderer the pane is shown with differs from
+ * the one it was measured for (a finished agent, a failed attach), which can
+ * change without one.
+ */
+function gridCellStale(managed: ManagedTerminal): boolean {
+  if (managed.gridCellDirty) return true;
+  if (managed.measuredForWebGL === undefined) return false;
+  const now = gridRendererNow(managed);
+  return now !== null && now !== managed.measuredForWebGL;
+}
+
+function markGridMeasured(managed: ManagedTerminal): void {
+  managed.gridCellDirty = undefined;
+  managed.measuredForWebGL = gridRendererNow(managed) ?? undefined;
+}
+
 function isRedundantResize(managed: ManagedTerminal, width: number, height: number): boolean {
+  // The box is the same but the cell it divides into isn't.
+  if (gridCellStale(managed)) return false;
   return (
     toFitPx(managed.lastWidth) === toFitPx(width) && toFitPx(managed.lastHeight) === toFitPx(height)
   );
@@ -345,11 +342,61 @@ export function altFrameInFlight(managed: ManagedTerminal, queuedBytes: number):
   );
 }
 
+/**
+ * True while an AUTOMATIC grid change on a main-buffer pane must wait: output
+ * not yet parsed (held ingest bytes or a batch still parsing) or an open DEC
+ * 2026 frame. Those bytes were written for the grid the pane holds now. Flushing
+ * them ahead of the resize, as a person's resize does, isn't enough here:
+ * xterm's resize() parses them and moves the grid in the same task, so a frame
+ * they open is finished at the new grid and its cursor moves and erases land on
+ * the wrong rows, which no later reflow or SIGWINCH repaint undoes.
+ * `requireQuiet` adds #10863's quiet window, which every out-of-band wake and
+ * reveal writer waits for; a hidden pane following its box doesn't. Shared with
+ * the watchdog so a deferral there burns no breaker attempt.
+ */
+export function mainGridChangeDeferred(
+  managed: ManagedTerminal,
+  queuedBytes: number,
+  now: number,
+  requireQuiet = true
+): boolean {
+  return (
+    managed.terminal.modes?.synchronizedOutputMode === true ||
+    queuedBytes > 0 ||
+    (managed.pendingWrites ?? 0) > 0 ||
+    (requireQuiet && hasStreamingWrites(managed, now))
+  );
+}
+
 interface SettledResizeRequest {
   timer: number;
   cols: number;
   rows: number;
+  /**
+   * Set when an automatic resize scheduled this: how many times its commit has
+   * already found the pane's output unparsed and waited again.
+   */
+  automaticAttempt?: number;
+  /**
+   * The grid came from a hidden pane's window-ratio estimate, which an
+   * alt-screen pane is never sized to (#16359).
+   */
+  estimate?: boolean;
 }
+
+/**
+ * How many times an automatic resize waits for a pane's output to parse before
+ * it commits anyway the way a person's resize does (flush first). Output that
+ * never stops arriving still gets its grid.
+ */
+export const AUTOMATIC_RESIZE_MAX_WAITS = 60;
+
+/**
+ * How long an automatic resize waits between checks. Held output drains in
+ * milliseconds, so a settled delay each time would leave a layout change
+ * visibly late; sixty of these bound the wait to about three seconds.
+ */
+export const AUTOMATIC_RESIZE_RETRY_MS = 50;
 
 /**
  * A grid derived from cached cell metrics, plus what the caller needs to decide
@@ -445,10 +492,17 @@ export class TerminalResizeController {
     if (locked) {
       const ttl = customTtlMs ?? RESIZE_LOCK_TTL_MS;
       this.resizeLocks.set(id, Date.now() + ttl);
-      this.clearSettledTimer(id);
+      const dropped = this.takeSettledResize(id);
       const managed = this.deps.getInstance(id);
       if (managed) {
         this.clearResizeJob(managed);
+        // An automatic resize still waiting on output stamped its box as
+        // handled; forgetting it lets the pass after the lock measure the box
+        // again rather than dedup it with neither grid moved.
+        if (dropped?.automaticAttempt !== undefined) {
+          managed.lastWidth = 0;
+          managed.lastHeight = 0;
+        }
       }
     } else {
       this.resizeLocks.delete(id);
@@ -539,7 +593,12 @@ export class TerminalResizeController {
     return true;
   }
 
-  fit(id: string): { cols: number; rows: number } | null {
+  /**
+   * `automatic` marks a fit nobody asked for (attach, wake, a font repair): its
+   * grid change waits while the pane's output is unparsed
+   * ({@link applyResize}).
+   */
+  fit(id: string, options: { automatic?: boolean } = {}): { cols: number; rows: number } | null {
     const managed = this.deps.getInstance(id);
     if (!managed) return null;
     if (this.isResizeLocked(id)) return null;
@@ -554,7 +613,7 @@ export class TerminalResizeController {
     }
 
     try {
-      const proposal = managed.fitAddon.proposeDimensions();
+      const proposal = proposeGridDimensions(managed);
       if (!proposal || proposal.cols <= 1 || proposal.rows <= 1) {
         return null;
       }
@@ -567,6 +626,7 @@ export class TerminalResizeController {
       if (this.refusesGrid(id, cols, rows, "fit", "measured")) {
         return null;
       }
+      markGridMeasured(managed);
       const buffer = managed.terminal.buffer.active;
       const wasAtBottom = buffer.viewportY >= buffer.baseY;
       // xterm and the PTY both already on this grid, with nothing queued that
@@ -595,7 +655,7 @@ export class TerminalResizeController {
       }
       this.clearResizeJob(managed);
       this.clearSettledTimer(id);
-      this.applyResize(id, cols, rows);
+      this.applyResize(id, cols, rows, { automatic: options.automatic });
       return { cols, rows };
     } catch (error) {
       console.warn("Terminal fit failed:", error);
@@ -629,7 +689,7 @@ export class TerminalResizeController {
     id: string,
     width: number,
     height: number,
-    options: { immediate?: boolean } = {}
+    options: { immediate?: boolean; automatic?: boolean } = {}
   ): { cols: number; rows: number } | null {
     const managed = this.deps.getInstance(id);
     if (!managed) return null;
@@ -672,13 +732,24 @@ export class TerminalResizeController {
       // behind the large-buffer debounce. An immediate request for the box is
       // the final word on it, so run that queued job now rather than letting
       // the dedup swallow the request — a settled-strategy timer included.
+      // An automatic request keeps its wait when it runs that job early.
       if (options.immediate) {
         if (managed.resizeJob !== undefined || managed.resizeDebounceTimer !== undefined) {
           this.clearResizeJob(managed);
-          this.applyResize(id, managed.latestCols, managed.latestRows, { commitNow: true });
+          this.applyResize(id, managed.latestCols, managed.latestRows, {
+            commitNow: true,
+            automatic: options.automatic,
+          });
         } else {
           const settled = this.takeSettledResize(id);
-          if (settled) this.commitSettledResize(id, settled);
+          if (settled) {
+            this.commitSettledResize(
+              id,
+              options.automatic
+                ? { ...settled, automaticAttempt: settled.automaticAttempt ?? 0 }
+                : settled
+            );
+          }
         }
       }
       return null;
@@ -722,7 +793,7 @@ export class TerminalResizeController {
         }
         return null;
       }
-      this.applyResize(id, grid.cols, grid.rows);
+      this.applyResize(id, grid.cols, grid.rows, { automatic: options.automatic });
       return { cols: grid.cols, rows: grid.rows };
     }
 
@@ -731,7 +802,7 @@ export class TerminalResizeController {
       // xterm.js 6's proposeDimensions() takes no arguments and reads from the DOM,
       // which may not reflect the ResizeObserver dimensions yet. Computing manually
       // avoids stale-DOM mismatches.
-      const cellDims = getXtermCellDimensions(managed.terminal);
+      const cellDims = getGridCellDimensions(managed);
 
       if (!cellDims || cellDims.width === 0 || cellDims.height === 0) {
         // Check if fitAddon can produce valid dimensions before mutating state.
@@ -739,7 +810,7 @@ export class TerminalResizeController {
         // layout yet), proposeDimensions() returns undefined and fit() would be a
         // no-op. Updating lastWidth/lastHeight here would suppress the later
         // corrective resize via the dedup guard above.
-        const proposal = managed.fitAddon.proposeDimensions?.();
+        const proposal = proposeGridDimensions(managed);
         if (!proposal || proposal.cols <= 1 || proposal.rows <= 1) {
           return null;
         }
@@ -748,6 +819,7 @@ export class TerminalResizeController {
         if (this.refusesGrid(id, cols, rows, "observer-proposal", "measured")) {
           return null;
         }
+        markGridMeasured(managed);
         managed.lastWidth = width;
         managed.lastHeight = height;
         managed.latestCols = cols;
@@ -755,7 +827,10 @@ export class TerminalResizeController {
         managed.latestWasAtBottom = wasAtBottom;
         this.clearResizeJob(managed);
         this.clearSettledTimer(id);
-        this.applyResize(id, cols, rows, { commitNow: options.immediate });
+        this.applyResize(id, cols, rows, {
+          commitNow: options.immediate,
+          automatic: options.automatic,
+        });
         return { cols, rows };
       }
 
@@ -773,8 +848,15 @@ export class TerminalResizeController {
       if (this.refusesGrid(id, cols, rows, "observer", "measured")) {
         return null;
       }
+      markGridMeasured(managed);
 
-      if (managed.terminal.cols === cols && managed.terminal.rows === rows) {
+      // A serialized restore's capture grid isn't the pane's: this box goes on
+      // to `resizeTerminal`, which records it as the restore's target.
+      if (
+        managed.terminal.cols === cols &&
+        managed.terminal.rows === rows &&
+        !managed.isSerializedRestoreInProgress
+      ) {
         // The grid this box wants is the one xterm is already on, so there is no
         // reflow to do — but the caches and any queued job may still describe an
         // OLDER box. `latestCols`/`latestRows` are the deferred-resize target
@@ -809,7 +891,10 @@ export class TerminalResizeController {
 
       if (options.immediate || managed.isFocused || bufferLineCount < START_DEBOUNCING_THRESHOLD) {
         this.clearResizeJob(managed);
-        this.applyResize(id, cols, rows, { commitNow: options.immediate });
+        this.applyResize(id, cols, rows, {
+          commitNow: options.immediate,
+          automatic: options.automatic,
+        });
         return { cols, rows };
       }
 
@@ -908,6 +993,10 @@ export class TerminalResizeController {
         managed.latestCols > 0 &&
         managed.latestRows > 0
       ) {
+        if (this.automaticCommitDeferred(id, managed, managed.latestCols, managed.latestRows)) {
+          this.retryAutomaticResize(id, managed.latestCols, managed.latestRows, 0, true);
+          return null;
+        }
         this.commitResize(id, managed.latestCols, managed.latestRows);
       }
       return null;
@@ -928,6 +1017,14 @@ export class TerminalResizeController {
       if (grid.cacheWasStale || managed.reassertPtyGrid) {
         this.postPtyResize(managed, id, grid.cols, grid.rows);
       }
+      return null;
+    }
+    if (this.automaticGridChangeDeferred(id, managed, false)) {
+      // Both grids stay where they are, so the app keeps writing for the grid
+      // the parser holds, and the move waits on the settled timer until that
+      // output has parsed. Nothing here waits for quiet: a hidden pane follows
+      // its box as soon as its parser has caught up.
+      this.retryAutomaticResize(id, grid.cols, grid.rows, 0, true);
       return null;
     }
     this.clearSettledTimer(id);
@@ -953,7 +1050,7 @@ export class TerminalResizeController {
    * here would reroute it.
    */
   private derivesImplausibleGrid(managed: ManagedTerminal, width: number, height: number): boolean {
-    const cellDims = getXtermCellDimensions(managed.terminal);
+    const cellDims = getGridCellDimensions(managed);
     if (!cellDims) return false;
     const cols = colsForWidth(managed.terminal, width, cellDims.width);
     const rows = rowsForHeight(height, cellDims.height);
@@ -982,7 +1079,7 @@ export class TerminalResizeController {
     if (!isViableResizeBox(width, height)) {
       return null;
     }
-    const cellDims = getXtermCellDimensions(managed.terminal);
+    const cellDims = getGridCellDimensions(managed);
     if (!cellDims) {
       return null;
     }
@@ -1008,6 +1105,7 @@ export class TerminalResizeController {
     if (this.refusesGrid(managed.id, cols, rows, "cached-metrics", "derived")) {
       return null;
     }
+    markGridMeasured(managed);
     // Convergence is a claim about the grid xterm actually holds, never about
     // the target cache. `latestCols`/`latestRows` are written AHEAD of the
     // commit — by `applyResize`'s settled branch, by `sendPtyResize`, and by the
@@ -1137,13 +1235,21 @@ export class TerminalResizeController {
     const managed = this.deps.getInstance(id);
     if (!managed) return true;
     if (this.isResizeLocked(id)) return true;
+    // The cached target was counted in a cell the pane no longer shows:
+    // replaying it would move the agent to a grid the measurement that
+    // follows moves it off again. Unapplied, so the caller measures afresh.
+    if (gridCellStale(managed)) return false;
 
     const currentCols = managed.terminal.cols;
     const currentRows = managed.terminal.rows;
     const targetCols = managed.latestCols;
     const targetRows = managed.latestRows;
 
-    if (currentCols === targetCols && currentRows === targetRows) {
+    if (
+      currentCols === targetCols &&
+      currentRows === targetRows &&
+      !managed.isSerializedRestoreInProgress
+    ) {
       return true;
     }
 
@@ -1165,9 +1271,10 @@ export class TerminalResizeController {
     // fresh atomic reconcile once the stream quiesces. The ResizeObserver-
     // driven resize/applyResize flow does not pass through this method and is
     // deliberately untouched (user-visible layout changes must keep flowing).
-    if (!managed.isAltBuffer && hasStreamingWrites(managed, Date.now())) {
-      managed.revealPendingRepair = true;
-      managed.revealPendingGeneration = managed.attachGeneration;
+    // Output that hasn't reached xterm's buffer yet defers it too, on either
+    // buffer: it was written for the grid the pane holds now (#16359).
+    if (this.automaticGridChangeDeferred(id, managed, true)) {
+      this.deferAutomaticGridChange(managed);
       return true;
     }
 
@@ -1231,11 +1338,11 @@ export class TerminalResizeController {
     // when the renderer hasn't published proposable dimensions yet.
     let cols: number;
     let rows: number;
-    const proposal = managed.fitAddon.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
     if (proposal && proposal.cols > 1 && proposal.rows > 1) {
       ({ cols, rows } = normalizeProposal(proposal));
     } else {
-      const cellDims = getXtermCellDimensions(managed.terminal);
+      const cellDims = getGridCellDimensions(managed);
       if (!cellDims) return false;
       cols = colsForWidth(managed.terminal, rect.width, cellDims.width);
       rows = rowsForHeight(rect.height, cellDims.height);
@@ -1259,7 +1366,8 @@ export class TerminalResizeController {
     // stays truthful) and let the reveal sweep retry; the reconciliation
     // watchdog picks up a pane that outlasts the sweep at its first quiet
     // tick. A no-drift pass falls through: the PTY re-assert below is
-    // dedupe-safe and never re-wraps.
+    // dedupe-safe and never re-wraps. Output not yet parsed and an open DEC
+    // 2026 frame defer it too ({@link mainGridChangeDeferred}).
     //
     // `force` (#11638) is the one exemption: an explicit user Redraw. A busy
     // agent repaints its status line several times a second and never opens the
@@ -1279,12 +1387,13 @@ export class TerminalResizeController {
     // parser catch up would otherwise strand Redraw too — but still waits out
     // a block it can see open.
     const gridChanges = managed.terminal.cols !== cols || managed.terminal.rows !== rows;
-    if (managed.isAltBuffer) {
-      const midFrame = options.force
-        ? managed.terminal.modes?.synchronizedOutputMode === true
-        : altFrameInFlight(managed, this.deps.dataBuffer.getQueuedBytes(id));
-      if (gridChanges && midFrame) return false;
-    } else if (!options.force && gridChanges && hasStreamingWrites(managed, Date.now())) {
+    if (managed.isAltBuffer && options.force) {
+      if (gridChanges && managed.terminal.modes?.synchronizedOutputMode === true) return false;
+    } else if (
+      !options.force &&
+      gridChanges &&
+      this.automaticGridChangeDeferred(id, managed, true)
+    ) {
       return false;
     }
 
@@ -1292,6 +1401,7 @@ export class TerminalResizeController {
     managed.lastHeight = rect.height;
     managed.latestCols = cols;
     managed.latestRows = rows;
+    markGridMeasured(managed);
 
     // Cancel older queued geometry so this one-shot is the final word, then
     // apply atomically: resize xterm only when its grid actually drifted, and
@@ -1316,6 +1426,12 @@ export class TerminalResizeController {
     let heldBytesFlushed = true;
     if (gridChanges) {
       heldBytesFlushed = this.flushHeldBytesBeforeResize(id);
+    }
+    // During a serialized restore xterm holds the snapshot's capture grid, so
+    // a measurement that happens to equal it still has to reach
+    // `pendingRestoreGeometry`: skipped, the PTY takes this grid while the
+    // restore closes on an older target, and the two stay split.
+    if (gridChanges || managed.isSerializedRestoreInProgress) {
       this.resizeTerminal(managed, cols, rows);
     }
     this.postPtyResize(managed, id, cols, rows);
@@ -1339,7 +1455,12 @@ export class TerminalResizeController {
    * coalesce a box that is still changing (a window drag, an animating
    * sidebar) into one SIGWINCH.
    */
-  applyResize(id: string, cols: number, rows: number, options: { commitNow?: boolean } = {}): void {
+  applyResize(
+    id: string,
+    cols: number,
+    rows: number,
+    options: { commitNow?: boolean; automatic?: boolean } = {}
+  ): void {
     const managed = this.deps.getInstance(id);
     if (!managed) return;
 
@@ -1354,6 +1475,21 @@ export class TerminalResizeController {
     }
     this.cancelPendingResize(id);
 
+    // An automatic resize never moves the grid under output written for the
+    // grid the pane holds: it waits on the settled timer until that output
+    // has parsed. A person's resize goes ahead, flushing first.
+    if (options.automatic && this.automaticCommitDeferred(id, managed, cols, rows)) {
+      managed.latestCols = cols;
+      managed.latestRows = rows;
+      // A settled-strategy agent still gets its coalescing delay first.
+      if (this.getResizeStrategy(managed) === "settled" && !options.commitNow) {
+        this.scheduleSettledResize(id, cols, rows, 0);
+      } else {
+        this.retryAutomaticResize(id, cols, rows, 0);
+      }
+      return;
+    }
+
     if (this.getResizeStrategy(managed) === "settled" && !options.commitNow) {
       const flushedHeldBytes = this.flushHeldBytesBeforeResize(id);
       if (!flushedHeldBytes) {
@@ -1364,7 +1500,7 @@ export class TerminalResizeController {
       }
       managed.latestCols = cols;
       managed.latestRows = rows;
-      this.sendPtyResize(id, cols, rows);
+      this.sendPtyResize(id, cols, rows, options.automatic ? 0 : undefined);
     } else {
       this.clearSettledTimer(id);
       this.commitResize(id, cols, rows);
@@ -1387,6 +1523,28 @@ export class TerminalResizeController {
       this.deps.dataBuffer.resumeFlush(id);
     }
     this.pinToBottomAfterResize(managed);
+  }
+
+  /**
+   * The check every AUTOMATIC grid change shares: {@link altFrameInFlight} for
+   * an alt-screen pane, {@link mainGridChangeDeferred} for a main-buffer one.
+   * A person's resize and an explicit Redraw take the flush-first path instead.
+   */
+  private automaticGridChangeDeferred(
+    id: string,
+    managed: ManagedTerminal,
+    requireQuiet: boolean
+  ): boolean {
+    const queuedBytes = this.deps.dataBuffer.getQueuedBytes(id);
+    return managed.isAltBuffer
+      ? altFrameInFlight(managed, queuedBytes)
+      : mainGridChangeDeferred(managed, queuedBytes, Date.now(), requireQuiet);
+  }
+
+  /** Hands a deferred grid change to the watchdog's reveal repair (#10632). */
+  private deferAutomaticGridChange(managed: ManagedTerminal): void {
+    managed.revealPendingRepair = true;
+    managed.revealPendingGeneration = managed.attachGeneration;
   }
 
   /**
@@ -1429,14 +1587,40 @@ export class TerminalResizeController {
     if (!managed) return;
     managed.ptyCols = undefined;
     managed.ptyRows = undefined;
+    managed.ptyReplyCurrent = false;
   }
 
   private postPtyResize(managed: ManagedTerminal, id: string, cols: number, rows: number): void {
     if (this.geometryHolds.has(id)) return;
     managed.ptyCols = cols;
     managed.ptyRows = rows;
+    managed.ptyReplyCurrent = false;
     managed.reassertPtyGrid = undefined;
     terminalClient.resize(id, cols, rows);
+  }
+
+  /**
+   * Close a split the PTY confirmed: it holds `cols`x`rows` and xterm doesn't,
+   * or xterm holds it and the PTY doesn't. Moves only the half that's off, so
+   * the app gets no SIGWINCH it hasn't already had: xterm adopts the grid the
+   * app is already writing for, or the PTY is told the grid xterm already
+   * parses at. The caller has checked that no output is waiting to parse and
+   * no frame is open. Returns whether it acted; a refused grid, a lock or a
+   * restore window leaves the split to the paths that own the pane then.
+   */
+  repairGridSplit(id: string, cols: number, rows: number): boolean {
+    const managed = this.deps.getInstance(id);
+    if (!managed || this.isResizeLocked(id) || managed.isSerializedRestoreInProgress) return false;
+    if (this.refusesGrid(id, cols, rows, "split-repair", "measured")) return false;
+    this.cancelPendingResize(id);
+    managed.latestCols = cols;
+    managed.latestRows = rows;
+    if (managed.terminal.cols === cols && managed.terminal.rows === rows) {
+      this.postPtyResize(managed, id, cols, rows);
+      return true;
+    }
+    this.commitResize(id, cols, rows);
+    return true;
   }
 
   hasPendingResize(id: string): boolean {
@@ -1463,7 +1647,7 @@ export class TerminalResizeController {
     this.resizeLocks.delete(id);
   }
 
-  sendPtyResize(id: string, cols: number, rows: number): void {
+  sendPtyResize(id: string, cols: number, rows: number, automaticAttempt?: number): void {
     // Before the instance lookup so the instance-less forward below inherits
     // it: that branch reaches the PTY with nothing else in its way.
     if (this.refusesGrid(id, cols, rows, "send-pty-resize", "measured")) return;
@@ -1478,21 +1662,28 @@ export class TerminalResizeController {
     managed.latestRows = rows;
 
     if (this.getResizeStrategy(managed) === "settled") {
-      this.scheduleSettledResize(id, cols, rows);
+      this.scheduleSettledResize(id, cols, rows, automaticAttempt);
     } else {
       this.clearSettledTimer(id);
       this.postPtyResize(managed, id, cols, rows);
     }
   }
 
-  private scheduleSettledResize(id: string, cols: number, rows: number): void {
+  private scheduleSettledResize(
+    id: string,
+    cols: number,
+    rows: number,
+    automaticAttempt?: number,
+    delayMs = SETTLED_RESIZE_DELAY_MS,
+    estimate = false
+  ): void {
     this.clearSettledTimer(id);
-    const pending: SettledResizeRequest = { timer: 0, cols, rows };
+    const pending: SettledResizeRequest = { timer: 0, cols, rows, automaticAttempt, estimate };
     const timer = globalThis.setTimeout(() => {
       if (this.settledResizeRequests.get(id) !== pending) return;
       this.settledResizeRequests.delete(id);
       this.commitSettledResize(id, pending);
-    }, SETTLED_RESIZE_DELAY_MS) as unknown as number;
+    }, delayMs) as unknown as number;
     pending.timer = timer;
     this.settledResizeRequests.set(id, pending);
   }
@@ -1503,7 +1694,49 @@ export class TerminalResizeController {
   // state that can no longer be constructed, and invite the split back.
   private commitSettledResize(id: string, pending: SettledResizeRequest): void {
     if (this.isResizeLocked(id)) return;
+    const attempt = pending.automaticAttempt;
+    const managed = this.deps.getInstance(id);
+    // The output it waited out entered the alternate screen: the estimate no
+    // longer applies, and the reveal repair measures the real box.
+    if (pending.estimate && managed?.isAltBuffer) {
+      // The target goes back to the grid xterm holds, or a wake resync would
+      // replay the estimate onto the TUI.
+      managed.latestCols = managed.terminal.cols;
+      managed.latestRows = managed.terminal.rows;
+      this.deferAutomaticGridChange(managed);
+      return;
+    }
+    if (attempt !== undefined && attempt < AUTOMATIC_RESIZE_MAX_WAITS) {
+      if (managed && this.automaticCommitDeferred(id, managed, pending.cols, pending.rows)) {
+        this.retryAutomaticResize(id, pending.cols, pending.rows, attempt + 1, pending.estimate);
+        return;
+      }
+    }
     this.commitResize(id, pending.cols, pending.rows);
+  }
+
+  /** Check again shortly whether the pane's output has parsed, then move both grids. */
+  private retryAutomaticResize(
+    id: string,
+    cols: number,
+    rows: number,
+    attempt: number,
+    estimate = false
+  ): void {
+    this.scheduleSettledResize(id, cols, rows, attempt, AUTOMATIC_RESIZE_RETRY_MS, estimate);
+  }
+
+  /** Whether moving to this grid is a change the pane's unparsed output must wait out. */
+  private automaticCommitDeferred(
+    id: string,
+    managed: ManagedTerminal,
+    cols: number,
+    rows: number
+  ): boolean {
+    const gridChanges =
+      managed.terminal.cols !== normalizeTerminalGridDimension(cols) ||
+      managed.terminal.rows !== normalizeTerminalGridDimension(rows);
+    return gridChanges && this.automaticGridChangeDeferred(id, managed, false);
   }
 
   private takeSettledResize(id: string): SettledResizeRequest | undefined {

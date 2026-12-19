@@ -535,6 +535,32 @@ describe("TerminalWriteController.write", () => {
       expect(callOrder).toEqual(["onWrite", "terminal.write"]);
     });
 
+    it("counts the batch as pending while onWrite runs its wake resync", () => {
+      // The batch has already left the ingest queue; without the count, a
+      // resize run from inside onWrite would see nothing left to parse.
+      let pendingDuringOnWrite: number | undefined;
+      const onWrite = vi.fn(() => {
+        pendingDuringOnWrite = managed.pendingWrites;
+      });
+      const localController = new TerminalWriteController(makeDeps(store, { onWrite }));
+
+      localController.write("t1", "abc");
+
+      expect(pendingDuringOnWrite).toBe(1);
+      localController.dispose();
+    });
+
+    it("takes the count back when onWrite throws, since no write follows to do it", () => {
+      const onWrite = vi.fn(() => {
+        throw new Error("promotion failed");
+      });
+      const localController = new TerminalWriteController(makeDeps(store, { onWrite }));
+
+      expect(() => localController.write("t1", "abc")).toThrow("promotion failed");
+      expect(managed.pendingWrites ?? 0).toBe(0);
+      localController.dispose();
+    });
+
     it("does NOT fire on the deferred-restore path", () => {
       managed.isSerializedRestoreInProgress = true;
       const onWrite = vi.fn();

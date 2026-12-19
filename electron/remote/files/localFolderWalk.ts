@@ -81,7 +81,11 @@ export interface LocalFolderWalkOptions {
 }
 
 export type LocalFolderWalkFailure =
-  "cancelled" | "not-a-folder" | "link" | "unreadable" | "changed";
+  | "cancelled"
+  | "not-a-folder"
+  | "link"
+  | "unreadable"
+  | "changed";
 
 /**
  * A walk that couldn't produce a summary. Carries no path: callers word it

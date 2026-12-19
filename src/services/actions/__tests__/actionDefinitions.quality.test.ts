@@ -644,7 +644,16 @@ describe("LLM-facing tool descriptions (#11542)", () => {
   // Assistant can free a stopped slot whose kept conversation blocks a new
   // session. It has to say the person confirms and the agent keeps its
   // transcript. Trimmed once; in-app only, off the external surface.
-  const MAX_COHORT_TOTAL_BYTES = 28_400;
+  // 28_400 → 28_500 for #18415, measured at 28_495 B: `assistant.keepPreference`,
+  // so an Assistant keeps what the person asked it to remember for its later
+  // sessions. It has to say it grants no permission and that the reply names
+  // what was kept. Trimmed once; in-app only, off the external surface.
+  // 28_500 → 28_700 for #18494, measured at 28_639 B: `host.reviewTrash`, so
+  // the global Assistant can hand agents whose close it was refused to the
+  // person's Trash review in Canopy. It has to say nothing starts ticked, that
+  // the person picks, and that ok never says what was trashed. Trimmed once;
+  // in-app only, off the external surface.
+  const MAX_COHORT_TOTAL_BYTES = 28_700;
 
   const ARG_SECTION = /\b(?:args?|arguments?|parameters?)\s*(?:\([^)]*\))?\s*:|\btakes no args\b/i;
 
@@ -1691,7 +1700,8 @@ describe("plugin-dispatch injection guard (#10558)", () => {
     // pluginId and a flag; agentSettings.set an agentId and settings;
     // worktree.retireOwned a worktreeId; schedules.runNow a scheduleId;
     // terminal.cancelQueuedSend a queuedSendToken;
-    // terminal.setHoldOnRestartOwned a hold). Schemas are non-strict, so
+    // terminal.setHoldOnRestartOwned a hold; help.handGlobalCoordination two
+    // sessions). Schemas are non-strict, so
     // the union satisfies every denied action.
     const args = {
       terminalId: "t-placeholder",
@@ -1710,6 +1720,10 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       worktreeId: "/wt/placeholder",
       scheduleId: "s-placeholder",
       queuedSendToken: "q-placeholder",
+      from: 0,
+      to: 1,
+      fromSession: "s-placeholder",
+      toSession: "s-placeholder-2",
     };
     // ...except where a schema is strict, which the union above cannot satisfy:
     // the extra keys are themselves a VALIDATION_ERROR, so dispatch would never
@@ -1734,6 +1748,7 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "assistant.start": {},
       "assistant.resume": { slot: 0 },
       "assistant.forget": { slot: 0 },
+      "assistant.keepPreference": { text: "Leave the sidebar as it is." },
       "agent.readQuota": {},
       "agent.resumeOwned": { worktreeId: "wt-1", agentId: "claude", sessionId: "sess-1" },
       "host.list": {},
@@ -1745,6 +1760,10 @@ describe("plugin-dispatch injection guard (#10558)", () => {
       "host.status": { targets: [{ hostId: "h-placeholder", projectId: "p-placeholder" }] },
       "host.startAgentSignIn": { hostId: "h-placeholder", agentId: "claude" },
       "host.sshHostKeys": { hostId: "h-placeholder" },
+      "host.reviewTrash": {
+        hostId: "local",
+        runs: [{ projectId: "p-placeholder", terminalId: "t-placeholder", spawnedAt: 1 }],
+      },
       "agent.createPreset": { agentId: "claude", name: "p-placeholder" },
       "agent.updatePreset": { agentId: "claude", presetId: "p-placeholder", name: "p" },
       "agent.deletePreset": { agentId: "claude", presetId: "p-placeholder" },

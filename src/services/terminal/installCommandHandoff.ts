@@ -12,6 +12,7 @@ import { usePanelStore } from "@/store/panelStore";
 import { logError, logWarn } from "@/utils/logger";
 import { load as loadTerminalService } from "./terminalInstanceServiceAccessor";
 import { isStageableInstallLine, type InstallTarget } from "./installCommandLine";
+import { DAINTREE_WRITER } from "@shared/utils/terminalInputWriter";
 
 export type { InstallTarget };
 
@@ -251,7 +252,8 @@ export async function openInstallCommandInTerminal(
       id,
       formatForTerminalPaste(line, {
         bracketedPasteMode: managed.terminal.modes.bracketedPasteMode,
-      })
+      }),
+      DAINTREE_WRITER
     );
     // A dialog that closed to show this terminal hands focus back on its way out.
     service.focus(id);

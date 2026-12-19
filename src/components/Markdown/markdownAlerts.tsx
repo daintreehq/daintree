@@ -48,7 +48,8 @@ export interface MarkdownAlertOptions {
 
 /** A piece of the paragraph's leading run: a text node, or the `<br>` ending a line. */
 type Leaf =
-  { kind: "text"; node: Text; parent: Element } | { kind: "break"; node: Element; parent: Element };
+  | { kind: "text"; node: Text; parent: Element }
+  | { kind: "break"; node: Element; parent: Element };
 
 /** HTML's inter-element whitespace, which a no-break space is not. */
 const INTER_ELEMENT_WHITESPACE = /^[ \t\n\f\r]*$/;

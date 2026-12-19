@@ -94,7 +94,11 @@ export type {
 
 // ── Focused panel (worker-facing) ───────────────────────────────────
 
-export type { PluginFocusedPanel, PluginFocusedPanelKind } from "./plugin.js";
+export type {
+  PluginFocusedPanel,
+  PluginFocusedPanelKind,
+  PluginFocusedPanelObservation,
+} from "./plugin.js";
 
 // ── Project presence (worker-facing) ────────────────────────────────
 
@@ -336,6 +340,9 @@ export type { PluginAgentSnapshot } from "./plugin.js";
 export type { AgentState, WaitingReason } from "./agent.js";
 export type {
   PluginTerminalKind,
+  PluginTerminalInputEvent,
+  PluginTerminalInputKind,
+  PluginTerminalInputSource,
   PluginTerminalLifecycleEvent,
   PluginTerminalLifecycleEventBase,
   PluginTerminalLifecycleEventType,
@@ -367,6 +374,8 @@ export type {
   PluginAgentRun,
   PluginAgentsApi,
   PluginAllAgentsSnapshot,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginSendToAgentOptions,
   PluginSendToAgentResult,
   PluginSendToAgentRefusalReason,

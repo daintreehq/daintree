@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rebaseAgentLaunchCommand } from "../agentLaunchCommand.js";
+import { readAgentLaunchCommand, rebaseAgentLaunchCommand } from "../agentLaunchCommand.js";
 
 describe("rebaseAgentLaunchCommand (#16399)", () => {
   const base = "/opt/chosen/claude";
@@ -58,5 +58,37 @@ describe("rebaseAgentLaunchCommand (#16399)", () => {
     expect(rebaseAgentLaunchCommand("/elsewhere/agent --x", registry, "/new/agent")).toBe(
       "/elsewhere/agent --x"
     );
+  });
+});
+
+describe("readAgentLaunchCommand (#18472)", () => {
+  it.each([
+    ["a bare command", "opencode --mini -m a/b", "opencode", ["--mini", "-m", "a/b"]],
+    [
+      "a quoted path and a prompt holding the flag's text",
+      "'/Users/o'\\''brien/bin/opencode' --mini --prompt 'it'\\''s --mini'",
+      "/Users/o'brien/bin/opencode",
+      ["--mini", "--prompt", "it's --mini"],
+    ],
+    [
+      "PowerShell's call form with doubled quotes",
+      "& 'C:\\O''Brien\\opencode.exe' --mini --prompt 'it''s --mini'",
+      "C:\\O'Brien\\opencode.exe",
+      ["--mini", "--prompt", "it's --mini"],
+    ],
+    ["the executable alone", "/opt/homebrew/bin/opencode", "/opt/homebrew/bin/opencode", []],
+  ])("reads %s", (_name, command, executable, args) => {
+    expect(readAgentLaunchCommand(command, "opencode")).toEqual({
+      executable,
+      args,
+    });
+  });
+
+  it.each([
+    ["another program", "env opencode --mini"],
+    ["another agent", "/usr/local/bin/claude --model opus"],
+    ["an unclosed quote", "'/opt/opencode --mini"],
+  ])("reads nothing from %s", (_name, command) => {
+    expect(readAgentLaunchCommand(command, "opencode")).toBeNull();
   });
 });

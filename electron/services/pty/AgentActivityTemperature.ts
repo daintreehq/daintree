@@ -164,7 +164,12 @@ export class AgentActivityTemperature {
   observeSnapshot(
     now: number,
     snapshot: VisibleContentSnapshot,
-    options?: { decorative?: boolean; signalKind?: AgentActivitySignalKind }
+    options?: {
+      decorative?: boolean;
+      signalKind?: AgentActivitySignalKind;
+      /** The caller read this frame as no change, though its content differs: it becomes the baseline. */
+      unchanged?: boolean;
+    }
   ): AgentActivityObservationResult {
     const suppressed = this.consumeResizeSuppression(now);
     if (suppressed) {
@@ -176,11 +181,14 @@ export class AgentActivityTemperature {
     }
 
     this.applyDecay(now);
-    const delta = measureVisibleContentDelta(this.lastSnapshot, snapshot);
+    const changedChars =
+      options?.unchanged === true
+        ? 0
+        : measureVisibleContentDelta(this.lastSnapshot, snapshot).changedChars;
     this.lastSnapshot = snapshot;
     return this.observeDeltaAfterDecay(
       now,
-      delta.changedChars,
+      changedChars,
       resolveSignalKind(options?.signalKind, options?.decorative)
     );
   }

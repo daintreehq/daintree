@@ -8,6 +8,8 @@ import {
   HostEnsureProjectResultSchema,
   HostListArgsSchema,
   HostListResultSchema,
+  HostReviewTrashArgsSchema,
+  HostReviewTrashResultSchema,
   HostSettingsArgsSchema,
   HostSettingsResultSchema,
   HostSshHostKeysArgsSchema,
@@ -255,6 +257,31 @@ export function registerHostControlActions(actions: ActionRegistry): void {
       openWorldHint: true,
     },
     run: mainProcessOnly("host.startAgentSignIn"),
+  }));
+
+  actions.set("host.reviewTrash", () => ({
+    id: "host.reviewTrash",
+    title: "Hand agents to the person's Trash review",
+    description:
+      "Show the person these agents in Canopy's Trash review, none ticked. They pick what goes; you close nothing. ok means Canopy took it, never what was trashed.",
+    category: "help",
+    kind: "command",
+    danger: "safe",
+    denyPluginDispatch: true,
+    scope: "renderer",
+    keywords: ["host", "canopy", "trash", "close", "clean up", "review"],
+    palette: { mode: "hidden" },
+    argsSchema: HostReviewTrashArgsSchema,
+    resultSchema: HostReviewTrashResultSchema,
+    mcpOutputSchema: true,
+    mcpAnnotations: {
+      readOnlyHint: false,
+      // A second call replaces a review nobody has opened yet.
+      idempotentHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    run: mainProcessOnly("host.reviewTrash"),
   }));
 
   actions.set("host.sshHostKeys", () => ({

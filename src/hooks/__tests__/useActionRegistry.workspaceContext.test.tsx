@@ -73,7 +73,7 @@ function seedView(id: string | undefined) {
 function readContext(): ActionContext {
   // `ActionCallbacks` has ~30 members and the context provider only reaches
   // these two; stubbing all of them would be noise, not coverage.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial callbacks: only these two are reachable from the context provider
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- partial callbacks: only these two are reachable from the context provider
   const callbacks = {
     getActiveWorktreeId: () => null,
     getIsSettingsOpen: () => false,

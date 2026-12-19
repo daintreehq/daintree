@@ -29,6 +29,7 @@ vi.mock("../../utils.js", async (importOriginal) => ({
 const readouts = vi.hoisted(() => ({
   follow: vi.fn((_followerId: number): AgentUsageSnapshot => ({ readouts: [], revision: 1 })),
   unfollow: vi.fn(),
+  clearSidebarReading: vi.fn(),
 }));
 vi.mock("../../../services/agentUsage/AgentUsageReadouts.js", () => ({
   getAgentUsageReadouts: () => readouts,
@@ -164,5 +165,23 @@ describe("agent usage tracking switch (#17981)", () => {
       revision: 1,
     });
     expect(readouts.follow.mock.calls.map(([id]) => id)).toEqual([3, 3]);
+  });
+});
+
+describe("agentUsage.clearSidebarReading (#18425)", () => {
+  const op = agentUsageNamespace.ops.clearSidebarReading;
+
+  it("clears the named agent on the named machine", async () => {
+    const payload = op.schema.parse({ hostId: "studio-03", agentId: "claude" });
+    await (op.handler as (payload: unknown) => Promise<void>)(payload);
+    expect(readouts.clearSidebarReading).toHaveBeenCalledWith("studio-03", "claude");
+  });
+
+  it("refuses an agent with no usage, an empty machine, and anything extra", () => {
+    expect(op.schema.safeParse({ hostId: "local", agentId: "gemini" }).success).toBe(false);
+    expect(op.schema.safeParse({ hostId: "", agentId: "codex" }).success).toBe(false);
+    expect(op.schema.safeParse({ hostId: "local", agentId: "codex", through: 1 }).success).toBe(
+      false
+    );
   });
 });

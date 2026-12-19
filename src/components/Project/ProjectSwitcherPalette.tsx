@@ -452,7 +452,12 @@ function ProjectCommandBar({
 type CursorStop =
   | { key: string; kind: "row"; row: ProjectSwitcherRow; section: string }
   | { key: string; kind: "band"; bandKey: string; section: string }
-  | { key: string; kind: "scratch"; scratch: SearchableScratch; section: string }
+  | {
+      key: string;
+      kind: "scratch";
+      scratch: SearchableScratch;
+      section: string;
+    }
   | { key: string; kind: "scratch-create"; section: string }
   | { key: string; kind: "host"; option: OtherHostOption; section: string }
   | { key: string; kind: "hidden-group"; group: ProjectGroup; section: string };
@@ -817,14 +822,34 @@ function ProjectPaletteInner({
   const hookIndex = hookRow
     ? stops.findIndex((stop) => stop.kind === "row" && stop.row.id === hookRow.id)
     : -1;
-  const cursorIndex =
-    claimedIndex >= 0 ? claimedIndex : defaultIndex >= 0 ? defaultIndex : hookIndex;
+  // The create row steps aside for its name field, and a claim on it waits for
+  // it to come back rather than falling through to the hook's row: revealing
+  // that, anywhere in the list, is what jumped the list away from the field
+  // (#18420). Closing the field puts the row back in the same slot.
+  // Only while the field is on screen: folded or searched away, the claim has
+  // nothing to wait beside. A query that doesn't rank (a space) leaves the
+  // field open, so the wait doesn't belong to the query the way a claim does.
+  const claimAwaitsCreateRow =
+    claim !== null &&
+    claim.key === "scratch-create" &&
+    !(claim.auto && results.length > 0) &&
+    scratchCreating &&
+    scratchInBrowse &&
+    !scratchCollapsed;
+  const cursorIndex = claimAwaitsCreateRow
+    ? -1
+    : claimedIndex >= 0
+      ? claimedIndex
+      : defaultIndex >= 0
+        ? defaultIndex
+        : hookIndex;
   const cursor: CursorStop | undefined = cursorIndex >= 0 ? stops[cursorIndex] : undefined;
 
-  // Opening lands on the first workspace that isn't where you are — the hook
-  // picks among projects, so when a lifted scratch comes before its pick (a
-  // waiting scratch above everything else), the cursor starts there instead.
-  // Once per open, and only in browse.
+  // Opening lands on the project the hook picked — the one opened most
+  // recently other than where you are (#18437) — even when a lifted scratch is
+  // drawn above it. Only when the hook has no such project does the cursor
+  // start on the first workspace elsewhere, a scratch or another host's
+  // project. Once per open, and only in browse.
   const [initialPicked, setInitialPicked] = useState(false);
   const firstElsewhere = stops.findIndex((stop) =>
     stop.kind === "row"
@@ -837,6 +862,11 @@ function ProjectPaletteInner({
   );
   const elsewhereStop = firstElsewhere >= 0 ? stops[firstElsewhere] : undefined;
   const hookOwnsElsewhere = elsewhereStop?.kind === "row" && results.includes(elsewhereStop.row);
+  const hookPicksElsewhere =
+    hookIndex >= 0 &&
+    hookRow !== undefined &&
+    !hookRow.isActive &&
+    !(hookRow.kind === "project" && hookRow.isMissing);
   const initialKey =
     !initialPicked &&
     claim === null &&
@@ -844,6 +874,7 @@ function ProjectPaletteInner({
     !isRankedSearch &&
     elsewhereStop !== undefined &&
     !hookOwnsElsewhere &&
+    !hookPicksElsewhere &&
     (hookIndex < 0 || firstElsewhere < hookIndex)
       ? elsewhereStop.key
       : null;
@@ -877,8 +908,10 @@ function ProjectPaletteInner({
   // does — whatever kind of stop it is on and whatever kind comes next.
   const [cycleSeen, setCycleSeen] = useState(cycleRequest);
   const cyclePending = cycleRequest !== cycleSeen;
+  // Consumed without a step while the claim waits on the name field: there is
+  // no cursor on screen to step from, and the field still has the keyboard.
   const cycleNextKey =
-    cyclePending && stops.length > 0
+    cyclePending && stops.length > 0 && !claimAwaitsCreateRow
       ? stops[cursorIndex < 0 ? 0 : (cursorIndex + 1) % stops.length]!.key
       : null;
   useEffect(() => {
@@ -889,10 +922,21 @@ function ProjectPaletteInner({
 
   // The automatic pick is held by key like a chosen one, so a host answering
   // later, with rows drawn above it, can't move what Enter opens.
-  const defaultKey = claimedIndex < 0 && defaultIndex >= 0 ? stops[defaultIndex]!.key : null;
+  const defaultKey =
+    claimedIndex < 0 && defaultIndex >= 0 && !claimAwaitsCreateRow
+      ? stops[defaultIndex]!.key
+      : null;
   useEffect(() => {
-    setClaim((prev) => (prev !== null && prev.query !== query ? null : prev));
-  }, [query]);
+    setClaim((prev) =>
+      prev === null || prev.query === query
+        ? prev
+        : // Carried to the new query rather than kept under the old one, so
+          // clearing a search can't bring it back after the field has closed.
+          claimAwaitsCreateRow
+          ? { ...prev, query }
+          : null
+    );
+  }, [query, claimAwaitsCreateRow]);
   useEffect(() => {
     if (defaultKey !== null) setClaim({ query, key: defaultKey, auto: true });
   }, [defaultKey, query]);
@@ -988,7 +1032,9 @@ function ProjectPaletteInner({
     }
     if (
       cursor?.section === bandKey ||
-      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY)
+      (cursor?.kind === "host" && bandKey === OTHER_HOSTS_BAND_KEY) ||
+      // The cursor is off the list only because it waits beside the open field.
+      (claimAwaitsCreateRow && bandKey === PROJECT_SWITCHER_SCRATCH_BAND_KEY)
     ) {
       fold(bandKey);
     } else {
@@ -1012,7 +1058,11 @@ function ProjectPaletteInner({
         prev?.fallback === fallback ? { query: prev.query, key: prev.key, auto: prev.auto } : prev
       )
     );
-    setClaim({ query, key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`, fallback });
+    setClaim({
+      query,
+      key: `${FIRST_OF_PREFIX}${groupBandKey(groupId)}`,
+      fallback,
+    });
   };
 
   const activeHostOption = cursor?.kind === "host" ? cursor.option : undefined;
@@ -1269,7 +1319,10 @@ function ProjectPaletteInner({
     () =>
       remoteNamesKey === ""
         ? null
-        : { hostName: currentHostName, names: new Set(remoteNamesKey.split("\n")) },
+        : {
+            hostName: currentHostName,
+            names: new Set(remoteNamesKey.split("\n")),
+          },
     [remoteNamesKey, currentHostName]
   );
   const hostProjectCount = hostOptions.filter(
@@ -1443,7 +1496,7 @@ function ProjectPaletteInner({
           onRenameScratch={onRenameScratch}
           cursorBandKey={cursor?.kind === "band" ? cursor.bandKey : null}
           onHoverBand={(bandKey) => setClaim({ query, key: `band:${bandKey}` })}
-          onReturnFocus={() => inputRef.current?.focus()}
+          onReturnFocus={() => inputRef.current?.focus({ preventScroll: true })}
         />
         {showScratchSection && (
           <>
@@ -1477,14 +1530,17 @@ function ProjectPaletteInner({
               onDeleteAll={onRequestDeleteAllScratches}
               onRename={onRenameScratch}
               onSaveAsProject={onSaveAsProject}
-              onReturnFocus={() => inputRef.current?.focus()}
+              onReturnFocus={() => inputRef.current?.focus({ preventScroll: true })}
               cursorScratchId={cursor?.kind === "scratch" ? cursor.scratch.id : null}
               cursorOnBand={
                 cursor?.kind === "band" && cursor.bandKey === PROJECT_SWITCHER_SCRATCH_BAND_KEY
               }
               onHoverScratch={(scratchId) => setClaim({ query, key: `scratch:${scratchId}` })}
               onHoverBand={() =>
-                setClaim({ query, key: `band:${PROJECT_SWITCHER_SCRATCH_BAND_KEY}` })
+                setClaim({
+                  query,
+                  key: `band:${PROJECT_SWITCHER_SCRATCH_BAND_KEY}`,
+                })
               }
             />
           </>
@@ -1558,7 +1614,10 @@ function ProjectPaletteInner({
           inBrowse={!isRankedSearch && query === "" && stops.length > 1}
           hintOverride={
             cursor?.kind === "band"
-              ? { keys: "Enter", label: isFoldedBand(cursor.bandKey) ? "to expand" : "to collapse" }
+              ? {
+                  keys: "Enter",
+                  label: isFoldedBand(cursor.bandKey) ? "to expand" : "to collapse",
+                }
               : cursor?.kind === "scratch-create"
                 ? { keys: "Enter", label: "to create" }
                 : cursor?.kind === "hidden-group"

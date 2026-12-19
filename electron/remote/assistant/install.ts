@@ -44,7 +44,7 @@ import {
   getWindowForWebContents,
 } from "../../window/webContentsRegistry.js";
 import type { LinkSession } from "../link/session.js";
-import { getLocalSummaryLoop } from "../metrics/localLoop.js";
+import { getLocalSummaryLoop, takeLocalSample } from "../metrics/localLoop.js";
 import {
   agentTurnEndOf,
   agentWaitingOf,
@@ -626,6 +626,17 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
         ...(signal ? { signal } : {}),
       });
     },
+    // The person's own Trash review in the Canopy window, nothing ticked (#18494).
+    offerTrashReview: async (runs) => {
+      const { offerCanopyTrashReview } = await import("../../ipc/handlers/canopyWindow.js");
+      return offerCanopyTrashReview(
+        runs.map(({ projectId, terminalId, spawnedAt }) => ({
+          workspaceId: projectId,
+          runId: terminalId,
+          spawnedAt,
+        }))
+      );
+    },
     // A host's notice rides its run's own notice line (#13500).
     queueNotice: queueOnNoticeLine,
     // Through the Shell's switch service, with no window (#14140).
@@ -654,6 +665,7 @@ export function installHostControl(deps: HostControlInstallDeps): () => void {
       // machine has no summary to offer in it.
       latestSummary: () => (process.platform === "win32" ? null : getLocalSummaryLoop().latest()),
       summaryReceipt: (summary) => getLocalSummaryLoop().receiptOf(summary),
+      ...(process.platform === "win32" ? {} : { sampleLoad: () => takeLocalSample() }),
       relayCall: (payload) => local.relayCall(payload),
       cancelCall: (helpSessionId, callId) => local.cancelCall(helpSessionId, callId),
       throwawayCall: (payload) => local.throwawayCall(payload),

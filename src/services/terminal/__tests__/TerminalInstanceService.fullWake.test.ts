@@ -102,7 +102,11 @@ type FullWakeTestService = {
     fit: (id: string) => { cols: number; rows: number } | null;
     forceImmediateResize: (id: string) => void;
   };
-  dataBuffer: { resumeFlush: (id: string) => void; resetForTerminal: (id: string) => void };
+  dataBuffer: {
+    resumeFlush: (id: string) => void;
+    resetForTerminal: (id: string) => void;
+    getQueuedBytes: (id: string) => number;
+  };
   webGLManager: {
     repairAtlasForReactivation: (id: string) => boolean;
     isActive: (id: string) => boolean;
@@ -166,7 +170,7 @@ describe("TerminalInstanceService.fullWakeForVisibilityRestore (#8562)", () => {
     vi.clearAllMocks();
     forceXtermReflowMock.mockReset();
     const imported = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await imported.load()) as unknown as FullWakeTestService;
     service.instances.clear();
   });
@@ -640,7 +644,7 @@ describe("TerminalInstanceService.revealTerminal (foreground reveal routing)", (
   beforeEach(async () => {
     vi.clearAllMocks();
     const imported = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await imported.load()) as unknown as FullWakeTestService;
     service.instances.clear();
   });
@@ -744,7 +748,7 @@ describe("TerminalInstanceService.wake verdict (#11640)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     const imported = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await imported.load()) as unknown as FullWakeTestService;
     service.instances.clear();
   });
@@ -809,7 +813,7 @@ describe("TerminalInstanceService.repaintForReveal grid reconcile", () => {
     vi.restoreAllMocks();
     forceXtermReflowMock.mockReset();
     const imported = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await imported.load()) as unknown as FullWakeTestService;
     service.instances.clear();
   });
@@ -997,7 +1001,7 @@ describe("fullWakeForVisibilityRestore streaming-quiescence gate (#10863 wake-pa
     vi.clearAllMocks();
     forceXtermReflowMock.mockReset();
     const imported = await import("../terminalInstanceServiceAccessor");
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     service = (await imported.load()) as unknown as FullWakeTestService;
     service.instances.clear();
   });
@@ -1017,6 +1021,7 @@ describe("fullWakeForVisibilityRestore streaming-quiescence gate (#10863 wake-pa
   }
 
   type StreamingFields = {
+    id?: string;
     pendingWrites?: number;
     lastWriteAt?: number;
     isAltBuffer?: boolean;
@@ -1051,6 +1056,33 @@ describe("fullWakeForVisibilityRestore streaming-quiescence gate (#10863 wake-pa
     expect(applyDeferredResize).not.toHaveBeenCalled();
     expect(instance.revealPendingRepair).toBe(true);
     expect(instance.revealPendingGeneration).toBe(instance.attachGeneration);
+  });
+
+  it("defers the geometry sync while a quiet pane's ingest still holds output for it", async () => {
+    // Quiet by the #10863 window and nothing parsing, but a hidden pane's
+    // batch is still held: it was written for the grid the pane holds now.
+    stubPostWake();
+    const id = "wake-held-ingest";
+    const instance = streamingInstance({
+      id,
+      latestCols: 92,
+      latestRows: 30,
+      pendingWrites: 0,
+      lastWriteAt: Date.now() - 10_000,
+    });
+    service.instances.set(id, instance);
+    vi.spyOn(service.dataBuffer, "getQueuedBytes").mockImplementation((queuedId: string) =>
+      queuedId === id ? 512 : 0
+    );
+
+    const applyDeferredResize = vi
+      .spyOn(service.resizeController, "applyDeferredResize")
+      .mockImplementation(() => {});
+
+    await service.fullWakeForVisibilityRestore(id);
+
+    expect(applyDeferredResize).not.toHaveBeenCalled();
+    expect(instance.revealPendingRepair).toBe(true);
   });
 
   it("still applies the geometry sync for a streaming pane with NO grid delta (free no-op keeps #10070 correction)", async () => {

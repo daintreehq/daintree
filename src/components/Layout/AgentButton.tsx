@@ -84,6 +84,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { getWorktreeBranchLabel, getWorktreeHeadline } from "@/lib/worktreeHeadline";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 import { useWorktreeFilterStore } from "@/store/worktreeFilterStore";
 import { splitBranchType } from "@/components/Worktree/BranchLabel";
 import type { BuiltInAgentId } from "@shared/config/agentIds";
@@ -196,6 +197,7 @@ function EverywhereAccountRow({ onPick, children }: { onPick: () => void; childr
 function WorktreeMenuItems({ agentType }: WorktreeMenuItemsProps) {
   const { worktrees } = useWorktrees();
   const customTitles = useWorktreeFilterStore((state) => state.worktreeCustomTitles);
+  const mainProjectName = useViewProjectName();
   const locationRef = useRef<"grid" | "dock">("grid");
   const source = useMenuActionSource();
   const focusRestore = useOverlayFocusRestore();
@@ -204,7 +206,7 @@ function WorktreeMenuItems({ agentType }: WorktreeMenuItemsProps) {
       {worktrees.map((wt) => {
         // Named and marked as the sidebar card names and marks it: the
         // headline, the sprout for main, the branch's type mark otherwise.
-        const headline = getWorktreeHeadline(wt, customTitles[wt.id]);
+        const headline = getWorktreeHeadline(wt, customTitles[wt.id], mainProjectName);
         const label = headline.label;
         // A branch-named headline is an identifier and set in mono, as the
         // palettes set it; main's folder, a custom title and issue/PR prose stay sans.

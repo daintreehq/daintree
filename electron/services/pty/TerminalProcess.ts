@@ -135,6 +135,11 @@ import { ReplyOwnership } from "./ReplyOwnership.js";
 import { isTerminalAgentLive } from "./agentLiveness.js";
 import { readScheduledRunRef } from "../../../shared/utils/scheduledRunProvenance.js";
 import { stampPromptInput } from "../../../shared/utils/terminalInputProvenance.js";
+import type {
+  TerminalInputWriter,
+  TerminalInputWritten,
+} from "../../../shared/types/terminalInputWriter.js";
+import { DAINTREE_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 import {
   createVisibleContentSnapshot,
   type VisibleContentSnapshot,
@@ -261,6 +266,9 @@ export interface TerminalProcessCallbacks {
    * and nowhere else.
    */
   onFirstPromptWritten?: (id: string, firstPrompt: TerminalFirstPrompt) => void;
+  /** Whether to report input through {@link onInputWritten} (#18528), asked at each write. */
+  isInputObserved?: () => boolean;
+  onInputWritten?: (id: string, input: TerminalInputWritten) => void;
   /**
    * The agent's run took a new title, observed here from its output (#18369),
    * normalized and already on the record.
@@ -785,6 +793,8 @@ export class TerminalProcess {
       serializeScreen: () => self.analysis.serializeScreen(),
       outputMark: () => self.emittedBytes + self.receivedChunks,
       noteInput: (data, owner) => self.noteLimitStopInput(data, owner),
+      isInputObserved: () => self.callbacks.isInputObserved?.() === true,
+      onInputWritten: (input) => self.callbacks.onInputWritten?.(self.id, input),
     });
     this.ptyDataPipeline = new PtyDataPipeline({
       get terminalInfo() {
@@ -987,6 +997,11 @@ export class TerminalProcess {
       );
       return;
     }
+    // Only input provenance reads it (#18538): no output or stop is news here.
+    if (metadata?.approvalHeld !== undefined) {
+      this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
+      return;
+    }
     this.flushAgentOutput();
     this.deps.agentStateService.handleActivityState(this.terminalInfo, state, metadata);
     this.noteCodexStopState();
@@ -1111,6 +1126,16 @@ export class TerminalProcess {
       onMirrorGeometry: (cols, rows, replayInFlight) =>
         this.checkMirrorGeometry(cols, rows, replayInFlight),
       onViewport: (lines) => this.noteOutputProgress(lines),
+      // An approval the old monitor read is no dialog the new one has seen
+      // (#18538): an Enter is a dialog's again once it reads one itself.
+      onMonitorReseeded: (since) => {
+        if (
+          this.terminalInfo.agentState === "waiting" &&
+          this.terminalInfo.waitingReason === "approval"
+        ) {
+          this.terminalInfo.approvalHeldSince = since;
+        }
+      },
     };
   }
 
@@ -1474,12 +1499,16 @@ export class TerminalProcess {
    * through `logWriteError` rather than returning them; broadcast keystrokes
    * are always well under that, so the distinction never bites in practice.
    */
-  tryWrite(data: string, traceId?: string): { ok: boolean; error?: NodeJS.ErrnoException } {
-    return this.inputController.tryWrite(data, traceId);
+  tryWrite(
+    data: string,
+    traceId?: string,
+    writer?: TerminalInputWriter
+  ): { ok: boolean; error?: NodeJS.ErrnoException } {
+    return this.inputController.tryWrite(data, traceId, writer);
   }
 
-  write(data: string, traceId?: string, inputOwner?: string): void {
-    this.inputController.write(data, traceId, inputOwner);
+  write(data: string, traceId?: string, inputOwner?: string, writer?: TerminalInputWriter): void {
+    this.inputController.write(data, traceId, inputOwner, writer);
   }
 
   /**
@@ -1508,7 +1537,8 @@ export class TerminalProcess {
     firstPrompt?: FirstPromptCandidate,
     handbackInstruction?: "run",
     promptOwner?: string,
-    readsPaused?: () => boolean
+    readsPaused?: () => boolean,
+    writer?: TerminalInputWriter
   ): void {
     const tracker =
       handbackCode !== undefined ? this.ensureHandbackTracker() : this.terminalInfo.handbackTracker;
@@ -1532,7 +1562,7 @@ export class TerminalProcess {
         });
       }
     };
-    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused);
+    this.inputController.submit(text, token, onPtyWritten, guard, imagePaths, readsPaused, writer);
   }
 
   private startSubmissionCapture(token: string, text: string): void {
@@ -1597,8 +1627,8 @@ export class TerminalProcess {
    * waits its turn in the submit lane, behind every submission already
    * accepted (#15554).
    */
-  stage(text: string): void {
-    this.inputController.stage(text);
+  stage(text: string, writer?: TerminalInputWriter): void {
+    this.inputController.stage(text, writer);
   }
 
   private async performSubmit(text: string, ctx: SubmitExecutionContext): Promise<void> {
@@ -2357,7 +2387,10 @@ export class TerminalProcess {
         { read: () => rawHandbackText(t.semanticBuffer), rendered: false },
       ],
       delivered,
-      now
+      now,
+      // An ellipsis in place of the summary is the reply still being written
+      // (#18508): reporting it would end a wait on it. A settle still takes it.
+      { skipProvisional: t.agentState === "working" }
     );
     if (hit === undefined) return;
     const changed = tracker.noteReported(
@@ -3111,6 +3144,55 @@ export class TerminalProcess {
   }
 
   /**
+   * Whether the pane still shows the limit stop it reported (#18510): the same
+   * process and sighting, the agent settled, and on a screen read now the stop
+   * the last thing above its composer. The report's locator can find an older
+   * banner above a newer error; this is the check continuing makes before it
+   * types. A draft or an unfamiliar footer still shows the stop. Null when the
+   * screen can't tell yet: a banner hidden only as long as a repaint takes, a
+   * frame read before the pane's own look caught up with it, or output since.
+   * Only a yes is acted on. Types nothing.
+   */
+  async limitStopShown(stop: CodexLimitStopRef): Promise<boolean | null> {
+    const t = this.terminalInfo;
+    const held = () => {
+      if (stop.run !== this.codexLimitRun) return null;
+      if (!this.lifecycle.isAlive || t.isExited || !this.isAgentLive) return null;
+      if (t.agentState === "working") return null;
+      const current = this.heldLimitStop();
+      return current !== null &&
+        current.seq === stop.seq &&
+        current.incarnation === (t.agentIncarnation ?? 0)
+        ? current
+        : null;
+    };
+    const first = held();
+    if (first === null) return false;
+    // A banner a repaint hides for a moment keeps its sighting: unread, not gone.
+    if (!first.shown) return null;
+    const streamOffset = this.emittedBytes;
+    const snapshot = await this.getSerializedStateAsync().catch(() => null);
+    const after = held();
+    if (after === null) return false;
+    if (!after.shown) return null;
+    if (snapshot?.continuation?.streamOffset !== streamOffset) return null;
+    if (this.emittedBytes !== streamOffset) return null;
+    const cols = readPtyDimension(() => t.ptyProcess.cols, null) ?? undefined;
+    const verdict = after.judge(snapshot.data, cols);
+    if (!("skip" in verdict)) return true;
+    if (verdict.skip === "draft" || verdict.skip === "unrecognized-footer") return true;
+    // A banner with no composer its readers know under it still shows the
+    // stop: Codex's judge has matched the banner and what follows it by then.
+    // Claude's can say so of a dialog in the composer's place, so it says
+    // nothing either way.
+    if (verdict.skip === "no-composer") return getLiveAgentId(t) === "claude" ? null : true;
+    // No banner, where the pane's last look saw one, is a frame the look
+    // hasn't caught up with.
+    if (verdict.skip === "banner-gone") return null;
+    return false;
+  }
+
+  /**
    * Type the line that continues this pane's Codex run after its usage limit
    * reset (#17909), only if the pane is still where the limit left it: the
    * same process and sighting, no input written and no choice dialog seen
@@ -3180,7 +3262,9 @@ export class TerminalProcess {
         admit,
         undefined,
         undefined,
-        held.holdsAtEnter
+        held.holdsAtEnter,
+        undefined,
+        DAINTREE_WRITER
       );
       // Runs once the lane is past the line, however it ended: refused,
       // abandoned before its Enter, or written (already settled).

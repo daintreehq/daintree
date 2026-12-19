@@ -2,6 +2,7 @@ import type { AgentState } from "../agent.js";
 import type { HostDriverObservation, HostId, HostMetricsSummary } from "../remoteHosts.js";
 import type { FleetBand } from "../../utils/fleetBands.js";
 import type { ProcessInventorySnapshot } from "../processes.js";
+import type { TerminalInputWriter } from "../terminalInputWriter.js";
 
 export interface HostMetricsSnapshot {
   hostId: HostId;
@@ -94,6 +95,8 @@ export interface HostFleetSubmitPayload {
    * run a submit whose answer was lost answers the retry instead of running it again.
    */
   opId?: string;
+  /** Who sent it (#18528). A host that predates it drops it, and names nobody. */
+  writer?: TerminalInputWriter;
 }
 
 /** One worktree of one of a host's open projects, for the read-only all-hosts dashboard. */
@@ -171,7 +174,12 @@ export type HostLinkResumeRefusal = "session-unknown" | "secret-mismatch" | "cli
 
 /** What a host told a Shell it turned away at the handshake. */
 export type HostLinkRefusalReason =
-  "unauthorized" | "version-mismatch" | "protocol" | "busy" | "shutting-down" | "disconnected";
+  | "unauthorized"
+  | "version-mismatch"
+  | "protocol"
+  | "busy"
+  | "shutting-down"
+  | "disconnected";
 
 /** Why a host ended a session for good: nothing can resume it after this. */
 export type HostLinkEndCause =

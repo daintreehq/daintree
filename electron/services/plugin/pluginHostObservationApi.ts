@@ -14,7 +14,9 @@ import {
   launchedAgentProject,
   type LaunchedAgentPty,
   sendKeysToLaunchedAgent,
+  submitFromPlugin,
   submitToLaunchedAgent,
+  pluginInputWriter,
   validateLaunchedAgentId,
   validateSendKeysCall,
 } from "./pluginLaunchedAgents.js";
@@ -53,6 +55,13 @@ import {
 } from "../../../shared/utils/pluginAllAgentsSnapshot.js";
 import type { FleetRunRow, FleetSnapshot } from "../../../shared/types/ipc/fleet.js";
 import {
+  buildPluginProjectAgentRun,
+  freezePluginProjectAgentsSnapshot,
+  UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT,
+} from "../../../shared/utils/pluginProjectAgentsSnapshot.js";
+import { classifyRun } from "../projectAgentCounts.js";
+import { getAgentAvailabilityStore } from "../AgentAvailabilityStore.js";
+import {
   NO_FOCUSED_PANEL,
   pluginFocusedPanelEquals,
 } from "../../../shared/utils/pluginFocusedPanel.js";
@@ -78,6 +87,9 @@ import type {
   PluginAgentKeysResult,
   PluginAgentSnapshot,
   PluginFocusedPanel,
+  PluginFocusedPanelObservation,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginProjectPresence,
   PluginProjectPresenceState,
   PluginSendToAgentRefusalReason,
@@ -94,6 +106,8 @@ import {
 } from "./pluginHostDeps.js";
 import type { PluginEventScope } from "./pluginEventScope.js";
 import type { PluginRendererDispatcher } from "./PluginRendererDispatcher.js";
+import { pluginTerminalInputEventOf } from "../../../shared/utils/pluginTerminalInput.js";
+import { observeTerminalInput } from "../pty/terminalInputFeed.js";
 
 const SEND_TO_AGENT_REFUSAL_REASON_SET = new Set<string>(SEND_TO_AGENT_REFUSAL_REASONS);
 
@@ -328,6 +342,7 @@ export function buildObservationHostApi(
   | "onDidChangeWorktrees"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -597,9 +612,9 @@ export function buildObservationHostApi(
       // submit defaults to false — stage-only (no Enter) is the default-safe
       // mode per #10558. submit:true appends Enter and runs the text.
       if (options?.submit === true) {
-        ptyClient.submit(terminalId, text);
+        submitFromPlugin(ptyClient, pluginId, terminalId, text);
       } else {
-        ptyClient.stage(terminalId, text);
+        ptyClient.stage(terminalId, text, pluginInputWriter(pluginId));
       }
     },
     // NOT revoke-guarded, like getAgentState: plugins list agents from command
@@ -642,6 +657,71 @@ export function buildObservationHostApi(
           throw err;
         }
       },
+      // Main's own read of the terminal host, never the project's view: a view
+      // can be evicted while its agents run, and its list is capped and
+      // filtered with nothing to say so (#18470). Read afresh, not through the
+      // shared snapshot, so a run started since the last call is in this one.
+      snapshot: async (): Promise<PluginProjectAgentsSnapshot> => {
+        if (!isBound()) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        if (!deps.declaredCapabilities(pluginId).has("agent:read")) {
+          throw new Error(
+            `PERMISSION_REQUIRED: plugin "${pluginId}" agents.snapshot requires "agent:read", which is not declared in manifest.capabilities`
+          );
+        }
+        if (boundProjectId === null) {
+          throw new Error(
+            `PERMISSION_REQUIRED: plugin "${pluginId}" agents.snapshot reads a project plugin's own project; an installed plugin reads every project with agents.listAll`
+          );
+        }
+        const pty = getPtyClient();
+        if (!pty) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        let read: Awaited<ReturnType<typeof pty.getAllTerminalsWithCompletenessAsync>>;
+        try {
+          read = await pty.getAllTerminalsWithCompletenessAsync({ readyOnly: true });
+        } catch {
+          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        }
+        if (!isBound()) return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        if (read.shardsFailed >= read.shardsTotal)
+          return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        const availability = getAgentAvailabilityStore();
+        const agents: PluginProjectAgentRun[] = [];
+        // A row that can't be read, or an agent whose project the host hasn't
+        // recorded yet, could be one of this project's: never complete then.
+        let dropped = false;
+        const rows: readonly unknown[] = read.terminals;
+        for (const row of rows) {
+          if (typeof row !== "object" || row === null) {
+            dropped = true;
+            continue;
+          }
+          const terminal = row as (typeof read.terminals)[number];
+          const owned = typeof terminal.projectId === "string" && terminal.projectId.length > 0;
+          if (owned && terminal.projectId !== boundProjectId) continue;
+          // `classifyRun` keeps a run that died at launch, for the fleet to show
+          // it failed; this list is of what is running.
+          if (terminal.isExited === true || terminal.agentState === "exited") continue;
+          if (classifyRun(terminal, (id) => availability.isHelpTerminal(id)) !== null) continue;
+          if (!owned) {
+            if (terminal.unplaced !== true) dropped = true;
+            continue;
+          }
+          const run = buildPluginProjectAgentRun({
+            terminalId: terminal.id,
+            worktreeId: terminal.worktreeId,
+            agentId: terminal.detectedAgentId,
+            observedState: terminal.agentState,
+            launchedByThisPlugin:
+              launchedAgentProject(pty, pluginId, terminal.id, boundProjectId) !== null,
+          });
+          if (run === null) dropped = true;
+          else agents.push(run);
+        }
+        return freezePluginProjectAgentsSnapshot(
+          read.shardsFailed === 0 && !dropped ? "complete" : "partial",
+          agents
+        );
+      },
       // Answered by main from the fleet snapshot, never a renderer: per-project
       // views are LRU-evicted, and an evicted project's agents keep running.
       listAll: async () => {
@@ -666,7 +746,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("interrupt", id, (pty, admitWrite) =>
-          interruptLaunchedAgent(pty, id, admitWrite)
+          interruptLaunchedAgent(pty, pluginId, id, admitWrite)
         );
       },
       sendKeys: async (terminalId, input, options) => {
@@ -682,7 +762,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("sendKeys", id, (pty, admitWrite) =>
-          sendKeysToLaunchedAgent(pty, id, keys, admitWrite)
+          sendKeysToLaunchedAgent(pty, pluginId, id, keys, admitWrite)
         );
       },
       submit: async (terminalId, text, options) => {
@@ -704,7 +784,7 @@ export function buildObservationHostApi(
           });
         }
         return withLaunchedAgent("submit", id, (pty, admitWrite) =>
-          submitToLaunchedAgent(pty, id, text, admitWrite)
+          submitToLaunchedAgent(pty, pluginId, id, text, admitWrite)
         );
       },
     },
@@ -1027,6 +1107,44 @@ export function buildObservationHostApi(
       });
       return Promise.resolve(dispose);
     },
+    onDidReceiveTerminalInput: (callback) => {
+      if (isRevoked()) {
+        throw new Error(
+          `Plugin "${pluginId}" host revoked: onDidReceiveTerminalInput called after activate() returned or timed out`
+        );
+      }
+      if (!deps.declaredCapabilities(pluginId).has("terminal:input-provenance")) {
+        throw new Error(
+          `PERMISSION_REQUIRED: plugin "${pluginId}" onDidReceiveTerminalInput requires "terminal:input-provenance", which is not declared in manifest.capabilities`
+        );
+      }
+      // Each write is its own fact, so none is coalesced away.
+      const failures = createListenerFailureState();
+      let active = true;
+      const unsub = observeTerminalInput(({ terminalId, projectId, input }) => {
+        if (!active || !isBound()) return;
+        if (!isAgentEventForBoundProject(projectId)) return;
+        // Read per write, so a grant gone since subscribing gives nothing more.
+        const event = pluginTerminalInputEventOf(input, {
+          terminalId,
+          workspaceId: projectId,
+          readsAgentState: deps.declaredCapabilities(pluginId).has("agent:read"),
+        });
+        if (event === null) return;
+        invokeTrackedListener(
+          failures,
+          pluginId,
+          "onDidReceiveTerminalInput",
+          () => callback(event),
+          () => dispose()
+        );
+      });
+      const dispose = trackPluginDisposer(deps.pluginEventCleanups, pluginId, () => {
+        active = false;
+        unsub();
+      });
+      return Promise.resolve(dispose);
+    },
     onDidChangeAllAgents: (callback, options) => {
       if (isRevoked()) {
         throw new Error(
@@ -1096,6 +1214,9 @@ export function buildObservationHostApi(
           : NO_FOCUSED_PANEL;
       const failures = createListenerFailureState();
       let latest: PluginFocusedPanel = project(tracker.getCurrent());
+      // When `latest` began as this plugin sees it. Null for the focus found at
+      // subscribe, which began at a time the host never saw.
+      let latestObservedAt: number | null = null;
       let delivered: PluginFocusedPanel | null = null;
       let active = true;
       // The issue asks for a 250–500ms trailing window: focus flips in bursts
@@ -1108,19 +1229,29 @@ export function buildObservationHostApi(
         if (!active || !isBound()) return;
         const value = latest;
         if (delivered !== null && pluginFocusedPanelEquals(delivered, value)) return;
+        const initial = delivered === null;
         delivered = value;
+        const observation: PluginFocusedPanelObservation = Object.freeze({
+          initial,
+          observedAt: latestObservedAt,
+        });
         invokeTrackedListener(
           failures,
           pluginId,
           "onDidChangeFocusedPanel",
-          () => callback(value),
+          () => callback(value, observation),
           () => dispose()
         );
       };
       const coalescer = createSubscriptionCoalescer(debounceMs, deliver);
-      const unsub = tracker.subscribe((state) => {
+      const unsub = tracker.subscribe((state, changedAt) => {
         if (!active || !isBound()) return;
-        latest = project(state);
+        const next = project(state);
+        // Stamped on the projected value, so a change the mask hides (one
+        // other project to another) neither delivers nor moves the time.
+        if (pluginFocusedPanelEquals(next, latest)) return;
+        latest = next;
+        latestObservedAt = changedAt;
         coalescer.push();
       });
       const dispose = trackPluginDisposer(deps.pluginEventCleanups, pluginId, () => {

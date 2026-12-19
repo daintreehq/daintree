@@ -46,7 +46,8 @@ export function markSpawnUnconfirmed(id: string): () => void {
 }
 
 export type SpawnOnHost =
-  { status: "started"; record: TerminalReconnectResult } | { status: "absent" };
+  | { status: "started"; record: TerminalReconnectResult }
+  | { status: "absent" };
 
 export interface FindSpawnOnHostOptions {
   probe?: (id: string) => Promise<TerminalReconnectResult>;

@@ -6,6 +6,7 @@ import type {
   CodexLimitContinueResult,
   CodexLimitStopRef,
 } from "../../../shared/types/codexLimitContinuation.js";
+import { terminalInputWriterOf } from "../../../shared/utils/terminalInputWriter.js";
 import type { HandlerMap, HostContext } from "./types.js";
 
 /**
@@ -88,7 +89,13 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
 
   return {
     write: (msg) => {
-      ptyManager.write(msg.id, msg.data, msg.traceId, inputOwnerOf(msg.inputOwner));
+      ptyManager.write(
+        msg.id,
+        msg.data,
+        msg.traceId,
+        inputOwnerOf(msg.inputOwner),
+        terminalInputWriterOf(msg.writer)
+      );
     },
 
     submit: (msg) => {
@@ -123,12 +130,13 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         inputOwnerOf(msg.promptOwner),
         // A notice line's held Enter is written later only on a screen that
         // saw every byte: unread bytes may hold a dialog (#18300).
-        guard === "settled-prompt-notice" ? readsPausedFor(msg.id) : undefined
+        guard === "settled-prompt-notice" ? readsPausedFor(msg.id) : undefined,
+        terminalInputWriterOf(msg.writer)
       );
     },
 
     stage: (msg) => {
-      ptyManager.stage(msg.id, msg.text);
+      ptyManager.stage(msg.id, msg.text, terminalInputWriterOf(msg.writer));
     },
 
     "cancel-pending-input": (msg) => {
@@ -161,6 +169,26 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
         .then(send, () => send({ status: "skipped", reason: "not-delivered" }));
     },
 
+    "check-limit-stop": (msg) => {
+      const stop = codexLimitStopOf(msg.stop);
+      const send = (shown: boolean | null) =>
+        sendEvent({ type: "check-limit-stop-result", requestId: msg.requestId, shown });
+      if (stop === null) {
+        send(false);
+        return;
+      }
+      // Output held unread may already say the pane moved on: unread, not gone.
+      const paused = readsPausedFor(msg.id);
+      if (paused()) {
+        send(null);
+        return;
+      }
+      void ptyManager.limitStopShown(msg.id, stop).then(
+        (shown) => send(shown === true && paused() ? null : shown),
+        () => send(null)
+      );
+    },
+
     "withdraw-submission": (msg) => {
       if (typeof msg.submissionToken !== "string") return;
       ptyManager.withdrawGuardedSubmission(msg.id, msg.submissionToken);
@@ -188,6 +216,7 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
       const data: string = typeof msg.data === "string" ? msg.data : "";
       if (!data) return;
       const reportSuccess = msg.reportSuccess === true;
+      const writer = terminalInputWriterOf(msg.writer);
       if (failedTargets.size > 0) {
         for (const id of failedTargets) {
           if (!ptyManager.getTerminal(id)) failedTargets.delete(id);
@@ -205,7 +234,7 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
           });
           continue;
         }
-        const outcome = ptyManager.tryWrite(id, data);
+        const outcome = ptyManager.tryWrite(id, data, undefined, writer);
         if (outcome.ok) {
           if (failedTargets.delete(id) || reportSuccess) results.push({ id, ok: true });
         } else {
@@ -233,17 +262,18 @@ export function createTerminalIOHandlers(ctx: HostContext): HandlerMap {
       const INTER_ESC_DELAY_MS = 50;
       const ids: string[] = Array.isArray(msg.ids) ? msg.ids : [];
       const inputOwner = inputOwnerOf(msg.inputOwner);
+      const writer = terminalInputWriterOf(msg.writer);
       for (const id of ids) {
         if (typeof id !== "string" || !id) continue;
         const terminal = ptyManager.getTerminal(id);
         if (!terminal || terminal.wasKilled || terminal.isExited) continue;
-        ptyManager.write(id, ESC, undefined, inputOwner);
+        ptyManager.write(id, ESC, undefined, inputOwner, writer);
         setTimeout(() => {
           const t = ptyManager.getTerminal(id);
           // The same spawn the first went to: a restart under this id in the
           // gap is a new run that asked for no Escape.
           if (!t || t.spawnedAt !== terminal.spawnedAt || t.wasKilled || t.isExited) return;
-          ptyManager.write(id, ESC, undefined, inputOwner);
+          ptyManager.write(id, ESC, undefined, inputOwner, writer);
         }, INTER_ESC_DELAY_MS);
       }
     },

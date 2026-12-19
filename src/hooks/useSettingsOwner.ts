@@ -11,7 +11,12 @@ import {
   type UserFolder,
 } from "@shared/config/settingOwnership";
 import { isMac, isWindows } from "@/lib/platform";
-import { currentHostId, isRemoteWindow, useHostPlatform } from "@/hooks/useHostPlatform";
+import {
+  currentHostId,
+  getHostPlatformInfo,
+  isRemoteWindow,
+  useHostPlatform,
+} from "@/hooks/useHostPlatform";
 
 /**
  * Whose values a settings surface edits in a window attached to another host:
@@ -32,11 +37,19 @@ export function deviceOwnerPhrase(): string {
   return isWindows() ? "this PC" : "this machine";
 }
 
-/** The remote host a view belongs to, by display name; null in a local window. */
-export function useRemoteHostName(): string | null {
-  const { hostName } = useHostPlatform();
+function nameRemoteHost(hostName: string | null): string | null {
   if (!isRemoteWindow()) return null;
   return hostName ?? currentHostId();
+}
+
+/** The remote host a view belongs to, by display name; null in a local window. */
+export function useRemoteHostName(): string | null {
+  return nameRemoteHost(useHostPlatform().hostName);
+}
+
+/** {@link useRemoteHostName} for code outside render, read at the moment of the call. */
+export function getRemoteHostName(): string | null {
+  return nameRemoteHost(getHostPlatformInfo().hostName);
 }
 
 /**
@@ -121,7 +134,10 @@ type LocalStorageKey = keyof (typeof SETTING_CATALOG)["renderer-local-storage"][
  * a folder of the person's own files, written `folder:<name>`.
  */
 export type SettingRef =
-  SettingPath | `storage:${LocalStorageKey}` | `file:${ProjectStateFile}` | `folder:${UserFolder}`;
+  | SettingPath
+  | `storage:${LocalStorageKey}`
+  | `file:${ProjectStateFile}`
+  | `folder:${UserFolder}`;
 
 const STORAGE_PREFIX = "storage:";
 const FILE_PREFIX = "file:";

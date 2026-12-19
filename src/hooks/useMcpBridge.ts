@@ -468,7 +468,9 @@ function forceArg(args: unknown): boolean {
  * to a repository the approver never saw.
  */
 type GitLocationArg =
-  { state: "omitted" } | { state: "invalid" } | { state: "named"; location: WorktreeLocationArgs };
+  | { state: "omitted" }
+  | { state: "invalid" }
+  | { state: "named"; location: WorktreeLocationArgs };
 
 const GIT_LOCATION_KEYS = ["worktreeId", "worktreePath", "cwd"] as const;
 
@@ -648,7 +650,9 @@ export function buildTerminalKillBatchTargets(
  * an approver that nobody is about to publish.
  */
 type ForgeContentArg<T> =
-  { state: "omitted" } | { state: "invalid" } | { state: "supplied"; value: T };
+  | { state: "omitted" }
+  | { state: "invalid" }
+  | { state: "supplied"; value: T };
 
 type ForgeCreateIssueContent = Omit<ForgeCreateIssuePreview, "worktreePath">;
 type ForgeIssueCommentContent = Omit<ForgeIssueCommentPreview, "worktreePath">;
@@ -959,7 +963,9 @@ type WorktreeDeleteTarget = Extract<McpConfirmPreviewTarget, { kind: "worktreeDe
  * fail-open. The bridge refuses those rather than approving them on a D2 gate.
  */
 export type McpWorktreeDeleteGate =
-  { state: "none" } | { state: "required"; typedNameTarget: string } | { state: "unresolvable" };
+  | { state: "none" }
+  | { state: "required"; typedNameTarget: string }
+  | { state: "unresolvable" };
 
 /**
  * Derive the typed-name gate for a force worktree delete from a fresh fetch.
@@ -1453,6 +1459,7 @@ export function useMcpBridge(): void {
         actionsListWalk,
         confirmationCondition,
         callerOrigin,
+        inputPrincipal,
       }) => {
         // Who asked, for a plugin action's handler (#16751, #18153): the
         // project's Assistant by its session, or this machine's global
@@ -2144,6 +2151,7 @@ export function useMcpBridge(): void {
                 // counts: a grant or Never ask arrives confirmed and shows no one
                 // anything.
                 ...(hostCallerOrigin !== undefined ? { hostCallerOrigin } : {}),
+                ...(inputPrincipal !== undefined ? { inputPrincipal } : {}),
                 ...(confirmationDecision === "approved" ? { hostPersonApproved: true } : {}),
                 // An approval's run budget replaces the deadline main first
                 // sent; a dispatch nobody was asked about keeps that one. An

@@ -92,6 +92,7 @@ let app: AppBridge;
 let terminalConfig: TerminalConfigBridge;
 let agentSettings: { onChanged: (cb: (settings: unknown) => void) => () => void };
 let keybinding: { onOverridesChanged: (cb: (overrides: unknown) => void) => () => void };
+let notification: { onShowToast: (cb: (payload: unknown) => void) => () => void };
 
 beforeAll(async () => {
   const fakeWindow = {
@@ -141,6 +142,7 @@ beforeAll(async () => {
         terminalConfig?: TerminalConfigBridge;
         agentSettings?: typeof agentSettings;
         keybinding?: typeof keybinding;
+        notification?: typeof notification;
         app?: AppBridge;
       }
     | undefined;
@@ -154,6 +156,7 @@ beforeAll(async () => {
   terminalConfig = api!.terminalConfig!;
   agentSettings = api!.agentSettings!;
   keybinding = api!.keybinding!;
+  notification = api!.notification!;
 });
 
 afterAll(() => {
@@ -276,6 +279,45 @@ describe("preload event subscriptions", () => {
       ["t2", 0],
       ["t3", 0],
     ]);
+  });
+
+  it("holds main-process toasts until the App subscribes, then delivers live (#18440)", () => {
+    const toast = (title: string) =>
+      ipcRenderer.emit("notification:show-toast", {}, { type: "warning", title, message: "" });
+    toast("first");
+    toast("second");
+
+    const received: unknown[] = [];
+    const dispose = notification.onShowToast((payload) => received.push(payload));
+    toast("third");
+    expect(received.map((payload) => (payload as { title: string }).title)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+
+    // Handed over once: a remount gets only what arrived while nobody listened.
+    dispose();
+    toast("between");
+    const again: unknown[] = [];
+    notification.onShowToast((payload) => again.push(payload))();
+    expect(again.map((payload) => (payload as { title: string }).title)).toEqual(["between"]);
+    expect(received).toHaveLength(3);
+  });
+
+  it("keeps only the latest held toasts for a view that never subscribes", () => {
+    for (let i = 0; i < 25; i++) {
+      ipcRenderer.emit(
+        "notification:show-toast",
+        {},
+        { type: "info", title: `t${i}`, message: "" }
+      );
+    }
+    const received: Array<{ title: string }> = [];
+    notification.onShowToast((payload) => received.push(payload as { title: string }))();
+    expect(received).toHaveLength(20);
+    expect(received[0]?.title).toBe("t5");
+    expect(received.at(-1)?.title).toBe("t24");
   });
 
   it("replays each plugin's latest toolbar-badge map to a late subscriber (#13503)", () => {

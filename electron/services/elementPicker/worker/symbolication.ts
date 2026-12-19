@@ -404,7 +404,8 @@ function withoutBom(text: string): string {
 }
 
 type LoadedMap =
-  { ok: true; mapUrl: string | null; revision: FileRevision; decoded: DecodedMap } | Unavailable;
+  | { ok: true; mapUrl: string | null; revision: FileRevision; decoded: DecodedMap }
+  | Unavailable;
 
 /** The file a source names, and whether the map's copy of it is what is on disk. */
 type SourceVerdict =

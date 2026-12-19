@@ -2,7 +2,7 @@ import {
   selectContributionsForProject,
   recipeOwner,
   getPluginHostedViewsForProject,
-  getPluginCustomIconsForProject,
+  getPluginCustomIconsForView,
 } from "../../../services/plugin/PluginContributionBroadcaster.js";
 import type { PluginCustomIconAsset } from "../../../../shared/config/pluginCustomIcon.js";
 import { getPluginThemeSchemes } from "../../../services/plugin/PluginThemeRegistry.js";
@@ -165,7 +165,7 @@ export async function handleThemesGet(): Promise<AppColorScheme[]> {
 
 export async function handleIconsGet(ctx: IpcContext): Promise<PluginCustomIconAsset[]> {
   await (await getPluginService()).waitForCatalog();
-  return getPluginCustomIconsForProject(ctx.projectId);
+  return getPluginCustomIconsForView(ctx.webContentsId, ctx.projectId);
 }
 
 /**

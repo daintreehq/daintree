@@ -359,7 +359,13 @@ export interface PluginSpinningIconProps extends PluginRootAttributes {
  * `danger` (a destructive caution) its own glyph. `outline` is a Badge-only, uncoloured shape.
  */
 export type PluginBadgeTone =
-  "neutral" | "outline" | "error" | "danger" | "warning" | "success" | "info";
+  | "neutral"
+  | "outline"
+  | "error"
+  | "danger"
+  | "warning"
+  | "success"
+  | "info";
 
 /** Props of `Badge`. Presentation only: wrap it in a `Button` to make it clickable. */
 export interface PluginBadgeProps extends PluginDomProps<HTMLSpanElement> {

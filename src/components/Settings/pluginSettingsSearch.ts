@@ -16,8 +16,11 @@ import {
 import type { SettingRef } from "@/hooks/useSettingsOwner";
 import type { PluginSettingsHome } from "@/store/pluginManagerStore";
 import { declaredPluginConnections } from "@shared/utils/pluginConnections";
+import type { ForgeProviderEntry } from "@shared/types";
+import { useBuiltinViewSearch } from "@/registry/builtinRendererRegistry";
 import { useProjectPluginStore } from "@/store/projectPluginStore";
 import { logError } from "@/utils/logger";
+import { buildForgeProviderSearchEntries } from "./forgeProviderSettingsSearch";
 import { pluginSettingSearchText } from "./pluginSettingFieldSearch";
 import { SETTINGS_SEARCH_INDEX, type SettingsSearchEntry } from "./settingsSearchIndex";
 
@@ -66,6 +69,8 @@ export function buildPluginSettingsSearchEntries(
     const setup = plugin.manifest.contributes.setup ?? [];
     const view = settingsViewOf(plugin);
     const viewHomes = settingsViewHomesOf(plugin);
+    const forgeTab = forgeOwnsProjectSettings(plugin);
+    const builtinForgeTab = forgeTab && plugin.isBuiltin;
     for (const home of ["manager", "project"] as const) {
       if (!homeHasSettings(plugin, home)) continue;
       const scope = HOME_SCOPE[home];
@@ -88,8 +93,7 @@ export function buildPluginSettingsSearchEntries(
       });
       // A forge plugin that keeps its settings in Code forge shows only a
       // pointer there: the home is still a result, nothing inside it is.
-      const homeOnly =
-        home === "project" && plugin.origin !== "project" && forgeOwnsProjectSettings(plugin);
+      const homeOnly = home === "project" && plugin.origin !== "project" && forgeTab;
       entries.push(
         row(
           `@home:${home}`,
@@ -120,6 +124,12 @@ export function buildPluginSettingsSearchEntries(
         );
       }
       for (const def of settingsForHome(plugin, home)) {
+        // A builtin forge provider's own Code forge tab takes its credentials, checked
+        // and stored with what they're for; a secret field the form also shows is that
+        // tab's storage, and a token typed into it is ignored (GitHub's Enterprise
+        // Server token), so it is no place to send a search. Only a builtin's tab can
+        // render — the slot is a host-bundled view — so another plugin's secret stays.
+        if (builtinForgeTab && def.type === "secret") continue;
         const { title, description, keywords } = pluginSettingSearchText(def);
         entries.push(row(def.id, title, description, { settingId: def.id }, keywords));
       }
@@ -173,11 +183,16 @@ export function selectSearchablePlugins(
   return result;
 }
 
-/** The static index plus the visible plugins' settings; the same array until they change. */
+/**
+ * The static index plus the visible plugins' settings and every forge provider's
+ * own Code forge tab; the same array until they change.
+ */
 export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEntry[] {
   const projectPlugins = useProjectPluginStore((s) => s.plugins);
   const folderTrusted = useProjectPluginStore((s) => s.trust?.enabled === true);
   const [loaded, setLoaded] = useState<LoadedPluginInfo[]>([]);
+  const [forgeProviders, setForgeProviders] = useState<ForgeProviderEntry[]>([]);
+  const resolveViewSearch = useBuiltinViewSearch();
 
   // Pull-and-resubscribe like the plugin pages: install, uninstall and enable
   // arrive as provenance changes, a project plugin's own lifecycle as a store change.
@@ -202,10 +217,41 @@ export function usePluginSettingsSearchIndex(enabled: boolean): SettingsSearchEn
     };
   }, [enabled, projectPlugins]);
 
+  // The forge registry changes only with a plugin's provenance, never with a project
+  // plugin's lifecycle. Only the latest read's reply counts, as in Code forge's own
+  // list, so a slow older read can't bring back a provider just disabled and the two
+  // agree on which providers exist; a failed read keeps the list showing.
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let latest = 0;
+    const load = () => {
+      latest += 1;
+      const read = latest;
+      window.electron.forge
+        .getProviders()
+        .then((providers) => {
+          if (!cancelled && read === latest) setForgeProviders(providers);
+        })
+        .catch((err) => {
+          if (!cancelled) logError("Failed to load forge providers for settings search", err);
+        });
+    };
+    load();
+    const unsubscribe = window.electron.plugin.onProvenanceChanged(load);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [enabled]);
+
   return useMemo(() => {
-    const entries = buildPluginSettingsSearchEntries(
-      selectSearchablePlugins(loaded, projectPlugins, folderTrusted)
-    );
+    const entries = [
+      ...buildForgeProviderSearchEntries(forgeProviders, resolveViewSearch),
+      ...buildPluginSettingsSearchEntries(
+        selectSearchablePlugins(loaded, projectPlugins, folderTrusted)
+      ),
+    ];
     return entries.length === 0 ? SETTINGS_SEARCH_INDEX : [...SETTINGS_SEARCH_INDEX, ...entries];
-  }, [loaded, projectPlugins, folderTrusted]);
+  }, [loaded, projectPlugins, folderTrusted, forgeProviders, resolveViewSearch]);
 }

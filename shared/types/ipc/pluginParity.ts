@@ -1,7 +1,11 @@
 import type { HostId, PluginIncompatibleReason } from "../remoteHosts.js";
 
 export type PluginParityGroup =
-  "only-here" | "only-on-host" | "version-differs" | "incompatible" | "same";
+  | "only-here"
+  | "only-on-host"
+  | "version-differs"
+  | "incompatible"
+  | "same";
 
 export interface PluginParityRow {
   pluginId: string;

@@ -70,7 +70,7 @@ beforeEach(() => {
       },
     });
   });
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fit only ever touches .font and .measureText().width; a real CanvasRenderingContext2D isn't constructible in jsdom
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fit only ever touches .font and .measureText().width; a real CanvasRenderingContext2D isn't constructible in jsdom
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     font: "",
     measureText: (text: string) => ({ width: text.length * CHAR_PX }),

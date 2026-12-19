@@ -664,7 +664,7 @@ export function HostDetail({
 
       <SettingsSection
         title="Accounts"
-        description="Credentials aren't copied between machines: each host signs in for itself"
+        description="GitHub uses the account on this computer, and its token stays here. Other forges sign in on each host"
       >
         <SettingsGroup>
           {forges === undefined || forges === null ? (

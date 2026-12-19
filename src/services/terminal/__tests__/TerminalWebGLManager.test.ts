@@ -2455,4 +2455,172 @@ describe("TerminalWebGLManager", () => {
       expect(manager.isActive("t1")).toBe(false);
     });
   });
+
+  describe("the renderer a pane's grid is counted for", () => {
+    let settleMs: number;
+
+    beforeEach(async () => {
+      const mod = await import("../TerminalWebGLManager");
+      mod.TerminalWebGLManager.setWebglThresholds(3, 2);
+      settleMs = mod.GRID_MODE_SETTLE_MS;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+
+    afterEach(() => {
+      manager.dispose();
+      vi.useRealTimers();
+    });
+
+    function settleIntoDomMode(): ManagedTerminal[] {
+      const terms = Array.from({ length: 4 }, () => makeManagedTerminal());
+      terms.forEach((t, i) => manager.ensureContext(`t${i}`, t));
+      vi.advanceTimersByTime(settleMs);
+      expect(manager.getMode()).toBe("dom");
+      expect(manager.rendersWithWebGLWhenShown("t2")).toBe(false);
+      return terms;
+    }
+
+    it("answers WebGL for a pane with no context yet, and never notifies on attach or release", () => {
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+      const managed = makeManagedTerminal();
+
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(true);
+      manager.ensureContext("t1", managed);
+      expect(manager.isActive("t1")).toBe(true);
+      manager.releaseContext("t1");
+      vi.advanceTimersByTime(settleMs);
+
+      expect(manager.isActive("t1")).toBe(false);
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("counts grids for a flip to DOM mode only once it has held, and for the flip back", () => {
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+      const terms = Array.from({ length: 4 }, () => makeManagedTerminal());
+      terms.forEach((t, i) => manager.ensureContext(`t${i}`, t));
+
+      expect(manager.getMode()).toBe("dom");
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(settleMs);
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(false);
+      expect(listener.mock.calls).toEqual([[null]]);
+
+      manager.releaseContext("t3");
+      manager.releaseContext("t2");
+      expect(manager.getMode()).toBe("webgl");
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(false);
+
+      vi.advanceTimersByTime(settleMs);
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(true);
+      expect(listener.mock.calls).toEqual([[null], [null]]);
+    });
+
+    it("ignores a flip a switch's overlapping wants undo before it settles", () => {
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+      const terms = Array.from({ length: 4 }, () => makeManagedTerminal());
+      terms.forEach((t, i) => manager.ensureContext(`t${i}`, t));
+      expect(manager.getMode()).toBe("dom");
+
+      vi.advanceTimersByTime(settleMs - 1);
+      manager.releaseContext("t3");
+      manager.releaseContext("t2");
+      expect(manager.getMode()).toBe("webgl");
+      vi.advanceTimersByTime(settleMs);
+
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("moves WebGL cells with the focus pin in DOM mode", () => {
+      const terms = settleIntoDomMode();
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+
+      manager.pinFocus("t0", terms[0]!);
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(true);
+      manager.pinFocus("t1", terms[1]!);
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(false);
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(true);
+
+      expect(listener.mock.calls).toEqual([[["t0"]], [["t0", "t1"]]]);
+    });
+
+    it("gives an alt-screen pin WebGL cells in DOM mode, and takes them back on unpin", () => {
+      const terms = settleIntoDomMode();
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+
+      manager.pinAltBuffer("t2", terms[2]!);
+      expect(manager.rendersWithWebGLWhenShown("t2")).toBe(true);
+      manager.unpinAltBuffer("t2");
+      expect(manager.rendersWithWebGLWhenShown("t2")).toBe(false);
+
+      expect(listener.mock.calls).toEqual([[["t2"]], [["t2"]]]);
+    });
+
+    it("says nothing about an alt-screen pin on the pane already holding focus", () => {
+      const terms = settleIntoDomMode();
+      manager.pinFocus("t2", terms[2]!);
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+
+      manager.pinAltBuffer("t2", terms[2]!);
+      manager.unpinAltBuffer("t2");
+
+      expect(manager.rendersWithWebGLWhenShown("t2")).toBe(true);
+      expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("returns a focus-pinned pane to DOM cells when its context is released in DOM mode", () => {
+      const terms = settleIntoDomMode();
+      manager.pinFocus("t0", terms[0]!);
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+
+      manager.releaseContext("t0");
+
+      expect(manager.getMode()).toBe("dom");
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(false);
+      expect(listener.mock.calls).toEqual([[["t0"]]]);
+    });
+
+    it("moves every pane to DOM cells for good when WebGL is lost, pinned or not", () => {
+      const terms = settleIntoDomMode();
+      manager.pinFocus("t0", terms[0]!);
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+
+      manager.setHardwareAvailable(false);
+      expect(manager.rendersWithWebGLWhenShown("t0")).toBe(false);
+      expect(listener).toHaveBeenCalledWith(null);
+
+      manager.pinFocus("t1", terms[1]!);
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(false);
+    });
+
+    it("counts DOM cells for a pane whose attach threw, until one succeeds", () => {
+      const listener = vi.fn();
+      manager.onGridRendererChange(listener);
+      const managed = makeManagedTerminal();
+      (managed.terminal.loadAddon as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+        throw new Error("WebGL init failed");
+      });
+
+      manager.ensureContext("t1", managed);
+      expect(manager.isActive("t1")).toBe(false);
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(false);
+      expect(manager.rendersWithWebGLWhenShown("t2")).toBe(true);
+
+      manager.ensureContext("t1", managed);
+      expect(manager.isActive("t1")).toBe(true);
+      expect(manager.rendersWithWebGLWhenShown("t1")).toBe(true);
+      expect(listener.mock.calls).toEqual([[["t1"]], [["t1"]]]);
+    });
+  });
 });

@@ -75,7 +75,8 @@ async function cloudHost(page: Page, hostId = run.hostId) {
 async function linkState(page: Page, hostId = run.hostId) {
   const entries = await page.evaluate(() => window.electron.remoteHosts.list());
   return entries.find((entry) => entry.descriptor.id === hostId)?.connection as
-    { status?: string; detail?: string | null; stoppedRetrying?: boolean } | undefined;
+    | { status?: string; detail?: string | null; stoppedRetrying?: boolean }
+    | undefined;
 }
 
 function calls(method: string, pathPattern: RegExp) {

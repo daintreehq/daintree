@@ -179,9 +179,14 @@ import {
   setHostInputBlock,
   setLeaseInputBlock,
 } from "@/services/terminal/inputGate";
-import { setFleetArmedIdsAccessor, setFleetLastArmedIdAccessor } from "../storeAccessors";
+import {
+  setCurrentProjectAwaitingCloneAccessor,
+  setFleetArmedIdsAccessor,
+  setFleetLastArmedIdAccessor,
+} from "../storeAccessors";
 import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
+import { getRecentViewSwitch, resetSwitchTraceForTesting } from "@/utils/switchTrace";
 
 let armedIdsForFleet = new Set<string>();
 setFleetArmedIdsAccessor(() => armedIdsForFleet);
@@ -224,6 +229,47 @@ describe("worktreeStore", () => {
       clearSidebarGesture: clearSidebarGestureMock,
     });
     clearSidebarGestureMock.mockReset();
+  });
+
+  describe("a sidebar hidden by choice, when a dialog opens", () => {
+    const openers: Array<[string, () => void]> = [
+      ["openCreateDialog", () => useWorktreeSelectionStore.getState().openCreateDialog()],
+      [
+        "openCreateDialogForPR",
+        () => useWorktreeSelectionStore.getState().openCreateDialogForPR(makePR()),
+      ],
+      [
+        "openBulkCreateDialog",
+        () => useWorktreeSelectionStore.getState().openBulkCreateDialog([makeIssue()]),
+      ],
+      [
+        "openBulkCreateDialogForPRs",
+        () => useWorktreeSelectionStore.getState().openBulkCreateDialogForPRs([makePR()]),
+      ],
+      ["openQuickCreate", () => useWorktreeSelectionStore.getState().openQuickCreate()],
+    ];
+
+    beforeEach(() => {
+      focusStateGetterMock.mockReturnValue({
+        isFocusMode: true,
+        gestureSidebarHidden: true,
+        gestureAssistantHidden: false,
+        clearSidebarGesture: clearSidebarGestureMock,
+      });
+    });
+
+    afterEach(() => setCurrentProjectAwaitingCloneAccessor(() => false));
+
+    it.each(openers)("%s brings it back", (_name, open) => {
+      open();
+      expect(clearSidebarGestureMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(openers)("%s leaves it hidden while the clone is pending (#18532)", (_name, open) => {
+      setCurrentProjectAwaitingCloneAccessor(() => true);
+      open();
+      expect(clearSidebarGestureMock).not.toHaveBeenCalled();
+    });
   });
 
   it("openCreateDialog does not throw when window is unavailable", () => {
@@ -397,6 +443,31 @@ describe("worktreeStore", () => {
     ]);
     expect(wakeMock).toHaveBeenCalledTimes(1);
     expect(wakeMock).toHaveBeenCalledWith("term-a");
+  });
+
+  it("records a switch only when the person is shown another worktree's panes", () => {
+    resetSwitchTraceForTesting();
+    try {
+      // Hydration from no worktree shows nothing that was on screen before.
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-a");
+      expect(getRecentViewSwitch(10_000)).toBeNull();
+
+      useWorktreeSelectionStore.getState().selectWorktree("wt-b");
+      expect(getRecentViewSwitch(10_000)?.kind).toBe("worktree");
+
+      resetSwitchTraceForTesting();
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-a");
+      expect(getRecentViewSwitch(10_000)?.kind).toBe("worktree");
+
+      // A fleet scope keeps its grid across selections.
+      resetSwitchTraceForTesting();
+      useWorktreeSelectionStore.getState().enterFleetScope();
+      useWorktreeSelectionStore.getState().selectWorktree("wt-a");
+      useWorktreeSelectionStore.getState().setActiveWorktree("wt-b");
+      expect(getRecentViewSwitch(10_000)).toBeNull();
+    } finally {
+      resetSwitchTraceForTesting();
+    }
   });
 
   it("applies renderer policy synchronously per selection, leaving the latest winner correct", async () => {

@@ -40,7 +40,7 @@ function makeWebview(): Electron.WebviewTag {
   el.tabIndex = 0;
   el.dataset.testid = "webview";
   const stub = Object.assign(el, { findInPage: vi.fn(() => 1), stopFindInPage: vi.fn() });
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a DOM stand-in for the fields the hook reads
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a DOM stand-in for the fields the hook reads
   return stub as unknown as Electron.WebviewTag;
 }
 

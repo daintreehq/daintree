@@ -1,10 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import type { AgentSettings } from "../../../../shared/types/agentSettings.js";
+import type { AgentAvailabilityState } from "../../../../shared/types/ipc/system.js";
 import { executeViewlessAction } from "../ViewlessActionExecutor.js";
 import { runAgentLaunch, spawnHostAssistant } from "../viewlessAgents.js";
 import { buildHandbackInstruction } from "../../../../shared/utils/handback.js";
+import { listedAgentIds } from "../../../../shared/utils/agentListing.js";
+import { getEffectiveRegistry } from "../../../../shared/config/agentRegistry.js";
 import { resolveLaunchCodexHome } from "../../codex/codexLaunchHome.js";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "../../../../shared/config/pluginAgentRegistry.js";
 import {
   makeDeps,
   makeHosts,
@@ -39,6 +46,23 @@ function spawned(invoke: ReturnType<typeof makeDeps>["invoke"]): SpawnPayload {
 }
 
 describe("agent.launch with no frontend", () => {
+  beforeEach(() =>
+    registerPluginAgents("acme.agents", [
+      {
+        id: "hermes",
+        name: "Hermes",
+        command: "hermes",
+        color: "#3366ff",
+        iconId: "claude",
+        initialPromptForm: {
+          interactive: { args: ["--query", "{prompt}"] },
+          headless: { args: ["--print", "--", "{prompt}"] },
+        },
+      },
+    ])
+  );
+  afterEach(() => clearPluginAgentRegistryForTests());
+
   it("spawns the agent in the named worktree and records it as a view would", async () => {
     const { deps, invoke, store } = launchDeps();
 
@@ -435,6 +459,160 @@ describe("agent.launch with no frontend", () => {
     );
   });
 
+  it("refuses caller flags behind a headless prompt form's -- before anything launches (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        interactive: false,
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        message: expect.stringMatching(/headless prompt form holds "--".*terminal\.sendCommand/),
+      },
+    });
+    expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
+      false
+    );
+  });
+
+  it("launches caller flags with an interactive prompt whose form has no -- (#18469)", async () => {
+    const { deps, invoke } = launchDeps();
+
+    const result = await executeViewlessAction(
+      request("agent.launch", {
+        agentId: "hermes",
+        prompt: "READY",
+        agentLaunchFlags: ["--thinking", "high"],
+      }),
+      deps
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(spawned(invoke).command).toMatch(/ --query 'READY' --thinking high$/);
+  });
+
+  describe("a plugin agent that declines a mode's first prompt (#18536)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.oneway", [
+        {
+          id: "oneway",
+          name: "One Way",
+          command: "oneway",
+          color: "#3366ff",
+          iconId: "claude",
+          initialPromptForm: {
+            interactive: { args: ["--", "{prompt}"] },
+            headless: { supported: false },
+          },
+        },
+      ])
+    );
+
+    const launch = async (args: Record<string, unknown>) => {
+      const { deps, invoke } = launchDeps();
+      const result = await executeViewlessAction(
+        request("agent.launch", { agentId: "oneway", ...args }),
+        deps
+      );
+      const didSpawn = invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN);
+      return { result, didSpawn, invoke };
+    };
+
+    it("refuses a prompted headless launch with no flags, spawning nothing", async () => {
+      const { result, didSpawn } = await launch({ prompt: "Fix it", interactive: false });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: expect.stringMatching(/'oneway'.*headless mode.*interactive: true/),
+        },
+      });
+      expect(didSpawn).toBe(false);
+    });
+
+    it("launches the prompt interactively and a blank headless launch", async () => {
+      const interactive = await launch({ prompt: "Fix it" });
+      expect(interactive.result).toMatchObject({ ok: true });
+      expect(spawned(interactive.invoke).command).toMatch(/ -- 'Fix it'$/);
+
+      const blank = await launch({ prompt: "   ", interactive: false });
+      expect(blank.result).toMatchObject({ ok: true });
+      // The bare executable, with no form and no prompt after it.
+      expect(spawned(blank.invoke).command).not.toContain(" ");
+    });
+  });
+
+  describe("a plugin agent whose assigning args reopen its session (#18512)", () => {
+    beforeEach(() =>
+      registerPluginAgents("acme.pi", [
+        {
+          id: "pi",
+          name: "Pi",
+          command: "pi",
+          color: "#3366ff",
+          iconId: "claude",
+          resume: {
+            kind: "session-id",
+            args: ["--session-id", "{sessionId}"],
+            assignSessionIdArgs: ["--session-id", "{sessionId}"],
+            resumeLatestArgs: ["--continue"],
+          },
+        },
+      ])
+    );
+
+    it("refuses its resume-latest flag beside the assigned id before anything launches", async () => {
+      const { deps, invoke } = launchDeps();
+
+      const result = await executeViewlessAction(
+        request("agent.launch", {
+          agentId: "pi",
+          prompt: "Carry on with the task",
+          agentLaunchFlags: ["--continue"],
+        }),
+        deps
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          code: "VALIDATION_ERROR",
+          message: expect.stringMatching(/Pi to continue its latest conversation \(--continue\)/),
+        },
+      });
+      expect(invoke.mock.calls.some(([, channel]) => channel === CHANNELS.TERMINAL_SPAWN)).toBe(
+        false
+      );
+    });
+
+    it("assigns one id to an ordinary launch and records it on the pane", async () => {
+      const { deps, invoke } = launchDeps();
+
+      const result = await executeViewlessAction(
+        request("agent.launch", { agentId: "pi", agentLaunchFlags: ["--no-banner"] }),
+        deps
+      );
+
+      expect(result).toMatchObject({ ok: true });
+      const payload = spawned(invoke);
+      const ids = [...String(payload.command).matchAll(/--session-id '?([\w-]+)'?/g)].map(
+        (m) => m[1]
+      );
+      expect(ids).toEqual([payload.agentSessionId]);
+      expect(payload.command).toMatch(/ --no-banner$/);
+      expect(payload.command).not.toContain("--continue");
+    });
+  });
+
   it("records a headless Vibe run's model where its command selects it (#15569)", async () => {
     const { deps, invoke, store } = launchDeps();
 
@@ -810,25 +988,113 @@ describe("an Assistant reopening one exact conversation with no frontend (#16753
 });
 
 describe("agent.listAvailable with no frontend", () => {
+  /** A host check that observed every registered agent, as one does. */
+  const everyAgent = (states: Record<string, AgentAvailabilityState>) => ({
+    ...Object.fromEntries(
+      listedAgentIds(getEffectiveRegistry()).map((id): [string, AgentAvailabilityState] => [
+        id,
+        "missing",
+      ])
+    ),
+    ...states,
+  });
+
   it("reports the registry with the host's own probe", async () => {
     const { deps } = makeDeps();
-    deps.agents.getAvailability = async () => ({ availability: { claude: "ready" }, live: true });
+    const getAvailability = vi.fn(async (_options?: { wait?: boolean }) => ({
+      availability: { claude: "ready" as const },
+      checkedAt: 5_000,
+    }));
+    deps.agents.getAvailability = getAvailability;
 
     const result = await executeViewlessAction(request("agent.listAvailable", undefined), deps);
 
-    const listing = (result as { result: { agents: Array<{ id: string; launchable?: boolean }> } })
-      .result;
+    // An ordinary listing waits for a first check when none has published.
+    expect(getAvailability).toHaveBeenCalledWith({ wait: true });
+
+    const listing = (
+      result as {
+        result: { checkedAt: number | null; agents: Array<{ id: string; launchable?: boolean }> };
+      }
+    ).result;
+    expect(listing.checkedAt).toBe(5_000);
+    expect(listing).not.toHaveProperty("recheckError");
     expect(listing.agents.find((agent) => agent.id === "claude")).toMatchObject({
       launchable: true,
       source: "built-in",
     });
   });
 
+  // #18466: the host's own check, started after the call.
+  it("waits for a recheck and reports what it found", async () => {
+    const { deps } = makeDeps();
+    let found: Awaited<ReturnType<typeof deps.agents.getAvailability>> = {
+      availability: everyAgent({}),
+      checkedAt: 5_000,
+    };
+    deps.agents.getAvailability = async () => found;
+    deps.agents.recheckAvailability = vi.fn(async () => {
+      await Promise.resolve();
+      found = { availability: everyAgent({ claude: "unauthenticated" }), checkedAt: 9_000 };
+    });
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: true }),
+      deps
+    );
+
+    expect(deps.agents.recheckAvailability).toHaveBeenCalledTimes(1);
+    expect((result as { result: unknown }).result).not.toHaveProperty("recheckError");
+    expect((result as { result: unknown }).result).toMatchObject({
+      checkedAt: 9_000,
+      agents: expect.arrayContaining([
+        expect.objectContaining({ id: "claude", installed: true, launchable: true }),
+      ]),
+    });
+  });
+
+  it("keeps the earlier result and its time when the recheck fails", async () => {
+    const { deps } = makeDeps();
+    const getAvailability = vi.fn(async (_options?: { wait?: boolean }) => ({
+      availability: { claude: "missing" as const },
+      checkedAt: 5_000,
+    }));
+    deps.agents.getAvailability = getAvailability;
+    deps.agents.recheckAvailability = async () => {
+      throw new Error("CLI detection isn't available");
+    };
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: true }),
+      deps
+    );
+
+    expect((result as { result: unknown }).result).toMatchObject({
+      recheckError: "CLI detection isn't available",
+      checkedAt: 5_000,
+    });
+    // A first check would be the one the recheck gave up on.
+    expect(getAvailability).toHaveBeenCalledWith({ wait: false });
+  });
+
+  it("refuses a recheck that isn't a boolean", async () => {
+    const { deps } = makeDeps();
+    deps.agents.recheckAvailability = vi.fn(async () => {});
+
+    const result = await executeViewlessAction(
+      request("agent.listAvailable", { recheck: "yes" }),
+      deps
+    );
+
+    expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(deps.agents.recheckAvailability).not.toHaveBeenCalled();
+  });
+
   it("reports this machine's toolbar pins, not the agent settings (#14702)", async () => {
     const { deps } = makeDeps();
     deps.agents.getAvailability = async () => ({
       availability: { claude: "ready", gemini: "missing", codex: "ready" },
-      live: true,
+      checkedAt: 5_000,
     });
     deps.agents.getToolbarPins = async () => ({ gemini: true, codex: false });
 

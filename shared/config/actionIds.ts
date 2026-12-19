@@ -1,3 +1,5 @@
+import type { BuiltInKeyAction } from "../types/keymap.js";
+
 // Single source of truth for built-in action IDs registered at runtime.
 // Adding an action: append to this array + add the definition in a register*() function.
 //
@@ -586,6 +588,7 @@ export const BUILT_IN_ACTION_IDS = [
   "help.openCommandsFolder",
   "help.newSessionWithAgent",
   "help.replaceGlobalAssistant",
+  "help.handGlobalCoordination",
   "help.resumeGlobalConversation",
   "help.resumePastSession",
 
@@ -593,6 +596,7 @@ export const BUILT_IN_ACTION_IDS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
 
@@ -606,6 +610,7 @@ export const BUILT_IN_ACTION_IDS = [
   "host.status",
   "host.startAgentSignIn",
   "host.sshHostKeys",
+  "host.reviewTrash",
 
   // -- uiActions --
   "ui.sidebar.resetWidth",
@@ -664,7 +669,7 @@ export type BuiltInRuntimeActionId = (typeof BUILT_IN_ACTION_IDS)[number];
 // fleet command relays) can never be dispatched from a plugin contribution — the
 // host refuses the dispatch at runtime. A contribution wired to one of these
 // paints a button that is dead on arrival, so the manifest validator rejects it
-// at authoring time. `satisfies readonly BuiltInRuntimeActionId[]` is a
+// at authoring time. The `satisfies` on the list is a
 // compile-time drift guard: renaming or removing any of these built-ins breaks
 // the build instead of silently leaving a stale entry here (#8341).
 export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
@@ -690,6 +695,8 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "terminal.paste",
   // Replays a person's own message from their pane (#16746).
   "terminal.resendLastMessage",
+  // Sends what a person dictated as their own message (#18528).
+  "voiceInput.stopAndSend",
   // Takes back a person's own close (#17107); a plugin closed nothing of theirs.
   "panel.undoClose",
   "project.runCheck",
@@ -755,10 +762,14 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   // Main-process only, keyed on what the caller's MCP credential created
   // (#15737): a plugin dispatch created no worktree to retire.
   "worktree.retireOwned",
+  // The person's click on a usage-limit notice (#18510): which session
+  // coordinates is theirs to choose, never a plugin's.
+  "help.handGlobalCoordination",
   // Main-process only, for an assistant caller: a plugin is no assistant (#13496).
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // Main-process only, for one of this machine's own assistants (#13493).
@@ -771,6 +782,7 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   "host.status",
   "host.startAgentSignIn",
   "host.sshHostKeys",
+  "host.reviewTrash",
   // Replays the user's last action as a keybinding, which would carry a plugin
   // past every other entry in this list (#13494).
   "action.repeatLast",
@@ -784,4 +796,4 @@ export const DENY_PLUGIN_DISPATCH_ACTION_IDS = [
   // Makes credential folders and changes what later launches sign in as; the
   // person ticks each one in a dialog a plugin dispatch never raises (#17079).
   "agent.addAccount",
-] as const satisfies readonly BuiltInRuntimeActionId[];
+] as const satisfies readonly (BuiltInRuntimeActionId | BuiltInKeyAction)[];

@@ -254,6 +254,9 @@ function liveEntry(input: {
       typeof terminal?.lastStateChange === "number" && terminal.lastStateChange > 0
         ? terminal.lastStateChange
         : null,
+    ...(terminal?.usageLimitObservedAt !== undefined
+      ? { usageLimitObservedAt: terminal.usageLimitObservedAt }
+      : {}),
     label: cutAgentLabel(terminal?.title ?? terminal?.lastObservedTitle),
     attached: input.attached,
     handback: terminal?.lastHandback

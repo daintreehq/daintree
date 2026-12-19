@@ -84,7 +84,7 @@ function makeContext(active: MockDroppable, droppables: MockDroppable[]): Getter
 
   // Single boundary cast into the dnd-kit getter arg shape — the mock provides
   // exactly the fields the resolvers touch, not the full SensorContext surface.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test mock intentionally narrows to the resolver-read subset of SensorContext
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test mock intentionally narrows to the resolver-read subset of SensorContext
   return {
     active: active.id,
     currentCoordinates: { x: 0, y: 0 },

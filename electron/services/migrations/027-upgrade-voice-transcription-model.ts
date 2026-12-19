@@ -14,7 +14,8 @@ export const migration027: Migration = {
     "Migrate voice transcription model to gpt-live-transcribe (retires gpt-realtime-whisper)",
   up: (store) => {
     const voiceInput = store.get("voiceInput") as
-      { transcriptionModel?: string; [key: string]: unknown } | undefined;
+      | { transcriptionModel?: string; [key: string]: unknown }
+      | undefined;
 
     if (!voiceInput) {
       console.log("[Migration 027] No voiceInput settings found, skipping");

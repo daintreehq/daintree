@@ -135,6 +135,24 @@ export function summarizeRestoreProvenance(panel: {
   };
 }
 
+/**
+ * Whether a pane is still held as a global close's guard says (#18406): held
+ * for the same reason by the same restore, read the way its listing reported
+ * it. A pane started since has no hold, and one held again by a later restore
+ * has another time.
+ */
+export function isHeldAsGuarded(
+  panel: { restoreProvenance?: unknown; restoreRecovery?: unknown },
+  guard: { reason: string; restoredAt: number }
+): boolean {
+  const restored = summarizeRestoreProvenance(panel);
+  return (
+    restored?.disposition === "held" &&
+    restored.heldReason === guard.reason &&
+    restored.at === guard.restoredAt
+  );
+}
+
 /** `{ restored }` for a pane restore rebuilt, `{}` otherwise — for spreading into a listing row. */
 export function restoredField(panel: { restoreProvenance?: unknown; restoreRecovery?: unknown }): {
   restored?: RestoredSummary;

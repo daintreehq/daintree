@@ -268,8 +268,9 @@ describe("ErrorBoundary", () => {
       hasSeenPrompt: true,
     });
     const electron = getElectronMock();
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion, @typescript-eslint/no-explicit-any
-    (electron.system.getReportEnrichment as any).mockResolvedValue({
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const getReportEnrichment = electron.system.getReportEnrichment as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    getReportEnrichment.mockResolvedValue({
       systemInfo: "App: 1.2.3 | Electron: 41.0.0",
       recentActions: [
         {
@@ -318,8 +319,8 @@ describe("ErrorBoundary", () => {
       hasSeenPrompt: true,
     });
     const electron = getElectronMock();
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion, @typescript-eslint/no-explicit-any
-    (electron.system.getReportEnrichment as any).mockRejectedValue(new Error("ipc boom"));
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    (electron.system.getReportEnrichment as any).mockRejectedValue(new Error("ipc boom")); // eslint-disable-line @typescript-eslint/no-explicit-any
 
     render(
       <ErrorBoundary variant="section">
@@ -371,7 +372,7 @@ describe("ErrorBoundary", () => {
 
     const electron = getElectronMock();
     expect(electron.clipboard?.writeText).toHaveBeenCalledTimes(1);
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const clipboardArg = electron.clipboard!.writeText.mock.calls[0]![0] as string;
     expect(clipboardArg).toContain("**Component:**");
     expect(clipboardArg).toContain("Component blew up");
@@ -405,8 +406,8 @@ describe("ErrorBoundary", () => {
 
   it("still opens the stub URL when clipboard write fails", async () => {
     const electron = getElectronMock();
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion, @typescript-eslint/no-explicit-any
-    (electron.clipboard!.writeText as any).mockRejectedValue(new Error("clipboard busy"));
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    (electron.clipboard!.writeText as any).mockRejectedValue(new Error("clipboard busy")); // eslint-disable-line @typescript-eslint/no-explicit-any
 
     function ThrowGiantStack(): React.ReactElement {
       const error = new Error("Component blew up");

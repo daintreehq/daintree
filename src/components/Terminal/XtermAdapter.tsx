@@ -57,6 +57,8 @@ import { noteOsc52Gesture } from "@/services/terminal/osc52";
 import type { TerminalFocusTarget } from "./terminalFocus";
 import { isStagedConfirmation } from "@/services/actions/confirmationStaged";
 import { resolveInteractiveActionId } from "@/services/actions/resolveInteractiveActionId";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { pasteFrom, writerOfEvent } from "@/services/terminal/typedInputWriter";
 
 export interface XtermAdapterProps {
   terminalId: string;
@@ -345,8 +347,11 @@ export function XtermAdapter({
 
     if (width < MIN_CONTAINER_SIZE || height < MIN_CONTAINER_SIZE) return;
 
+    // A mount or a return to view, not a person resizing: the controller
+    // holds the grid while output written for the old one is unparsed.
     const dims = peekTerminalService()?.resize(terminalId, width, height, {
       immediate: true,
+      automatic: true,
     });
     if (dims) {
       prevDimensionsRef.current = dims;
@@ -433,7 +438,7 @@ export function XtermAdapter({
           event.preventDefault();
           event.stopPropagation();
           if (!managed.isInputLocked) {
-            writeTerminalInputOrFleet(terminalId, sequence);
+            writeTerminalInputOrFleet(terminalId, sequence, writerOfEvent(event));
             // `return false` bypasses xterm's onData, so the listener-installed
             // input tracking is replicated here (#8255). The payload stays empty
             // on purpose: a cursor jump composes no text, and a non-empty one
@@ -452,13 +457,13 @@ export function XtermAdapter({
         // with no text gets the image route the DOM paste event takes on
         // macOS, so a screenshot arrives as a path. Text goes first because a
         // copy that carries both (spreadsheet cells, rich text) means the text.
-        const pasteFromClipboard = () => {
+        const pasteFromClipboard = (writer: TerminalInputWriter | undefined) => {
           void navigator.clipboard
             .readText()
             .then((text) => {
               if (managed.isInputLocked) return;
               if (text) {
-                managed.terminal.paste(text);
+                pasteFrom(managed.terminal, text, writer);
                 return;
               }
               const pasteImage = getClipboardImagePaster(terminalId);
@@ -605,7 +610,7 @@ export function XtermAdapter({
                   imagePasteInFlight = false;
                   if (outcome !== "empty" || managed.isInputLocked) return;
                   const literalNext = "\x16";
-                  writeTerminalInputOrFleet(terminalId, literalNext);
+                  writeTerminalInputOrFleet(terminalId, literalNext, writerOfEvent(event));
                   service.notifyUserInput(terminalId);
                   stableOnInput(literalNext);
                 });
@@ -629,11 +634,11 @@ export function XtermAdapter({
                 .then((text) => {
                   if (managed.isInputLocked) return;
                   if (text) {
-                    managed.terminal.paste(text);
+                    pasteFrom(managed.terminal, text, writerOfEvent(event));
                     return;
                   }
                   const literalNext = "\x16";
-                  writeTerminalInputOrFleet(terminalId, literalNext);
+                  writeTerminalInputOrFleet(terminalId, literalNext, writerOfEvent(event));
                   service.notifyUserInput(terminalId);
                   stableOnInput(literalNext);
                 });
@@ -677,7 +682,7 @@ export function XtermAdapter({
             event.stopPropagation();
             // terminal.paste() follows the normal typed-input path (onData →
             // PTY + input accounting) and applies bracketed-paste wrapping.
-            if (!managed.isInputLocked) pasteFromClipboard();
+            if (!managed.isInputLocked) pasteFromClipboard(writerOfEvent(event));
             return false;
           }
 
@@ -759,7 +764,7 @@ export function XtermAdapter({
               const softNewline = getSoftNewlineSequence(
                 detectedAgentIdRef.current ?? launchAgentIdRef.current
               );
-              writeTerminalInputOrFleet(terminalId, softNewline);
+              writeTerminalInputOrFleet(terminalId, softNewline, writerOfEvent(event));
               service.notifyUserInput(terminalId);
               stableOnInput(softNewline);
             }
@@ -777,7 +782,7 @@ export function XtermAdapter({
             event.stopPropagation();
             if (event.type === "keydown" && !managed.isInputLocked) {
               const submit = "\r";
-              writeTerminalInputOrFleet(terminalId, submit);
+              writeTerminalInputOrFleet(terminalId, submit, writerOfEvent(event));
               service.notifyUserInput(terminalId);
               // Typed here by the user: what it sets going is their own doing.
               reportCanopySent(terminalId);
@@ -1022,6 +1027,7 @@ export function XtermAdapter({
           if (rect.width >= MIN_CONTAINER_SIZE && rect.height >= MIN_CONTAINER_SIZE) {
             const dims = peekTerminalService()?.resize(terminalId, rect.width, rect.height, {
               immediate: true,
+              automatic: true,
             });
             if (dims) {
               prevDimensionsRef.current = dims;

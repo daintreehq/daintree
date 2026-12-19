@@ -320,10 +320,12 @@ export class GitFileWatcher {
   private readonly onChange: () => void;
   private readonly onGitConfigChanged: (() => void) | undefined;
   private readonly onWorktreeFilesChanged:
-    ((affectedDirs: readonly string[] | null, pathMembershipChanged: boolean) => void) | undefined;
+    | ((affectedDirs: readonly string[] | null, pathMembershipChanged: boolean) => void)
+    | undefined;
   private readonly onPathMembershipChanged: (() => void) | undefined;
   private readonly onWatchExclusionsChanged:
-    ((exclusions: WorktreeWatchExclusions) => void) | undefined;
+    | ((exclusions: WorktreeWatchExclusions) => void)
+    | undefined;
   /** Set when the current (unflushed) burst touched `.git/config`. */
   private gitConfigChangePending = false;
   /** Set when the current git-internal burst may have moved path membership. */

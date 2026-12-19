@@ -75,8 +75,14 @@ import { AppError } from "../../../utils/errorTypes.js";
 import { UNBOUND_PLUGIN_HOST_BINDING } from "../../../../shared/types/plugin.js";
 import type {
   PluginHostBinding,
+  PluginTerminalInputEvent,
   PluginTerminalLifecycleEvent,
 } from "../../../../shared/types/plugin.js";
+import {
+  isTerminalInputObserved,
+  publishTerminalInput,
+  type TerminalInputObservation,
+} from "../../pty/terminalInputFeed.js";
 import type { TerminalLifecycleObservation } from "../../../../shared/utils/pluginTerminalLifecycle.js";
 import type { WorktreeSnapshot } from "../../../../shared/types/workspace-host.js";
 import type { LoadedPlugin } from "../PluginServiceTypes.js";
@@ -1232,7 +1238,10 @@ describe("createHost sendToActiveAgent", () => {
 
     await host.sendToActiveAgent("hello");
 
-    expect(pty.stage).toHaveBeenCalledWith("term-a", "hello");
+    expect(pty.stage).toHaveBeenCalledWith("term-a", "hello", {
+      source: "plugin",
+      principal: "acme",
+    });
     expect(pty.getActiveProjectId).not.toHaveBeenCalled();
   });
 
@@ -1271,7 +1280,18 @@ describe("createHost sendToActiveAgent", () => {
 
     await host.sendToActiveAgent("hello", { submit: true });
 
-    expect(pty.submit).toHaveBeenCalledWith("term-b", "hello");
+    expect(pty.submit).toHaveBeenCalledWith(
+      "term-b",
+      "hello",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: "plugin", principal: "acme" }
+    );
   });
 
   // A waiting assistant scores above a working grid agent, so ranking alone
@@ -1300,7 +1320,13 @@ describe("createHost sendToActiveAgent", () => {
 
     const other = method === "stage" ? pty.submit : pty.stage;
     expect(pty[method]).toHaveBeenCalledTimes(1);
-    expect(pty[method]).toHaveBeenCalledWith("term-grid", "hello");
+    // Its sender is the last slot of either call (#18528).
+    const sender = { source: "plugin", principal: "acme" };
+    expect(pty[method].mock.calls[0]).toEqual(
+      method === "stage"
+        ? ["term-grid", "hello", sender]
+        : ["term-grid", "hello", ...Array(7).fill(undefined), sender]
+    );
     expect(other).not.toHaveBeenCalled();
   });
 
@@ -1619,6 +1645,175 @@ describe("createHost onDidWake (#12175)", () => {
     revoke();
 
     expect(() => host.onDidWake(vi.fn())).toThrow(/onDidWake/);
+  });
+});
+
+describe("createHost onDidReceiveTerminalInput (#18528)", () => {
+  const CAPABILITY = "terminal:input-provenance";
+  const input = (overrides: Partial<TerminalInputObservation> = {}): TerminalInputObservation => ({
+    terminalId: "term-a",
+    projectId: PROJECT_A,
+    input: { kind: "submit", writer: { source: "person" }, at: 1 },
+    ...overrides,
+  });
+
+  function makeInputHarness() {
+    const h = makeHarness();
+    h.deps.declaredCapabilities = () => new Set([CAPABILITY]);
+    return h;
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("delivers every write in order with its sender, and unknown for one nobody claimed", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const received: PluginTerminalInputEvent[] = [];
+    const dispose = await host.onDidReceiveTerminalInput((event) => received.push(event));
+
+    publishTerminalInput(input());
+    publishTerminalInput(
+      input({ input: { kind: "paste", writer: { source: "assistant", principal: "abc" }, at: 2 } })
+    );
+    publishTerminalInput(input({ input: { kind: "submit", at: 3 } }));
+    dispose();
+
+    expect(received).toEqual([
+      {
+        terminalId: "term-a",
+        workspaceId: PROJECT_A,
+        kind: "submit",
+        source: "person",
+        timestamp: 1,
+      },
+      {
+        terminalId: "term-a",
+        workspaceId: PROJECT_A,
+        kind: "paste",
+        source: "assistant",
+        principal: "abc",
+        timestamp: 2,
+      },
+      {
+        terminalId: "term-a",
+        workspaceId: PROJECT_A,
+        kind: "submit",
+        source: "unknown",
+        timestamp: 3,
+      },
+    ]);
+    expect(received.every((event) => Object.isFrozen(event))).toBe(true);
+  });
+
+  it("tells a project plugin only about its own project, failing closed", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const callback = vi.fn();
+    const dispose = await host.onDidReceiveTerminalInput(callback);
+
+    publishTerminalInput(input({ projectId: "project-b" }));
+    publishTerminalInput(input({ projectId: null }));
+    expect(callback).not.toHaveBeenCalled();
+    publishTerminalInput(input());
+    dispose();
+
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it("says an Enter met a dialog only to a plugin that may also read agent state (#18538)", async () => {
+    const h = makeInputHarness();
+    let capabilities = new Set<string>([CAPABILITY, "agent:read"]);
+    h.deps.declaredCapabilities = () => capabilities as never;
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const received: PluginTerminalInputEvent[] = [];
+    const dispose = await host.onDidReceiveTerminalInput((event) => received.push(event));
+    const onDialog = input({
+      input: { kind: "submit", writer: { source: "person" }, dialogBeforeWrite: true, at: 1 },
+    });
+
+    publishTerminalInput(onDialog);
+    publishTerminalInput(input());
+    capabilities = new Set([CAPABILITY]);
+    publishTerminalInput(onDialog);
+    dispose();
+
+    const base = { terminalId: "term-a", workspaceId: PROJECT_A, kind: "submit", source: "person" };
+    expect(received).toEqual([
+      { ...base, dialogBeforeWrite: true, timestamp: 1 },
+      { ...base, timestamp: 1 },
+      { ...base, timestamp: 1 },
+    ]);
+  });
+
+  it("is not opened by agent:read or terminal:read", () => {
+    const h = makeHarness();
+    h.deps.declaredCapabilities = () => new Set(["agent:read", "terminal:read"]);
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+
+    expect(() => host.onDidReceiveTerminalInput(vi.fn())).toThrow(
+      /PERMISSION_REQUIRED.*terminal:input-provenance/
+    );
+    expect(isTerminalInputObserved()).toBe(false);
+  });
+
+  it("stops the feed with its last listener, whether disposed or cleaned up at unload", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const callback = vi.fn();
+    const other = vi.fn();
+    const dispose = await host.onDidReceiveTerminalInput(callback);
+    await host.onDidReceiveTerminalInput(other);
+    expect(isTerminalInputObserved()).toBe(true);
+
+    dispose();
+    dispose();
+    expect(isTerminalInputObserved()).toBe(true);
+    publishTerminalInput(input());
+    expect(callback).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
+    for (const cleanup of [...(h.deps.pluginEventCleanups.get(PLUGIN_ID) ?? [])]) cleanup();
+
+    expect(isTerminalInputObserved()).toBe(false);
+    publishTerminalInput(input());
+    expect(callback).not.toHaveBeenCalled();
+    expect(other).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a replaced plugin instance nothing more", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    const callback = vi.fn();
+    const dispose = await host.onDidReceiveTerminalInput(callback);
+    h.plugins.set(PLUGIN_ID, fakePlugin());
+
+    publishTerminalInput(input());
+    dispose();
+
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("drops a listener that throws three times running, and with it the feed", async () => {
+    const h = makeInputHarness();
+    const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const callback = vi.fn(() => {
+      throw new Error("plugin boom");
+    });
+    await host.onDidReceiveTerminalInput(callback);
+
+    for (let i = 0; i < 4; i++) publishTerminalInput(input());
+
+    expect(callback).toHaveBeenCalledTimes(3);
+    expect(isTerminalInputObserved()).toBe(false);
+  });
+
+  it("throws once the host is revoked", () => {
+    const h = makeInputHarness();
+    const { host, revoke } = createHost(h.deps, PLUGIN_ID, BOUND);
+    revoke();
+
+    expect(() => host.onDidReceiveTerminalInput(vi.fn())).toThrow(/onDidReceiveTerminalInput/);
   });
 });
 

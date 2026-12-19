@@ -132,7 +132,7 @@ describe("useOverflowBadgeSeverity", () => {
     );
     expect(renderHook(() => useOverflowBadgeSeverity(["canopy"], 0, 0)).result.current).toBeNull();
     expect(
-      renderHook(() => useOverflowBadgeSeverity(["copy-tree"], 0, 2)).result.current
+      renderHook(() => useOverflowBadgeSeverity(["resume-sessions"], 0, 2)).result.current
     ).toBeNull();
   });
 
@@ -141,7 +141,7 @@ describe("useOverflowBadgeSeverity", () => {
       renderHook(() => useOverflowBadgeSeverity(ids, 0, 0, false, false, waiting)).result.current;
     expect(severity(["decisions-inbox"], 2)).toBe("waiting");
     expect(severity(["decisions-inbox"], 0)).toBeNull();
-    expect(severity(["copy-tree"], 2)).toBeNull();
+    expect(severity(["resume-sessions"], 2)).toBeNull();
 
     // One array across renders, as the toolbar holds it, so only the store's change can move the result.
     const folded: Parameters<typeof useOverflowBadgeSeverity>[0] = ["decisions-inbox"];
@@ -167,7 +167,7 @@ describe("useOverflowBadgeSeverity", () => {
     expect(severity(["decisions-inbox"], 0, 1)).toBe("warning");
     // One mark on the trigger: a question to answer outranks the warning.
     expect(severity(["decisions-inbox"], 2, 1)).toBe("waiting");
-    expect(severity(["copy-tree"], 0, 1)).toBeNull();
+    expect(severity(["resume-sessions"], 0, 1)).toBeNull();
 
     const folded: Parameters<typeof useOverflowBadgeSeverity>[0] = ["decisions-inbox"];
     const mounted = renderHook(() => useOverflowBadgeSeverity(folded, 0, 0, false, false, 0, 1));
@@ -317,7 +317,7 @@ describe("useOverflowBadgeSeverity", () => {
   });
 
   it("returns info when launcher is overflowed and a launchable agent is unseen", () => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     mockAvailability = { claude: "ready" } as unknown as CliAvailability;
     mockSeenAgentIds = ["codex"];
     const { result } = renderHook(() => useOverflowBadgeSeverity(["launcher"], 0));
@@ -325,7 +325,7 @@ describe("useOverflowBadgeSeverity", () => {
   });
 
   it("returns null for launcher when every launchable agent has been seen", () => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     mockAvailability = { claude: "ready" } as unknown as CliAvailability;
     mockSeenAgentIds = ["claude"];
     const { result } = renderHook(() => useOverflowBadgeSeverity(["launcher"], 0));
@@ -334,7 +334,7 @@ describe("useOverflowBadgeSeverity", () => {
 
   it("returns null for launcher when onboarding has not yet loaded", () => {
     mockOnboardingLoaded = false;
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     mockAvailability = { claude: "ready" } as unknown as CliAvailability;
     mockSeenAgentIds = [];
     const { result } = renderHook(() => useOverflowBadgeSeverity(["launcher"], 0));
@@ -342,7 +342,7 @@ describe("useOverflowBadgeSeverity", () => {
   });
 
   it("ignores unlaunchable agents when computing launcher discovery", () => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     mockAvailability = {
       claude: "missing" as AgentAvailabilityState,
     } as unknown as CliAvailability;
@@ -374,7 +374,7 @@ describe("useOverflowBadgeSeverity", () => {
 
   it("ignores unknown ids without crashing", () => {
     const { result } = renderHook(() =>
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       useOverflowBadgeSeverity(["plugin.acme.unknown" as never], 0)
     );
     expect(result.current).toBeNull();

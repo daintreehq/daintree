@@ -1237,7 +1237,8 @@ skipRevealDescribe("Resilience: skipped-terminal reveal (screen first vs full hi
     const otherId = await currentProjectIdOf(otherPage);
     await app.evaluate(() => {
       const force = (globalThis as Record<string, unknown>).__daintreeForceResourceProfile as
-        ((profile: string) => void) | undefined;
+        | ((profile: string) => void)
+        | undefined;
       if (!force) throw new Error("launch with DAINTREE_E2E_FAULT_MODE=1");
       force("efficiency");
     });

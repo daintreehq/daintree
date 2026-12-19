@@ -96,14 +96,14 @@ describe("toolbarPreferencesStore", () => {
     it("hides button via pinnedButtons map without removing from ordering array", async () => {
       const store = await loadStore();
       const { layout } = store.getState();
-      expect(layout.rightButtons).toContain("copy-tree");
-      expect(layout.pinnedButtons["copy-tree"]).toBeUndefined();
+      expect(layout.rightButtons).toContain("notification-center");
+      expect(layout.pinnedButtons["notification-center"]).toBeUndefined();
 
-      store.getState().toggleButtonVisibility("copy-tree", "right");
+      store.getState().toggleButtonVisibility("notification-center", "right");
 
       const updated = store.getState();
-      expect(updated.layout.pinnedButtons["copy-tree"]).toBe(false);
-      expect(updated.layout.rightButtons).toContain("copy-tree");
+      expect(updated.layout.pinnedButtons["notification-center"]).toBe(false);
+      expect(updated.layout.rightButtons).toContain("notification-center");
     });
 
     it("does not modify leftButtons or rightButtons arrays", async () => {
@@ -293,19 +293,19 @@ describe("toolbarPreferencesStore", () => {
 
     it("never touches built-in (non-plugin) keys", async () => {
       const store = await loadStore();
-      store.getState().toggleButtonVisibility("copy-tree", "right");
+      store.getState().toggleButtonVisibility("notification-center", "right");
       store.getState().toggleButtonVisibility("acme.foo.gone" as AnyToolbarButtonId, "right");
 
       store.getState().sweepStalePluginPinnedButtons([]);
 
       const { pinnedButtons } = store.getState().layout;
-      expect(pinnedButtons["copy-tree"]).toBe(false);
+      expect(pinnedButtons["notification-center"]).toBe(false);
       expect(pinnedButtons["acme.foo.gone"]).toBeUndefined();
     });
 
     it("is a no-op (preserves layout reference) when nothing is stale", async () => {
       const store = await loadStore();
-      store.getState().toggleButtonVisibility("copy-tree", "right");
+      store.getState().toggleButtonVisibility("notification-center", "right");
       const layoutBefore = store.getState().layout;
 
       store.getState().sweepStalePluginPinnedButtons([]);
@@ -469,11 +469,11 @@ describe("toolbarPreferencesStore", () => {
   describe("moveButton preserves pinnedButtons", () => {
     it("does not lose pinnedButtons when reordering", async () => {
       const store = await loadStore();
-      store.getState().toggleButtonVisibility("copy-tree", "right");
-      expect(store.getState().layout.pinnedButtons["copy-tree"]).toBe(false);
+      store.getState().toggleButtonVisibility("notification-center", "right");
+      expect(store.getState().layout.pinnedButtons["notification-center"]).toBe(false);
 
       store.getState().moveButton("settings", "right", "right", 0);
-      expect(store.getState().layout.pinnedButtons["copy-tree"]).toBe(false);
+      expect(store.getState().layout.pinnedButtons["notification-center"]).toBe(false);
     });
   });
 
@@ -494,7 +494,7 @@ describe("toolbarPreferencesStore", () => {
       const store = await loadStore();
       const defaults = { ...store.getState().layout };
 
-      store.getState().toggleButtonVisibility("copy-tree", "right");
+      store.getState().toggleButtonVisibility("notification-center", "right");
       store.getState().toggleButtonVisibility("terminal", "left");
       store.getState().setLeftButtons([...store.getState().layout.leftButtons].reverse());
 
@@ -511,8 +511,8 @@ describe("toolbarPreferencesStore", () => {
         {
           layout: {
             leftButtons: ["terminal", "browser", "dev-server"],
-            rightButtons: ["github-stats", "settings", "copy-tree"],
-            hiddenButtons: ["terminal", "github-stats", "copy-tree"],
+            rightButtons: ["github-stats", "settings", "notification-center"],
+            hiddenButtons: ["terminal", "github-stats", "notification-center"],
           },
           launcher: { alwaysShowDevServer: false },
         },
@@ -524,7 +524,7 @@ describe("toolbarPreferencesStore", () => {
       expect(store.getState().layout.pinnedButtons).toEqual({
         terminal: false,
         "forge-stats": false,
-        "copy-tree": false,
+        "notification-center": false,
       });
     });
 
@@ -533,7 +533,7 @@ describe("toolbarPreferencesStore", () => {
         {
           layout: {
             leftButtons: ["terminal"],
-            rightButtons: ["copy-tree", "settings"],
+            rightButtons: ["notification-center", "settings"],
             hiddenButtons: ["browser"],
           },
           launcher: { alwaysShowDevServer: false },
@@ -588,7 +588,7 @@ describe("toolbarPreferencesStore", () => {
         {
           layout: {
             leftButtons: ["terminal", "browser"],
-            rightButtons: ["copy-tree", "command-palette", "settings"],
+            rightButtons: ["notification-center", "command-palette", "settings"],
             pinnedButtons: {},
           },
           launcher: { alwaysShowDevServer: false },
@@ -608,7 +608,7 @@ describe("toolbarPreferencesStore", () => {
         {
           layout: {
             leftButtons: ["terminal", "browser"],
-            rightButtons: ["copy-tree", "settings"],
+            rightButtons: ["notification-center", "settings"],
             hiddenButtons: [],
           },
           launcher: { alwaysShowDevServer: false },
@@ -633,7 +633,7 @@ describe("toolbarPreferencesStore", () => {
         {
           layout: {
             leftButtons: ["terminal", "browser"],
-            rightButtons: ["copy-tree", "settings"],
+            rightButtons: ["notification-center", "settings"],
             hiddenButtons: ["command-palette"],
           },
           launcher: { alwaysShowDevServer: false },
@@ -758,7 +758,7 @@ describe("toolbarPreferencesStore", () => {
             layout: {
               leftButtons: ["agent-tray", "claude", "gemini", "terminal"],
               rightButtons: ["settings"],
-              hiddenButtons: ["claude", "copy-tree", "gemini"],
+              hiddenButtons: ["claude", "notification-center", "gemini"],
             },
             launcher: { alwaysShowDevServer: false },
           },
@@ -769,7 +769,7 @@ describe("toolbarPreferencesStore", () => {
       const store = await loadStore();
       const { layout } = store.getState();
       // Agent IDs stripped at v5, then v8 converts the remainder to a map.
-      expect(layout.pinnedButtons).toEqual({ "copy-tree": false });
+      expect(layout.pinnedButtons).toEqual({ "notification-center": false });
       // Ordering arrays untouched.
       expect(layout.leftButtons).toContain("claude");
       expect(layout.leftButtons).toContain("gemini");
@@ -793,7 +793,7 @@ describe("toolbarPreferencesStore", () => {
                 "copilot",
                 "crush",
                 "amp",
-                "copy-tree",
+                "notification-center",
               ],
             },
             launcher: { alwaysShowDevServer: false },
@@ -805,7 +805,7 @@ describe("toolbarPreferencesStore", () => {
       const store = await loadStore();
       // All built-in agent IDs stripped; non-agent entry survives into pinnedButtons.
       expect(store.getState().layout.pinnedButtons).toEqual({
-        "copy-tree": false,
+        "notification-center": false,
       });
     });
 
@@ -884,25 +884,31 @@ describe("toolbarPreferencesStore", () => {
     it("sanitizeButtonList strips assistant-toggle when set via setRightButtons", async () => {
       const store = await loadStore();
 
-      store.getState().setRightButtons(["settings", "assistant-toggle" as never, "copy-tree"]);
+      store
+        .getState()
+        .setRightButtons(["settings", "assistant-toggle" as never, "notification-center"]);
 
       const { layout } = store.getState();
       expect(layout.rightButtons).not.toContain("assistant-toggle");
       expect(layout.rightButtons).toContain("settings");
-      expect(layout.rightButtons).toContain("copy-tree");
+      expect(layout.rightButtons).toContain("notification-center");
     });
 
     it("sanitizeButtonList dedupes repeated ids when set via setRightButtons (#10937)", async () => {
       const store = await loadStore();
 
-      store.getState().setRightButtons(["settings", "forge-stats", "forge-stats", "copy-tree"]);
+      store
+        .getState()
+        .setRightButtons(["settings", "forge-stats", "forge-stats", "notification-center"]);
 
       const { rightButtons } = store.getState().layout;
       expect(rightButtons.filter((id) => id === "forge-stats")).toHaveLength(1);
       // Non-duplicated ids all survive, in first-occurrence order.
-      expect(rightButtons).toContain("copy-tree");
+      expect(rightButtons).toContain("notification-center");
       expect(rightButtons.indexOf("settings")).toBeLessThan(rightButtons.indexOf("forge-stats"));
-      expect(rightButtons.indexOf("forge-stats")).toBeLessThan(rightButtons.indexOf("copy-tree"));
+      expect(rightButtons.indexOf("forge-stats")).toBeLessThan(
+        rightButtons.indexOf("notification-center")
+      );
     });
 
     it("migrates v0 state through all migrations", async () => {
@@ -946,8 +952,8 @@ describe("toolbarPreferencesStore", () => {
             state: {
               layout: {
                 leftButtons: ["agent-tray", "terminal", "browser"],
-                rightButtons: ["copy-tree", "settings"],
-                hiddenButtons: ["terminal", "copy-tree"],
+                rightButtons: ["notification-center", "settings"],
+                hiddenButtons: ["terminal", "notification-center"],
               },
               launcher: { alwaysShowDevServer: false },
             },
@@ -959,13 +965,13 @@ describe("toolbarPreferencesStore", () => {
         const { layout } = store.getState();
         expect(layout.pinnedButtons).toEqual({
           terminal: false,
-          "copy-tree": false,
+          "notification-center": false,
         });
         // The hidden array is dropped from the canonical shape.
         expect((layout as unknown as { hiddenButtons?: unknown }).hiddenButtons).toBeUndefined();
         // Ordering arrays untouched.
         expect(layout.leftButtons).toContain("terminal");
-        expect(layout.rightButtons).toContain("copy-tree");
+        expect(layout.rightButtons).toContain("notification-center");
       });
 
       it("preserves an existing pinnedButtons map and merges v7 hiddenButtons on top", async () => {
@@ -978,8 +984,8 @@ describe("toolbarPreferencesStore", () => {
             state: {
               layout: {
                 leftButtons: ["terminal"],
-                rightButtons: ["settings", "copy-tree"],
-                hiddenButtons: ["copy-tree"],
+                rightButtons: ["settings", "notification-center"],
+                hiddenButtons: ["notification-center"],
                 pinnedButtons: { terminal: true },
               },
               launcher: { alwaysShowDevServer: false },
@@ -991,7 +997,7 @@ describe("toolbarPreferencesStore", () => {
         const store = await loadStore();
         expect(store.getState().layout.pinnedButtons).toEqual({
           terminal: true,
-          "copy-tree": false,
+          "notification-center": false,
         });
       });
     });
@@ -1008,7 +1014,7 @@ describe("toolbarPreferencesStore", () => {
                 pinnedButtons: {
                   "plugin.acme.foo.btn": false,
                   "plugin.daintreehq.tool.opener": false,
-                  "copy-tree": false,
+                  "notification-center": false,
                 },
               },
               launcher: { alwaysShowDevServer: false },
@@ -1021,7 +1027,7 @@ describe("toolbarPreferencesStore", () => {
         const { pinnedButtons } = store.getState().layout;
         expect(pinnedButtons["acme.foo.btn"]).toBe(false);
         expect(pinnedButtons["daintreehq.tool.opener"]).toBe(false);
-        expect(pinnedButtons["copy-tree"]).toBe(false);
+        expect(pinnedButtons["notification-center"]).toBe(false);
         expect(pinnedButtons["plugin.acme.foo.btn"]).toBeUndefined();
         expect(pinnedButtons["plugin.daintreehq.tool.opener"]).toBeUndefined();
       });
@@ -1070,7 +1076,7 @@ describe("toolbarPreferencesStore", () => {
               layout: {
                 leftButtons: ["terminal", "github-stats"],
                 rightButtons: ["settings"],
-                pinnedButtons: { "github-stats": false, "copy-tree": false },
+                pinnedButtons: { "github-stats": false, "notification-center": false },
               },
               launcher: { alwaysShowDevServer: false },
             },
@@ -1083,7 +1089,7 @@ describe("toolbarPreferencesStore", () => {
         expect(leftButtons).toContain("forge-stats");
         expect(leftButtons).not.toContain("github-stats");
         expect(pinnedButtons["forge-stats"]).toBe(false);
-        expect(pinnedButtons["copy-tree"]).toBe(false);
+        expect(pinnedButtons["notification-center"]).toBe(false);
         expect(pinnedButtons).not.toHaveProperty("github-stats");
       });
 
@@ -1241,8 +1247,8 @@ describe("toolbarPreferencesStore", () => {
             state: {
               layout: {
                 leftButtons: ["browser", "terminal"],
-                rightButtons: ["copy-tree", "settings", "problems"],
-                pinnedButtons: { "copy-tree": false, terminal: true, "acme.tool": true },
+                rightButtons: ["notification-center", "settings", "problems"],
+                pinnedButtons: { "notification-center": false, terminal: true, "acme.tool": true },
               },
               launcher: { alwaysShowDevServer: true, defaultSelection: "browser" },
             },
@@ -1254,7 +1260,7 @@ describe("toolbarPreferencesStore", () => {
         const { pinnedButtons } = store.getState().layout;
         const { launcher } = store.getState();
         expect(pinnedButtons).toEqual({
-          "copy-tree": false,
+          "notification-center": false,
           terminal: true,
           "acme.tool": true,
         });
@@ -1295,7 +1301,11 @@ describe("toolbarPreferencesStore", () => {
               layout: {
                 leftButtons: ["terminal", "browser", "file-browser", "dev-server"],
                 rightButtons: ["settings"],
-                pinnedButtons: { "file-browser": false, "copy-tree": false, "acme.tool": true },
+                pinnedButtons: {
+                  "file-browser": false,
+                  "notification-center": false,
+                  "acme.tool": true,
+                },
               },
               launcher: { alwaysShowDevServer: false },
             },
@@ -1305,7 +1315,7 @@ describe("toolbarPreferencesStore", () => {
 
         const store = await loadStore();
         expect(store.getState().layout.pinnedButtons).toEqual({
-          "copy-tree": false,
+          "notification-center": false,
           "acme.tool": true,
         });
       });
@@ -1599,7 +1609,7 @@ describe("toolbarPreferencesStore", () => {
             layout: {
               leftButtons: ["terminal", "file-browser"],
               rightButtons: ["settings"],
-              pinnedButtons: { "copy-tree": false },
+              pinnedButtons: { "notification-center": false },
             },
             launcher: { alwaysShowDevServer: false },
           },
@@ -1608,7 +1618,7 @@ describe("toolbarPreferencesStore", () => {
       );
 
       const store = await loadStore();
-      expect(store.getState().layout.pinnedButtons).toEqual({ "copy-tree": false });
+      expect(store.getState().layout.pinnedButtons).toEqual({ "notification-center": false });
 
       storageMock.setItem(
         STORAGE_KEY,
@@ -1625,36 +1635,57 @@ describe("toolbarPreferencesStore", () => {
       expect(store.getState().layout.pinnedButtons).toEqual({});
     });
 
-    it.each([
-      [
-        "between buttons on the left",
-        ["terminal", "portal-toggle", "acme.thing"],
-        ["settings", "problems"],
-      ],
-      [
-        "ahead of a default on the left",
-        ["portal-toggle", "terminal", "acme.thing"],
-        ["settings", "problems"],
-      ],
-      [
-        "between buttons on the right",
-        ["terminal", "acme.thing"],
-        ["settings", "portal-toggle", "problems"],
-      ],
-    ])(
-      "drops a retired Portal toggle saved %s and in the pin map, closing the gap (#17256)",
-      async (_where, leftButtons, rightButtons) => {
-        const blob = (withPortal: boolean) => {
-          const live = (ids: string[]) =>
-            withPortal ? ids : ids.filter((id) => id !== "portal-toggle");
+    // The Portal toggle went with the dock (#17256); Copy context moved into
+    // the file browser's File tree options (#18514).
+    type RetiredCase = [
+      retired: string,
+      pinned: boolean,
+      where: string,
+      leftButtons: string[],
+      rightButtons: string[],
+    ];
+    it.each(
+      ["portal-toggle", "copy-tree"].flatMap((retired) =>
+        [true, false].flatMap((pinned): RetiredCase[] => [
+          [
+            retired,
+            pinned,
+            "between buttons on the left",
+            ["terminal", retired, "acme.thing"],
+            ["settings", "problems"],
+          ],
+          [
+            retired,
+            pinned,
+            "ahead of a default on the left",
+            [retired, "terminal", "acme.thing"],
+            ["settings", "problems"],
+          ],
+          [
+            retired,
+            pinned,
+            "between buttons on the right",
+            ["terminal", "acme.thing"],
+            ["settings", retired, "problems"],
+          ],
+        ])
+      )
+    )(
+      "drops retired %s (pinned %s) saved %s and in the pin map, closing the gap",
+      async (retired, pinned, _where, leftButtons, rightButtons) => {
+        // Guards the fixture: a row that left the id out would compare two
+        // identical blobs and prove nothing.
+        expect([...leftButtons, ...rightButtons]).toContain(retired);
+        const blob = (withRetired: boolean) => {
+          const live = (ids: string[]) => (withRetired ? ids : ids.filter((id) => id !== retired));
           return JSON.stringify({
             state: {
               layout: {
                 leftButtons: live(leftButtons),
                 rightButtons: live(rightButtons),
                 pinnedButtons: {
-                  ...(withPortal ? { "portal-toggle": true } : {}),
-                  "copy-tree": false,
+                  ...(withRetired ? { [retired]: pinned } : {}),
+                  "notification-center": false,
                   "acme.thing": true,
                 },
               },
@@ -1675,10 +1706,10 @@ describe("toolbarPreferencesStore", () => {
         expect(store.persist.hasHydrated()).toBe(true);
         expect(layout.leftButtons).toEqual(without.leftButtons);
         expect(layout.rightButtons).toEqual(without.rightButtons);
-        expect(layout.pinnedButtons).toEqual({ "copy-tree": false, "acme.thing": true });
+        expect(layout.pinnedButtons).toEqual({ "notification-center": false, "acme.thing": true });
 
-        store.getState().toggleButtonVisibility("copy-tree", "right");
-        expect(storageMock.getItem(STORAGE_KEY)).not.toContain("portal-toggle");
+        store.getState().toggleButtonVisibility("notification-center", "right");
+        expect(storageMock.getItem(STORAGE_KEY)).not.toContain(retired);
       }
     );
 
@@ -1686,7 +1717,7 @@ describe("toolbarPreferencesStore", () => {
       const blob = (leftButtons: unknown) =>
         JSON.stringify({
           state: {
-            layout: { leftButtons, pinnedButtons: { "copy-tree": false } },
+            layout: { leftButtons, pinnedButtons: { "notification-center": false } },
             launcher: { alwaysShowDevServer: true },
           },
           version: 14,
@@ -1700,7 +1731,7 @@ describe("toolbarPreferencesStore", () => {
 
       expect(store.persist.hasHydrated()).toBe(true);
       expect(store.getState().layout).toEqual(without.layout);
-      expect(store.getState().layout.pinnedButtons).toEqual({ "copy-tree": false });
+      expect(store.getState().layout.pinnedButtons).toEqual({ "notification-center": false });
       expect(store.getState().launcher.alwaysShowDevServer).toBe(true);
     });
 
@@ -1713,7 +1744,7 @@ describe("toolbarPreferencesStore", () => {
         const layout = {
           [bad]: "portal-toggle",
           [good]: [moved],
-          pinnedButtons: { "copy-tree": false },
+          pinnedButtons: { "notification-center": false },
         };
         storageMock.setItem(STORAGE_KEY, JSON.stringify({ state: { layout }, version: 14 }));
 
@@ -1722,11 +1753,11 @@ describe("toolbarPreferencesStore", () => {
         expect(store.persist.hasHydrated()).toBe(true);
         expect(store.getState().layout[good]).toContain(moved);
         expect(store.getState().layout[bad]).not.toContain(moved);
-        expect(store.getState().layout.pinnedButtons).toEqual({ "copy-tree": false });
+        expect(store.getState().layout.pinnedButtons).toEqual({ "notification-center": false });
       }
     );
 
-    it("drops a hidden Portal toggle carried through the v7→v8 pin migration (#17256)", async () => {
+    it("drops a hidden Portal toggle or Copy context carried through the v7→v8 pin migration (#17256, #18514)", async () => {
       storageMock.setItem(
         STORAGE_KEY,
         JSON.stringify({
@@ -1734,7 +1765,7 @@ describe("toolbarPreferencesStore", () => {
             layout: {
               leftButtons: ["terminal"],
               rightButtons: ["settings"],
-              hiddenButtons: ["portal-toggle", "copy-tree"],
+              hiddenButtons: ["portal-toggle", "copy-tree", "notification-center"],
             },
           },
           version: 7,
@@ -1744,7 +1775,8 @@ describe("toolbarPreferencesStore", () => {
       const store = await loadStore();
 
       expect(store.getState().layout.pinnedButtons).not.toHaveProperty("portal-toggle");
-      expect(store.getState().layout.pinnedButtons).toMatchObject({ "copy-tree": false });
+      expect(store.getState().layout.pinnedButtons).not.toHaveProperty("copy-tree");
+      expect(store.getState().layout.pinnedButtons).toMatchObject({ "notification-center": false });
     });
 
     it("heals a browser duplicated across sides toward the moved copy after it left the defaults", async () => {
@@ -1810,8 +1842,8 @@ describe("toolbarPreferencesStore", () => {
         JSON.stringify({
           state: {
             layout: {
-              leftButtons: ["terminal", "copy-tree"],
-              rightButtons: ["copy-tree", "settings"],
+              leftButtons: ["terminal", "notification-center"],
+              rightButtons: ["notification-center", "settings"],
               pinnedButtons: {},
             },
             launcher: { alwaysShowDevServer: false },
@@ -1822,9 +1854,11 @@ describe("toolbarPreferencesStore", () => {
 
       const store = await loadStore();
       const { leftButtons, rightButtons } = store.getState().layout;
-      expect([...leftButtons, ...rightButtons].filter((id) => id === "copy-tree")).toHaveLength(1);
-      expect(leftButtons).toContain("copy-tree");
-      expect(rightButtons).not.toContain("copy-tree");
+      expect(
+        [...leftButtons, ...rightButtons].filter((id) => id === "notification-center")
+      ).toHaveLength(1);
+      expect(leftButtons).toContain("notification-center");
+      expect(rightButtons).not.toContain("notification-center");
     });
 
     it("does not re-home any moved default, not just file-browser", async () => {
@@ -2240,7 +2274,11 @@ describe("toolbarPreferencesStore cross-view write merge (#11351)", () => {
     backing.set(
       STORAGE_KEY,
       siblingBlob({
-        layout: { leftButtons: [], rightButtons: [], pinnedButtons: { "copy-tree": false } },
+        layout: {
+          leftButtons: [],
+          rightButtons: [],
+          pinnedButtons: { "notification-center": false },
+        },
       })
     );
 
@@ -2250,7 +2288,7 @@ describe("toolbarPreferencesStore cross-view write merge (#11351)", () => {
     const written = readBlob(backing);
     expect(written.state.layout.pinnedButtons["file-browser"]).toBeUndefined();
     // The sibling's untouched edit survives this view's unrelated write.
-    expect(written.state.layout.pinnedButtons["copy-tree"]).toBe(false);
+    expect(written.state.layout.pinnedButtons["notification-center"]).toBe(false);
     expect(written.state.launcher.alwaysShowDevServer).toBe(true);
   });
 

@@ -70,7 +70,7 @@ describe("ProjectToolbarProfileNotice", () => {
   it("names what the project changes while its toolbar is on", () => {
     render(<ProjectToolbarProfileNotice />);
     applyProfile(
-      { copyTree: "demoted", terminal: "demoted" },
+      { resumeSessions: "demoted", terminal: "demoted" },
       { promotedPluginButtons: [`project__${PROJECT.id}__acme.tools.run`] }
     );
     expect(toolbarSwitch().getAttribute("aria-checked")).toBe("true");
@@ -81,7 +81,7 @@ describe("ProjectToolbarProfileNotice", () => {
     const setToolbarEnabled = vi.fn(() => Promise.resolve(true));
     const resetToolbar = vi.fn(() => Promise.resolve(true));
     render(<ProjectToolbarProfileNotice />);
-    applyProfile({ copyTree: "demoted" }, { useProjectToolbar: false });
+    applyProfile({ resumeSessions: "demoted" }, { useProjectToolbar: false });
     act(() => {
       useProjectPresentationStore.setState({ setToolbarEnabled, resetToolbar });
     });
@@ -97,7 +97,7 @@ describe("ProjectToolbarProfileNotice", () => {
     expect(resetToolbar).not.toHaveBeenCalled();
 
     // The label is the setting, not its state.
-    applyProfile({ copyTree: "demoted" }, { useProjectToolbar: true });
+    applyProfile({ resumeSessions: "demoted" }, { useProjectToolbar: true });
     expect(toolbarSwitch().getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toolbarSwitch());
     expect(setToolbarEnabled).toHaveBeenLastCalledWith(false);
@@ -135,7 +135,7 @@ describe("ProjectToolbarResetRow", () => {
     const resetToolbar = vi.fn(() => Promise.resolve(true));
     const resetAppWide = vi.spyOn(useToolbarPreferencesStore.getState(), "reset");
     render(<ProjectToolbarResetRow />);
-    applyProfile({ copyTree: "demoted" }, { useProjectToolbar: false });
+    applyProfile({ resumeSessions: "demoted" }, { useProjectToolbar: false });
     act(() => {
       useProjectPresentationStore.setState({ resetToolbar });
     });

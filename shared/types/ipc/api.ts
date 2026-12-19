@@ -3,6 +3,7 @@ import type { IdArrayFieldEdit } from "../../utils/layoutMerge.js";
 import type { GitStatus, RepoOperationPin, StagingStatus } from "../git.js";
 import type { AgentId } from "../agent.js";
 import type { TabGroup, PanelTitleMode } from "../panel.js";
+import type { TerminalInputWriter } from "../terminalInputWriter.js";
 import type { WorktreeState } from "../worktree.js";
 import type { TerminalSubmissionLookup } from "../terminalSubmission.js";
 import type { TerminalOutputActivityLookup } from "../terminalStatus.js";
@@ -136,6 +137,7 @@ import type {
   SystemOpenInEditorPayload,
   SystemOpenInEditorFallback,
   CliAvailability,
+  CliAvailabilitySnapshot,
   AgentCliDetails,
   AgentVersionInfo,
   AgentUpdateSettings,
@@ -295,6 +297,10 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   canopyHost: GeneratedElectronAPI["canopyHost"] & {
     onEvent(callback: (event: import("./canopyHost.js").CanopyHostEvent) => void): () => void;
   };
+  canopyWindow: GeneratedElectronAPI["canopyWindow"] & {
+    /** A Trash review the global Assistant handed over is waiting (#18494): take it. */
+    onTrashReviewOffered(callback: () => void): () => void;
+  };
   portForwards: GeneratedElectronAPI["portForwards"] & {
     onEvent(callback: (event: import("./portForwards.js").PortForwardsEvent) => void): () => void;
   };
@@ -361,7 +367,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   };
   terminal: {
     spawn(options: TerminalSpawnOptions): Promise<string>;
-    write(id: string, data: string): void;
+    /** `writer` names who sent it (#18528); without one nobody is named, never a person. */
+    write(id: string, data: string, writer?: TerminalInputWriter): void;
     /**
      * Submit text as one submission. `submissionToken` is the caller's own
      * correlator (#12337): pass it here and read the outcome back through
@@ -380,7 +387,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
       submissionToken?: string,
       handbackCode?: string,
       imagePaths?: string[],
-      guard?: "no-choice-dialog"
+      guard?: "no-choice-dialog",
+      writer?: TerminalInputWriter
     ): Promise<void>;
     /**
      * Resolve one submission token across several terminals (#12337). Answers
@@ -507,9 +515,14 @@ export interface ElectronAPI extends GeneratedElectronAPI {
       }) => void
     ): () => void;
     onBackendReady(callback: () => void): () => void;
-    sendKey(id: string, key: string): void;
-    batchDoubleEscape(ids: string[]): void;
-    broadcastWrite(ids: string[], data: string, reportSuccess?: boolean): void;
+    sendKey(id: string, key: string, writer?: TerminalInputWriter): void;
+    batchDoubleEscape(ids: string[], writer?: TerminalInputWriter): void;
+    broadcastWrite(
+      ids: string[],
+      data: string,
+      reportSuccess?: boolean,
+      writer?: TerminalInputWriter
+    ): void;
     onBroadcastWriteResult(callback: (data: BroadcastWriteResultPayload) => void): () => void;
     updateTitle(id: string, title: string, titleMode: PanelTitleMode): void;
     updateWorktreeId(id: string, worktreeId: string | null): void;
@@ -1162,6 +1175,10 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   agentCliCopies: GeneratedElectronAPI["agentCliCopies"] & {
     onChanged(callback: (change: { agentId: string }) => void): () => void;
   };
+  // snapshot comes from GeneratedElectronAPI; onChanged hears every changed check (#18466).
+  cliAvailability: GeneratedElectronAPI["cliAvailability"] & {
+    onChanged(callback: (snapshot: CliAvailabilitySnapshot) => void): () => void;
+  };
   // preview / setEnabled / takeReceipts / ackReceipts come from GeneratedElectronAPI.
   mergedWorktreeCleanup: GeneratedElectronAPI["mergedWorktreeCleanup"] & {
     onReceiptsReady(callback: () => void): () => void;
@@ -1170,6 +1187,12 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   agentToolbarPins: GeneratedElectronAPI["agentToolbarPins"] & {
     onChanged(
       callback: (snapshot: import("./agentToolbarPins.js").AgentToolbarPinsSnapshot) => void
+    ): () => void;
+  };
+  // list / create / update / remove come from GeneratedElectronAPI; onChanged is a renderer-only subscription.
+  inferenceEndpoints: GeneratedElectronAPI["inferenceEndpoints"] & {
+    onChanged(
+      callback: (snapshot: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot) => void
     ): () => void;
   };
   // setFollowing / getTracking / setTracking come from GeneratedElectronAPI; the rest are renderer-only subscriptions.
@@ -2776,6 +2799,8 @@ export interface ElectronAPI extends GeneratedElectronAPI {
          * action's handler is told so; it grants nothing.
          */
         callerOrigin?: "global-assistant";
+        /** The calling session's opaque name (#18528), for who terminal input is reported as; set only by main. */
+        inputPrincipal?: string;
       }) => void
     ): () => void;
     /** Send action dispatch result to main process */
@@ -3272,7 +3297,11 @@ export interface ElectronAPI extends GeneratedElectronAPI {
 }
 
 export type MicPermissionStatus =
-  "granted" | "denied" | "not-determined" | "restricted" | "unknown";
+  | "granted"
+  | "denied"
+  | "not-determined"
+  | "restricted"
+  | "unknown";
 
 /**
  * The transcription model is single-valued: `gpt-live-transcribe` replaced the
@@ -3308,7 +3337,10 @@ export type VoiceTranscriptionProvider = "openai" | "deepgram" | "grok" | "local
  * (`VOICE_CLEANUP_MODELS`) and names the default (`VOICE_CLEANUP_AI_MODEL`).
  */
 export type VoiceCorrectionModel =
-  "gpt-6.1-terra" | "gpt-6-luna" | "claude-haiku-5-5" | "claude-sonnet-5-5";
+  | "gpt-6.1-terra"
+  | "gpt-6-luna"
+  | "claude-haiku-5-5"
+  | "claude-sonnet-5-5";
 
 /**
  * How long one passage's cleanup took, in its two parts, and what it ran on:
@@ -3527,7 +3559,10 @@ export type HelpAssistantIdleHibernateMinutes = 0 | 5 | 15 | 30 | 60 | 120;
  * in `daintreeConfirmationsExcept` (#16752).
  */
 export type HelpAssistantDaintreeConfirmations =
-  "inherit" | "always-ask" | "never-ask" | "ask-except";
+  | "inherit"
+  | "always-ask"
+  | "never-ask"
+  | "ask-except";
 
 export interface HelpAssistantSettings {
   /** Allow the help assistant to search Daintree documentation. Defaults to true. */
@@ -3611,7 +3646,19 @@ export interface HelpAssistantSettings {
    * Machine-owned; never travels. Defaults to true.
    */
   acceptRemoteControl: boolean;
+  /**
+   * What happens when the global session that coordinates is seen stopped on
+   * a usage limit while another session runs (#18510): `ask` raises one
+   * notification offering the handover, `hand-over` hands coordination and
+   * its workers to the lowest-numbered other running session that isn't
+   * stopped on a limit, keeping the limited conversation open. Never handed
+   * back on its own. Defaults to `"ask"`.
+   */
+  coordinatorUsageLimit: HelpAssistantCoordinatorUsageLimit;
 }
+
+/** The person's choice for a coordinator stopped on a usage limit (#18510). */
+export type HelpAssistantCoordinatorUsageLimit = "ask" | "hand-over";
 
 /**
  * One grant currently active for the pinned help session. Covers both the

@@ -56,7 +56,7 @@ function setPanels(entries: Array<{ id: string; worktreeId: string }>): void {
   }
   usePanelStore.setState({
     panelIds: entries.map((e) => e.id),
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: panelsById as never,
     panelIdsByWorktreeId,
   });

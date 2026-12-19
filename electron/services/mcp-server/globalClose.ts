@@ -1,10 +1,13 @@
+import { z } from "zod";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import type { ActionError } from "../../../shared/types/actions.js";
 import type { McpConfirmationDecision } from "../../../shared/types/ipc/mcpServer.js";
+import type { RestoreRecoveryReason } from "../../../shared/types/panel.js";
+import { TerminalRestoredSchema } from "../../../shared/types/terminalStatusSchemas.js";
 import type { WorktreeLocalWork } from "../../../shared/types/worktreeLocalWork.js";
 import { pluralize } from "../../../shared/utils/pluralize.js";
 import { worktreeLocalWorkFacts } from "../../../shared/utils/worktreeLocalWork.js";
-import type { GlobalCloseTarget } from "../assistants/GlobalWorkerSteer.js";
+import type { GlobalLiveCloseTarget } from "../assistants/GlobalWorkerSteer.js";
 import type { ViewlessApprovalDecision } from "../viewless/index.js";
 import {
   CONFIRMATION_REQUIRED_CODE,
@@ -15,8 +18,9 @@ import {
 /**
  * The global Assistant closing a finished agent it didn't launch (#16750): the
  * owned close it calls, admitted past the ledger only for that caller, only
- * for an agent whose stop handed its work back or stopped on an error, and
- * only once the person at its Shell, or their Daintree confirmations, said yes.
+ * for an agent whose stop handed its work back or stopped on an error, or a
+ * held pane with no process behind it (#18406), and only once the person at
+ * its Shell, or for a handback their Daintree confirmations, said yes.
  */
 export const GLOBAL_CLOSE_TOOL = "terminal.closeOwned";
 
@@ -26,7 +30,90 @@ export const GLOBAL_CLOSE_TOOL = "terminal.closeOwned";
  * misses and stays no enumeration oracle (#12980).
  */
 export const GLOBAL_CLOSE_REFUSAL_NOTE =
-  "As the global Assistant you also close an agent you didn't launch, once its stop handed its work back (completed, or waiting at its prompt) or stopped on an error, with nothing typed in its input box and nothing changed since you asked; anything else is refused like this.";
+  "As the global Assistant you also close a panel you didn't launch: an agent whose stop handed its work back (completed, or waiting at its prompt) or stopped on an error, with nothing typed in its input box, or a panel restore held with no process behind it, once the person says yes, and only while nothing has changed since you asked; anything else is refused like this.";
+
+/**
+ * A held agent pane the global Assistant may close though it didn't launch it
+ * (#18406): one restore held instead of launching, with no process behind it,
+ * as one read of its project's panels saw it. Only the person's own yes closes
+ * one: its last state was seen before the hold, maybe mid-turn, and nothing
+ * since shows whether anyone means to resume it.
+ */
+export interface GlobalHeldCloseTarget {
+  kind: "held";
+  closeClass: "requires-person";
+  agentId: string;
+  /** The hold's reason, as the pane reports it: a {@link RestoreRecoveryReason}, or a later one. */
+  heldReason: string;
+  /** When restore rebuilt the pane and held it (epoch ms). */
+  restoredAt: number;
+  /** The agent state seen before the hold, and when it began; never a verdict on the run. */
+  lastSeen?: { agentState: string; at?: number };
+  title?: string;
+  worktreeId?: string;
+}
+
+/** What a global close was asked about: a live run, or a held pane. */
+export type GlobalCloseTarget = GlobalLiveCloseTarget | GlobalHeldCloseTarget;
+
+const HeldPanelRowSchema = z.object({
+  id: z.string(),
+  worktreeId: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  location: z.string().optional(),
+  agentId: z.string().nullable().optional(),
+  restored: TerminalRestoredSchema.optional(),
+});
+
+/**
+ * The held pane `terminalId` names in a `terminal.list` answer for the bound
+ * project, or null for anything else: no such row, one in the trash, one that
+ * isn't held, or one no agent was launched in. Its own listing is the only
+ * thing read, so a row reads the same whichever route answered it.
+ */
+export function heldCloseTargetOf(
+  listing: unknown,
+  terminalId: string
+): GlobalHeldCloseTarget | null {
+  if (typeof listing !== "object" || listing === null) return null;
+  const terminals = (listing as { terminals?: unknown }).terminals;
+  if (!Array.isArray(terminals)) return null;
+  const rows = terminals.filter(
+    (row): row is { id: unknown } =>
+      typeof row === "object" && row !== null && (row as { id?: unknown }).id === terminalId
+  );
+  // One panel, one row: anything else isn't a pane this can be sure of.
+  if (rows.length !== 1) return null;
+  const parsed = HeldPanelRowSchema.safeParse(rows[0]);
+  if (!parsed.success) return null;
+  const row = parsed.data;
+  const restored = row.restored;
+  if (row.location === "trash" || restored?.disposition !== "held") return null;
+  const heldReason = restored.heldReason;
+  const agentId = row.agentId;
+  if (heldReason === undefined || heldReason.length === 0) return null;
+  if (agentId === null || agentId === undefined || agentId.length === 0) return null;
+  const title = row.title?.trim();
+  return {
+    kind: "held",
+    closeClass: "requires-person",
+    agentId,
+    heldReason,
+    restoredAt: restored.at,
+    ...(restored.lastSeen !== undefined
+      ? {
+          lastSeen: {
+            agentState: restored.lastSeen.agentState,
+            ...(restored.lastSeen.at !== undefined ? { at: restored.lastSeen.at } : {}),
+          },
+        }
+      : {}),
+    ...(title !== undefined && title.length > 0 ? { title } : {}),
+    ...(row.worktreeId !== null && row.worktreeId !== undefined
+      ? { worktreeId: row.worktreeId }
+      : {}),
+  };
+}
 
 /**
  * The longest a panel's title runs in the question: every line must stay well
@@ -64,6 +151,13 @@ function agentName(target: GlobalCloseTarget): string {
 // discarded by a close too: only its view knows which those are.
 const TRASH_LINE =
   "A closed panel goes to the trash, where it stays briefly recoverable, unless it was launched to be discarded when its agent exits.";
+// A held pane's close may land on its saved layout rather than a window
+// (#18406), which has no trash to put it in.
+const HELD_TRASH_LINE = `${TRASH_LINE} A held one may instead be removed from its project's saved layout outright, leaving nothing to recover.`;
+
+function trashLine(targets: readonly GlobalCloseTarget[]): string {
+  return targets.some((target) => target.kind === "held") ? HELD_TRASH_LINE : TRASH_LINE;
+}
 
 const NOT_READ: WorktreeLocalWork = { kind: "not-applicable" };
 
@@ -125,8 +219,10 @@ export function globalCloseQuestion(
     lines: [
       `Panel: ${subject} (${shownId(terminalId)})`,
       `Agent: ${agent}, ${stopOf(target)}${worktreeNote(worktree)}`,
-      "Its input box holds nothing typed.",
-      TRASH_LINE,
+      target.kind === "held"
+        ? "It has no process behind it: nothing runs there unless someone resumes it."
+        : "Its input box holds nothing typed.",
+      trashLine([target]),
     ],
   };
 }
@@ -150,35 +246,101 @@ export function globalCloseBatchQuestion(
         const agent = agentName(target);
         return `${panelName(target, agent)} (${shownId(terminalId)}): ${agent}, ${stopOf(target)}${worktreeNote(worktree ?? NOT_READ)}`;
       }),
-      "None of their input boxes holds anything typed.",
+      batchStateLine(targets.map(({ target }) => target)),
       ...(ownCount > 0
         ? [
             `The call also closes up to ${pluralize(ownCount, "panel")} the assistant launched itself; declining closes nothing.`,
           ]
         : []),
-      TRASH_LINE,
+      trashLine(targets.map(({ target }) => target)),
     ],
   };
 }
 
+/** What a batch's question says of the panels as a whole, by which kinds it holds. */
+function batchStateLine(targets: readonly GlobalCloseTarget[]): string {
+  const held = targets.filter((target) => target.kind === "held").length;
+  if (held === 0) return "None of their input boxes holds anything typed.";
+  if (held === targets.length) return "None of them has a process behind it.";
+  return "The held ones have no process behind them, and none of the others' input boxes holds anything typed.";
+}
+
 function stopOf(target: GlobalCloseTarget): string {
+  if (target.kind === "held") return heldOf(target);
   if (target.closeClass === "requires-person") {
     return "stopped on an error; it may pick up again once that clears, such as a usage limit resetting";
   }
   return target.agentState === "completed" ? "finished its task" : "waiting at its prompt";
 }
 
+/** Why restore held a pane, as the question says it (#18406). */
+const HELD_WHY: Record<RestoreRecoveryReason, string> = {
+  "host-ended-uncleanly": "Daintree ended uncleanly while it ran",
+  "held-on-restart": "it was set to be held on restart",
+  "held-by-plugin": "the plugin that launched it asked for the hold",
+  "resume-deferred": "the Resume agents after restart setting held it",
+  "destination-unavailable": "the worktree it was filed under is gone",
+  "session-unresolved": "the conversation it was in couldn't be found",
+  "sibling-owns-session-id": "another panel resumed its conversation",
+  "sibling-owns-resume-latest-slot": "another panel resumed the latest conversation in its folder",
+};
+
+/** How much of a reason or state the question shows that it has no words of its own for. */
+const QUESTION_WORD_MAX_CHARS = 40;
+
+function clipWord(word: string): string {
+  return word.length > QUESTION_WORD_MAX_CHARS
+    ? `${word.slice(0, QUESTION_WORD_MAX_CHARS - 1)}…`
+    : word;
+}
+
+function heldOf(target: GlobalHeldCloseTarget): string {
+  const why = Object.hasOwn(HELD_WHY, target.heldReason)
+    ? HELD_WHY[target.heldReason as RestoreRecoveryReason]
+    : `its hold says ${clipWord(target.heldReason)}`;
+  return `held on restart: ${why}; ${lastSeenOf(target.lastSeen)}`;
+}
+
+function lastSeenOf(lastSeen: GlobalHeldCloseTarget["lastSeen"]): string {
+  if (lastSeen === undefined) return "nothing was recorded of it before the hold";
+  const state = `last seen ${clipWord(lastSeen.agentState)}`;
+  const at = lastSeen.at;
+  if (at === undefined || !Number.isFinite(at)) return `${state} before the hold`;
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return `${state} before the hold`;
+  const iso = date.toISOString();
+  return `${state} since ${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
 /**
- * Whether a later read still sees the run an earlier one was about: the same
- * incarnation, the same stop, and no input or state change since. Anything
- * else means the answer was about something that is no longer there.
+ * Whether a later read still sees what an earlier one was about. A live run:
+ * the same incarnation, the same stop, and no input or state change since. A
+ * held pane: still held the same way, by the same restore, and still with no
+ * process. Anything else means the answer was about something that is no
+ * longer there.
  */
 export function sameGlobalCloseTarget(
   earlier: GlobalCloseTarget,
   later: GlobalCloseTarget | null
 ): boolean {
+  if (later === null || later.kind !== earlier.kind) return false;
+  if (earlier.kind === "held") return sameHeldTarget(earlier, later as GlobalHeldCloseTarget);
+  return sameLiveTarget(earlier, later as GlobalLiveCloseTarget);
+}
+
+function sameHeldTarget(earlier: GlobalHeldCloseTarget, later: GlobalHeldCloseTarget): boolean {
   return (
-    later !== null &&
+    later.agentId === earlier.agentId &&
+    later.heldReason === earlier.heldReason &&
+    later.restoredAt === earlier.restoredAt &&
+    later.lastSeen?.agentState === earlier.lastSeen?.agentState &&
+    later.lastSeen?.at === earlier.lastSeen?.at &&
+    later.worktreeId === earlier.worktreeId
+  );
+}
+
+function sameLiveTarget(earlier: GlobalLiveCloseTarget, later: GlobalLiveCloseTarget): boolean {
+  return (
     later.generation === earlier.generation &&
     later.closeClass === earlier.closeClass &&
     later.agentId === earlier.agentId &&
@@ -264,7 +426,7 @@ function personOnlyRefusal(what: string): GlobalCloseSettlement {
     kind: "refused",
     error: {
       code: CONFIRMATION_REQUIRED_CODE,
-      message: `Closing ${what} needs the user's own yes: an agent stopped on an error may pick up again, and their confirmations preference doesn't cover that. Nothing was closed.`,
+      message: `Closing ${what} needs the user's own yes: an agent stopped on an error may pick up again, a held panel may still be resumed, and their confirmations preference covers neither. Nothing was closed.`,
     },
   };
 }

@@ -2094,6 +2094,56 @@ describe("TerminalProcess continuing at a Codex limit's reset (#17909)", () => {
     terminal.dispose();
   });
 
+  async function shown(terminal: TerminalProcess, stop: { run: string; seq: number }) {
+    const result = terminal.limitStopShown(stop);
+    await vi.advanceTimersByTimeAsync(500);
+    return result;
+  }
+
+  it("says a reported stop is still shown, a draft under it too, and types nothing (#18510)", async () => {
+    const { terminal, seen, typed } = await stoppedPane();
+    const stop = stopOf(seen);
+    expect(await shown(terminal, stop)).toBe(true);
+    expect(await shown(terminal, { ...stop, seq: stop.seq + 1 })).toBe(false);
+    expect(await shown(terminal, { ...stop, run: "another-run" })).toBe(false);
+    expect(typed()).toBe("");
+    terminal.dispose();
+  });
+
+  it("says a banner a repaint hides for a moment is unread, never gone (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    const stop = stopOf(seen);
+    ptyOnDataCallback!("\x1b[2J\x1b[H");
+    // Long enough for a look to see it gone, well short of its cooldown.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await shown(terminal, stop)).toBeNull();
+    terminal.dispose();
+  });
+
+  it("says a frame the pane's look hasn't caught up with is unread (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    const stop = stopOf(seen);
+    ptyOnDataCallback!("\x1b[2J\x1b[H");
+    expect(await shown(terminal, stop)).toBeNull();
+    terminal.dispose();
+  });
+
+  it("says the stop is gone once a newer error sits below its banner (#18510)", async () => {
+    const { terminal, seen } = await stoppedPane();
+    ptyOnDataCallback!(
+      "\x1b[2J\x1b[H• Ran the tests.\r\n\r\n" +
+        `${BANNER}\r\n\r\n` +
+        "■ stream disconnected before completion: connection reset\r\n\r\n" +
+        "\x1b[48;2;30;30;30m\x1b[K\r\n" +
+        "\x1b[1m›\x1b[22m \x1b[2mAsk Codex to do anything\x1b[22m\x1b[K\r\n" +
+        "\x1b[K\x1b[0m\r\n  ? for shortcuts"
+    );
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_SETTLE_MS + 500);
+    const latest = seen.stops.at(-1) as { run: string; seq: number };
+    expect(await shown(terminal, { run: latest.run, seq: latest.seq })).toBe(false);
+    terminal.dispose();
+  });
+
   it("withholds the Enter of a line disarmed while it waits for it", async () => {
     const { terminal, seen, typed } = await stoppedPane();
     const result = terminal.continueAtCodexLimit(stopOf(seen));

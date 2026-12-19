@@ -250,10 +250,12 @@ describe("GitFileWatcher", () => {
     await expect(gitWatcher.start()).resolves.toBe(true);
 
     const dotGitCall = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     expect(dotGitCall).toBeDefined();
     const dotGitCallback = dotGitCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(dotGitCallback).toBeDefined();
 
     // index.lock → index is the atomic-rename pattern git uses for index
@@ -281,10 +283,12 @@ describe("GitFileWatcher", () => {
     await expect(gitWatcher.start()).resolves.toBe(true);
 
     const dotGitCall = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     expect(dotGitCall).toBeDefined();
     const dotGitCallback = dotGitCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(dotGitCallback).toBeDefined();
 
     dotGitCallback?.("rename", "description");
@@ -320,7 +324,8 @@ describe("GitFileWatcher", () => {
       });
       await expect(gitWatcher.start()).resolves.toBe(true);
       const call = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       const fire = call?.[2] as (eventType: string, filename: string | Buffer | null) => void;
       expect(fire).toBeDefined();
       return { fire, onChange, onGitConfigChanged };
@@ -484,7 +489,8 @@ describe("GitFileWatcher", () => {
       await expect(gitWatcher.start()).resolves.toBe(true);
 
       const dotGitCall = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       expect(dotGitCall).toBeDefined();
       return dotGitCall?.[2] as (eventType: string, filename: string | Buffer | null) => void;
     }
@@ -585,10 +591,12 @@ describe("GitFileWatcher", () => {
     const logsCall = vi
       .mocked(watch)
       .mock.calls.find(([path]) => path === pathJoin(gitDir, "logs")) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     expect(logsCall).toBeDefined();
     const logsCallback = logsCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(logsCallback).toBeDefined();
 
     logsCallback?.("rename", "HEAD");
@@ -611,10 +619,12 @@ describe("GitFileWatcher", () => {
     await expect(gitWatcher.start()).resolves.toBe(true);
 
     const originCall = vi.mocked(watch).mock.calls.find(([path]) => path === originDir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     expect(originCall).toBeDefined();
     const originCallback = originCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(originCallback).toBeDefined();
 
     // A fetch writing origin/main; any ref name here means upstream may have
@@ -637,7 +647,8 @@ describe("GitFileWatcher", () => {
     });
     await expect(gitWatcher.start()).resolves.toBe(true);
     const originCall = vi.mocked(watch).mock.calls.find(([path]) => path === originDir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     const fire = originCall?.[2] as (eventType: string, filename: string | Buffer | null) => void;
     expect(fire).toBeDefined();
     return { fire, onChange };
@@ -721,7 +732,8 @@ describe("GitFileWatcher", () => {
 
   function callbackFor(dir: string) {
     const call = [...vi.mocked(watch).mock.calls].reverse().find(([path]) => path === dir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     return call?.[2] as ((eventType: string, filename: string | Buffer | null) => void) | undefined;
   }
 
@@ -1071,9 +1083,11 @@ describe("GitFileWatcher", () => {
     await expect(gitWatcher.start()).resolves.toBe(true);
 
     const dotGitCall = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     const dotGitCallback = dotGitCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(dotGitCallback).toBeDefined();
 
     dotGitCallback?.("rename", "HEAD");
@@ -1487,9 +1501,11 @@ describe("GitFileWatcher", () => {
       await expect(gitWatcher.start()).resolves.toBe(true);
 
       const dotGitCall = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       const dotGitCallback = dotGitCall?.[2] as
-        ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+        | ((eventType: string, filename: string | Buffer | null) => void)
+        | undefined;
       expect(dotGitCallback).toBeDefined();
 
       // HEAD/index writes route through the git-internal debounce, which only
@@ -1665,9 +1681,11 @@ describe("GitFileWatcher", () => {
 
     function gitDirCallback() {
       const call = vi.mocked(watch).mock.calls.find(([path]) => path === gitDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       return call?.[2] as
-        ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+        | ((eventType: string, filename: string | Buffer | null) => void)
+        | undefined;
     }
 
     const file = (name: string) => pathJoin("/repo", "src", name);
@@ -1933,9 +1951,11 @@ describe("GitFileWatcher", () => {
       const { gitWatcher, onPathMembershipChanged, onChange } = await liveWatcher();
       const infoDir = pathJoin(gitDir, "info");
       const infoCall = vi.mocked(watch).mock.calls.find(([path]) => path === infoDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       const infoCallback = infoCall?.[2] as
-        ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+        | ((eventType: string, filename: string | Buffer | null) => void)
+        | undefined;
       expect(infoCallback).toBeDefined();
 
       infoCallback?.("change", "exclude");
@@ -1950,7 +1970,8 @@ describe("GitFileWatcher", () => {
       const { gitWatcher, onPathMembershipChanged, onChange } = await liveWatcher();
       const remotesDir = pathJoin(gitDir, "refs", "remotes", "origin");
       const remotesCall = vi.mocked(watch).mock.calls.find(([path]) => path === remotesDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
       const remotesCallback = remotesCall?.[2] as (() => void) | undefined;
       expect(remotesCallback).toBeDefined();
 
@@ -1966,7 +1987,8 @@ describe("GitFileWatcher", () => {
       const { gitWatcher, onPathMembershipChanged } = await liveWatcher();
       const remotesDir = pathJoin(gitDir, "refs", "remotes", "origin");
       const remotesCall = vi.mocked(watch).mock.calls.find(([path]) => path === remotesDir) as
-        [unknown, unknown, unknown] | undefined;
+        | [unknown, unknown, unknown]
+        | undefined;
 
       (remotesCall?.[2] as (() => void) | undefined)?.();
       gitDirCallback()?.("rename", "index");
@@ -2716,7 +2738,8 @@ describe("GitFileWatcher", () => {
     >;
     expect(dotGitCalls).toHaveLength(1);
     const dotGitCallback = dotGitCalls[0][2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(dotGitCallback).toBeDefined();
 
     for (const sentinel of [
@@ -2748,10 +2771,12 @@ describe("GitFileWatcher", () => {
     const refsCall = vi
       .mocked(watch)
       .mock.calls.find(([path]) => path === pathJoin(gitDir, "refs", "heads")) as
-      [unknown, unknown, unknown] | undefined;
+      | [unknown, unknown, unknown]
+      | undefined;
     expect(refsCall).toBeDefined();
     const refsCallback = refsCall?.[2] as
-      ((eventType: string, filename: string | Buffer | null) => void) | undefined;
+      | ((eventType: string, filename: string | Buffer | null) => void)
+      | undefined;
     expect(refsCallback).toBeDefined();
 
     refsCallback?.("rename", "main");
@@ -3334,7 +3359,8 @@ describe("GitFileWatcher", () => {
       /** Fire a change through the git-internal directory watcher on `dir`. */
       function fireGitInternal(dir: string, name: string) {
         const call = vi.mocked(watch).mock.calls.find(([path]) => path === dir) as
-          [unknown, unknown, (eventType: string, filename: string) => void] | undefined;
+          | [unknown, unknown, (eventType: string, filename: string) => void]
+          | undefined;
         expect(call).toBeDefined();
         call?.[2]("change", name);
       }

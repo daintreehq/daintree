@@ -360,6 +360,167 @@ describe("CodeForgeSettingsTab deep links", () => {
     expect(scrolledTo()?.id).toBe("github-token");
   });
 
+  it("opens a provider's own tab from its search result without showing General first", async () => {
+    const providers = deferred<ForgeProviderEntry[]>();
+    install();
+    window.electron.forge.getProviders = vi.fn(() => providers.promise);
+    // What a provider page result sends: its subtab, and an id that is no section.
+    const resultId = `forge-provider:${GITLAB_ID}`;
+    const { handled } = renderTab({
+      sectionId: resultId,
+      subtab: GITLAB_ID,
+      query: "github",
+    });
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(handled).not.toHaveBeenCalled();
+
+    await act(async () => {
+      providers.resolve([GITHUB, GITLAB]);
+    });
+
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith(resultId, false);
+    // The explicit pick wins over a query naming another provider.
+    expect(shownSubtab()).toBe(GITLAB_ID);
+    expect(screen.getByTestId("gitlab-panel")).toBeTruthy();
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(document.activeElement?.id).toBe("settings-tab-code-forge");
+  });
+
+  it("holds a link to a provider enabled while open until the refresh brings it", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    const { handled, link, pick } = renderTab();
+    await waitFor(() => expect(shownSubtab()).toBe(GITHUB_ID));
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    await act(async () => provenanceChanged());
+    // GitLab's plugin is off: its id is stale, so General shows.
+    await pick(GITLAB_ID);
+    await waitFor(() => expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy());
+    expect(screen.queryByTestId("gitlab-panel")).toBeNull();
+
+    // GitLab is enabled: search already lists it, the tab's own read is still out.
+    const refreshed = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => refreshed.promise);
+    await act(async () => provenanceChanged());
+    await link("gitlab-auth", null);
+    expect(screen.queryByTestId("forge-integrations-tab")).toBeNull();
+    expect(handled).not.toHaveBeenCalled();
+
+    await act(async () => {
+      refreshed.resolve([GITHUB, GITLAB]);
+    });
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true);
+    expect(landedIn("gitlab-panel")).toBe(true);
+  });
+
+  it("waits only on the latest refresh, ignoring an older reply as search does", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    const { handled, link, pick } = renderTab({ subtab: GITHUB_ID });
+    await waitFor(() => expect(screen.getByTestId("github-panel")).toBeTruthy());
+
+    const older = deferred<ForgeProviderEntry[]>();
+    const newer = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => older.promise);
+    await act(async () => provenanceChanged());
+    window.electron.forge.getProviders = vi.fn(() => newer.promise);
+    await act(async () => provenanceChanged());
+    await pick(GITLAB_ID);
+    await link("gitlab-auth", null);
+    expect(handled).not.toHaveBeenCalled();
+
+    // The latest read answering, not the older one, releases the link.
+    await act(async () => {
+      newer.resolve([GITHUB]);
+    });
+    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", false));
+    await act(async () => {
+      older.resolve([GITHUB, GITLAB]);
+    });
+    expect(screen.queryByTestId("gitlab-panel")).toBeNull();
+    expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy();
+  });
+
+  it("lets a waiting link go once a refresh has held it too long", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    const { handled, link, pick } = renderTab({ subtab: GITHUB_ID });
+    await waitFor(() => expect(screen.getByTestId("github-panel")).toBeTruthy());
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // A read that never answers.
+      window.electron.forge.getProviders = vi.fn(() => new Promise<ForgeProviderEntry[]>(() => {}));
+      await act(async () => provenanceChanged());
+      await pick(GITLAB_ID);
+      await link("gitlab-auth", null);
+      expect(handled).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", false));
+    expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy();
+  });
+
+  it("keeps General up through a refresh when no link waits on a stale provider", async () => {
+    install();
+    const listeners = new Set<() => void>();
+    const provenanceChanged = () => listeners.forEach((listener) => listener());
+    window.electron.plugin.onProvenanceChanged = vi.fn((listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    // A provider remembered from before its plugin was disabled.
+    window.electron.forge.getProviders = vi.fn(async () => [GITHUB]);
+    renderTab({ subtab: GITLAB_ID });
+    await waitFor(() => expect(screen.getByTestId("forge-integrations-tab")).toBeTruthy());
+    const general = screen.getByTestId("forge-integrations-tab");
+
+    const refreshed = deferred<ForgeProviderEntry[]>();
+    window.electron.forge.getProviders = vi.fn(() => refreshed.promise);
+    await act(async () => provenanceChanged());
+    // The same General body, never unmounted while the read is out.
+    expect(screen.getByTestId("forge-integrations-tab")).toBe(general);
+    await act(async () => {
+      refreshed.resolve([GITHUB]);
+    });
+    expect(screen.getByTestId("forge-integrations-tab")).toBe(general);
+  });
+
+  it("lands a provider heading result on the anchor its tab renders", async () => {
+    install();
+    const { handled } = renderTab({
+      sectionId: "gitlab-auth",
+      subtab: GITLAB_ID,
+    });
+
+    await waitFor(() => expect(handled).toHaveBeenCalled());
+    expect(handled).toHaveBeenCalledExactlyOnceWith("gitlab-auth", true);
+    expect(landedIn("gitlab-panel")).toBe(true);
+  });
+
   it("opens the provider a search for the page names, then lands on the page's nav tab", async () => {
     install();
     const { handled } = renderTab({ sectionId: "tab-nav-code-forge", query: "gitlab" });

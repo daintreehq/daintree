@@ -5,7 +5,7 @@ import type { WorktreeSnapshot } from "@shared/types";
 import { WorktreeDragPreview } from "../WorktreeDragPreview";
 
 function worktree(overrides: Partial<WorktreeSnapshot>): WorktreeSnapshot {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- inert fixture
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inert fixture
   return { id: "wt", name: "wt", path: "/wt", isCurrent: false, ...overrides } as WorktreeSnapshot;
 }
 

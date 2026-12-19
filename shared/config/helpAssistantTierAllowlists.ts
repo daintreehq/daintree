@@ -207,6 +207,7 @@ export const CORE_TIER_TOOLS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // This Shell's hosts, and their own tools run there for this machine's
@@ -234,6 +235,9 @@ export const CORE_TIER_TOOLS = [
   // A connected host's SSH host public keys, read on the host over the link
   // with the trust that link rests on (#18258): a read.
   "host.sshHostKeys",
+  // A named set of runs handed to the person's own Trash review in Canopy,
+  // nothing ticked (#18494): the person closes them. Global Assistant only.
+  "host.reviewTrash",
   // Logs meant for someone else go through the review the user trims and saves
   // themselves, not an archive the assistant builds from the raw log folder
   // (#12882). Reserved to the assistant below; off the external list.
@@ -388,6 +392,7 @@ export const RENDERER_OWNED_ORIGIN_ONLY_TOOLS = [
   "assistant.list",
   "assistant.resume",
   "assistant.forget",
+  "assistant.keepPreference",
   "assistant.start",
   "agent.readQuota",
   // So is the Shell's reach into its hosts (#13493).
@@ -400,6 +405,7 @@ export const RENDERER_OWNED_ORIGIN_ONLY_TOOLS = [
   "host.status",
   "host.startAgentSignIn",
   "host.sshHostKeys",
+  "host.reviewTrash",
   // A shell command is the assistant's to run, never a worker pane's (#13495).
   "project.runCommand",
   // A project's own links are the assistant's to keep (#17091).

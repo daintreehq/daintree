@@ -591,6 +591,108 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
     expect(sent.some((m) => m.type === "host-call" && m.method === "agents.interrupt")).toBe(false);
   });
 
+  it("relays agents.snapshot and rebuilds the frozen answer after the clone", async () => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    expect(
+      sent.find((m) => m.type === "host-call" && m.method === "agents.snapshot")
+    ).toBeDefined();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: true,
+          cwd: "/leaked",
+        },
+      ],
+    });
+    const result = await promise;
+    expect(result).toEqual({
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: true,
+        },
+      ],
+    });
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.agents[0])).toBe(true);
+  });
+
+  it("keeps a partial answer partial, frozen all the way down", async () => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+    });
+    const result = await promise;
+    expect(result).toEqual({
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: false }],
+    });
+    expect(Object.isFrozen(result.agents)).toBe(true);
+  });
+
+  it.each([
+    ["no terminal id", { agentId: "claude", launchedByThisPlugin: false }],
+    ["no launch flag", { terminalId: "t-2" }],
+    [
+      "a state that isn't one",
+      { terminalId: "t-2", observedState: "bogus", launchedByThisPlugin: false },
+    ],
+    [
+      "a worktree that isn't an id",
+      { terminalId: "t-2", worktreeId: 7, launchedByThisPlugin: false },
+    ],
+    ["not a row at all", null],
+  ])("never passes a row with %s off as a complete project", async (_name, bad) => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", {
+      coverage: "complete",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: true }, bad],
+    });
+    await expect(promise).resolves.toEqual({
+      coverage: "partial",
+      agents: [{ terminalId: "t-1", launchedByThisPlugin: true }],
+    });
+  });
+
+  it.each([
+    ["no list", { coverage: "complete" }],
+    ["a list that isn't one", { coverage: "complete", agents: {} }],
+    ["an unknown coverage", { coverage: "total", agents: [] }],
+  ])("reads an answer with %s as unavailable", async (_name, reply) => {
+    const { proxy, sent } = makeProxy();
+    const promise = proxy.host.agents.snapshot!();
+    resolveCall(proxy, sent, "agents.snapshot", reply);
+    await expect(promise).resolves.toEqual({ coverage: "unavailable", agents: [] });
+  });
+
+  it("answers a project snapshot asked for after disposal as unavailable, sending nothing", async () => {
+    const { proxy, sent } = makeProxy();
+    proxy.dispose();
+    await expect(proxy.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "unavailable",
+      agents: [],
+    });
+    expect(sent.some((m) => m.type === "host-call" && m.method === "agents.snapshot")).toBe(false);
+  });
+
+  it("answers an unavailable project snapshot when disposed mid-call", async () => {
+    const { proxy } = makeProxy();
+    const snapshot = proxy.host.agents.snapshot!();
+    proxy.dispose();
+    await expect(snapshot).resolves.toEqual({ coverage: "unavailable", agents: [] });
+  });
+
   it("answers an unavailable app-wide list when disposed mid-call", async () => {
     const { proxy } = makeProxy();
     const listAll = proxy.host.agents.listAll();
@@ -647,19 +749,55 @@ describe("PluginDevWorkerHostProxy agent handoff", () => {
   it("subscribes focused-panel and rebuilds each focus to the allowlist, frozen", async () => {
     const { proxy, sent } = makeProxy();
     const callback = vi.fn();
-    await proxy.host.onDidChangeFocusedPanel(callback, { debounceMs: 300 });
+    await proxy.host.onDidChangeFocusedPanel(callback, { debounceMs: 0 });
     const sub = sent.find((m) => m.type === "subscribe" && m.kind === "focused-panel");
-    expect(sub).toMatchObject({ debounceMs: 300 });
+    expect(sub).toMatchObject({ debounceMs: 0 });
 
     proxy.handleMessage({
       type: "subscription-event",
       subscriptionId: sub.subscriptionId,
-      payload: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+      payload: {
+        focus: { kind: "terminal", agent: true, worktreeId: "wt-1", extra: "x" },
+        observation: { initial: false, observedAt: 1_700_000_000_040, extra: "x" },
+      },
+    });
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: "diff", agent: false, worktreeId: null },
+        observation: { initial: false, observedAt: 12.5 },
+      },
     });
 
-    const focus = callback.mock.calls[0][0];
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: null, agent: false, worktreeId: null },
+        observation: { initial: true, observedAt: null },
+      },
+    });
+    proxy.handleMessage({
+      type: "subscription-event",
+      subscriptionId: sub.subscriptionId,
+      payload: {
+        focus: { kind: "file", agent: false, worktreeId: null },
+        observation: { initial: "false", observedAt: 40 },
+      },
+    });
+
+    const [focus, observation] = callback.mock.calls[0];
     expect(focus).toStrictEqual({ kind: "terminal", agent: true, worktreeId: "wt-1" });
     expect(Object.isFrozen(focus)).toBe(true);
+    // The host's time survives the port, however late the worker drains it.
+    expect(observation).toStrictEqual({ initial: false, observedAt: 1_700_000_000_040 });
+    expect(Object.isFrozen(observation)).toBe(true);
+    // A time that isn't whole milliseconds is not the host's: order unknown.
+    expect(callback.mock.calls[1][1]).toStrictEqual({ initial: false, observedAt: null });
+    expect(callback.mock.calls[2][1]).toStrictEqual({ initial: true, observedAt: null });
+    // An unreadable observation claims nothing, its time included.
+    expect(callback.mock.calls[3][1]).toStrictEqual({ initial: true, observedAt: null });
   });
 
   it("subscribes project-presence, rebuilds each change frozen and drops a malformed one", async () => {
@@ -1223,6 +1361,68 @@ describe("PluginDevWorkerHostProxy system wake (#12175)", () => {
     const { proxy } = makeProxy();
     proxy.revoke();
     expect(() => proxy.host.onDidWake(vi.fn())).toThrow(/onDidWake/);
+  });
+});
+
+describe("PluginDevWorkerHostProxy terminal input (#18528)", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("subscribes, re-applies the allowlist the port hop strips, and unsubscribes", async () => {
+    const { proxy, sent } = makeProxy();
+    const received: any[] = [];
+    const dispose = await proxy.host.onDidReceiveTerminalInput((event) => received.push(event));
+    const sub = sent.find((m) => m.type === "subscribe" && m.kind === "terminal-input");
+    const deliver = (payload: unknown) =>
+      proxy.handleMessage({
+        type: "subscription-event",
+        subscriptionId: sub.subscriptionId,
+        payload,
+      } as any);
+
+    deliver({ terminalId: "t1", kind: "submit", source: "person", timestamp: 7, text: "secret" });
+    deliver({ terminalId: "t1", kind: "submit", source: "human", timestamp: 8 });
+    deliver({ kind: "submit", source: "person", timestamp: 9 });
+    deliver({
+      terminalId: "t1",
+      kind: "submit",
+      source: "person",
+      dialogBeforeWrite: true,
+      timestamp: 10,
+    });
+    deliver({
+      terminalId: "t1",
+      kind: "submit",
+      source: "person",
+      dialogBeforeWrite: 1,
+      timestamp: 11,
+    });
+
+    expect(received).toEqual([
+      { terminalId: "t1", kind: "submit", source: "person", timestamp: 7 },
+      { terminalId: "t1", kind: "submit", source: "unknown", timestamp: 8 },
+      {
+        terminalId: "t1",
+        kind: "submit",
+        source: "person",
+        dialogBeforeWrite: true,
+        timestamp: 10,
+      },
+      { terminalId: "t1", kind: "submit", source: "person", timestamp: 11 },
+    ]);
+    expect(received.every((event) => Object.isFrozen(event))).toBe(true);
+
+    dispose();
+    expect(
+      sent.find((m) => m.type === "unsubscribe" && m.subscriptionId === sub.subscriptionId)
+    ).toBeDefined();
+  });
+
+  it("rejects a subscription opened after the activation window closes", () => {
+    const { proxy } = makeProxy();
+    proxy.revoke();
+    expect(() => proxy.host.onDidReceiveTerminalInput(vi.fn())).toThrow(
+      /onDidReceiveTerminalInput/
+    );
   });
 });
 

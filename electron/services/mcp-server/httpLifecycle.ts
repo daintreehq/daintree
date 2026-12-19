@@ -75,7 +75,11 @@ import {
   type SessionServerDepsHost,
   type SessionServerDepsSource,
 } from "./sessionServerDeps.js";
-import { buildMcpClientConfig } from "../../../shared/config/mcpClientConfigs.js";
+import {
+  buildMcpClientConfig,
+  MCP_TOOL_NAME_STYLE_UNDERSCORE,
+} from "../../../shared/config/mcpClientConfigs.js";
+import type { McpToolNameStyle } from "./toolNameAliases.js";
 import { isGenericNativeGrantEligible } from "../../../shared/config/nativeGrantUsePolicies.js";
 import { paneNotifyKey } from "./terminalNotify.js";
 import {
@@ -97,6 +101,7 @@ import {
   MCP_NATIVE_GRANT_MIN_TTL_MS,
   MCP_WORKSPACE_ID_HEADER,
   MCP_WORKSPACE_ID_QUERY_PARAM,
+  MCP_TOOL_NAME_STYLE_HEADER,
   MCP_HANDSHAKE_REJECTED_CODE,
   ASSISTANT_BINDING_INCOMPLETE_CODE,
   RELAY_CALL_ID_META_KEY,
@@ -543,13 +548,6 @@ export class HttpLifecycle {
     return helpSessionId === null ? null : helpOwnershipPrincipal(helpSessionId);
   }
 
-  /** The principal of a live pane bearer (#12487), or null for every other bearer. */
-  private resolvePanePrincipal(authHeader: string): string | null {
-    const token = extractBearerToken(authHeader);
-    if (!token) return null;
-    return this.paneOwnershipPrincipalResolver?.(token) ?? null;
-  }
-
   /**
    * The pane a pane bearer's notices are typed into: its own terminal, keyed
    * by the ownership principal so a reconnect finds the same notices. Null for
@@ -733,6 +731,17 @@ export class HttpLifecycle {
   }
 
   /** Normalize a possibly-array request header to a trimmed string or null. */
+  /**
+   * The tool-name style a handshake asked for (#18461). Read once, at the
+   * handshake: later requests on the session keep what it settled.
+   */
+  private toolNameStyle(req: http.IncomingMessage): McpToolNameStyle | undefined {
+    return this.headerString(req.headers[MCP_TOOL_NAME_STYLE_HEADER])?.toLowerCase() ===
+      MCP_TOOL_NAME_STYLE_UNDERSCORE
+      ? "underscore"
+      : undefined;
+  }
+
   private headerString(value: string | string[] | undefined): string | null {
     const raw = Array.isArray(value) ? value[0] : value;
     const trimmed = raw?.trim();
@@ -1640,15 +1649,13 @@ export class HttpLifecycle {
         role,
         workspaceBinding ?? undefined,
         paneBinding ?? undefined,
-        this.resolveOwnPane(authHeader, ownershipPrincipal)
+        this.resolveOwnPane(authHeader, ownershipPrincipal),
+        undefined,
+        this.toolNameStyle(req)
       );
       const server = createSessionServer(sessionId, deps);
 
-      const idleTimer = this.deps.sessionStore.armIdleTimer(
-        sessionId,
-        "sse",
-        this.resolvePanePrincipal(authHeader)
-      );
+      const idleTimer = this.deps.sessionStore.armIdleTimer(sessionId, "sse", ownershipPrincipal);
       this.deps.sessionStore.sessions.set(sessionId, { transport, server, idleTimer });
       let heartbeat: ReturnType<typeof setInterval> | undefined;
       transport.onclose = () => {
@@ -1867,7 +1874,9 @@ export class HttpLifecycle {
       role,
       workspaceBinding ?? undefined,
       paneBinding ?? undefined,
-      this.resolveOwnPane(authHeader, ownershipPrincipal)
+      this.resolveOwnPane(authHeader, ownershipPrincipal),
+      undefined,
+      this.toolNameStyle(req)
     );
     const server = createSessionServer(newSessionId, deps);
     const allowedHosts = [`127.0.0.1:${this.port}`, `localhost:${this.port}`];
@@ -1886,13 +1895,13 @@ export class HttpLifecycle {
           initializedSessionId,
           sessionCredentialDigest(authHeader)
         );
-        // Resolved now, not with the rest of the handshake: a pane revoked
+        // Resolved now, not with the rest of the handshake: a bearer revoked
         // while this request was out closes only the sessions already filed,
         // so one filed after it falls back to the idle reaper.
         const idleTimer = this.deps.sessionStore.armIdleTimer(
           initializedSessionId,
           "streamable-http",
-          this.resolvePanePrincipal(authHeader)
+          this.resolveOwnershipPrincipal(authHeader)
         );
         this.deps.sessionStore.httpSessions.set(initializedSessionId, {
           transport,
@@ -2094,7 +2103,8 @@ export class HttpLifecycle {
     workspaceBinding?: McpWorkspaceBinding,
     paneBinding?: PaneWorkspaceBinding,
     ownPane?: import("./terminalNotify.js").OwnPane | null,
-    relay?: McpRelayCaller
+    relay?: McpRelayCaller,
+    toolNameStyle?: McpToolNameStyle
   ): import("./sessionServer.js").SessionServerDeps {
     return createSessionServerDeps(this.deps, this.sessionDepsHost, {
       sessionId,
@@ -2103,6 +2113,7 @@ export class HttpLifecycle {
       paneBinding,
       ownPane,
       relay,
+      ...(toolNameStyle !== undefined ? { toolNameStyle } : {}),
     });
   }
 

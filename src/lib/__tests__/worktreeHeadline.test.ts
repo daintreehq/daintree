@@ -409,3 +409,47 @@ describe("getWorktreeQualifier", () => {
     expect(getWorktreeQualifier({ ...detached, head: undefined }, "detached")).toBeNull();
   });
 });
+
+describe("main named by the view's project (#18533)", () => {
+  const main = (overrides: Partial<Worktree> = {}) =>
+    createWorktree({ isMainWorktree: true, name: "my-app-v2", branch: "main", ...overrides });
+
+  it("names main on a standard branch by its project", () => {
+    expect(getWorktreeHeadline(main(), undefined, "My App 📱")).toEqual({
+      kind: "main",
+      label: "My App 📱",
+    });
+  });
+
+  it.each([
+    ["detached", { isDetached: true }],
+    ["branchless", { branch: undefined }],
+  ])("names a %s main by its project, as a name rather than a branch", (_, overrides) => {
+    expect(getWorktreeHeadline(main(overrides), undefined, "My App")).toEqual({
+      kind: "main",
+      label: "My App",
+    });
+    expect(getWorktreeBranchLabel(main(overrides), "My App")).toBe("My App");
+  });
+
+  it("keeps a feature branch, issue or PR headline on main", () => {
+    expect(getWorktreeHeadline(main({ branch: "feature/x" }), undefined, "My App").label).toBe(
+      "feature/x"
+    );
+    expect(
+      getWorktreeHeadline(main({ issueNumber: 4, issueTitle: "Fix it" }), undefined, "My App").label
+    ).toBe("#4 Fix it");
+  });
+
+  it("puts the project where a custom title displaced the folder", () => {
+    const headline = getWorktreeHeadline(main(), "Release train", "My App");
+    expect(headline.label).toBe("Release train");
+    expect(headline.computedLabel).toBe("My App");
+  });
+
+  it("keeps the folder without a project, and for every other worktree", () => {
+    expect(getWorktreeHeadline(main()).label).toBe("my-app-v2");
+    expect(getWorktreeHeadline(main({ isDetached: true })).kind).toBe("branch");
+    expect(getWorktreeBranchLabel(createWorktree({ branch: undefined }), "My App")).toBe("project");
+  });
+});

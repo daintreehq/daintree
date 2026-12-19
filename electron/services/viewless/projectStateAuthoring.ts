@@ -190,15 +190,16 @@ export async function forgetViewlessTerminal(
   projectId: string,
   terminalId: string,
   /**
-   * Asked when the queued write runs: false leaves the layout and the
-   * host-started record as they are (#16171). Without it both change at once.
+   * Asked when the queued write runs, with the layout it would change: false
+   * leaves the layout and the host-started record as they are (#16171).
+   * Without it both change at once.
    */
-  isStillWanted?: () => boolean
+  isStillWanted?: (existing: ProjectState | null) => boolean
 ): Promise<void> {
   if (!isStillWanted) forgetHostStartedTerminals(projectId, [terminalId]);
   await writer.enqueueProjectStateUpdate(projectId, (existing) => {
     if (isStillWanted) {
-      if (!isStillWanted()) return null;
+      if (!isStillWanted(existing)) return null;
       forgetHostStartedTerminals(projectId, [terminalId]);
     }
     if (!existing || !Array.isArray(existing.terminals)) return null;

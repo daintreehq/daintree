@@ -3,12 +3,14 @@ import { execFile } from "child_process";
 import { access, constants, readFile, realpath, stat } from "fs/promises";
 import { delimiter, dirname, isAbsolute, join, win32 as pathWin32 } from "path";
 import { homedir } from "os";
+import { randomUUID } from "crypto";
 import type {
   CliAvailability,
   AgentAvailabilityState,
   AgentCliDetail,
   AgentCliDetails,
   AgentCliProbeSource,
+  CliAvailabilitySnapshot,
 } from "../../shared/types/ipc.js";
 import {
   getEffectiveRegistry,
@@ -30,6 +32,7 @@ import {
   windowsSystemTool,
 } from "../utils/windowsExecutable.js";
 import { cliSpawnTarget } from "../utils/windowsCliSpawn.js";
+import { reportedIncompatibleVersion, runCliVersionProbe } from "../utils/cliVersionProbe.js";
 import { createLogger } from "../utils/logger.js";
 import { seedAgentToolbarPinsIfUnset } from "./agentToolbarPins.js";
 import { isAgentLaunchable } from "../../shared/utils/agentAvailability.js";
@@ -66,6 +69,13 @@ interface ProbeBlocked {
 
 type ProbeResult = ProbeSuccess | ProbeMissing | ProbeBlocked;
 
+/** One availability check, for work inside it that must not outlive or outrank it. */
+interface CheckPass {
+  checkId: number;
+  /** When the check publishes whatever has settled. */
+  deadline: number;
+}
+
 interface AgentCheckOutcome {
   state: AgentAvailabilityState;
   detail: AgentCliDetail;
@@ -75,8 +85,28 @@ const SECURITY_ERROR_CODES = new Set(["EACCES", "EPERM"]);
 
 const CHECK_TIMED_OUT_MESSAGE = "The most recent check didn't finish in time.";
 
+/** One pass can find several agents installed twice: their toasts show as one. */
+const DUPLICATE_INSTALLS_GROUP = {
+  key: "agent-cli-copies",
+  title: "Multiple CLI installations found",
+  singular: "agent has more than one copy installed",
+  plural: "agents have more than one copy installed",
+};
+
 const CHOSEN_COPY_MISSING_MESSAGE =
   "The copy chosen to launch isn't there any more. Choose another copy or use the default.";
+
+/** Changes when the file a path reaches is replaced, so a remembered answer from it isn't reused. */
+async function fileFingerprint(path: string): Promise<string | null> {
+  try {
+    // One after the other: on a stalled share each read holds a filesystem worker.
+    const info = await stat(path);
+    const target = await realpath(path);
+    return `${target}\0${info.dev}\0${info.ino}\0${info.size}\0${info.mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
 
 /** The copy chosen for each agent, keeping only entries that can name one. */
 function readCliChoices(): Record<string, string> {
@@ -268,14 +298,30 @@ export class CliAvailabilityService {
   private static readonly WHICH_TIMEOUT_MS = 5_000;
   private static readonly NPM_PREFIX_TIMEOUT_MS = 4_000;
   private static readonly WSL_PROBE_TIMEOUT_MS = 8_000;
+  /** End to end, and never past {@link VERSION_IDENTITY_BATCH_MARGIN_MS} before the batch deadline. */
+  private static readonly VERSION_IDENTITY_TIMEOUT_MS = 5_000;
+  /** Left to the batch after an identity check gives up, so the check's own verdict still publishes. */
+  private static readonly VERSION_IDENTITY_BATCH_MARGIN_MS = 250;
+  private static readonly VERSION_REPORT_TTL_MS = 10 * 60_000;
   private static readonly VALID_COMMAND_RE = /^[a-zA-Z0-9._-]+$/;
 
   private availability: CliAvailability | null = null;
   private details: AgentCliDetails | null = null;
   private availabilityCheckedAt: number | null = null;
+  /** When the published result was published, complete or not; see {@link getSnapshot}. */
+  private publishedAt: number | null = null;
+  /** Counts publications; see {@link CliAvailabilitySnapshot}. */
+  private revision = 0;
+  /** Counts publications of a check, so a refresh can tell its check published. */
+  private checkPublications = 0;
+  private readonly hostRunId = randomUUID();
   private availabilityRegistry: Record<string, AgentConfig> | null = null;
   private pendingRefreshes = 0;
   private inFlightCheck: Promise<CliAvailability> | null = null;
+  /** A {@link refresh} waiting for its check to start; calls meanwhile share it. */
+  private queuedRefresh: Promise<CliAvailability> | null = null;
+  /** The queued refresh's PATH read, until it finishes. */
+  private queuedPathRead: Promise<void> | null = null;
   private npmPrefixCache: { promise: Promise<string | null>; checkId: number } | null = null;
   private checkId = 0;
   /** Counts choices of which copy launches; see {@link getSettledDetails}. */
@@ -295,6 +341,17 @@ export class CliAvailabilityService {
    * Marked synchronously, before the broadcast, so the window closes.
    */
   private readonly notifiedDuplicateInstalls = new Set<string>();
+  /**
+   * What each path printed for its version, kept while the file it reaches is
+   * unchanged and for {@link VERSION_REPORT_TTL_MS} at most: every agent launch
+   * re-checks every agent, which would otherwise start the CLI each time. A
+   * reinstall at the same path changes the fingerprint and is asked again; the
+   * age limit covers a wrapper whose own file stays put while its target moves.
+   */
+  private readonly versionReports = new Map<
+    string,
+    { fingerprint: string; output: string; at: number }
+  >();
 
   async checkAvailability(): Promise<CliAvailability> {
     if (this.inFlightCheck) {
@@ -322,15 +379,25 @@ export class CliAvailabilityService {
         // outlives the batch budget can't take the ones that already answered
         // down with it.
         const settled = new Map<string, AgentCheckOutcome>();
+        const pass: CheckPass = {
+          checkId: currentCheckId,
+          deadline: Date.now() + CliAvailabilityService.CHECK_TIMEOUT_MS,
+        };
         const checksPromise = Promise.all(
           entries.map(async ([id, config]) => {
             try {
-              settled.set(id, await this.checkAgent(config, chosen(id).chosenPath));
+              settled.set(id, await this.checkAgent(config, pass, chosen(id).chosenPath));
             } catch (error) {
               logger.error("Agent CLI check failed", error, { agentId: id });
               settled.set(id, {
                 state: "missing",
-                detail: { state: "missing", resolvedPath: null, via: null, ...chosen(id) },
+                detail: {
+                  state: "missing",
+                  resolvedPath: null,
+                  via: null,
+                  unconfirmed: "error",
+                  ...chosen(id),
+                },
               });
             }
           })
@@ -366,7 +433,11 @@ export class CliAvailabilityService {
               id,
               {
                 state: previous.state,
-                detail: { ...previous, message: previous.message ?? CHECK_TIMED_OUT_MESSAGE },
+                detail: {
+                  ...previous,
+                  message: previous.message ?? CHECK_TIMED_OUT_MESSAGE,
+                  unconfirmed: "timeout",
+                },
               },
             ];
           }
@@ -379,6 +450,7 @@ export class CliAvailabilityService {
                 resolvedPath: null,
                 via: null,
                 message: CHECK_TIMED_OUT_MESSAGE,
+                unconfirmed: "timeout",
                 ...chosen(id),
               },
             },
@@ -393,8 +465,14 @@ export class CliAvailabilityService {
         );
 
         if (this.checkId === currentCheckId) {
+          const changed =
+            JSON.stringify(this.availability) !== JSON.stringify(availability) ||
+            JSON.stringify(this.details) !== JSON.stringify(details);
           this.availability = availability;
           this.details = details;
+          this.publishedAt = Date.now();
+          this.revision++;
+          this.checkPublications++;
           // A check that ran out of time only partly answered, so it must not
           // stand in for a later one.
           this.availabilityCheckedAt = pendingAgentIds.length === 0 ? Date.now() : null;
@@ -410,9 +488,15 @@ export class CliAvailabilityService {
           }
           this.notifyDuplicateInstalls(outcomeEntries, entries);
           if (pendingAgentIds.length === 0) this.seedToolbarPins(availability);
+          // Every view keeps its own copy, so one view's check has to reach the
+          // others, or a view nobody focuses keeps what it read before (#18466).
+          if (changed) this.broadcastPublished();
+          return availability;
         }
 
-        return availability;
+        // A copy choice replaced this check before it could publish. Answer with
+        // the check that replaced it, so no caller holds a result no view hears.
+        return this.inFlightCheck ?? this.availability ?? availability;
       } finally {
         if (this.checkId === currentCheckId) {
           this.inFlightCheck = null;
@@ -425,6 +509,40 @@ export class CliAvailabilityService {
 
   getAvailability(): CliAvailability | null {
     return this.availability;
+  }
+
+  /**
+   * The published check, or `null` before any has published. An agent the
+   * check didn't observe says so in its detail.
+   */
+  getSnapshot(): CliAvailabilitySnapshot | null {
+    if (this.availability === null || this.publishedAt === null) return null;
+    return {
+      availability: this.availability,
+      details: this.details ?? {},
+      checkedAt: this.publishedAt,
+      revision: this.revision,
+      hostRunId: this.hostRunId,
+    };
+  }
+
+  /**
+   * {@link getSnapshot} once the published details have seen every choice of
+   * which copy launches, as {@link getSettledDetails} waits for them.
+   */
+  async getSettledSnapshot(): Promise<CliAvailabilitySnapshot | null> {
+    await this.getSettledDetails();
+    return this.getSnapshot();
+  }
+
+  private broadcastPublished(): void {
+    const snapshot = this.getSnapshot();
+    if (!snapshot) return;
+    try {
+      broadcastToRenderer(CHANNELS.CLI_AVAILABILITY_CHANGED, snapshot);
+    } catch (error) {
+      logger.warn("Couldn't tell views about a changed CLI check", { error: String(error) });
+    }
   }
 
   /**
@@ -471,8 +589,16 @@ export class CliAvailabilityService {
         resolvedPath: null,
         via: null,
         message: CHECK_TIMED_OUT_MESSAGE,
+        unconfirmed: "timeout",
         ...(chosenPath !== undefined ? { chosenPath } : {}),
       };
+    }
+    // Published under a revision of its own, so a view already holding the
+    // check before the choice takes it and stops launching the replaced copy.
+    if (JSON.stringify(settled) !== JSON.stringify(this.details)) {
+      this.details = settled;
+      this.revision++;
+      this.broadcastPublished();
     }
     return settled;
   }
@@ -501,25 +627,75 @@ export class CliAvailabilityService {
     this.availabilityCheckedAt = null;
   }
 
-  async refresh(): Promise<CliAvailability> {
-    // Counted across the PATH refresh: an older check can still publish during
-    // it, and must not read as reusable while this one is about to replace it.
-    // From `checkId++` on, the new check's `inFlightCheck` covers the rest.
-    this.pendingRefreshes++;
+  /**
+   * Check again with a check that starts after this call. One already running
+   * finishes and publishes first: replacing it would hand its caller a result
+   * no view hears, and let a poller faster than a check (the setup wizard asks
+   * every 3s) keep any check from publishing (#18466). Calls made while this
+   * one waits share its check.
+   */
+  refresh(): Promise<CliAvailability> {
+    if (this.queuedRefresh) {
+      // A PATH read that finished before this call can't have seen an install
+      // that changed PATH just before it.
+      if (!this.queuedPathRead) this.readQueuedPath();
+      return this.queuedRefresh;
+    }
+    this.readQueuedPath();
+    this.queuedRefresh = this.runQueuedRefresh();
+    return this.queuedRefresh;
+  }
+
+  /** PATH is read while the running check drains, so the wait adds nothing to a recheck. */
+  private readQueuedPath(): void {
+    const read: Promise<void> = refreshPath().finally(() => {
+      if (this.queuedPathRead === read) this.queuedPathRead = null;
+    });
+    this.queuedPathRead = read;
+    // Awaited once the running check drains; a failure meanwhile isn't unhandled.
+    read.catch(() => {});
+  }
+
+  private async runQueuedRefresh(): Promise<CliAvailability> {
     try {
-      await refreshPath();
+      // Counted across the wait and the PATH refresh: the running check still
+      // publishes, and must not read as reusable while this one will replace it.
+      // From `checkId++` on, the new check's `inFlightCheck` covers the rest.
+      this.pendingRefreshes++;
+      try {
+        await this.inFlightCheck?.catch(() => {});
+        // Including a read a later call started while the check drained.
+        while (this.queuedPathRead) await this.queuedPathRead;
+      } finally {
+        this.pendingRefreshes--;
+      }
     } finally {
-      this.pendingRefreshes--;
+      // Its check starts now, so a later call needs one of its own. Only one
+      // waits at a time, and it yields before this runs.
+      this.queuedRefresh = null;
     }
     this.checkId++;
     this.inFlightCheck = null;
-    return this.checkAvailability();
+    // Every check that publishes from here started after this call: the one it
+    // waited for has finished, and this replaced any begun meanwhile.
+    const published = this.checkPublications;
+    let result = await this.checkAvailability();
+    // Until one publishes, a copy choice replaced each check, and what it
+    // answered with may be the check before this call. What replaced it starts
+    // after, and a queued refresh waits on a check, never on this.
+    while (this.checkPublications === published) {
+      const successor = this.queuedRefresh ?? this.inFlightCheck;
+      if (!successor) throw new Error("A copy choice replaced the check before it finished");
+      result = await successor;
+    }
+    return this.availability ?? result;
   }
 
   /**
    * Every copy of an agent's CLI on this machine, the one launches start first.
-   * Empty unless the last check found a launchable copy, or a chosen copy that
-   * can't launch now, which leaves the others to choose from.
+   * Empty unless the last check found a launchable copy, a chosen copy that
+   * can't launch now, or a copy that is a different program under the same
+   * command, either of which leaves the others to choose from.
    *
    * A check stops at the first layer that answers, so this goes through all of
    * them. It stays out of the check because the npm layer spawns npm, which the
@@ -532,9 +708,15 @@ export class CliAvailabilityService {
     if (this.details === null) await this.checkAvailability();
     const detail = (await this.getSettledDetails())?.[agentId];
     const launchPath = detail && isAgentLaunchable(detail.state) ? detail.resolvedPath : null;
-    if (!launchPath && detail?.chosenPath === undefined) return [];
+    // Listed first though it can't launch, so it stays recognisable beside the others.
+    const incompatiblePath =
+      detail?.incompatibleVersion !== undefined && detail.chosenPath === undefined
+        ? detail.resolvedPath
+        : null;
+    const firstPath = launchPath ?? incompatiblePath;
+    if (!firstPath && detail?.chosenPath === undefined) return [];
 
-    const copies = launchPath ? [launchPath] : [];
+    const copies = firstPath ? [firstPath] : [];
     const deadline = new AbortController();
     let timeoutHandle: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<void>((resolve) => {
@@ -543,7 +725,7 @@ export class CliAvailabilityService {
         resolve();
       }, CliAvailabilityService.CHECK_TIMEOUT_MS);
     });
-    const collected = this.collectCopies(config, launchPath, copies, deadline.signal).catch(
+    const collected = this.collectCopies(config, firstPath, copies, deadline.signal).catch(
       (error: unknown) => {
         if (!deadline.signal.aborted) {
           logger.warn("Couldn't finish listing CLI copies", { agentId, error: String(error) });
@@ -616,11 +798,15 @@ export class CliAvailabilityService {
    * A chosen copy is checked where it is and nowhere else: finding the CLI
    * somewhere else would launch a copy the user didn't choose.
    */
-  private async checkAgent(config: AgentConfig, chosenPath?: string): Promise<AgentCheckOutcome> {
+  private async checkAgent(
+    config: AgentConfig,
+    pass: CheckPass,
+    chosenPath?: string
+  ): Promise<AgentCheckOutcome> {
     if (chosenPath === undefined) {
-      return this.classifyProbe(config, await this.probeCommand(config));
+      return this.classifyProbe(config, await this.probeCommand(config), pass);
     }
-    const outcome = await this.classifyProbe(config, await this.probeChosenPath(chosenPath));
+    const outcome = await this.classifyProbe(config, await this.probeChosenPath(chosenPath), pass);
     return {
       state: outcome.state,
       detail: {
@@ -650,7 +836,11 @@ export class CliAvailabilityService {
     }
   }
 
-  private async classifyProbe(config: AgentConfig, probe: ProbeResult): Promise<AgentCheckOutcome> {
+  private async classifyProbe(
+    config: AgentConfig,
+    probe: ProbeResult,
+    pass: CheckPass
+  ): Promise<AgentCheckOutcome> {
     if (probe.status === "blocked") {
       return {
         state: "blocked",
@@ -695,9 +885,28 @@ export class CliAvailabilityService {
     // When auth discovery explicitly returns false (credential check ran and
     // found nothing), classify as `unauthenticated` — the binary exists but
     // will require login on first launch. The CLI handles auth at runtime.
-    const authConfirmed = config.authCheck
-      ? await this.checkAuth(config.id, config.authCheck, config.account)
-      : undefined;
+    // The one exception is a copy that says it is a different program under the
+    // same command (#18467): it would reject this agent's launch arguments.
+    const [incompatibleVersion, authConfirmed] = await Promise.all([
+      this.readIncompatibleVersion(config, probe.path, pass),
+      config.authCheck
+        ? this.checkAuth(config.id, config.authCheck, config.account)
+        : Promise.resolve(undefined),
+    ]);
+
+    const incompatible = config.version?.incompatible;
+    if (incompatibleVersion !== null && incompatible) {
+      return {
+        state: "installed",
+        detail: {
+          state: "installed",
+          resolvedPath: probe.path,
+          via: probe.via,
+          incompatibleVersion,
+          message: incompatible.message,
+        },
+      };
+    }
 
     const state: AgentAvailabilityState = authConfirmed === false ? "unauthenticated" : "ready";
 
@@ -716,6 +925,81 @@ export class CliAvailabilityService {
           : {}),
       },
     };
+  }
+
+  /**
+   * The version a copy reports when that names the different program the
+   * registry describes, else null. Anything short of a clear answer (no
+   * output, an unfamiliar banner, a spawn failure, no answer in time) is null,
+   * so the copy launches as it did before this check existed.
+   */
+  private async readIncompatibleVersion(
+    config: AgentConfig,
+    path: string,
+    pass: CheckPass
+  ): Promise<string | null> {
+    const rule = config.version?.incompatible;
+    const args = config.version?.args;
+    if (!rule || !args) return null;
+    // A late answer would miss the batch, which then publishes no verdict at all.
+    const budget = Math.min(
+      CliAvailabilityService.VERSION_IDENTITY_TIMEOUT_MS,
+      pass.deadline - Date.now() - CliAvailabilityService.VERSION_IDENTITY_BATCH_MARGIN_MS
+    );
+    if (budget <= 0) return null;
+
+    // An earlier answer from the same file, past its age limit, for when this one says nothing.
+    const earlier: { output?: string } = {};
+    const abandoned = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const gaveUp = new Promise<string>((resolve) => {
+      timer = setTimeout(() => {
+        abandoned.abort();
+        resolve("");
+      }, budget);
+      timer.unref?.();
+    });
+    try {
+      const output = await Promise.race([
+        this.versionOutput(path, args, budget, abandoned.signal, pass, earlier),
+        gaveUp,
+      ]);
+      return reportedIncompatibleVersion(output.trim() ? output : (earlier.output ?? ""), rule);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async versionOutput(
+    path: string,
+    args: string[],
+    budget: number,
+    abandoned: AbortSignal,
+    pass: CheckPass,
+    earlier: { output?: string }
+  ): Promise<string> {
+    const fingerprint = await fileFingerprint(path);
+    const cached = this.versionReports.get(path);
+    const sameFile = fingerprint !== null && cached?.fingerprint === fingerprint;
+    if (sameFile && Date.now() - cached.at < CliAvailabilityService.VERSION_REPORT_TTL_MS) {
+      return cached.output;
+    }
+    if (sameFile) earlier.output = cached.output;
+    // The probe's own deadline starts at spawn; working out a Windows spawn reads the disk first.
+    const output = await runCliVersionProbe(path, args, {
+      timeoutMs: budget,
+      abandoned,
+      logTag: "[CliAvailabilityService]",
+    }).catch(() => "");
+    // Only a complete answer from the current check is kept: one that gave up holds
+    // partial output, and a superseded check's must not replace a newer one's.
+    if (abandoned.aborted || pass.checkId !== this.checkId) return output;
+    if (fingerprint !== null && output.trim()) {
+      this.versionReports.set(path, { fingerprint, output, at: Date.now() });
+    } else if (!sameFile) {
+      this.versionReports.delete(path);
+    }
+    return output;
   }
 
   private async checkAuth(
@@ -1232,6 +1516,7 @@ export class CliAvailabilityService {
         title: `Multiple ${agentName} installations found`,
         message: `Launches ${active}. Also found: ${alsoFound}.`,
         agentCliCopies: { agentId },
+        group: DUPLICATE_INSTALLS_GROUP,
       };
 
       // The milestone records having told someone, so with nobody to tell (a window

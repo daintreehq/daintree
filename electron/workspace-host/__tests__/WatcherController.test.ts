@@ -132,7 +132,8 @@ describe("WatcherController watch exclusions (#18350)", () => {
 
   function report(dirs: string[]): void {
     const callback = capturedWatcherOptions?.onWatchExclusionsChanged as
-      ((exclusions: { dirs: string[] }) => void) | undefined;
+      | ((exclusions: { dirs: string[] }) => void)
+      | undefined;
     callback?.({ dirs });
   }
 
@@ -678,7 +679,8 @@ describe("WatcherController", () => {
     await settle();
 
     const firePathMembershipChanged = capturedWatcherOptions?.onPathMembershipChanged as
-      (() => void) | undefined;
+      | (() => void)
+      | undefined;
     expect(firePathMembershipChanged).toBeDefined();
 
     firePathMembershipChanged?.();

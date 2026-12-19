@@ -166,11 +166,17 @@ export class HostServer {
   /** Attached sessions this host is disconnecting: ended as soon as they park. */
   private readonly disconnecting = new Set<string>();
   /**
-   * Shell launches a person here disconnected. Turned away until a person
-   * there asks to reconnect, or until this server closes: a launch's id is
-   * new each run, so the set only holds launches that are still running.
+   * Shell launches a person here disconnected, each with the number of its
+   * latest Disconnect. Turned away until a person there asks to reconnect
+   * from that Disconnect, or until this server closes: a launch's id is new
+   * each run, so the map only holds launches that are still running.
    */
-  private readonly disconnected = new Set<string>();
+  private readonly disconnected = new Map<string, number>();
+  /**
+   * The last Disconnect's number. Started at random, so a Shell still holding
+   * one from this host's previous process can't name a Disconnect of this one.
+   */
+  private disconnectEpoch = crypto.randomInt(0, 2 ** 40);
   private readonly pendingHandshakes = new Set<LinkSession>();
   /**
    * Each session's resume secret, handed out only in its WELCOME, and the one
@@ -515,12 +521,23 @@ export class HostServer {
       session.reject({ reason: "protocol", handshake: null, detail: null });
       return;
     }
-    if (this.disconnected.has(clientId)) {
-      if (hello.reconnect !== true) {
+    const disconnectEpoch = this.disconnected.get(clientId);
+    if (disconnectEpoch !== undefined) {
+      // An ask answers only the Disconnect it names: any other came after the
+      // person asked, or one they were never told of. An older Shell's ask
+      // names none, and answers any.
+      const asked =
+        hello.reconnect === true &&
+        (hello.reconnectEpoch === undefined || hello.reconnectEpoch === disconnectEpoch);
+      if (!asked) {
         // A GOODBYE, not a REJECT: older Shells read only the REJECT reasons
         // they know, and this one says the same as the live link was told.
-        this.logRefused(hello, "disconnected");
-        session.close(HOST_DISCONNECTED_REASON);
+        this.logRefused(
+          hello,
+          "disconnected",
+          hello.reconnect === true ? { detail: "reconnect asked from another disconnect" } : {}
+        );
+        session.close(HOST_DISCONNECTED_REASON, { disconnectEpoch });
         return;
       }
       this.disconnected.delete(clientId);
@@ -780,7 +797,8 @@ export class HostServer {
     const attached = [...this.live.values()].filter((ctx) => ctx.client.clientId === clientId);
     const parked = [...this.resumable.values()].filter((entry) => entry.clientId === clientId);
     if (attached.length === 0 && parked.length === 0) return false;
-    this.disconnected.add(clientId);
+    const disconnectEpoch = ++this.disconnectEpoch;
+    this.disconnected.set(clientId, disconnectEpoch);
     logger.info("Disconnecting a remote Shell", {
       clientId,
       attached: attached.length,
@@ -790,7 +808,7 @@ export class HostServer {
       this.superseded.delete(ctx.sessionId);
       this.disconnecting.add(ctx.sessionId);
       // Parks synchronously on close, which ends it at once as host-disconnected.
-      ctx.session.close(HOST_DISCONNECTED_REASON);
+      ctx.session.close(HOST_DISCONNECTED_REASON, { disconnectEpoch });
     }
     for (const entry of parked) {
       clearTimeout(entry.timer);

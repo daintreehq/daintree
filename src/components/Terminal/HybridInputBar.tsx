@@ -1413,7 +1413,7 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
       });
     }, [terminalId, isolated, projectId]);
 
-    const { sendText: sendResolvedText } = useTokenResolution({
+    const { sendText: sendResolvedText, recordSent } = useTokenResolution({
       latestRef,
       applyEditorValue,
       setIsExpanded,
@@ -1790,7 +1790,8 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
           refused = true;
           noteCrossHostRefusal(reason);
         },
-        imagePaths
+        imagePaths,
+        recordSent
       );
       if (intercepted) return !refused;
 
@@ -2292,7 +2293,8 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
           resetEditorDoc();
         },
         noteCrossHostRefusal,
-        imagePaths
+        imagePaths,
+        recordSent
       );
       if (!intercepted) void sendText(text, { imagePaths });
     };

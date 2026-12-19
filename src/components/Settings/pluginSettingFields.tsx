@@ -73,7 +73,9 @@ export function fitsSegmented(options: readonly string[]): boolean {
  * (an empty number or JSON field), or refuse the draft with `message`.
  */
 export type SettingDraftOutcome =
-  { kind: "value"; value: unknown } | { kind: "reset" } | { kind: "error"; message: string };
+  | { kind: "value"; value: unknown }
+  | { kind: "reset" }
+  | { kind: "error"; message: string };
 
 /** Reads a string, number or JSON draft the way the settings form commits it. */
 export function parseSettingDraft(

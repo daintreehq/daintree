@@ -312,6 +312,19 @@ describe("mapTerminalInfo", () => {
     expect(mapTerminalInfo(makeTerminal(), ctx).lastOutputChangeAt).toBeUndefined();
   });
 
+  it("forwards the usage-limit sighting to main, and leaves an unobserved one absent (#18511)", () => {
+    const ctx = createCtx();
+    expect(
+      mapTerminalInfo(makeTerminal({ usageLimitObservedAt: 6_000 }), ctx).usageLimitObservedAt
+    ).toBe(6_000);
+    // A status read that asked after a submission gets it too.
+    expect(
+      mapTerminalInfo(makeTerminal({ usageLimitObservedAt: 6_000 }), ctx, "tok-1")
+        .usageLimitObservedAt
+    ).toBe(6_000);
+    expect(mapTerminalInfo(makeTerminal(), ctx).usageLimitObservedAt).toBeUndefined();
+  });
+
   it("reports whether a submission is still queued, keeping an explicit false (#13854)", () => {
     // Auto-sleep holds an agent awake on anything but an explicit false, so a
     // dropped field must read as unknown rather than as an empty queue.

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type {
-  AgentUsageReading,
-  ClaudeAgentUsageReading,
-  CodexAgentUsageReading,
+import {
+  MAX_AGENT_USAGE_SHORTLIST,
+  type AgentUsageReading,
+  type ClaudeAgentUsageReading,
+  type CodexAgentUsageReading,
 } from "../../types/ipc/agentUsage.js";
 import {
   AGENT_USAGE_SHOWN_FOR_MS,
@@ -176,7 +177,8 @@ describe("agentUsageWithSuccessors", () => {
       resetsAt: NOW + 86_400_000,
     });
     const sooner = codex({ usedPercent: 90, windowDurationMins: 60, resetsAt: NOW + 500 });
-    expect(agentUsageWithSuccessors([sooner, weekly, fiveHour], NOW)).toEqual([fiveHour, weekly]);
+    // In the order given: a tie among what was sent goes the way it would among every reading.
+    expect(agentUsageWithSuccessors([sooner, weekly, fiveHour], NOW)).toEqual([weekly, fiveHour]);
   });
 
   it("never lets an aged-out tight reading keep a fresher one from being sent (#18159)", () => {
@@ -211,8 +213,10 @@ describe("agentUsageWithSuccessors", () => {
       resetsAt: null,
       observedAt: NOW,
     });
+    // The looser one is the newest, so it goes too: it's what a sidebar cleared after the five-hour shows (#18425).
     expect(agentUsageWithSuccessors([weekly, older, looser, fiveHour], NOW)).toEqual([
       weekly,
+      looser,
       fiveHour,
     ]);
   });
@@ -228,6 +232,81 @@ describe("agentUsageWithSuccessors", () => {
     const sameEnd = codex({ usedPercent: 70, resetsAt: NOW + 1_000, windowDurationMins: 10080 });
     const longer = codex({ usedPercent: 20, resetsAt: NOW + 2_000 });
     expect(agentUsageWithSuccessors([winner, sameEnd, longer], NOW)).toEqual([winner, longer]);
+  });
+
+  it("sends what a sidebar cleared past the winner still shows, though it ends sooner (#18425)", () => {
+    const reached = claude({
+      statement: "reached",
+      usedPercent: null,
+      resetsAt: null,
+      observedAt: NOW - 10 * 60_000,
+    });
+    const later = claude({ window: "5-hour limit", usedPercent: 20, resetsAt: NOW + 60_000 });
+    const sent = agentUsageWithSuccessors([reached, later], NOW);
+    expect(sent).toEqual([reached, later]);
+    const afterClear = sent.filter((reading) => reading.observedAt > reached.observedAt);
+    expect(tightestAgentUsage(afterClear, (reading) => reading, NOW)).toEqual([later]);
+  });
+
+  it("never sends a looser window of a read beside a tighter one it saw at the same moment", () => {
+    const tight = codex({ usedPercent: 90, resetsAt: NOW + 1_000 });
+    const loose = codex({ usedPercent: 10, windowDurationMins: 10080, resetsAt: NOW + 500 });
+    expect(agentUsageWithSuccessors([loose, tight], NOW)).toEqual([tight]);
+  });
+
+  it("leaves the tightest after any moment the same as among every reading", () => {
+    // A seeded generator, so a failure names the same readings every run.
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let round = 0; round < 200; round++) {
+      const readings: AgentUsageReading[] = Array.from(
+        { length: 2 + Math.floor(next() * 6) },
+        () => {
+          const observedAt = NOW - Math.floor(next() * 5) * 60_000;
+          const resetsAt = next() < 0.3 ? null : NOW + Math.floor(next() * 4) * 60_000;
+          return next() < 0.5
+            ? codex({ usedPercent: Math.floor(next() * 4) * 30, observedAt, resetsAt })
+            : claude({ usedPercent: Math.floor(next() * 4) * 30, observedAt, resetsAt });
+        }
+      );
+      const sent = agentUsageWithSuccessors(readings, NOW);
+      for (let back = 0; back <= 5; back++) {
+        const after = (reading: AgentUsageReading) => reading.observedAt > NOW - back * 60_000;
+        // By agent: the row order follows where each agent first appears, which a mix like this one shuffles.
+        const byAgent = (from: AgentUsageReading[]) =>
+          new Map(
+            tightestAgentUsage(from.filter(after), (reading) => reading, NOW).map((reading) => [
+              reading.agentId,
+              reading,
+            ])
+          );
+        expect(byAgent(sent)).toEqual(byAgent(readings));
+      }
+    }
+  });
+
+  it("sends at most the cap, dropping the oldest of the extras first", () => {
+    // Each older one tighter than every newer one: all of them qualify.
+    const readings = Array.from({ length: MAX_AGENT_USAGE_SHORTLIST + 4 }, (_, index) =>
+      claude({
+        accountNames: [`Account ${index}`],
+        usedPercent: index,
+        resetsAt: null,
+        observedAt: NOW - index * 1_000,
+      })
+    );
+    const sent = agentUsageWithSuccessors(readings, NOW);
+    expect(sent).toHaveLength(MAX_AGENT_USAGE_SHORTLIST);
+    // The winner (tightest, oldest) and its successor stay, and the newest of the rest fill the cap.
+    expect(sent).toContain(readings.at(-1));
+    expect(sent).toContain(readings.at(-2));
+    expect(sent).toEqual(expect.arrayContaining(readings.slice(0, MAX_AGENT_USAGE_SHORTLIST - 2)));
+    expect(sent).not.toContain(readings[MAX_AGENT_USAGE_SHORTLIST - 2]);
+    // In the order given.
+    expect(sent).toEqual(readings.filter((reading) => sent.includes(reading)));
   });
 
   it("sends a winner alone when nothing it outranks is shown longer", () => {

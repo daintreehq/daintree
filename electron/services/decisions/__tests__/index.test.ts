@@ -4443,6 +4443,7 @@ describe("Decisions entry", () => {
           replaceKey: expect.stringContaining("decisions"),
         });
         expect(messageOf(0)).toMatch(/tries again by itself/);
+        expect(messageOf(0)).toMatch(/free up space/i);
 
         connection!.options.onStatus({ state: "connected" });
         loads.faultReason = "storage-fault";
@@ -4473,6 +4474,25 @@ describe("Decisions entry", () => {
         expect(messageOf(0)).toMatch(/busy/);
         expect(messageOf(0)).not.toMatch(/disk space/);
       });
+
+      it.each(["disk-pressure", "storage-busy", "storage-fault"] as const)(
+        "keeps the %s toast short and the Settings fallback in its inbox row (#18442)",
+        async (reason) => {
+          saved.value = { enabled: true, ...RELAY };
+          await startDecisionsIfEnabled();
+          loads.faultReason = reason;
+
+          connections[0]!.options.onStatus({ state: "not-connected", problem: "storage" });
+
+          const [, toast] = toastsShown()[0]!;
+          expect(toast).toMatchObject({
+            message: expect.stringMatching(/^[^.]+\.[^.]+\.$/),
+            inboxMessage: expect.stringMatching(/turn Decisions off and on in Settings/i),
+          });
+          const { message, inboxMessage } = toast as { message: string; inboxMessage: string };
+          expect(message.length).toBeLessThan(inboxMessage.length);
+        }
+      );
 
       it("warns again for an outage after Decisions was turned off and on", async () => {
         saved.value = { enabled: true, ...RELAY };

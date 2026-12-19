@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * CopyTreeMenuContent — the copy-context toolbar menu body (#11733).
+ * CopyTreeSubmenu — the Copy context submenu (#11733), hosted by the file
+ * browser's File tree options since it left the main toolbar (#18514).
  *
  * The menu is what turned a silent one-click full copy into a two-stage
  * interaction, so what matters here is that the pinned entry stays reachable
@@ -12,11 +13,15 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vite
 import { render, screen, act, cleanup, fireEvent } from "@testing-library/react";
 
 import type { CopyTreeHistoryRecord } from "@shared/types";
-import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { primeRadix } from "@/components/ui/radix-loader";
 import {
-  CopyTreeMenuContent,
+  CopyTreeSubmenu,
   formatRecentMeta,
   formatRecentTrailing,
   splitRecentName,
@@ -87,26 +92,40 @@ function seed(records: CopyTreeHistoryRecord[]) {
 const noop = () => {};
 
 /**
- * Mounted open inside a real menu root: the content is a Radix
- * `DropdownMenuContent`, which only exists while its root is open.
+ * Mounted inside a real open menu, then the submenu opened from its trigger:
+ * the submenu's content only exists while it is open, which is also what
+ * keeps the history pull off the host menu's own opening.
  */
 function renderMenu(
-  props: Partial<React.ComponentProps<typeof CopyTreeMenuContent>> = {},
-  onOpenChange?: (open: boolean) => void
+  props: Partial<React.ComponentProps<typeof CopyTreeSubmenu>> = {},
+  onOpenChange?: (open: boolean) => void,
+  { openSubmenu = true }: { openSubmenu?: boolean } = {}
 ) {
-  return render(
+  const view = render(
     <TooltipProvider>
       <DropdownMenu open onOpenChange={onOpenChange}>
         <DropdownMenuTrigger>trigger</DropdownMenuTrigger>
-        <CopyTreeMenuContent
-          onCopyFullContext={noop}
-          onRunRecent={noop}
-          onOpenContextSettings={noop}
-          {...props}
-        />
+        <DropdownMenuContent>
+          <CopyTreeSubmenu
+            copyLabel="Copy full context"
+            onCopy={noop}
+            onRunRecent={noop}
+            onOpenContextSettings={noop}
+            data-testid="copy-context-trigger"
+            {...props}
+          />
+        </DropdownMenuContent>
       </DropdownMenu>
     </TooltipProvider>
   );
+  if (openSubmenu) openCopySubmenu();
+  return view;
+}
+
+function openCopySubmenu() {
+  act(() => {
+    fireEvent.click(screen.getByTestId("copy-context-trigger"));
+  });
 }
 
 /** The recent entries only — never the pinned entry or the settings entry. */
@@ -114,7 +133,7 @@ function listedRecents(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-copy-tree-recent]"));
 }
 
-describe("CopyTreeMenuContent", () => {
+describe("CopyTreeSubmenu", () => {
   beforeEach(() => {
     initSpy.mockClear();
     retrySpy.mockClear();
@@ -135,11 +154,30 @@ describe("CopyTreeMenuContent", () => {
     expect(pinned.getAttribute("data-disabled")).toBeNull();
   });
 
-  it("shows the keybinding beside the pinned entry when one is bound", () => {
+  it("names the pinned entry after what the host copies", () => {
+    // A re-rooted file browser copies only its folder, and says so.
     seed([]);
-    renderMenu({ shortcut: "⌘⇧C" });
-    const pinned = screen.getByRole("menuitem", { name: /copy full context/i });
-    expect(pinned.textContent).toContain("⌘⇧C");
+    renderMenu({ copyLabel: "Copy folder context" });
+    screen.getByRole("menuitem", { name: "Copy folder context" });
+    expect(screen.queryByRole("menuitem", { name: /copy full context/i })).toBeNull();
+  });
+
+  it("disables the copying entries while a copy is in flight or nothing can be copied", () => {
+    seed([makeRecord({ id: "a", name: "src/auth" })]);
+    const { unmount } = renderMenu({ busy: true });
+    const pinned = () => screen.getByRole("menuitem", { name: /copy full context/i });
+    const recent = () => listedRecents()[0]!;
+    expect(pinned().getAttribute("data-disabled")).not.toBeNull();
+    expect(recent().getAttribute("data-disabled")).not.toBeNull();
+    // Settings stays reachable: changing what a copy contains needs no copy.
+    expect(
+      screen.getByRole("menuitem", { name: /context settings/i }).getAttribute("data-disabled")
+    ).toBeNull();
+    unmount();
+
+    renderMenu({ onCopy: undefined, onRunRecent: undefined });
+    expect(pinned().getAttribute("data-disabled")).not.toBeNull();
+    expect(recent().getAttribute("data-disabled")).not.toBeNull();
   });
 
   it("renders every entry as a menuitem", () => {
@@ -240,6 +278,22 @@ describe("CopyTreeMenuContent", () => {
     expect(listed[0]).toContain("src");
   });
 
+  it("in a re-rooted tree, hides the copy of that folder and lists the full copy (#18514)", () => {
+    // The pinned entry there copies the root folder, so that is the run it
+    // repeats; the full copy is a different run.
+    seed([
+      makeRecord({ id: "d", name: "Full context", options: {} }),
+      makeRecord({ id: "s", name: "src", options: { scopePaths: ["src"] } }),
+      makeRecord({ id: "n", name: "src/a", options: { scopePaths: ["src/a"] } }),
+    ]);
+    renderMenu({ copyLabel: "Copy folder context", pinnedScopePath: "src" });
+
+    const listed = listedRecents().map((el) => el.textContent ?? "");
+    expect(listed).toHaveLength(2);
+    expect(listed.some((t) => t.includes("Full context"))).toBe(true);
+    expect(listed.some((t) => t.includes("src/a") || t.includes("/a"))).toBe(true);
+  });
+
   it("keeps a run that only shares the default's NAME", () => {
     // The guard against deduplicating by label: a record called "Full context"
     // that carries a format or a filter is a genuinely different run.
@@ -281,32 +335,15 @@ describe("CopyTreeMenuContent", () => {
     expect(listedRecents()).toHaveLength(0);
   });
 
-  it("pulls the history snapshot on first open, not while the menu is closed", () => {
-    // The toolbar mounts the content component whether or not the menu is
-    // open; only Radix's presence boundary keeps the store out of app start.
+  it("pulls the history snapshot when the submenu opens, not when File tree options does", () => {
+    // The host menu mounts the submenu's trigger every time it opens; only
+    // Radix's presence boundary on the sub content keeps the store out of
+    // every opening of an unrelated menu.
     seed([]);
-    const { rerender } = render(
-      <DropdownMenu open={false}>
-        <DropdownMenuTrigger>trigger</DropdownMenuTrigger>
-        <CopyTreeMenuContent
-          onCopyFullContext={noop}
-          onRunRecent={noop}
-          onOpenContextSettings={noop}
-        />
-      </DropdownMenu>
-    );
+    renderMenu({}, undefined, { openSubmenu: false });
     expect(initSpy).not.toHaveBeenCalled();
 
-    rerender(
-      <DropdownMenu open>
-        <DropdownMenuTrigger>trigger</DropdownMenuTrigger>
-        <CopyTreeMenuContent
-          onCopyFullContext={noop}
-          onRunRecent={noop}
-          onOpenContextSettings={noop}
-        />
-      </DropdownMenu>
-    );
+    openCopySubmenu();
     expect(initSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -336,12 +373,12 @@ describe("CopyTreeMenuContent", () => {
     expect(onRunRecent.mock.calls[0]![0]).toBe(record);
   });
 
-  it("routes the pinned entry to the full-copy callback", () => {
-    const onCopyFullContext = vi.fn();
+  it("routes the pinned entry to the copy callback", () => {
+    const onCopy = vi.fn();
     seed([]);
-    renderMenu({ onCopyFullContext });
+    renderMenu({ onCopy });
     fireEvent.click(screen.getByRole("menuitem", { name: /copy full context/i }));
-    expect(onCopyFullContext).toHaveBeenCalledTimes(1);
+    expect(onCopy).toHaveBeenCalledTimes(1);
   });
 
   it("routes the settings entry to the settings callback", () => {

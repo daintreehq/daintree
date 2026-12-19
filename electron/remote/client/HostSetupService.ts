@@ -145,7 +145,12 @@ const UNSTARTABLE_HOLD_MS = 10 * 60_000;
  * hold), or an install or removal of the host is under way here.
  */
 export type HostStartRefusal =
-  "unreached" | "not-installed" | "host-mode-off" | "quit" | "held" | "busy";
+  | "unreached"
+  | "not-installed"
+  | "host-mode-off"
+  | "quit"
+  | "held"
+  | "busy";
 
 function targetKey(connection: HostConnection): string {
   let key: string;

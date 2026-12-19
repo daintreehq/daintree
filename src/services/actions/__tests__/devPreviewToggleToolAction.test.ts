@@ -7,6 +7,7 @@ import type { DevPreviewToolDefinition } from "@/services/devPreviewTools/types"
 import { useDevPreviewToolStore } from "@/store/devPreviewToolStore";
 import { usePanelStore } from "@/store/panelStore";
 import { ELEMENT_PICKER_TOOL_ID } from "@/panels/dev-preview/element-picker/toolId";
+import { actionService } from "@/services/ActionService";
 
 // The action focuses the panel it acted on through the service singleton; the
 // refusal these tests are about happens before that, and a real dispatch here
@@ -32,12 +33,15 @@ const REASON = "The Picker needs something to pick";
 const NO_CALLBACKS = {} as ActionCallbacks;
 const NO_CONTEXT: ActionContext = {};
 
-function runToggleTool(args: { toolId: string; panelId?: string }): Promise<unknown> {
+function runToggleTool(
+  args: { toolId: string; panelId?: string },
+  ctx: ActionContext = NO_CONTEXT
+): Promise<unknown> {
   const actions: ActionRegistry = new Map();
   registerDevServerActions(actions, NO_CALLBACKS);
   const factory = actions.get("devPreview.toggleTool");
   if (!factory) throw new Error("devPreview.toggleTool was not registered");
-  return factory().run(args, NO_CONTEXT);
+  return factory().run(args, ctx);
 }
 
 function register(isAvailable: (() => boolean | Promise<boolean>) | undefined): void {
@@ -61,6 +65,60 @@ afterEach(() => {
   builtIn.tool = undefined;
   useDevPreviewToolStore.setState({ activeByPanel: {} });
   usePanelStore.setState({ panelIds: [], panelsById: {}, focusedId: null } as never);
+});
+
+describe("devPreview.toggleTool focus from an agent (#18436)", () => {
+  const focusCalls = () =>
+    vi.mocked(actionService.dispatch).mock.calls.filter(([id]) => id === "panel.focus");
+  beforeEach(() => {
+    vi.mocked(actionService.dispatch).mockClear();
+    register(() => true);
+  });
+
+  it("never focuses a preview it found outside its context's worktree", async () => {
+    // A deleted row is selected: the context names no worktree, and the only
+    // preview is one an earlier launch was redirected into main.
+    usePanelStore.setState({
+      panelsById: {
+        [PANEL]: { id: PANEL, kind: "dev-preview", location: "grid", worktreeId: "wt-main" },
+      },
+    } as never);
+    await expect(runToggleTool({ toolId: TOOL }, { dispatchSource: "agent" })).resolves.toEqual({
+      panelId: PANEL,
+      active: true,
+    });
+    expect(focusCalls()).toEqual([]);
+  });
+
+  it("focuses one in its own worktree as before", async () => {
+    usePanelStore.setState({
+      panelsById: {
+        [PANEL]: { id: PANEL, kind: "dev-preview", location: "grid", worktreeId: "wt-1" },
+      },
+    } as never);
+    await runToggleTool({ toolId: TOOL }, { dispatchSource: "agent", activeWorktreeId: "wt-1" });
+    expect(focusCalls()).toHaveLength(1);
+  });
+
+  it("focuses a preview it was handed by id", async () => {
+    usePanelStore.setState({
+      panelsById: {
+        [PANEL]: { id: PANEL, kind: "dev-preview", location: "grid", worktreeId: "wt-main" },
+      },
+    } as never);
+    await runToggleTool({ toolId: TOOL, panelId: PANEL }, { dispatchSource: "agent" });
+    expect(focusCalls()).toHaveLength(1);
+  });
+
+  it("focuses one for a person wherever it is", async () => {
+    usePanelStore.setState({
+      panelsById: {
+        [PANEL]: { id: PANEL, kind: "dev-preview", location: "grid", worktreeId: "wt-main" },
+      },
+    } as never);
+    await runToggleTool({ toolId: TOOL }, { dispatchSource: "user" });
+    expect(focusCalls()).toHaveLength(1);
+  });
 });
 
 describe("devPreview.toggleTool availability", () => {

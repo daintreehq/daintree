@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { TerminalRestoredSchema } from "@shared/types/terminalStatusSchemas";
+import {
+  TerminalCreationHolderSchema,
+  TerminalRestoredSchema,
+} from "@shared/types/terminalStatusSchemas";
 import { AwaitedReplySchema } from "@shared/types/replyWait";
 import { BUILT_IN_AGENT_IDS, BUILT_IN_TERMINAL_TYPES } from "@shared/config/agentIds";
 import { DANGEROUS_MODES } from "@shared/types/dangerousMode";
@@ -452,6 +455,20 @@ export const WorktreeSummarySchema = z.object({
   setupState: WorktreeSetupStateSchema,
 });
 
+/** One `worktree.list` page (#18463); see `buildWorktreeListPage`. */
+export const WorktreeListResultSchema = z.object({
+  worktrees: z.array(
+    WorktreeSummarySchema.extend({
+      omittedFields: z.array(z.enum(["lastCommit", "issueTitle", "prTitle", "prUrl"])).optional(),
+    })
+  ),
+  total: z.number(),
+  hasMore: z.boolean(),
+  offset: z.number(),
+  nextOffset: z.number().nullable(),
+  setFingerprint: z.string(),
+  restarted: z.boolean(),
+});
 // The count is every panel holding a limit slot in this project view (trash,
 // dialog and non-persisted panels excluded), the number `addPanel` enforces —
 // not the length of a filtered listing.
@@ -494,9 +511,11 @@ export const TerminalSummarySchema = z.object({
   // empty object schema — dropping the very payload the field exists to carry.
   clientMetadata: z.record(z.string(), z.unknown()).nullable().optional(),
   restored: TerminalRestoredSchema.optional(),
+  creationHeldBy: TerminalCreationHolderSchema.optional(),
 });
 
 export {
+  TerminalCreationHolderSchema,
   TerminalInputLineSchema,
   TerminalRestoredSchema,
   TerminalStatusEntrySchema,

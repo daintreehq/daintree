@@ -1,6 +1,6 @@
 // Introspecting a generated JSON Schema means narrowing `unknown` records at
 // every step; same trade-off (and same waiver) as workflowActions.adversarial.
-/* eslint-disable @typescript-eslint/no-unsafe-type-assertion */
+/* oxlint-disable typescript/no-unsafe-type-assertion */
 import { describe, expect, it, vi } from "vitest";
 import type { ActionId } from "@shared/types/actions";
 import type { ActionCallbacks, ActionRegistry, AnyActionDefinition } from "../../actionTypes";

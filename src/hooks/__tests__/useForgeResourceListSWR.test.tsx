@@ -56,7 +56,7 @@ describe("useForgeResourceListSWR (fake provider, no GitHub IPC)", () => {
     _resetForTests();
     listIssues.mockReset();
     listPRs.mockReset();
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test double: only the forge surface is exercised; github is a throwing trap proving isolation
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double: only the forge surface is exercised; github is a throwing trap proving isolation
     window.electron = {
       forge: { listIssues, listPRs },
       github: githubTrap,

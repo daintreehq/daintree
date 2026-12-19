@@ -36,6 +36,11 @@ import type {
 } from "./ViewlessActionExecutor.js";
 import { WorktreeWaitForPullRequestArgsSchema } from "./viewlessArgsSchemas.js";
 import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+  WorktreeListRowTooLargeError,
+} from "../../../shared/utils/worktreeListPage.js";
+import {
   viewlessFailure as failure,
   viewlessSuccess as success,
   viewlessValidationFailure as validationFailure,
@@ -102,21 +107,45 @@ async function savedActiveWorktreeId(project: Project, deps: ViewlessDeps) {
 }
 
 export async function runWorktreeList(
-  _request: ViewlessActionRequest,
+  request: ViewlessActionRequest,
   project: Project,
   deps: ViewlessDeps
 ): Promise<ActionDispatchResult> {
-  const [worktrees, activeWorktreeId] = await Promise.all([
-    readProjectWorktrees(project, deps).catch((err: unknown) => {
+  const parsed = WorktreeListArgsSchema.safeParse(request.args);
+  if (!parsed.success) return validationFailure(request.actionId, parsed.error);
+  const [listing, activeWorktreeId] = await Promise.all([
+    readProjectWorktreeListing(project, deps).catch((err: unknown) => {
       console.warn("[Viewless] Could not list worktrees:", formatErrorMessage(err, "unknown"));
       return null;
     }),
     savedActiveWorktreeId(project, deps),
   ]);
-  // Never fails, as the view's listing never does: no host is no worktrees.
-  return success({
-    worktrees: (worktrees ?? []).map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
-  });
+  const worktrees = listing?.worktrees ?? [];
+  // No host, a failed read, and a host that never became ready (empty with
+  // `gitBacked: null`) all mean the listing is unknown. A filter or continuation
+  // answers that as a failure: an empty page there would claim no worktree has
+  // the branch, or end the walk early (#18463). Fixed text, since the host's
+  // error can name another project's path.
+  const unknown = !listing || (worktrees.length === 0 && listing.gitBacked === null);
+  if (unknown && (parsed.data?.branch !== undefined || parsed.data?.offset)) {
+    return failure(
+      "EXECUTION_ERROR",
+      "The project's worktrees couldn't be read from its workspace host. Try again."
+    );
+  }
+  // A plain listing never fails, as the view's never does: no host is no worktrees.
+  try {
+    return success(
+      buildWorktreeListPage(
+        worktrees.map((worktree) => toWorktreeSummary(worktree, activeWorktreeId)),
+        parsed.data
+      )
+    );
+  } catch (err) {
+    if (err instanceof WorktreeListRowTooLargeError)
+      return failure("VALIDATION_ERROR", err.message);
+    throw err;
+  }
 }
 
 export async function runWorktreeWaitUntilReady(

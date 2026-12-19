@@ -35,6 +35,7 @@ import {
   AgentCreatePresetArgsSchema,
   AgentDeletePresetArgsSchema,
   AgentListAccountsArgsSchema,
+  AgentListAvailableArgsSchema,
   AgentListModelsArgsSchema,
   AgentListPresetsArgsSchema,
   AgentUpdatePresetArgsSchema,
@@ -187,10 +188,11 @@ async function runAgentAction(
 async function runAgentShortcut(
   agentId: string,
   args: unknown,
+  ctx: ActionContext,
   callbacks: ActionCallbacks
 ): Promise<unknown> {
   const { launchAgentShortcut } = await import("./agentActions.impl");
-  return launchAgentShortcut(agentId, args, callbacks);
+  return launchAgentShortcut(agentId, args, callbacks, ctx);
 }
 
 export function registerAgentActions(actions: ActionRegistry, callbacks: ActionCallbacks): void {
@@ -342,7 +344,7 @@ export function registerAgentActions(actions: ActionRegistry, callbacks: ActionC
       scope: "renderer",
       argsSchema: shortcutLaunchSchema,
       resultSchema: shortcutResultSchema,
-      run: (args: unknown) => runAgentShortcut(id, args, callbacks),
+      run: (args: unknown, ctx: ActionContext) => runAgentShortcut(id, args, ctx, callbacks),
     }));
   }
 
@@ -709,9 +711,12 @@ export function registerAgentActions(actions: ActionRegistry, callbacks: ActionC
     kind: "query",
     danger: "safe",
     scope: "renderer",
+    argsSchema: AgentListAvailableArgsSchema,
     resultSchema: z.object({
       complete: z.literal(true),
       availabilityComplete: z.boolean(),
+      checkedAt: z.number().nullable().describe("Epoch ms of the CLI check reported"),
+      recheckError: z.string().optional(),
       agents: z.array(
         z.object({
           id: z.string(),

@@ -1613,3 +1613,85 @@ describe("WorktreeHeader quiet git detail (#13777)", () => {
     expect(openHeadlineTooltip()).toContain("main");
   });
 });
+
+describe("WorktreeHeader main named by its project (#18533)", () => {
+  const mainWorktree: WorktreeState = {
+    ...baseWorktree,
+    isMainWorktree: true,
+    name: "my-app-v2",
+    branch: "main",
+  };
+  const project = { name: "My App", emoji: "📱" };
+
+  it("draws the project's emoji in the sprout's place, hidden from a screen reader", () => {
+    const { container } = renderHeader({
+      worktree: mainWorktree,
+      isMainWorktree: true,
+      isMainOnStandardBranch: true,
+      branchLabel: "main",
+      project,
+    });
+    const emoji = screen.getByTestId("main-worktree-project-emoji");
+    expect(emoji.textContent).toBe("📱");
+    expect(emoji.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelector("svg.lucide-sprout")).toBeNull();
+    expect(screen.getByTestId("primary-worktree-project-name").textContent).toBe("My App");
+  });
+
+  it("keeps the sprout and the folder until the project is known", () => {
+    const { container } = renderHeader({
+      worktree: mainWorktree,
+      isMainWorktree: true,
+      isMainOnStandardBranch: true,
+      branchLabel: "main",
+    });
+    expect(screen.queryByTestId("main-worktree-project-emoji")).toBeNull();
+    expect(container.querySelector("svg.lucide-sprout")).not.toBeNull();
+    expect(screen.getByTestId("primary-worktree-project-name").textContent).toBe("my-app-v2");
+  });
+
+  it.each([
+    ["detached", { isDetached: true }],
+    ["branchless", { branch: undefined }],
+  ])("names a %s main by the project", (_, overrides) => {
+    renderHeader({
+      worktree: { ...mainWorktree, ...overrides },
+      isMainWorktree: true,
+      isMainOnStandardBranch: false,
+      branchLabel: "my-app-v2",
+      project,
+    });
+    expect(screen.getByTestId("primary-worktree-project-name").textContent).toBe("My App");
+  });
+
+  it("changes only the icon when main is on another branch", () => {
+    renderHeader({
+      worktree: { ...mainWorktree, branch: "feature/test" },
+      isMainWorktree: true,
+      isMainOnStandardBranch: false,
+      branchLabel: "feature/test",
+      project,
+    });
+    expect(screen.getByTestId("main-worktree-project-emoji")).toBeDefined();
+    expect(screen.queryByTestId("primary-worktree-project-name")).toBeNull();
+    expect(screen.getByText("test")).toBeDefined();
+  });
+
+  it("keeps a custom title in the headline", () => {
+    renderHeader({
+      worktree: mainWorktree,
+      isMainWorktree: true,
+      isMainOnStandardBranch: true,
+      branchLabel: "main",
+      customTitle: "Release train",
+      project,
+    });
+    expect(screen.getByTestId("worktree-custom-title").textContent).toBe("Release train");
+    expect(screen.getByTestId("main-worktree-project-emoji")).toBeDefined();
+  });
+
+  it("draws no project emoji on another worktree's card", () => {
+    renderHeader({ project });
+    expect(screen.queryByTestId("main-worktree-project-emoji")).toBeNull();
+  });
+});

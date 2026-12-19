@@ -2,13 +2,14 @@ import { useEffect, useId, useMemo } from "react";
 import type { ReactNode } from "react";
 import { FileCode, Folders, RefreshCw } from "lucide-react";
 import {
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuMeta,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton, SkeletonBone } from "@/components/ui/Skeleton";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
@@ -23,9 +24,6 @@ import { useCopyTreeHistoryStore } from "@/store/copyTreeHistoryStore";
 import { DEFAULT_COPYTREE_FORMAT } from "@/lib/copyTreeFormat";
 import { formatBytes } from "@/lib/formatBytes";
 import { formatTimeAgo } from "@/utils/timeAgo";
-import { comboToAriaKeyshortcuts } from "@/lib/kbdShortcut";
-import { useKeyLabels } from "@/lib/keyboardLayout";
-import { isMac } from "@/lib/platform";
 import type { CopyTreeHistoryRecord } from "@shared/types";
 import { pluralize } from "@/lib/pluralize";
 import { cn } from "@/lib/utils";
@@ -41,7 +39,7 @@ const RECENTS_LIMIT = 5;
  * Options that change the run even when empty. `mergeCopyTreeOptions` backfills
  * `exclude` and `always` from project settings only when they are undefined —
  * an explicit `[]` or `""` switches that backfill off, so a record carrying one
- * is a different run from the toolbar's default and must stay listed.
+ * is a different run from the menu's own full copy and must stay listed.
  */
 const EXPLICIT_EVEN_WHEN_EMPTY: ReadonlySet<string> = new Set(["exclude", "always"]);
 
@@ -59,18 +57,30 @@ const EXPLICIT_EVEN_WHEN_EMPTY: ReadonlySet<string> = new Set(["exclude", "alway
  * that carries a format or an exclude is a genuinely different run and stays.
  * Three shapes normalise to "default": an absent value, a `false` flag (which
  * the generator treats the same as an absent one), and an explicit `format`
- * equal to the default — the palette and MCP routes pass it where the toolbar
+ * equal to the default — the palette and MCP routes pass it where the menu
  * omits it, and the two mean the same run. An empty selection array is default
  * too, except for the two overrides above.
+ *
+ * In a re-rooted file browser the pinned entry copies that one folder, so the
+ * run it repeats is the folder-scoped one, and the full copy is a different
+ * run that stays listed.
  */
-function isPinnedDefault(record: CopyTreeHistoryRecord): boolean {
-  return Object.entries(record.options).every(([key, value]) => {
-    if (value === undefined || value === false) return true;
-    if (key === "format") return value === DEFAULT_COPYTREE_FORMAT;
-    if (EXPLICIT_EVEN_WHEN_EMPTY.has(key)) return false;
-    if (Array.isArray(value)) return value.length === 0;
-    return value === "";
-  });
+function isPinnedRun(record: CopyTreeHistoryRecord, pinnedScopePath?: string): boolean {
+  return (
+    Object.entries(record.options).every(([key, value]) => {
+      if (value === undefined || value === false) return true;
+      // A re-rooted file browser's pinned entry is the scoped copy of its root
+      // folder, the same run a right-click on that folder records (#18514).
+      if (key === "scopePaths" && pinnedScopePath !== undefined) {
+        return Array.isArray(value) && value.length === 1 && value[0] === pinnedScopePath;
+      }
+      if (key === "format") return value === DEFAULT_COPYTREE_FORMAT;
+      if (EXPLICIT_EVEN_WHEN_EMPTY.has(key)) return false;
+      if (Array.isArray(value)) return value.length === 0;
+      return value === "";
+    }) &&
+    (pinnedScopePath === undefined || record.options.scopePaths !== undefined)
+  );
 }
 
 /**
@@ -115,78 +125,95 @@ export function formatRecentTrailing(record: CopyTreeHistoryRecord, now?: number
   return parts.join(" · ");
 }
 
-interface CopyTreeMenuContentProps {
-  /** The combo shown beside the pinned entry, as the tooltip shows it. */
-  shortcut?: string | null;
-  /** The old one-click behavior, now one row deeper. */
-  onCopyFullContext: () => void;
-  /** Re-run a stored option set against the active worktree. */
-  onRunRecent: (record: CopyTreeHistoryRecord) => void;
+export interface CopyTreeMenuItemsProps {
+  /**
+   * The first entry's words: what the host's copy covers. The file browser says
+   * "Copy full context" at the worktree root and "Copy folder context" once the
+   * tree is re-rooted, since then it copies only that folder.
+   */
+  copyLabel: string;
+  /** The first entry's copy. Absent while there is nothing to copy, which disables it. */
+  onCopy?: () => void;
+  /**
+   * The folder the first entry copies, when it is scoped to one, so the recent
+   * that is the same run is not listed again beneath it. Absent for a full copy.
+   */
+  pinnedScopePath?: string;
+  /** Re-run a stored option set. Absent while there is nothing to copy. */
+  onRunRecent?: (record: CopyTreeHistoryRecord) => void;
+  /** A copy is in flight: the entries that start one decline until it lands. */
+  busy?: boolean;
   /**
    * Open Project settings on the Context tab, where excludes and budgets live.
    * Absent in a scratch, which has no project settings to open (#13210).
    */
   onOpenContextSettings?: () => void;
-  /** Forwarded to the content; the toolbar uses it to redirect focus on overflow eviction. */
-  onCloseAutoFocus?: (event: Event) => void;
+}
+
+interface CopyTreeSubmenuProps extends CopyTreeMenuItemsProps {
+  "data-testid"?: string;
 }
 
 /**
- * The copy-context toolbar menu (#11733).
+ * The Copy context submenu (#11733, moved from the toolbar in #18514).
  *
  * Six output formats, filters, scoped copies and MCP-named copy trees had all
  * collapsed behind one button that silently generated the full tree. This
  * menu keeps that copy one row away and lists the project's recent runs
- * beneath it.
+ * beneath it. It lives in the file browser's File tree options now: a copy of
+ * a whole worktree is more than most web chats take, and the scoped copies are
+ * the ones that earn their place, so it sits beside the tree they come from.
  *
- * A plain `DropdownMenu`, the same primitive the toolbar's overflow menu two
- * icons over uses, and not the panel it replaced: it is a utility menu — open,
- * pick, gone — and the panel had grown a hero button, two-line rows, a footer
- * and its own focus-restoration plumbing to look like something else. The
- * primitive brings the density, arrow-key navigation, typeahead, and close-time
- * focus handling with it; nothing here restates any of that.
+ * A submenu of the host's `DropdownMenu`, not a panel: it is a utility menu —
+ * open, pick, gone — and the primitive brings the density, arrow-key
+ * navigation, typeahead, and close-time focus handling with it; nothing here
+ * restates any of that.
  *
  * The store hooks live in `CopyTreeMenuItems` below, under Radix's presence
  * boundary, so the history snapshot pull still lands on first open.
  */
-export function CopyTreeMenuContent({ onCloseAutoFocus, ...items }: CopyTreeMenuContentProps) {
+export function CopyTreeSubmenu({ "data-testid": testId, ...items }: CopyTreeSubmenuProps) {
   return (
-    <DropdownMenuContent
-      align="end"
-      sideOffset={4}
-      aria-label="Copy context"
-      data-copy-tree-panel=""
-      // Wide enough for a path and a trailing size on one line; the names
-      // truncate past that rather than the menu growing to fit them.
-      className="w-[280px]"
-      onCloseAutoFocus={onCloseAutoFocus}
-    >
-      <CopyTreeMenuItems {...items} />
-    </DropdownMenuContent>
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-testid={testId}>
+        <Folders data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+        Copy context
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent
+        aria-label="Copy context"
+        data-copy-tree-panel=""
+        // Wide enough for a path and a trailing size on one line; the names
+        // truncate past that rather than the menu growing to fit them.
+        className="w-[280px]"
+      >
+        <CopyTreeMenuItems {...items} />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 
 /**
- * The store-owning half, deliberately a CHILD of `DropdownMenuContent`: Radix's
- * presence boundary unmounts the content's descendants while the menu is
- * closed, not the component that renders the content. Holding the history
- * hooks here — rather than in `CopyTreeMenuContent`, which the toolbar mounts
- * unconditionally — is what keeps the store's snapshot pull on first open
- * instead of at app start.
+ * The store-owning half, deliberately a CHILD of `DropdownMenuSubContent`:
+ * Radix's presence boundary unmounts the content's descendants while the
+ * submenu is closed. Holding the history hooks here — rather than in
+ * `CopyTreeSubmenu`, which the host menu mounts whenever it is open — is what
+ * keeps the store's snapshot pull on first open of the submenu instead of on
+ * every open of File tree options.
  */
 function CopyTreeMenuItems({
-  shortcut,
-  onCopyFullContext,
+  copyLabel,
+  onCopy,
+  pinnedScopePath,
   onRunRecent,
+  busy = false,
   onOpenContextSettings,
-}: Omit<CopyTreeMenuContentProps, "onCloseAutoFocus">) {
+}: CopyTreeMenuItemsProps) {
   const records = useCopyTreeHistoryStore((s) => s.records);
   const loading = useCopyTreeHistoryStore((s) => s.loading);
   const error = useCopyTreeHistoryStore((s) => s.error);
   const init = useCopyTreeHistoryStore((s) => s.init);
   const retry = useCopyTreeHistoryStore((s) => s.retry);
   const recentLabelId = useId();
-  const keyLabels = useKeyLabels();
 
   // Idempotent at the store: later opens re-run this and return immediately.
   // The subscription deliberately outlives the menu — an MCP or context-menu
@@ -199,8 +226,8 @@ function CopyTreeMenuItems({
   // filter comes before the cap, so dropping the duplicate frees a slot for a
   // real run rather than leaving a gap.
   const recents = useMemo(
-    () => records.filter((record) => !isPinnedDefault(record)).slice(0, RECENTS_LIMIT),
-    [records]
+    () => records.filter((record) => !isPinnedRun(record, pinnedScopePath)).slice(0, RECENTS_LIMIT),
+    [records, pinnedScopePath]
   );
 
   // The pinned entry is usable immediately; only the recents wait, and under
@@ -263,19 +290,22 @@ function CopyTreeMenuItems({
     recentBody = <MenuStatusRow>Copy a folder to reuse it here</MenuStatusRow>;
   } else {
     recentBody = recents.map((record) => (
-      <RecentRow key={record.id} record={record} onRunRecent={onRunRecent} />
+      <RecentRow
+        key={record.id}
+        record={record}
+        onRunRecent={onRunRecent}
+        disabled={busy || !onRunRecent}
+      />
     ));
   }
 
   return (
     <>
-      <DropdownMenuItem
-        onSelect={onCopyFullContext}
-        aria-keyshortcuts={comboToAriaKeyshortcuts(shortcut, isMac(), keyLabels)}
-      >
+      {/* No shortcut beside it: the global one copies the active worktree,
+          which need not be the tree this menu belongs to. */}
+      <DropdownMenuItem onSelect={onCopy} disabled={busy || !onCopy} data-copy-tree-root="">
         <Folders data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-        Copy full context
-        <DropdownMenuShortcut shortcut={shortcut} />
+        {copyLabel}
       </DropdownMenuItem>
 
       <DropdownMenuSeparator />
@@ -329,9 +359,11 @@ export function splitRecentName(name: string): { head: string; leaf: string } {
 function RecentRow({
   record,
   onRunRecent,
+  disabled,
 }: {
   record: CopyTreeHistoryRecord;
-  onRunRecent: (record: CopyTreeHistoryRecord) => void;
+  onRunRecent: ((record: CopyTreeHistoryRecord) => void) | undefined;
+  disabled: boolean;
 }) {
   const { head, leaf } = splitRecentName(record.name);
   const { ref: headRef, isTruncated } = useTruncationDetection();
@@ -339,7 +371,8 @@ function RecentRow({
     <DropdownMenuItem
       data-copy-tree-recent=""
       textValue={record.name}
-      onSelect={() => onRunRecent(record)}
+      disabled={disabled}
+      onSelect={() => onRunRecent?.(record)}
       // The trailing slot is aria-hidden by design; the full description,
       // file count included, goes into the name instead.
       aria-label={`${record.name}, ${formatRecentMeta(record)}`}

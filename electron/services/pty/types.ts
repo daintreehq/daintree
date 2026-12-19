@@ -98,6 +98,14 @@ export interface TerminalPublicState {
    */
   workingDialogVisible?: true;
   /**
+   * Since when the `approval` reading has been held over a screen no running
+   * monitor reads as a dialog, such as one closed onto a draft, or one a
+   * rebuilt monitor never saw (#18538). Sends stay held, but an Enter now
+   * isn't reported as one on a dialog. Cleared by a dialog read after it, or
+   * when the reading moves.
+   */
+  approvalHeldSince?: number;
+  /**
    * When the visible content last changed, ignoring recognised spinner and
    * timer redraws (#12428). Absent until a change has been observed.
    */

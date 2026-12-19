@@ -143,7 +143,8 @@ test.describe("Core: Accessibility and focus", () => {
       const prefs = await ctx.app.evaluate(
         ({ webContents }, { pageUrl }) => {
           const wc = webContents.getAllWebContents().find((c) => c.getURL() === pageUrl) as
-            WebContentsWithPrefs | undefined;
+            | WebContentsWithPrefs
+            | undefined;
           return wc?.getLastWebPreferences() ?? null;
         },
         { pageUrl: ctx.window.url() }

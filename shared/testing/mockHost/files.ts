@@ -259,7 +259,9 @@ export function createFilesFacet(
       async spawn(
         command: string,
         options?:
-          PluginProcessSpawnOptions | PluginDuplexProcessSpawnOptions | PluginPtyProcessSpawnOptions
+          | PluginProcessSpawnOptions
+          | PluginDuplexProcessSpawnOptions
+          | PluginPtyProcessSpawnOptions
       ): Promise<PluginProcessHandle | PluginDuplexProcessHandle | PluginPtyProcessHandle> {
         spawnCalls.push({ command, options });
         // A no-op handle: the mock records the call without spawning anything.

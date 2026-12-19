@@ -1,7 +1,14 @@
 import { getSavedAssistantModelId } from "@shared/config/agentRegistry";
 import type { HelpAssistantSettings } from "@shared/types";
 
-export type SaveGroup = "agent" | "launch" | "behavior" | "security" | "privacy" | "content";
+export type SaveGroup =
+  | "agent"
+  | "launch"
+  | "behavior"
+  | "sessions"
+  | "security"
+  | "privacy"
+  | "content";
 
 export const SAVE_GROUP_BY_KEY: Record<keyof HelpAssistantSettings, SaveGroup> = {
   modelIds: "agent",
@@ -17,6 +24,7 @@ export const SAVE_GROUP_BY_KEY: Record<keyof HelpAssistantSettings, SaveGroup> =
   auditRetention: "privacy",
   loadGlobalHooksAndServers: "content",
   acceptRemoteControl: "security",
+  coordinatorUsageLimit: "sessions",
 };
 
 const SETTING_KEYS: readonly (keyof HelpAssistantSettings)[] = [
@@ -33,6 +41,7 @@ const SETTING_KEYS: readonly (keyof HelpAssistantSettings)[] = [
   "auditRetention",
   "loadGlobalHooksAndServers",
   "acceptRemoteControl",
+  "coordinatorUsageLimit",
 ];
 
 export function patchedKeys(
@@ -114,6 +123,7 @@ export const SETTING_LABEL: Record<keyof HelpAssistantSettings, string> = {
   daintreeConfirmations: "Daintree confirmations",
   daintreeConfirmationsExcept: "Actions that don't ask",
   acceptRemoteControl: "Let other machines' assistants work here",
+  coordinatorUsageLimit: "When the coordinator hits a usage limit",
 };
 
 // Where a close held by an unsaved custom-args draft lands: the Launch options section.
@@ -138,4 +148,5 @@ export const DEFAULT_SETTINGS: HelpAssistantSettings = {
   daintreeConfirmations: "inherit",
   daintreeConfirmationsExcept: [],
   acceptRemoteControl: true,
+  coordinatorUsageLimit: "ask",
 };

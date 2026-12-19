@@ -25,9 +25,11 @@ vi.mock("@/lib/notify", () => ({ notify: vi.fn() }));
 import type { ActionId } from "@shared/types/actions";
 import { MCP_EXTERNAL_TIER_TOOLS } from "@shared/config/mcpExternalTierAllowlist";
 import { GLOBAL_ASSISTANT_TOOL_IDS } from "@shared/config/globalAssistant";
+import { GLOBAL_ASSISTANT_TOOL_VARIANTS } from "../globalAssistantToolVariants";
 import { ActionService } from "@/services/ActionService";
 import { VIEWLESS_ACTIONS } from "../../../../electron/services/viewless/viewlessActionCatalog";
 import { createActionRegistry } from "./helpers/wireSurface";
+import { formatSource } from "../../../../scripts/lib/format-source.mjs";
 
 const ARTIFACT_PATH = path.resolve(
   __dirname,
@@ -63,6 +65,7 @@ const MAIN_PROCESS_TOOLS = [
   "assistant.list",
   "assistant.start",
   "assistant.resume",
+  "assistant.keepPreference",
   "agent.readQuota",
   "agent.resumeOwned",
 ];
@@ -128,13 +131,17 @@ const VIEW_DEPENDENT_FIELDS = [
  */
 type BaseManifestEntry = Record<string, unknown>;
 
-async function buildExpectedEntries(ids: readonly string[]): Promise<BaseManifestEntry[]> {
+async function buildExpectedEntries(
+  ids: readonly string[],
+  variants: typeof GLOBAL_ASSISTANT_TOOL_VARIANTS = {}
+): Promise<BaseManifestEntry[]> {
   const registry = await createActionRegistry();
   const service = new ActionService();
   for (const factory of registry.values()) {
     const definition = factory();
     if (service.has(definition.id)) continue;
-    service.register(definition);
+    const variant = variants[definition.id];
+    service.register(variant ? variant(definition) : definition);
   }
 
   // Nothing on the external surface may decide its own visibility or
@@ -208,9 +215,7 @@ import type { ActionManifestEntry } from "../../../../shared/types/actions.js";
 
 export const ${constName}: readonly ActionManifestEntry[] = ${JSON.stringify(entries, null, 2)};
 `;
-  const prettier = await import("prettier");
-  const config = await prettier.resolveConfig(artifactPath);
-  return prettier.format(source, { ...config, filepath: artifactPath });
+  return formatSource(artifactPath, source);
 }
 
 async function expectArtifact(artifactPath: string, rendered: string): Promise<void> {
@@ -256,7 +261,10 @@ describe("MCP external base manifest artifact", () => {
   }, 60_000);
 
   it("describes the global assistant's root tools", async () => {
-    const entries = await buildExpectedEntries([...GLOBAL_ASSISTANT_TOOL_IDS]);
+    const entries = await buildExpectedEntries(
+      [...GLOBAL_ASSISTANT_TOOL_IDS],
+      GLOBAL_ASSISTANT_TOOL_VARIANTS
+    );
     const rendered = await renderArtifact(
       entries,
       GLOBAL_ARTIFACT_PATH,

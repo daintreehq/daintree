@@ -149,7 +149,9 @@ function sessionTerminalIdsOf(sessions: DevPreviewSessionState[]): Set<string> {
 }
 
 type KillOutcome =
-  { status: "ended" } | { status: "replaced" } | { status: "failed"; message: string };
+  | { status: "ended" }
+  | { status: "replaced" }
+  | { status: "failed"; message: string };
 
 /**
  * End the confirmed process — and only that one. A dev preview stops through

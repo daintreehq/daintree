@@ -19,6 +19,7 @@ import {
 } from "../../../shared/utils/terminalKeys.js";
 import type { PtyClient } from "../PtyClient.js";
 import { SEND_TO_AGENT_MAX_ID_LENGTH } from "./sendToAgentLimits.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 
 /**
  * The agents a plugin started with its own `agent.launch` (#14018), the only
@@ -363,6 +364,31 @@ export type LaunchedAgentPty = Pick<
   "getTerminalAsync" | "getSerializedStateAsync" | "write" | "submit" | "batchDoubleEscape"
 >;
 
+/** The sender a plugin's input is reported as (#18528). */
+export function pluginInputWriter(pluginId: string): TerminalInputWriter {
+  return { source: "plugin", principal: pluginId };
+}
+
+export function submitFromPlugin(
+  pty: Pick<PtyClient, "submit">,
+  pluginId: string,
+  terminalId: string,
+  text: string
+): void {
+  pty.submit(
+    terminalId,
+    text,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    pluginInputWriter(pluginId)
+  );
+}
+
 /**
  * Whether the call may still write, asked right before each write and after
  * every await: an unload, a lost record or another screen taking control
@@ -394,6 +420,7 @@ function hasLiveProcess(record: TerminalRecord): boolean {
 
 export async function interruptLaunchedAgent(
   pty: LaunchedAgentPty,
+  pluginId: string,
   terminalId: string,
   admitWrite: AdmitWrite
 ): Promise<PluginAgentInterruptResult> {
@@ -414,12 +441,13 @@ export async function interruptLaunchedAgent(
   );
   if (!assessment.eligible) return refused(assessment.reason);
   if (!(await admitWrite())) return UNAVAILABLE;
-  pty.batchDoubleEscape([terminalId]);
+  pty.batchDoubleEscape([terminalId], undefined, pluginInputWriter(pluginId));
   return { status: "sent", cancelKey: assessment.support };
 }
 
 export async function sendKeysToLaunchedAgent(
   pty: LaunchedAgentPty,
+  pluginId: string,
   terminalId: string,
   input: LaunchedAgentKeys,
   admitWrite: AdmitWrite,
@@ -458,7 +486,7 @@ export async function sendKeysToLaunchedAgent(
     if (!(await admitWrite())) {
       return index === 0 ? UNAVAILABLE : { status: "sent", keys: keys.slice(0, index) };
     }
-    pty.write(terminalId, keySequence(key));
+    pty.write(terminalId, keySequence(key), undefined, undefined, pluginInputWriter(pluginId));
   }
   // The screen the actions read back is left out: what a terminal shows is
   // `terminal:read`'s to hand over, not `agent:input`'s.
@@ -467,6 +495,7 @@ export async function sendKeysToLaunchedAgent(
 
 export async function submitToLaunchedAgent(
   pty: LaunchedAgentPty,
+  pluginId: string,
   terminalId: string,
   text: string,
   admitWrite: AdmitWrite
@@ -480,6 +509,6 @@ export async function submitToLaunchedAgent(
     return refused(`Terminal ${terminalId} has no running process. Nothing was sent.`);
   }
   if (!(await admitWrite())) return UNAVAILABLE;
-  pty.submit(terminalId, text);
+  submitFromPlugin(pty, pluginId, terminalId, text);
   return { status: "sent" };
 }

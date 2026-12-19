@@ -13,7 +13,11 @@ import type { PanelSnapshot, Project, ProjectState } from "../../../shared/types
 import type { AgentPreset } from "../../../shared/config/agentRegistry.js";
 import type { AgentSettings } from "../../../shared/types/agentSettings.js";
 import type { AgentToolbarPins } from "../../../shared/types/ipc/agentToolbarPins.js";
-import type { AgentAvailabilityState, AgentCliDetail } from "../../../shared/types/ipc/system.js";
+import type {
+  AgentAvailabilityState,
+  AgentCliDetail,
+  AgentCliDetails,
+} from "../../../shared/types/ipc/system.js";
 import type { AgentState, WaitingReason } from "../../../shared/types/agent.js";
 import type { TerminalStatusResult } from "../../../shared/types/terminalStatus.js";
 import { resolveEffectiveActionDanger } from "../../../shared/utils/effectiveActionDanger.js";
@@ -51,6 +55,7 @@ import {
 } from "./viewlessResult.js";
 import {
   runTerminalClose,
+  runTerminalCloseHeld,
   runTerminalGetOutput,
   runTerminalGetStatus,
   runTerminalInterrupt,
@@ -84,6 +89,7 @@ import {
   runActionsSearch,
 } from "./viewlessIntrospection.js";
 import { refuseRecipeWithNoView, runWorktreeCreateWithRecipe } from "./viewlessWorktreeCreation.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
 
 const TERMINAL_SEND_COMMAND_ACTION_ID = "terminal.sendCommand";
 const WORKTREE_CREATE_ACTION_ID = "worktree.create";
@@ -122,6 +128,8 @@ export interface ViewlessTerminalRecord {
 /** The pty-host reads a viewless action needs, as `PtyClient` answers them. */
 export interface ViewlessPtyReader {
   getTerminalProjectId(id: string): string | null;
+  /** The launch generation running under `id`, a spawn placed in no project included. */
+  getLiveGeneration?(id: string): number | null;
   /** `strict` rejects on a live host that did not answer, rather than resolving null. */
   getTerminalAsync(
     id: string,
@@ -194,11 +202,18 @@ export interface ViewlessAgentSources {
     options?: { onUnreadable?: (agentId: string) => void }
   ): Promise<Record<string, AgentPreset[]>>;
   getCliDetail(agentId: string): Promise<AgentCliDetail | undefined>;
-  /** The probe's per-agent states, and whether a live probe has completed. */
-  getAvailability(): Promise<{
+  /**
+   * The host's published CLI check: per-agent states and detail, and when it
+   * published (`null` before any has). With `wait: false` it doesn't wait for a
+   * first check when none has published.
+   */
+  getAvailability(options?: { wait?: boolean }): Promise<{
     availability: Record<string, AgentAvailabilityState | undefined>;
-    live: boolean;
+    details?: AgentCliDetails;
+    checkedAt: number | null;
   }>;
+  /** Runs a check that starts now, resolving once it answers (#18466). */
+  recheckAvailability(): Promise<void>;
 }
 
 /** The host machine a viewless launch runs on. */
@@ -249,6 +264,8 @@ export interface ViewlessActionRequest {
    * dispatch's tiers, has no approval to run under, and is never asked about.
    */
   source?: "agent" | "plugin";
+  /** Who a write to a terminal is reported as (#18528); absent, nobody. */
+  inputWriter?: TerminalInputWriter;
   /** An agent pane's launch-time context, which names its own worktree. */
   context?: ActionContext;
   /** How the dispatching MCP session authenticated; decides the spawn's provenance. */
@@ -302,7 +319,8 @@ export type ViewlessApprovalDecision =
 
 /** A preview to put to the person, or the answer the call gets without asking. */
 export type ViewlessApprovalPreview =
-  { ok: true; subject?: string; lines: string[] } | { ok: false; result: ActionDispatchResult };
+  | { ok: true; subject?: string; lines: string[] }
+  | { ok: false; result: ActionDispatchResult };
 
 const TerminalNewArgsSchema = z
   .object({
@@ -486,6 +504,7 @@ async function runTerminalSendCommand(
         handbackCode,
         undefined,
         "no-choice-dialog",
+        request.inputWriter,
       ]);
     } else {
       await deps.invoke<void>(project.id, CHANNELS.TERMINAL_SUBMIT, [
@@ -495,6 +514,7 @@ async function runTerminalSendCommand(
         undefined,
         undefined,
         "no-choice-dialog",
+        request.inputWriter,
       ]);
     }
   } catch (err) {
@@ -858,6 +878,8 @@ async function runAction(
       return runTerminalSendKeys(request, project, deps);
     case "terminal.setHoldOnRestartOwned":
       return runTerminalSetHoldOnRestartOwned(request, project, deps);
+    case "terminal.closeOwned":
+      return runTerminalCloseHeld(request, project, deps);
     case "agent.launch":
       return runAgentLaunch(request, project, deps);
     case "agent.listAvailable":

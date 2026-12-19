@@ -26,7 +26,7 @@ import { useCue } from "@daintreehq/tour/react";
 const SETTINGS = { x: 120, y: 44, width: 400, height: 272 } as const;
 const FORM = { x: GRID_RECT.x + 119, y: 70, width: 230 } as const;
 // The host menu hangs under the chip, which sits just right of the canvas centre.
-const HOST_MENU = { x: 330, y: 26, width: 150 } as const;
+const HOST_MENU = { x: 341, y: 26, width: 150 } as const;
 const PLACEMENT_MENU = { x: FORM.x + 14, y: FORM.y + 104, width: 200 } as const;
 const SSH_TARGET = "you@build-box";
 const NEW_BRANCH = "migrate-payments";

@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-type-assertion */
+/* oxlint-disable typescript/no-unsafe-type-assertion */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import Ajv2020 from "ajv/dist/2020.js";

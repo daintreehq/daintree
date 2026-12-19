@@ -114,6 +114,8 @@ const UPDATE_MENU_STATE_LABELS: Record<UpdateMenuState, { label: string; enabled
   idle: { label: "Check for Updates…", enabled: true },
   checking: { label: "Checking…", enabled: false },
   ready: { label: "Restart to Install Update", enabled: true },
+  // Still clickable: it asks again, so the wait can be cut short or dropped.
+  waiting: { label: "Update Waiting for Agents…", enabled: true },
 };
 
 function applyUpdateMenuState(state: UpdateMenuState): void {
@@ -129,16 +131,17 @@ function applyUpdateMenuState(state: UpdateMenuState): void {
 }
 
 // MenuItem.click is baked at build time and is NOT live-mutable. The static
-// handler reads the current state at invocation time and branches: Ready
-// triggers quitAndInstall; everything else (Idle, Checking) initiates a
+// handler reads the current state at invocation time and branches: Ready and
+// Waiting go to the restart question; everything else (Idle, Checking) initiates a
 // manual check. Checking is also disabled, so the click only fires for the
-// other two anyway. AutoUpdaterService is dynamically imported so the
+// others anyway. AutoUpdaterService is dynamically imported so the
 // electron-updater module graph stays off the boot path; clicks before the
 // deferred initialize() remain no-ops via the service's !initialized guard.
 function handleUpdateMenuClick(): void {
   void import("./services/AutoUpdaterService.js")
     .then(({ autoUpdaterService }) => {
-      if (autoUpdaterService.getMenuState() === "ready") {
+      const state = autoUpdaterService.getMenuState();
+      if (state === "ready" || state === "waiting") {
         void autoUpdaterService.confirmAndQuitAndInstall();
       } else {
         autoUpdaterService.checkForUpdatesManually();

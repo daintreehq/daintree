@@ -40,7 +40,12 @@ export { EXPIRY_SOON_MS, expiresSoon } from "./decisionDeadline";
  */
 
 export type InboxGroupId =
-  "needs-you" | "awaiting" | "delivering" | "attention" | "cleared" | "history";
+  | "needs-you"
+  | "awaiting"
+  | "delivering"
+  | "attention"
+  | "cleared"
+  | "history";
 
 export interface InboxGroup {
   id: InboxGroupId;

@@ -14,7 +14,9 @@ import { worktreeIssueIsGitHub } from "@shared/utils/worktreeIssueProjection";
  * paths now run this one derivation.
  */
 export type ForgeRowPrimaryAction =
-  { kind: "switch"; worktreeId: string } | { kind: "create" } | { kind: "open" };
+  | { kind: "switch"; worktreeId: string }
+  | { kind: "create" }
+  | { kind: "open" };
 
 export interface ForgeRowModel {
   /** The worktree this resource already has locally, when there is one. */

@@ -3,7 +3,14 @@
 // Pure, so the manifest schema can run it without opening a database.
 
 export type SqlTokenKind =
-  "space" | "comment" | "string" | "quoted" | "word" | "variable" | "semicolon" | "other";
+  | "space"
+  | "comment"
+  | "string"
+  | "quoted"
+  | "word"
+  | "variable"
+  | "semicolon"
+  | "other";
 export interface SqlToken {
   kind: SqlTokenKind;
   text: string;

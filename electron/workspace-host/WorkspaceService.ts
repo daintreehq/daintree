@@ -4848,19 +4848,18 @@ export class WorkspaceService {
       if (cacheKey) this.listService.invalidateCache(cacheKey);
     }
 
-    // Reported on every sweep that keeps the entry, not once: only main knows
-    // whether a view of this project was there to show it, so the dedupe
-    // lives in the router (a warning raised during a prewarm, before any view
-    // attached, would otherwise never be seen).
-    for (const entry of result.retained) {
-      const where = entry.worktreePath ?? entry.adminDir;
-      this.sendEvent({
-        type: "worktree-prune-retained",
-        worktreePath: entry.worktreePath,
-        adminDir: entry.adminDir,
-        message: `The folder ${where} is gone, but its submodule repositories still hold ${entry.loss}. Daintree kept them instead of cleaning up. Push those commits from the submodule repositories, then delete the worktree in Daintree.`,
-      });
-    }
+    // Reported on every sweep, not once: only main knows whether a view of
+    // this project was there to show it, so the dedupe lives in the router (a
+    // warning raised during a prewarm, before any view attached, would
+    // otherwise never be seen). One event for the whole sweep, so a batch
+    // delete reads as one warning rather than one per worktree, and a sweep
+    // that kept nothing tells the router a warning it still holds is moot.
+    this.sendEvent({
+      type: "worktree-prune-retained",
+      entries: result.retained,
+      unsettled: result.unknown,
+      complete: result.complete,
+    });
   }
 
   /**

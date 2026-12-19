@@ -47,6 +47,7 @@ import type {
   AgentResumeTemplate,
 } from "../config/agentRegistry.js";
 import type { LaunchMcpFormat } from "../config/launchMcp.js";
+import type { InputLineReader } from "../config/inputLineReaders.js";
 import type {
   ContextProviderContribution,
   ContextProviderDescriptor,
@@ -906,7 +907,8 @@ export interface WorktreeDeleteNoteSource {
 
 /** One plugin's answer: its vetted notes, or that it missed the deadline, failed or broke the rules. */
 export type WorktreeDeleteNotesAnswer =
-  { status: "answered"; notes: PluginWorktreeDeleteNote[] } | { status: "no-answer" };
+  | { status: "answered"; notes: PluginWorktreeDeleteNote[] }
+  | { status: "no-answer" };
 
 /** An answer with the plugin it came from, as the no-window confirmation collects them. */
 export interface WorktreeDeleteNotesReport extends WorktreeDeleteNoteSource {
@@ -987,7 +989,12 @@ export type MenuItemLocation = "terminal" | "file" | "view" | "help";
 // pill; `assistant` is the Assistant panel's session menus, kept apart from
 // `terminal` so an item written for worker panes never lands on an assistant).
 export type ContextMenuLocation =
-  "worktree" | "terminal" | "file" | "browser" | "project" | "assistant";
+  | "worktree"
+  | "terminal"
+  | "file"
+  | "browser"
+  | "project"
+  | "assistant";
 
 export const BUILT_IN_PLUGIN_CAPABILITIES = [
   "fs:project-read",
@@ -1007,6 +1014,10 @@ export const BUILT_IN_PLUGIN_CAPABILITIES = [
   // Separate from `agent:read` on purpose: what a terminal shows routinely
   // includes tokens and env dumps, so it carries its own first-use consent.
   "terminal:read",
+  // Hear who sends each terminal its input, never what it says
+  // (`host.onDidReceiveTerminalInput`, #18528). Separate from `agent:read`,
+  // which many plugins hold: when a person types is about the person.
+  "terminal:input-provenance",
   "git:read",
   "git:write",
   "clipboard:read",
@@ -1360,7 +1371,13 @@ export interface PluginSettingsPageContribution {
  * as exhaustive.
  */
 export type PluginViewHostKind =
-  "panel" | "surface" | "settings" | "sidebar" | "fileEditor" | "popover" | "canopy";
+  | "panel"
+  | "surface"
+  | "settings"
+  | "sidebar"
+  | "fileEditor"
+  | "popover"
+  | "canopy";
 
 export interface PluginViewHostContext {
   readonly kind: PluginViewHostKind;
@@ -1983,7 +2000,13 @@ export interface PanelViewProps {
  * stays in the renderer; only the fact of failure crosses to the worker.
  */
 export type PluginPanelLifecyclePhase =
-  "mounted" | "hidden" | "backgrounded" | "trashed" | "restored" | "removed" | "render-failed";
+  | "mounted"
+  | "hidden"
+  | "backgrounded"
+  | "trashed"
+  | "restored"
+  | "removed"
+  | "render-failed";
 
 /**
  * One panel lifecycle transition delivered to a plugin worker (#11301).
@@ -2208,7 +2231,12 @@ export type PluginDatabaseQueryParamType = "string" | "number" | "integer" | "bo
 
 /** The `format`s a declared `"string"` param may require, as JSON Schema defines them. */
 export type PluginDatabaseQueryParamFormat =
-  "date" | "time" | "date-time" | "email" | "uri" | "uuid";
+  | "date"
+  | "time"
+  | "date-time"
+  | "email"
+  | "uri"
+  | "uuid";
 
 /**
  * One parameter of a declared query, bound to the placeholder of the same name.
@@ -2938,6 +2966,12 @@ export interface PluginAgentContribution {
    */
   launchMcp?: { format: LaunchMcpFormat };
   /**
+   * A host-owned reader for the CLI's input box (#18476), so a status read can
+   * say whether it is empty. Daintree ships and tests the reader; the manifest
+   * only names it. Unset, the box reads as `unknown`.
+   */
+  inputLine?: { reader: InputLineReader };
+  /**
    * The arguments the CLI takes to skip its permission prompts (#16374).
    * Declaring them turns nothing on: they ride only a launch whose resolved
    * bypass setting is on (the global switch, the agent's setting and its
@@ -2954,6 +2988,15 @@ export interface PluginAgentContribution {
    * Two enabled plugins claiming one name both lose it.
    */
   executableNames?: string[];
+  /**
+   * Environment variables the agent's PTY starts with (#18449), each value
+   * literal text or `${settings:…}` templates naming the plugin's declared
+   * settings, resolved in main at spawn against user scope. The bottom layer of
+   * a launch's env: the agent's own env, a preset, the caller and Daintree's
+   * launch wiring all win over it. The way a secret reaches the CLI without
+   * riding its command line.
+   */
+  env?: Record<string, string>;
 }
 
 /**
@@ -3372,7 +3415,8 @@ export type PluginSetupStepDone =
  *   It runs with no arguments.
  */
 export type PluginSetupStepAction =
-  { kind: "settings"; key?: string } | { kind: "command"; actionId: string };
+  | { kind: "settings"; key?: string }
+  | { kind: "command"; actionId: string };
 
 /** One `contributes.setup` entry (#13824). */
 export interface PluginSetupStepContribution {
@@ -3391,7 +3435,8 @@ export interface PluginSetupStepContribution {
 
 /** A setup step's action as the renderer runs it: a command already in the instance's namespace. */
 export type PluginSetupStepUiAction =
-  { kind: "settings"; key: string | null } | { kind: "command"; actionId: string };
+  | { kind: "settings"; key: string | null }
+  | { kind: "command"; actionId: string };
 
 /**
  * What the host saw for one setup step. A `context` step carries its clause
@@ -3399,7 +3444,8 @@ export type PluginSetupStepUiAction =
  * own view mirrors.
  */
 export type PluginSetupStepCheck =
-  { kind: "observed"; done: boolean } | { kind: "context"; when: string };
+  | { kind: "observed"; done: boolean }
+  | { kind: "context"; when: string };
 
 export interface PluginSetupStepUiStatus {
   id: string;
@@ -3600,7 +3646,15 @@ export type PluginAccountConnectResult =
  *   `mustExist` is set the form flags a stored path that no longer resolves.
  */
 export type SettingFieldType =
-  "string" | "number" | "boolean" | "enum" | "json" | "secret" | "path" | "directory" | "file";
+  | "string"
+  | "number"
+  | "boolean"
+  | "enum"
+  | "json"
+  | "secret"
+  | "path"
+  | "directory"
+  | "file";
 
 /**
  * Declaration for a single plugin setting under `contributes.settings` (#9301).
@@ -5194,7 +5248,12 @@ export type PluginWorktreeGitOperation = "merge" | "rebase" | "cherry-pick" | "r
  *   skipped. The checkout exists, but its initialization may be incomplete
  */
 export type PluginWorktreeSetupState =
-  "pending" | "running" | "ready" | "failed" | "timed-out" | "needs-approval";
+  | "pending"
+  | "running"
+  | "ready"
+  | "failed"
+  | "timed-out"
+  | "needs-approval";
 
 /**
  * The stages of worktree setup, in the order they run. `setup-script` covers
@@ -5202,7 +5261,10 @@ export type PluginWorktreeSetupState =
  * `plugin-steps` covers every plugin's {@link WorktreeSetupStepContribution}.
  */
 export type PluginWorktreeSetupStage =
-  "copy-config" | "submodules" | "setup-script" | "plugin-steps";
+  | "copy-config"
+  | "submodules"
+  | "setup-script"
+  | "plugin-steps";
 
 /** The workspace host's record of a worktree's setup run, including a retry. */
 export interface PluginWorktreeSetup {
@@ -5406,6 +5468,71 @@ export interface PluginAgentSnapshot {
   /** Cumulative session token count; present only on `completed`/`exited` transitions. */
   readonly sessionTokens?: number;
   /** Unix timestamp in milliseconds when the transition was committed. */
+  readonly timestamp: number;
+}
+
+/**
+ * What reached a terminal, as {@link PluginTerminalInputEvent.kind} reports it:
+ *
+ * - `submit`: the write held an Enter outside a bracketed paste, whatever it
+ *   was pressed on. Choosing an option in a dialog with Enter is one, and so is
+ *   a paste of several lines into a program that takes no bracketed paste.
+ * - `paste`: text written whole, with no Enter after it: a paste, a dropped
+ *   file, or the body of a message just before the Enter that sends it.
+ * - `keys`: anything else, as it was pressed.
+ */
+export type PluginTerminalInputKind = "keys" | "paste" | "submit";
+
+/**
+ * Who sent a terminal its input, as {@link PluginTerminalInputEvent.source}
+ * reports it. This is whose action wrote it, not who composed the words:
+ *
+ * - `person`: someone typed, pasted, or pressed a control that sends it.
+ * - `assistant`: an agent or MCP client sent it through Daintree's tools, the
+ *   Daintree Assistant included, whatever the text looks like.
+ * - `plugin`: a plugin sent it through the host API.
+ * - `daintree`: Daintree sent it by itself, such as a notice to a waiting agent.
+ * - `unknown`: the host can't say. Never read it as a person.
+ */
+export type PluginTerminalInputSource = "person" | "assistant" | "plugin" | "daintree" | "unknown";
+
+/**
+ * One write a terminal took, as
+ * {@link PluginActivationApi.onDidReceiveTerminalInput} reports it. Frozen.
+ *
+ * Metadata only, and an explicit allowlist: never the text, its length, or
+ * which keys were pressed.
+ */
+export interface PluginTerminalInputEvent {
+  /** The terminal's id, as {@link PluginTerminalLifecycleEventBase.terminalId}. */
+  readonly terminalId: string;
+  /**
+   * The workspace (project or scratch) that owns the terminal. Opaque: compare
+   * it, don't parse it. Absent for a terminal that belongs to no workspace.
+   */
+  readonly workspaceId?: string;
+  readonly kind: PluginTerminalInputKind;
+  readonly source: PluginTerminalInputSource;
+  /**
+   * Which assistant or plugin sent it: a plugin's id, or an opaque name that
+   * stays the same for one assistant session. Compare an assistant's, don't
+   * parse it. Absent when there is none to give, and always for a person.
+   */
+  readonly principal?: string;
+  /** Sent to several terminals at once, each of which reports its own event. */
+  readonly broadcast?: true;
+  /**
+   * On a `submit` only: just before the write, the host's reading of the
+   * terminal was an approval dialog, or a menu the agent's CLI opened over its
+   * turn, where an Enter would choose an option. It is that reading, not what
+   * the keys did, and never which dialog, option or answer. A dialog that
+   * closes onto a draft stops being read as one once its screen settles and
+   * is read again; an Enter sent before that read is still marked. Absent when the
+   * reading was anything else, the plugin lacks `agent:read`, or the terminal
+   * host predates the field: never evidence that a prompt was sent or accepted.
+   */
+  readonly dialogBeforeWrite?: true;
+  /** Unix timestamp in milliseconds when the terminal took the input. */
   readonly timestamp: number;
 }
 
@@ -5721,6 +5848,59 @@ export interface PluginAllAgentsSnapshot {
 }
 
 /**
+ * One agent run in a project plugin's own project, as
+ * {@link PluginAgentsApi.snapshot} reports it, read from the terminal host's
+ * own records rather than the project's grid.
+ *
+ * `observedState` is what the host last read off the agent's own terminal
+ * output — a heuristic that is often wrong, never a guarantee the agent is
+ * doing (or done doing) anything.
+ */
+export interface PluginProjectAgentRun {
+  /**
+   * The run's terminal id, the one {@link PluginAgentPane.terminalId} and the
+   * input methods use. Not a lasting identity: a restarted pane can come back
+   * under the same id.
+   */
+  readonly terminalId: string;
+  /** The worktree the run belongs to, when it has one. An id only — no name or branch. */
+  readonly worktreeId?: string;
+  /**
+   * The agent detected in the run (`claude`, `codex`, …), once detection has
+   * named it. Absent for a run that is still starting.
+   */
+  readonly agentId?: string;
+  /** Last observed agent state, when there is one. An observation, not a fact. */
+  readonly observedState?: AgentState;
+  /** As {@link PluginAgentPane.launchedByThisPlugin}, from the same launch record. */
+  readonly launchedByThisPlugin: boolean;
+}
+
+/**
+ * What {@link PluginAgentsApi.snapshot} observed, and how much of the
+ * terminal host it observed it in.
+ *
+ * - `complete`: every part of the terminal host answered and every run in it
+ *   could be read. `agents` holds every agent run in the project, Trash aside,
+ *   at the moment it was read, and an empty list means none was running.
+ * - `partial`: the read is missing something — part of the terminal host did
+ *   not answer, a record could not be read, or an agent was running whose
+ *   project the host had not recorded yet. `agents` holds the runs that could
+ *   be placed, and may be missing others, so an empty list proves nothing.
+ * - `unavailable`: no read could be taken — the terminal host is not running
+ *   or not ready, or the plugin is unloaded. `agents` is always empty.
+ */
+export type PluginProjectAgentsSnapshot =
+  | {
+      readonly coverage: "complete" | "partial";
+      readonly agents: readonly PluginProjectAgentRun[];
+    }
+  | {
+      readonly coverage: "unavailable";
+      readonly agents: readonly [];
+    };
+
+/**
  * The kind of surface that has focus, as
  * {@link PluginActivationApi.onDidChangeFocusedPanel} reports it. A built-in
  * panel kind passes through as-is; every plugin-contributed panel, this
@@ -5758,6 +5938,31 @@ export interface PluginFocusedPanel {
   readonly agent: boolean;
   /** The focused panel's worktree, when it belongs to one. */
   readonly worktreeId: string | null;
+}
+
+/**
+ * When the host saw the delivered {@link PluginFocusedPanel} begin, passed as
+ * the second argument of {@link PluginActivationApi.onDidChangeFocusedPanel}'s
+ * callback, so a consumer that runs later can still place the change relative
+ * to an input it timestamped itself.
+ */
+export interface PluginFocusedPanelObservation {
+  /**
+   * This is the subscription's first delivery. Usually the focus it found
+   * (`observedAt: null`), but a change seen between subscribing and that
+   * first delivery is delivered in its place with its time.
+   */
+  readonly initial: boolean;
+  /**
+   * When this machine's main process saw focus change to the delivered value,
+   * in whole milliseconds since the Unix epoch on its wall clock (the clock
+   * `Date.now()` reads in a worker on the same machine). For a view on a
+   * remote Shell it is when this machine committed the change, not when the
+   * person there acted. `null` when the
+   * host did not see the value begin: always so for an initial delivery that
+   * found focus already there, which says nothing about when focus arrived.
+   */
+  readonly observedAt: number | null;
 }
 
 /**
@@ -5913,6 +6118,36 @@ export interface PluginAgentsApi {
    *   `agent:read`, or is a project plugin.
    */
   listAll(): Promise<PluginAllAgentsSnapshot>;
+  /**
+   * The agent runs in a project plugin's own project, with how much of the
+   * terminal host the read covered, so an empty project can be told apart
+   * from one the host could not see. Answered by the host's main process from
+   * the terminal host's own records, read afresh on every call: a project
+   * whose view is not loaded is listed too, every run is returned with no cap,
+   * and a run the host has registered since one call is in the next. Exited and
+   * demoted agents, shells, the Daintree Assistant and agents in Trash (whose
+   * process runs on until the Trash empties) are left out. Rows come in no
+   * particular order. Gated on `agent:read`, and only for project plugins: an installed
+   * or built-in plugin reads every project with {@link listAll}.
+   *
+   * Rows come from terminal records, not the grid's panes, so they need not
+   * match {@link list} row for row: a run can be listed before detection has
+   * named its agent, and a pane the grid shows can be gone from the host. Even
+   * a `complete` answer is only what was running when it was read. It reserves
+   * nothing and authorizes nothing, so read again before acting on it.
+   *
+   * Resolves `{ coverage: "unavailable", agents: [] }` once the plugin is
+   * unloaded.
+   *
+   * Optional in the type so hand-written {@link PluginAgentsApi} fakes keep
+   * compiling; Daintree's host, the worker host and `createMockHost` always
+   * provide it. A plugin that must run on a host older than the one that
+   * added it checks for it before calling.
+   *
+   * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
+   *   `agent:read`, or is not a project plugin.
+   */
+  snapshot?(): Promise<PluginProjectAgentsSnapshot>;
   /**
    * Stop the turn an agent this plugin launched is running, keeping its pane
    * and conversation. Sends the agent's cancel keystrokes, not text. An idle
@@ -7001,7 +7236,10 @@ export interface PluginFsWatchOptions extends PluginHostCallOptions {
  * message, so hand a conflict to a view as a handler result, not a throw.
  */
 export type PluginFsWriteErrorCode =
-  "REVISION_MISMATCH" | "TARGET_UNAVAILABLE" | "TARGET_EXISTS" | "TARGET_IS_SYMLINK";
+  | "REVISION_MISMATCH"
+  | "TARGET_UNAVAILABLE"
+  | "TARGET_EXISTS"
+  | "TARGET_IS_SYMLINK";
 
 export interface PluginFsRevisionMismatchError extends Error {
   code: "REVISION_MISMATCH";
@@ -7876,6 +8114,39 @@ export interface PluginActivationApi {
     callback: (event: PluginTerminalLifecycleEvent) => void
   ): Promise<() => void>;
   /**
+   * Hear who sends input to the terminals the plugin can see: a person, an
+   * assistant, a plugin or Daintree itself. The callback receives one frozen
+   * {@link PluginTerminalInputEvent} per write, in the order each terminal took
+   * them, with nothing coalesced. It never carries the text. Gated on
+   * `terminal:input-provenance`. A project plugin hears only its own project's
+   * terminals. Resolves to a disposer; calling it more than once is a no-op.
+   * Disposed automatically when the plugin is unloaded.
+   *
+   * A message is usually two events from one sender, its body as `paste` and
+   * then the Enter as `submit`. Counting `submit` events, less those marked
+   * {@link PluginTerminalInputEvent.dialogBeforeWrite}, estimates the messages
+   * sent: an Enter on a dialog the host didn't read as one still counts. Text a
+   * plugin or an assistant left in a terminal for a person to send is its own
+   * `paste`, and the person's Enter is a `submit` from `person`.
+   *
+   * Live only. Nothing is replayed on subscribe, and input is missed, never
+   * misattributed, in the instant before the subscription reaches the terminal
+   * host and while that host restarts. Replies a terminal gives a program by
+   * itself, focus changes and mouse reports are not input.
+   *
+   * Subscribing is revoke-guarded — call it during `activate()`. The callback
+   * itself fires for the plugin's whole lifetime.
+   *
+   * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare the
+   *   `terminal:input-provenance` capability, or if called after activation
+   *   resolves or times out (the host is revoked). In a worker only the revoke
+   *   check throws: a missing capability resolves to a disposer whose callback
+   *   never fires, and the refusal is logged in main.
+   */
+  onDidReceiveTerminalInput(
+    callback: (event: PluginTerminalInputEvent) => void
+  ): Promise<() => void>;
+  /**
    * Subscribe to changes in the app-wide agent list that
    * {@link PluginAgentsApi.listAll} returns: a run added or removed, or one's
    * observed state, title or worktree changing, in any open project or scratch.
@@ -7913,13 +8184,20 @@ export interface PluginActivationApi {
    * more than once is a no-op. Disposed automatically when the plugin is
    * unloaded.
    *
+   * The second argument, a frozen {@link PluginFocusedPanelObservation}, says
+   * when the host saw the delivered value begin, so a listener that runs late
+   * (a worker draining a queue) can still order it against an input it
+   * timestamped with `Date.now()`. Equal times, a `null` time, or a clock that
+   * moved in between leave the order unknown. To place every change rather
+   * than where a burst settled, subscribe with `debounceMs: 0`.
+   *
    * Subscribing is revoke-guarded — call it during `activate()`.
    *
    * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
    *   `panel:focus-read`, or the host is revoked.
    */
   onDidChangeFocusedPanel(
-    callback: (focus: PluginFocusedPanel) => void,
+    callback: (focus: PluginFocusedPanel, observation: PluginFocusedPanelObservation) => void,
     options?: PluginHostSubscriptionOptions
   ): Promise<() => void>;
   /**

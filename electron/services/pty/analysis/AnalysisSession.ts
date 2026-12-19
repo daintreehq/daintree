@@ -368,6 +368,7 @@ export class AnalysisSession {
           spawnedAt: cbSpawnedAt,
           state,
           metadata,
+          epoch: this.epoch,
         });
       },
       {
@@ -771,8 +772,13 @@ export class AnalysisSession {
     // and recent-user-input (#10925) windows, mirroring the in-thread
     // TerminalProcess.noteAgentOutputActivity path, so a focus repaint or a
     // mouse-report-driven redraw from scrolling a TUI can't flip a settled
-    // agent to busy.
-    if (this.monitor?.isFocusSuppressed() || this.monitor?.isRecentUserInput()) {
+    // agent to busy, nor a selector's countdown the monitor read as a clock
+    // tick (#18515).
+    if (
+      this.monitor?.isFocusSuppressed() ||
+      this.monitor?.isRecentUserInput() ||
+      this.monitor?.isChoiceClockTicking()
+    ) {
       return;
     }
     if (result.stateHint === "busy" && this.agentState === state) {

@@ -930,19 +930,7 @@ describe("FileSearchService", () => {
 
       it("splits names into the same words as the regex passes", async () => {
         const { splitCamelCase } = await import("../FileSearchService.js");
-        const alphabet = [
-          ..."abzABZ09 \t_-./$",
-          " ",
-          " ",
-          "﻿",
-          "　",
-          "é",
-          "É",
-          "İ",
-          "ß",
-          "Σ",
-          "😀",
-        ];
+        const alphabet = [..."abzABZ09 \t_-./$", " ", " ", "﻿", "　", "é", "É", "İ", "ß", "Σ", "😀"];
         const rng = seededRng(7);
         for (let n = 0; n < 20_000; n++) {
           let name = "";

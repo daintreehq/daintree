@@ -169,9 +169,46 @@ describe("terminal input from a remote view", () => {
     getIpcDispatcher().setInvokeEnveloper(null);
   });
 
+  it("passes on who sent the input, and nobody when the claim isn't well formed (#18528)", async () => {
+    const writer = { source: "person", broadcast: true };
+    remoteSend(CHANNELS.TERMINAL_INPUT, "term-a", "a", { ...writer, text: "secret" });
+    remoteSend(CHANNELS.TERMINAL_INPUT, "term-a", "b", { source: "human" });
+    remoteSend(CHANNELS.TERMINAL_SEND_KEY, "term-a", "enter", writer);
+    remoteSend(CHANNELS.TERMINAL_BROADCAST_WRITE, ["term-a"], "c", false, writer);
+    remoteSend(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ["term-a"], writer);
+    await vi.waitFor(() => expect(ptyClient.batchDoubleEscape).toHaveBeenCalled());
+    await remoteInvoke(
+      CHANNELS.TERMINAL_SUBMIT,
+      "term-a",
+      "d",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      writer
+    );
+
+    expect(ptyClient.write.mock.calls.map((call: unknown[]) => call[4])).toEqual([
+      writer,
+      undefined,
+    ]);
+    expect(ptyClient.sendKey.mock.calls[0]?.[2]).toEqual(writer);
+    expect(ptyClient.broadcastWrite.mock.calls[0]?.[3]).toEqual(writer);
+    expect(ptyClient.batchDoubleEscape.mock.calls[0]?.[2]).toEqual(writer);
+    expect(ptyClient.submit.mock.calls[0]?.[9]).toEqual(writer);
+  });
+
   it("writes to a terminal the endpoint's own project owns", async () => {
     remoteSend(CHANNELS.TERMINAL_INPUT, "term-a", "ls\r");
-    await vi.waitFor(() => expect(ptyClient.write).toHaveBeenCalledWith("term-a", "ls\r"));
+    await vi.waitFor(() =>
+      expect(ptyClient.write).toHaveBeenCalledWith(
+        "term-a",
+        "ls\r",
+        undefined,
+        undefined,
+        undefined
+      )
+    );
   });
 
   it.each([
@@ -187,7 +224,15 @@ describe("terminal input from a remote view", () => {
     remoteSend(CHANNELS.TERMINAL_UPDATE_WORKTREE_ID, { id, worktreeId: "/repo" });
     // A marker send on an owned id proves the sends above were delivered.
     remoteSend(CHANNELS.TERMINAL_INPUT, "term-a", "marker");
-    await vi.waitFor(() => expect(ptyClient.write).toHaveBeenCalledWith("term-a", "marker"));
+    await vi.waitFor(() =>
+      expect(ptyClient.write).toHaveBeenCalledWith(
+        "term-a",
+        "marker",
+        undefined,
+        undefined,
+        undefined
+      )
+    );
 
     expect(ptyClient.write).toHaveBeenCalledTimes(1);
     for (const fn of [
@@ -207,8 +252,8 @@ describe("terminal input from a remote view", () => {
     remoteSend(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ["term-b", "term-a", "term-unknown"]);
     await vi.waitFor(() => expect(ptyClient.batchDoubleEscape).toHaveBeenCalled());
 
-    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(["term-a"], "y", false);
-    expect(ptyClient.batchDoubleEscape).toHaveBeenCalledWith(["term-a"]);
+    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(["term-a"], "y", false, undefined);
+    expect(ptyClient.batchDoubleEscape).toHaveBeenCalledWith(["term-a"], undefined, undefined);
   });
 
   it("answers a foreign submit exactly as a missing terminal, without probing it", async () => {
@@ -279,9 +324,20 @@ describe("terminal input from a local view", () => {
     localSend(CHANNELS.TERMINAL_INPUT, "term-unknown", "ls\r");
     localSend(CHANNELS.TERMINAL_BROADCAST_WRITE, ["term-a", "term-b"], "y");
 
-    expect(ptyClient.write).toHaveBeenCalledWith("term-b", "ls\r");
-    expect(ptyClient.write).toHaveBeenCalledWith("term-unknown", "ls\r");
-    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(["term-a", "term-b"], "y", false);
+    expect(ptyClient.write).toHaveBeenCalledWith("term-b", "ls\r", undefined, undefined, undefined);
+    expect(ptyClient.write).toHaveBeenCalledWith(
+      "term-unknown",
+      "ls\r",
+      undefined,
+      undefined,
+      undefined
+    );
+    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(
+      ["term-a", "term-b"],
+      "y",
+      false,
+      undefined
+    );
     expect(ptyClient.getTerminalProjectId).not.toHaveBeenCalled();
   });
 });
@@ -333,8 +389,8 @@ describe("terminal input and the drive lease", () => {
   it("types for a local window exactly as before when no lease service runs", () => {
     localSend(CHANNELS.TERMINAL_INPUT, "term-a", "ls\r");
     localSend(CHANNELS.TERMINAL_SEND_KEY, "term-a", "enter");
-    expect(ptyClient.write).toHaveBeenCalledWith("term-a", "ls\r");
-    expect(ptyClient.sendKey).toHaveBeenCalledWith("term-a", "enter");
+    expect(ptyClient.write).toHaveBeenCalledWith("term-a", "ls\r", undefined, undefined, undefined);
+    expect(ptyClient.sendKey).toHaveBeenCalledWith("term-a", "enter", undefined);
     expect(ptyClient.getTerminalProjectId).not.toHaveBeenCalled();
   });
 
@@ -390,8 +446,8 @@ describe("terminal input and the drive lease", () => {
     const envelope = await remoteInvoke(CHANNELS.TERMINAL_SUBMIT, "term-a", "make test");
     await settle();
     expect(envelope.ok).toBe(true);
-    expect(ptyClient.write).toHaveBeenCalledWith("term-a", "ls\r");
-    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(["term-a"], "x", false);
+    expect(ptyClient.write).toHaveBeenCalledWith("term-a", "ls\r", undefined, undefined, undefined);
+    expect(ptyClient.broadcastWrite).toHaveBeenCalledWith(["term-a"], "x", false, undefined);
     expect(ptyClient.submit).toHaveBeenCalledWith("term-a", "make test", undefined, undefined);
   });
 });
@@ -1382,6 +1438,23 @@ describe("terminal:get-output-activity (#12495)", () => {
     await expect(getOutputActivity(SENDER_A, ["term-a"])).resolves.toEqual({
       "term-a": { status: "read", lastOutputChangeAt: 5_000, lastTypedInputAt: 7_000 },
     });
+  });
+
+  it("projects the usage-limit sighting beside the timestamps, and nothing when none is held (#18511)", async () => {
+    readRecord.mockResolvedValue({
+      id: "term-a",
+      projectId: "project-a",
+      lastOutputChangeAt: 5_000,
+      usageLimitObservedAt: 9_000,
+    });
+
+    await expect(getOutputActivity(SENDER_A, ["term-a"])).resolves.toEqual({
+      "term-a": { status: "read", lastOutputChangeAt: 5_000, usageLimitObservedAt: 9_000 },
+    });
+
+    readRecord.mockResolvedValue({ id: "term-a", projectId: "project-a" });
+    const result = (await getOutputActivity(SENDER_A, ["term-a"])) as Record<string, object>;
+    expect(result["term-a"]).not.toHaveProperty("usageLimitObservedAt");
   });
 
   it("tells the outcomes apart within one batch", async () => {

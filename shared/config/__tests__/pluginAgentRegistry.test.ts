@@ -7,6 +7,7 @@ import {
   clearPluginAgentRegistryForTests,
   subscribeToPluginAgentRegistry,
   getPluginAgentRegistrySnapshot,
+  getPluginAgentLaunchEnv,
 } from "../pluginAgentRegistry.js";
 import {
   getAgentPromptForm,
@@ -16,6 +17,7 @@ import {
   setUserRegistry,
 } from "../agentRegistry.js";
 import { LAUNCH_MCP_ENV_VARS, LAUNCH_MCP_FORMATS } from "../launchMcp.js";
+import { buildInputLineReader } from "../inputLineReaders.js";
 import { isBuiltInAgentId } from "../agentIds.js";
 import type { PluginAgentContribution } from "../../types/plugin.js";
 
@@ -122,6 +124,47 @@ describe("pluginAgentRegistry (issue #9560)", () => {
         format: "gemini-system-defaults",
         envVar: LAUNCH_MCP_ENV_VARS["gemini-system-defaults"],
       });
+    });
+  });
+
+  describe("declared inputLine (#18476)", () => {
+    it("maps the named reader onto Daintree's own rule, labelled with the agent's name", () => {
+      registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, inputLine: { reader: "pi-editor" } }]);
+      const rule = getEffectiveAgentConfig("acme-agent")?.inputSuggestion;
+      expect(rule).toEqual(buildInputLineReader("pi-editor", "Acme Agent"));
+      expect(rule).toMatchObject({ label: ACME_AGENT.name, frame: "editor" });
+    });
+
+    it("takes nothing but the reader's name from the manifest", () => {
+      registerPluginAgents("acme.plugin", [
+        {
+          ...ACME_AGENT,
+          inputLine: { reader: "pi-editor", borderPattern: ".*" },
+        } as PluginAgentContribution,
+      ]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toEqual(
+        buildInputLineReader("pi-editor", "Acme Agent")
+      );
+    });
+
+    it("drops the reader for an id a second plugin has claimed, until restart", () => {
+      const pi = { ...ACME_AGENT, inputLine: { reader: "pi-editor" as const } };
+      registerPluginAgents("acme.plugin", [pi]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeDefined();
+      registerPluginAgents("other.plugin", [pi]);
+      unregisterPluginAgents("acme.plugin");
+      expect(getEffectiveAgentConfig("acme-agent")?.command).toBe("acme");
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
+    });
+
+    it("leaves the rule absent when no reader is named, and survives the broadcast clone", () => {
+      registerPluginAgents("acme.plugin", [ACME_AGENT]);
+      expect(getEffectiveAgentConfig("acme-agent")?.inputSuggestion).toBeUndefined();
+      registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, inputLine: { reader: "pi-editor" } }]);
+      const cloned = structuredClone(getPluginAgentRegistry());
+      expect(cloned["acme-agent"]?.inputSuggestion).toEqual(
+        buildInputLineReader("pi-editor", "Acme Agent")
+      );
     });
   });
 
@@ -651,5 +694,66 @@ describe("pluginAgentRegistry subscription (issue #9879)", () => {
     expect(healthy).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe("a plugin agent's launch env (#18449)", () => {
+  const env = { ACME_API_TOKEN: "${settings:apiToken}" };
+
+  beforeEach(() => clearPluginAgentRegistryForTests());
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  it("is kept for main with its declaring plugin, and never on the broadcast config", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+    expect(JSON.stringify(getPluginAgentRegistry())).not.toContain("ACME_API_TOKEN");
+  });
+
+  it("is absent for an agent that declares none, or no env at all", () => {
+    registerPluginAgents("acme.plugin", [ACME_AGENT, { ...ACME_AGENT, id: "empty", env: {} }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("empty")).toBeUndefined();
+    expect(getPluginAgentLaunchEnv("claude")).toBeUndefined();
+  });
+
+  it("never hands one agent's env to another agent of the same plugin", () => {
+    registerPluginAgents("acme.plugin", [
+      { ...ACME_AGENT, env },
+      { ...ACME_AGENT, id: "other" },
+    ]);
+    expect(getPluginAgentLaunchEnv("other")).toBeUndefined();
+  });
+
+  it("gives an id two plugins declared neither env, even after one unloads", () => {
+    registerPluginAgents("first.plugin", [{ ...ACME_AGENT, env }]);
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    unregisterPluginAgents("first.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+  });
+
+  it("gives an id another plugin claims after the first unloads neither env", () => {
+    registerPluginAgents("first.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("first.plugin");
+    registerPluginAgents("second.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+  });
+
+  it("keeps the env across the same plugin's unload and reload", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toEqual({ pluginId: "acme.plugin", env });
+  });
+
+  it("goes with an unload, and a reload replaces it", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    registerPluginAgents("acme.plugin", [ACME_AGENT]);
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
+
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, env }]);
+    unregisterPluginAgents("acme.plugin");
+    expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
   });
 });

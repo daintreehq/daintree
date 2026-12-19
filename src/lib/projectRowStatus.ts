@@ -606,8 +606,9 @@ function classifyWorkspaceActivity(
     return assistantStatus(assistant, project.assistantStateSince, nowMs);
   }
 
-  // Finished work the user hasn't seen — the hand-back the attention band
-  // exists for. Says it is unread and, in the age beside
+  // Finished work the user hasn't seen. Not an ask, so it earns no place in
+  // the attention band (#18437) — this line is where it is reported. Says it
+  // is unread and, in the age beside
   // it, how fresh the hand-back is, so a 3-minute-old completion and a
   // 2-hour-old one stop rendering identically.
   if (project.unacknowledgedCompletedAgentCount > 0) {

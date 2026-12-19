@@ -51,6 +51,7 @@ import { playableChapters, TOUR_PLATFORMS } from "../../src/components/Tour/tour
 import { resolveTourTimings } from "../../src/components/Tour/tourTiming";
 import { TOUR_TIMING_MANIFEST } from "../../src/components/Tour/tourTiming.generated";
 import { elevenLabsKeyFromEnv, synthesizeElevenLabs } from "./elevenlabs";
+import { formatSource } from "../lib/format-source.mjs";
 
 // A relaxed, conversational ElevenLabs voice on Eleven v4. The slug names its
 // CDN folder and also marks chapters as current, so it changes with the voice.
@@ -204,8 +205,7 @@ import type { TourTimingManifest } from "@daintreehq/tour";
 
 export const TOUR_TIMING_MANIFEST: TourTimingManifest = ${json};
 `;
-  writeFileSync(MANIFEST_PATH, source);
-  execFileSync("npx", ["prettier", "--write", MANIFEST_PATH], { stdio: "ignore" });
+  writeFileSync(MANIFEST_PATH, formatSource(MANIFEST_PATH, source));
   return JSON.parse(json) as TourTimingManifest;
 }
 
@@ -249,8 +249,7 @@ export const TOUR_CHAPTER_CATALOG: readonly {
   platforms?: readonly TourPlatform[];
 }[] = ${catalog};
 `;
-  writeFileSync(SUMMARY_PATH, source);
-  execFileSync("npx", ["prettier", "--write", SUMMARY_PATH], { stdio: "ignore" });
+  writeFileSync(SUMMARY_PATH, formatSource(SUMMARY_PATH, source));
 }
 
 async function voiceVariant(

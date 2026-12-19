@@ -137,7 +137,7 @@ function seed(panels: MockPanel[], focusedId: string | null = null): void {
 
 function buildService(): ActionService {
   const registry: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- ActionCallbacks has ~40 members; terminal.closeAll reads only this one.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ActionCallbacks has ~40 members; terminal.closeAll reads only this one.
   const callbacks = { getActiveWorktreeId: () => WORKTREE } as ActionCallbacks;
   registerTerminalLifecycleActions(registry, callbacks);
   registerTerminalQueryActions(registry, callbacks);
@@ -420,7 +420,8 @@ describe("terminal.close read-your-writes against the real coordinator (#11805)"
       // fail. Asserting the generated schema catches that; asserting the
       // `mcpOutputSchema` flag would not.
       const schema = service.get(id as ActionId)?.outputSchema as
-        { type?: string; properties?: Record<string, unknown> } | undefined;
+        | { type?: string; properties?: Record<string, unknown> }
+        | undefined;
       expect(schema?.type, id).toBe("object");
       expect(schema?.properties?.closedIds, id).toBeDefined();
     }
@@ -461,5 +462,94 @@ describe("terminal.trash on a docked panel with a close guard (#13815)", () => {
 
     await service.dispatch("terminal.trash", { terminalId: "d" });
     expect(store.state.trashPanel).toHaveBeenCalledWith("d");
+  });
+});
+
+describe("terminal.closeOwned as a held pane's close (#18406)", () => {
+  const HOLD = { reason: "host-ended-uncleanly", restoredAt: 5_000 };
+  const heldPanel = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    kind: "terminal",
+    location: "grid" as const,
+    restoreRecovery: { reason: "host-ended-uncleanly" },
+    restoreProvenance: { at: 5_000, disposition: "held" },
+    ...extra,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    __resetOptimisticPanelCloseForTests();
+    vi.clearAllMocks();
+    store.override.trash = null;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("trashes a pane still held as asked, before the close resolves", async () => {
+    seed([heldPanel("h") as MockPanel]);
+    const service = buildService();
+
+    const closed = await service.dispatch<{ closedIds: string[] }>(
+      "terminal.closeOwned",
+      { terminalId: "h", held: HOLD },
+      { source: "agent" }
+    );
+
+    expect(closed.ok && closed.result.closedIds).toEqual(["h"]);
+    // Nothing runs under the id, so no host trash goes out after it.
+    expect(store.state.trashPanel).toHaveBeenCalledWith("h", { hostTrashed: true });
+    expect(await listedIds(service)).toEqual([]);
+  });
+
+  it.each([
+    ["started since", heldPanel("h", { restoreRecovery: undefined })],
+    ["held for another reason", heldPanel("h", { restoreRecovery: { reason: "held-by-plugin" } })],
+    [
+      "held again by a later restore",
+      heldPanel("h", { restoreProvenance: { at: 9_000, disposition: "held" } }),
+    ],
+    ["already in the trash", heldPanel("h", { location: "trash" })],
+    ["not a terminal", heldPanel("h", { kind: "browser" })],
+  ])("closes nothing of a pane %s", async (_what, panel) => {
+    seed([panel as MockPanel]);
+    const service = buildService();
+
+    const closed = await service.dispatch<{ closedIds: string[] }>(
+      "terminal.closeOwned",
+      { terminalId: "h", held: HOLD },
+      { source: "agent" }
+    );
+
+    expect(closed.ok && closed.result.closedIds).toEqual([]);
+    expect(store.state.trashPanel).not.toHaveBeenCalled();
+  });
+
+  it("closes nothing of an id no panel has", async () => {
+    seed([]);
+    const service = buildService();
+
+    const closed = await service.dispatch<{ closedIds: string[] }>(
+      "terminal.closeOwned",
+      { terminalId: "nope", held: HOLD },
+      { source: "agent" }
+    );
+
+    expect(closed.ok && closed.result.closedIds).toEqual([]);
+  });
+
+  it("still refuses to run without a hold, as the owned close main answers", async () => {
+    seed([heldPanel("h") as MockPanel]);
+    const service = buildService();
+
+    const closed = await service.dispatch(
+      "terminal.closeOwned",
+      { terminalId: "h" },
+      { source: "agent" }
+    );
+
+    expect(closed.ok).toBe(false);
+    expect(store.state.trashPanel).not.toHaveBeenCalled();
   });
 });

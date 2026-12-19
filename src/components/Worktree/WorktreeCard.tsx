@@ -38,6 +38,7 @@ import { exitProjectHome } from "@/store/storeAccessors";
 import { issueAttachPayload } from "@/utils/linkProviderIssue";
 import { useWorktreeStore } from "@/hooks/useWorktreeStore";
 import { useResolvedPresentation } from "@/hooks/useResolvedPresentation";
+import { useViewProjectIdentity } from "@/hooks/useViewProjectIdentity";
 import { QuietGitDetails } from "./WorktreeCard/QuietGitDetails";
 import { cn } from "../../lib/utils";
 import { getWorktreeSidebarRowId } from "@/components/Sidebar/useWorktreeSidebarKeyboard";
@@ -434,6 +435,8 @@ export function WorktreeCard({
   };
 
   const isMainWorktree = Boolean(worktree.isMainWorktree);
+  // Main's card is named for this view's project (#18533); nothing else's is.
+  const mainProject = useViewProjectIdentity(isMainWorktree);
   const {
     branchLabel,
     isMainOnStandardBranch,
@@ -1105,9 +1108,16 @@ export function WorktreeCard({
         (name, i, names) => name && names.indexOf(name) === i
       )
     : [];
-  const ariaName = customTitle
-    ? `${customTitle} (${displacedAriaNames.join(", ")})`
-    : `${computedAriaTitle ?? branchLabel}${computedAriaTitle ? ` (${branchLabel})` : ""}`;
+  const ariaName = mainProject
+    ? mainAriaName(
+        customTitle ?? computedAriaTitle ?? mainProject.name,
+        customTitle ? getWorktreeHeadline(worktree, undefined, mainProject.name).label : undefined,
+        mainProject.name,
+        branchLabel
+      )
+    : customTitle
+      ? `${customTitle} (${displacedAriaNames.join(", ")})`
+      : `${computedAriaTitle ?? branchLabel}${computedAriaTitle ? ` (${branchLabel})` : ""}`;
   const cardContent = (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -1558,6 +1568,7 @@ export function WorktreeCard({
                   isProjectNotificationsMuted={isProjectNotificationsMuted}
                   isMainWorktree={isMainWorktree}
                   isMainOnStandardBranch={isMainOnStandardBranch}
+                  project={mainProject}
                   isPinned={isPinned}
                   isCollapsed={effectiveIsCollapsed}
                   // The grid's cursor reveals a row's marks the way Tab focus
@@ -1817,4 +1828,16 @@ export function WorktreeCard({
   );
 
   return cardContent;
+}
+
+/**
+ * Main's accessible name once its project is known (#18533): whatever leads its
+ * headline, then the project's name and the branch, each said once, so the
+ * project is heard whether or not the card shows it.
+ */
+function mainAriaName(lead: string, ...rest: (string | undefined)[]): string {
+  const names = rest.filter(
+    (name, i): name is string => !!name && name !== lead && rest.indexOf(name) === i
+  );
+  return names.length > 0 ? `${lead} (${names.join(", ")})` : lead;
 }

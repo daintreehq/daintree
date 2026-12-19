@@ -360,6 +360,11 @@ function buildEntry(record: TerminalRecord, submissionToken?: string): TerminalS
     entry.updateInstalled = record.updateInstalled;
   }
 
+  // Held on the pty-host record until the agent works again (#16136, #18511).
+  if (record.usageLimitObservedAt !== undefined) {
+    entry.usageLimitObservedAt = record.usageLimitObservedAt;
+  }
+
   // Parsed on the pty-host and kept on its record, so unlike `lastCheckResult`
   // this surface can observe it (#12488); absent means none was seen.
   if (record.lastHandback !== undefined) {

@@ -123,6 +123,7 @@ export interface AssistantTerminalRecord {
   agentState?: AgentState;
   waitingReason?: WaitingReason;
   lastStateChange?: number;
+  usageLimitObservedAt?: number;
   lastTypedInputAt?: number;
   lastOwnedInput?: { owner: string; at: number };
   lastForeignInputAt?: number;
@@ -331,7 +332,15 @@ function reachesGlobal(caller: AssistantCaller): boolean {
   return caller.kind === "local" && !isGlobalAssistantId(caller.projectId);
 }
 
-function startRefusalMessage(reason: AssistantLaunchRefusal, slot: number | undefined): string {
+function startRefusalMessage(
+  reason: AssistantLaunchRefusal,
+  slot: number | undefined,
+  keptSlot?: number
+): string {
+  // The attempt may have left the lane's pointer (#18497): say where, and how to let it go.
+  if (reason === "launch-failed" && keptSlot !== undefined) {
+    return `The start in slot ${keptSlot} couldn't be confirmed, and it may have left the slot kept. If 'assistant.list' shows slot ${keptSlot} under keptSlots and that entry holds nothing worth keeping, 'assistant.forget' {"slot":${keptSlot}} frees it once the person confirms; they can also close it from the Assistant panel.`;
+  }
   switch (reason) {
     case "no-project":
       return "This machine has no such project. Nothing was started.";
@@ -405,7 +414,7 @@ const GLOBAL_SEND_ONLY_MESSAGE =
   "The global Assistant is the person's own conversation, so a project's assistant may only send to it and read its status. Nothing was done.";
 
 const GLOBAL_PEER_SEND_ONLY_MESSAGE =
-  "Another global session takes a plain send from this one, nothing else: no keys, interrupt, close, read, handback or held send. Nothing was done.";
+  "Another global session takes a plain send from this one, held for its next prompt when it is mid-turn, nothing else: no keys, interrupt, close, read or handback. Nothing was done.";
 
 const OWN_KEYS_HELD_MESSAGE =
   "The only input at the assistant's prompt since it settled is keys you sent, which can leave text there. Nothing was sent; send once it has settled again.";
@@ -601,6 +610,7 @@ export class AssistantTerminalControl {
         slot: lane.slot,
         agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
         role,
+        ...usageLimitField(record),
       };
     }
     peers.sort((a, b) => a.slot - b.slot);
@@ -622,6 +632,9 @@ export class AssistantTerminalControl {
               terminalId: global.terminalId,
               generation: global.generation,
               agentState: global.agentState,
+              ...(global.usageLimitObservedAt !== undefined
+                ? { usageLimitObservedAt: global.usageLimitObservedAt }
+                : {}),
             },
     };
   }
@@ -651,6 +664,7 @@ export class AssistantTerminalControl {
         self = {
           slot: lane.slot,
           agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+          ...usageLimitField(record),
         };
         continue;
       }
@@ -702,7 +716,12 @@ export class AssistantTerminalControl {
     const generation = this.deps.getLiveGeneration(running.terminalId);
     if (generation === null) return null;
     const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
-    return { terminalId: running.terminalId, generation, agentState: record?.agentState ?? null };
+    return {
+      terminalId: running.terminalId,
+      generation,
+      agentState: record?.agentState ?? null,
+      ...usageLimitField(record),
+    };
   }
 
   async start(caller: AssistantCaller, args: AssistantStartArgs): Promise<AssistantStartResult> {
@@ -717,7 +736,7 @@ export class AssistantTerminalControl {
     if (result.status === "refused") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.startRefused,
-        startRefusalMessage(result.reason, args.slot)
+        startRefusalMessage(result.reason, args.slot, result.keptSlot)
       );
     }
     return this.started(caller, result);
@@ -912,7 +931,9 @@ export class AssistantTerminalControl {
       whenBusy?: AssistantWhenBusy;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
-    if (target.scope === "global-peer" && (request.handback || request.whenBusy)) {
+    // A held plain send is typed only at the peer's own settled prompt (#18509),
+    // so it never meets the person's draft or turn; a handback still would.
+    if (target.scope === "global-peer" && request.handback) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.globalSendOnly,
         GLOBAL_PEER_SEND_ONLY_MESSAGE
@@ -1061,6 +1082,10 @@ export class AssistantTerminalControl {
     // The read was async: the run must still be the one the caller named.
     this.requireGeneration(caller, target, request.generation);
     const { text, handbackCode } = this.prepareLine(caller, target, request);
+    // A peer's message is stamped with the side its sender wrote from (#18509),
+    // which a handover can swap before it is typed.
+    const sentAsSlot = target.scope === "global-peer" ? this.callerGlobalSlot(caller) : null;
+    const sentAsRole = sentAsSlot === null ? null : this.globalRoleOf(sentAsSlot);
     let held: ReturnType<WorkerSteerQueue["hold"]>;
     try {
       held = queue!.hold({
@@ -1088,13 +1113,21 @@ export class AssistantTerminalControl {
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
         // Still the session the caller named, and still one it reaches.
-        authorize: () =>
-          this.resolve(caller, terminalId)?.sessionId === target.sessionId
-            ? whenBusy.authorize()
-            : {
-                code: ASSISTANT_TARGET_REFUSALS.notFound,
-                message: "The assistant it was held for is gone.",
-              },
+        authorize: () => {
+          if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "The assistant it was held for is gone.",
+            };
+          }
+          if (sentAsSlot !== null && this.globalRoleOf(sentAsSlot) !== sentAsRole) {
+            return {
+              code: ASSISTANT_TARGET_REFUSALS.notFound,
+              message: "Coordination moved since it was held, so its stamp no longer holds.",
+            };
+          }
+          return whenBusy.authorize();
+        },
         isWriting: () => this.writing.has(terminalId),
         ...(whenBusy.takeNotice !== undefined ? { takeNotice: whenBusy.takeNotice } : {}),
         ...(whenBusy.onWritten !== undefined ? { onWritten: whenBusy.onWritten } : {}),
@@ -1449,10 +1482,19 @@ export class AssistantTerminalControl {
       agentId: record?.detectedAgentId ?? record?.launchAgentId ?? laneAgentId,
       agentState,
       waitingReason: agentState === "waiting" ? (record?.waitingReason ?? null) : null,
+      ...usageLimitField(record),
       attached: target.attached,
       startedByYou: wasStartedBy(target, caller),
     };
   }
+}
+
+/** The pane's usage-limit sighting (#18511), left out when none is held. */
+function usageLimitField(record: AssistantTerminalRecord | null | undefined): {
+  usageLimitObservedAt?: number;
+} {
+  const at = record?.usageLimitObservedAt;
+  return at === undefined ? {} : { usageLimitObservedAt: at };
 }
 
 /** The control as the app runs it, over the help sessions and the pty-host. */

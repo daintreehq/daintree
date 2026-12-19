@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  resetStoreAccessorsForTesting,
+  setLaunchRedirectAccessor,
+  setWorktreeIdSetAccessor,
+} from "@/store/storeAccessors";
+import {
   registerPanelKind,
   unregisterPanelKind,
   panelKindIsDockable,
@@ -103,6 +108,7 @@ import {
 import { recipeApprovalDigest } from "@/utils/recipeApprovalDigest";
 import { TOOLBAR_CUSTOMIZE_LABEL } from "../toolbarMenuStrings";
 import { PANEL_LIMIT_ERROR_SUFFIX } from "@/services/actions/definitions/panelLimitError";
+import { createWorktreeStore, setCurrentViewStore } from "@/store/createWorktreeStore";
 
 const AGENTS: DockLaunchAgent[] = [
   { id: "claude", name: "Claude", availability: "ready" },
@@ -914,7 +920,7 @@ describe("activateDockLaunchItem", () => {
       error: { code: "EXECUTION_ERROR", message: "No folder to browse" },
     });
 
-    activateDockLaunchItem(panelItem("file-browser"), ctx);
+    activateDockLaunchItem(panelItem("browser"), ctx);
     await vi.waitFor(() => expect(notifyMock).toHaveBeenCalled());
 
     expect(notifyMock).toHaveBeenCalledWith(
@@ -926,6 +932,29 @@ describe("activateDockLaunchItem", () => {
         action: expect.objectContaining({ label: "Retry" }),
       })
     );
+  });
+
+  it("names a deleted worktree as the file browser's cause, never offering Retry", async () => {
+    // #18436: the generic copy said to select a worktree while one was
+    // selected, and its Retry could only repeat the refusal.
+    const view = createWorktreeStore();
+    view.setState({
+      worktrees: new Map([["wt-main", { id: "wt-main", isMainWorktree: true }]]) as never,
+      isInitialized: true,
+    });
+    setCurrentViewStore(view);
+    actionDispatchMock.mockResolvedValue({
+      ok: false,
+      error: { code: "EXECUTION_ERROR", message: "Worktree not found: wt-gone" },
+    });
+
+    activateDockLaunchItem(panelItem("file-browser"), ctx);
+    await vi.waitFor(() => expect(notifyMock).toHaveBeenCalled());
+
+    const toast = notifyMock.mock.calls[0]![0] as { message: string; action: { label: string } };
+    expect(toast.message).toMatch(/deleted/);
+    expect(toast.action.label).toBe("Go to main worktree");
+    expect(notifyMock).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet when addPanel already reported a full grid", async () => {
@@ -1078,6 +1107,76 @@ describe("activateDockLaunchItem", () => {
         worktreeId: "wt-1",
       })
     );
+  });
+
+  describe("a recipe from a deleted worktree's row (#18436)", () => {
+    const redirect = vi.fn();
+
+    beforeEach(() => {
+      redirect
+        .mockReset()
+        .mockImplementation((_follow: boolean, id?: string | null) =>
+          id === "wt-gone" ? { worktreeId: "wt-main", path: "/repo/main" } : null
+        );
+      setLaunchRedirectAccessor(redirect);
+    });
+    afterEach(() => resetStoreAccessorsForTesting());
+
+    const ghostCtx = { ...ctx, activeWorktreeId: "wt-gone" };
+    const fixIssue = () =>
+      recipe({
+        id: "r1",
+        name: "Fix issue",
+        terminals: [{ type: "claude", env: {}, initialPrompt: "Fix {{issue_number}}" }],
+      });
+
+    it("runs in the live worktree without moving anyone itself", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({ spawned: [], failed: [] });
+      const model = build({ recipes: [recipe({ id: "r1", name: "Deploy" })] });
+
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      expect(runRecipeWithResultsMock).toHaveBeenCalledWith(
+        "r1",
+        "/repo/main",
+        "wt-main",
+        undefined,
+        undefined
+      );
+      // The recipe's own focus on its last panel is what takes a person there,
+      // so a confirm inside the run that backs out leaves them on the row.
+      expect(redirect).not.toHaveBeenCalledWith(true, expect.anything());
+    });
+
+    it("still runs in the live worktree when cleanup pruned the row during a confirm", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({ spawned: [], failed: [] });
+      setWorktreeIdSetAccessor(() => new Set(["wt-main"]));
+      const model = build({ recipes: [fixIssue()] });
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      redirect.mockReturnValue(null);
+      resolveRecipeRunConfirmation(useRecipeRunConfirmStore.getState().current!.requestId, true);
+
+      await vi.waitFor(() => expect(runRecipeWithResultsMock).toHaveBeenCalledTimes(1));
+      expect(runRecipeWithResultsMock.mock.calls[0]?.slice(0, 3)).toEqual([
+        "r1",
+        "/repo/main",
+        "wt-main",
+      ]);
+    });
+
+    it("drops a live target that was deleted during the confirm too", async () => {
+      runRecipeWithResultsMock.mockResolvedValue({ spawned: [], failed: [] });
+      setWorktreeIdSetAccessor(() => new Set(["wt-other"]));
+      const model = build({ recipes: [fixIssue()] });
+      activateDockLaunchItem(model.recipes[0]!, ghostCtx);
+
+      redirect.mockReturnValue(null);
+      resolveRecipeRunConfirmation(useRecipeRunConfirmStore.getState().current!.requestId, true);
+
+      await vi.waitFor(() => expect(runRecipeWithResultsMock).toHaveBeenCalledTimes(1));
+      expect(runRecipeWithResultsMock.mock.calls[0]?.[2]).not.toBe("wt-main");
+    });
   });
 
   it("logs a rejected recipe launch without notifying", async () => {

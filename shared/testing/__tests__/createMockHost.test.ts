@@ -1025,6 +1025,71 @@ describe("createMockHost", () => {
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
+  describe("onDidReceiveTerminalInput (#18528)", () => {
+    const capabilities = ["terminal:input-provenance" as const];
+    const typed = {
+      terminalId: "term-1",
+      workspaceId: "proj-a",
+      kind: "submit" as const,
+      source: "person" as const,
+      timestamp: 3,
+    };
+
+    it("delivers frozen events through the production allowlist and stops on dispose", async () => {
+      const host = createMockHost({ capabilities });
+      const cb = vi.fn();
+      const dispose = await host.onDidReceiveTerminalInput(cb);
+
+      host.simulateTerminalInput({ ...typed, ...({ text: "secret" } as object) });
+      expect(cb.mock.calls).toEqual([[typed]]);
+      expect(Object.isFrozen(cb.mock.calls[0]?.[0])).toBe(true);
+
+      dispose();
+      dispose(); // no-op
+      host.simulateTerminalInput(typed);
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+
+    it("says an Enter met a dialog only with agent:read too (#18538)", async () => {
+      const onDialog = { ...typed, dialogBeforeWrite: true as const };
+      const both = createMockHost({ capabilities: [...capabilities, "agent:read"] });
+      const alone = createMockHost({ capabilities });
+      const told = vi.fn();
+      const untold = vi.fn();
+      await both.onDidReceiveTerminalInput(told);
+      await alone.onDidReceiveTerminalInput(untold);
+
+      both.simulateTerminalInput(onDialog);
+      alone.simulateTerminalInput(onDialog);
+
+      expect(told.mock.calls).toEqual([[onDialog]]);
+      expect(untold.mock.calls).toEqual([[typed]]);
+    });
+
+    it("needs its own capability", () => {
+      const host = createMockHost({ capabilities: ["agent:read", "terminal:read"] });
+      expect(() => host.onDidReceiveTerminalInput(vi.fn())).toThrow(/PERMISSION_REQUIRED/);
+    });
+
+    it("scopes a project plugin to its own project", async () => {
+      const host = createMockHost({ pluginId: "project__proj-a__acme.timer", capabilities });
+      const cb = vi.fn();
+      await host.onDidReceiveTerminalInput(cb);
+
+      host.simulateTerminalInput({ ...typed, workspaceId: "proj-b" });
+      host.simulateTerminalInput(typed);
+
+      expect(cb.mock.calls).toEqual([[typed]]);
+    });
+
+    it("throws on a malformed event instead of delivering it", () => {
+      const host = createMockHost({ capabilities });
+      expect(() => host.simulateTerminalInput({ ...typed, kind: "typed" } as never)).toThrow(
+        /well-formed/
+      );
+    });
+  });
+
   describe("onDidChangeTerminalLifecycle (#13814)", () => {
     const spawned = {
       type: "spawned" as const,
@@ -2173,6 +2238,75 @@ describe("createMockHost production-parity validation (#10617)", () => {
       expect(twice).toHaveBeenCalledTimes(1);
     });
 
+    it("agents.snapshot mirrors production's gates, coverage and launch record", async () => {
+      const PROJECT_PLUGIN = `project__${"a".repeat(64)}__acme.board`;
+      await expect(
+        createMockHost({ pluginId: PROJECT_PLUGIN, capabilities: ["agent:input"] }).agents
+          .snapshot!()
+      ).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+      await expect(createMockHost().agents.snapshot!()).rejects.toThrow(
+        /PERMISSION_REQUIRED:.*project plugin/
+      );
+      await expect(createMockHost({ capabilities: [] }).agents.snapshot!()).rejects.toThrow(
+        /PERMISSION_REQUIRED:.*agent:read/
+      );
+
+      const seeded = createMockHost({
+        pluginId: PROJECT_PLUGIN,
+        projectAgents: { coverage: "complete", agents: [{ terminalId: "t-9", agentId: "codex" }] },
+      });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({
+        coverage: "complete",
+        agents: [{ terminalId: "t-9", agentId: "codex", launchedByThisPlugin: false }],
+      });
+      seeded.simulateProjectAgentsChange({ coverage: "complete", agents: null as never });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({
+        coverage: "unavailable",
+        agents: [],
+      });
+      seeded.simulateProjectAgentsChange({ coverage: "complete", agents: [null as never] });
+      await expect(seeded.agents.snapshot!()).resolves.toEqual({ coverage: "partial", agents: [] });
+
+      const host = createMockHost({ pluginId: PROJECT_PLUGIN, agents: panes });
+      await expect(host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+
+      host.simulateAgentLaunched("t-2");
+      host.simulateProjectAgentsChange({
+        coverage: "partial",
+        agents: [
+          { terminalId: "t-1", agentId: "claude", cwd: "/leak" } as never,
+          { terminalId: "t-2", worktreeId: "wt-1", observedState: "waiting" },
+        ],
+      });
+      const partial = await host.agents.snapshot!();
+      expect(partial).toEqual({
+        coverage: "partial",
+        agents: [
+          { terminalId: "t-1", agentId: "claude", launchedByThisPlugin: false },
+          {
+            terminalId: "t-2",
+            worktreeId: "wt-1",
+            observedState: "waiting",
+            launchedByThisPlugin: true,
+          },
+        ],
+      });
+      expect(Object.isFrozen(partial)).toBe(true);
+      expect(Object.isFrozen(partial.agents[0])).toBe(true);
+      // Its own inventory: the panes `agents.list()` reports don't move it.
+      host.simulateAgentsChange([]);
+      expect((await host.agents.snapshot!()).agents).toHaveLength(2);
+
+      host.simulateProjectAgentsChange({
+        coverage: "unavailable",
+        agents: [{ terminalId: "t-1" }],
+      });
+      await expect(host.agents.snapshot!()).resolves.toEqual({
+        coverage: "unavailable",
+        agents: [],
+      });
+    });
+
     it("reports a seeded band and Canopy note, quoting Canopy only with terminal:read", async () => {
       const canopy = { readAt: 5, ask: "question" as const, quote: "Which branch?" };
       const placed = { ...panes[0]!, band: "needs-you" as const, canopy };
@@ -2234,6 +2368,54 @@ describe("createMockHost production-parity validation (#10617)", () => {
       dispose();
       host.simulateFocusedPanelChange({ kind: null, agent: false, worktreeId: null });
       expect(received).toHaveLength(2);
+    });
+
+    it("onDidChangeFocusedPanel passes the observation like production", async () => {
+      const host = createMockHost({
+        capabilities: ["panel:focus-read"],
+        focusedPanel: { kind: "diff", agent: false, worktreeId: "wt-1" },
+      });
+      const received: unknown[] = [];
+      await host.onDidChangeFocusedPanel((_f, o) => received.push(o));
+      await Promise.resolve();
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 40);
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 60);
+
+      expect(received).toEqual([
+        { initial: true, observedAt: null },
+        { initial: false, observedAt: 40 },
+      ]);
+      expect(Object.isFrozen(received[1])).toBe(true);
+    });
+
+    it("onDidChangeFocusedPanel replays the found focus with no time when the same focus is simulated first", async () => {
+      const host = createMockHost({
+        capabilities: ["panel:focus-read"],
+        focusedPanel: { kind: "diff", agent: false, worktreeId: "wt-1" },
+      });
+      const received: unknown[] = [];
+      const subscribed = host.onDidChangeFocusedPanel((f, o) => received.push([f, o]));
+      host.simulateFocusedPanelChange({ kind: "diff", agent: false, worktreeId: "wt-1" }, 40);
+      await subscribed;
+      await Promise.resolve();
+
+      expect(received).toEqual([
+        [
+          { kind: "diff", agent: false, worktreeId: "wt-1" },
+          { initial: true, observedAt: null },
+        ],
+      ]);
+    });
+
+    it("onDidChangeFocusedPanel delivers a change simulated before the replay as the first, timed delivery", async () => {
+      const host = createMockHost({ capabilities: ["panel:focus-read"] });
+      const received: unknown[] = [];
+      const subscribed = host.onDidChangeFocusedPanel((f, o) => received.push([f.kind, o]));
+      host.simulateFocusedPanelChange({ kind: "file", agent: false, worktreeId: "w" }, 40);
+      await subscribed;
+      await Promise.resolve();
+
+      expect(received).toEqual([["file", { initial: true, observedAt: 40 }]]);
     });
 
     it("onDidChangeFocusedPanel never delivers the retired portal kind to an installed plugin", async () => {

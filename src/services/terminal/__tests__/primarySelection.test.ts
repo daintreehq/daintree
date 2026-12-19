@@ -119,7 +119,7 @@ describe("installLinuxPrimarySelectionListeners", () => {
       hostElement.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
       await flush();
       expect(readSelection).toHaveBeenCalledTimes(1);
-      expect(writeToPty).toHaveBeenCalledWith("term-1", "pasted");
+      expect(writeToPty).toHaveBeenCalledWith("term-1", "pasted", undefined);
       expect(notifyUserInput).toHaveBeenCalledWith("term-1");
     });
 
@@ -132,7 +132,7 @@ describe("installLinuxPrimarySelectionListeners", () => {
       hostElement.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
       await flush();
       const ESC = String.fromCharCode(0x1b);
-      expect(writeToPty).toHaveBeenCalledWith("term-1", `${ESC}[200~pasted${ESC}[201~`);
+      expect(writeToPty).toHaveBeenCalledWith("term-1", `${ESC}[200~pasted${ESC}[201~`, undefined);
       expect(writeToPty).toHaveBeenCalledTimes(1);
     });
 
@@ -149,7 +149,8 @@ describe("installLinuxPrimarySelectionListeners", () => {
       const ESC = String.fromCharCode(0x1b);
       expect(writeToPty).toHaveBeenCalledWith(
         "term-1",
-        `${ESC}[200~npm\r\nrun ␛[201~build␃${ESC}[201~`
+        `${ESC}[200~npm\r\nrun ␛[201~build␃${ESC}[201~`,
+        undefined
       );
       expect(writeToPty).toHaveBeenCalledTimes(1);
     });
@@ -160,7 +161,7 @@ describe("installLinuxPrimarySelectionListeners", () => {
       readSelection.mockResolvedValueOnce({ text: "line1\nline2\r\nline3\rline4" });
       hostElement.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
       await flush();
-      expect(writeToPty).toHaveBeenCalledWith("term-1", "line1\rline2\rline3\rline4");
+      expect(writeToPty).toHaveBeenCalledWith("term-1", "line1\rline2\rline3\rline4", undefined);
     });
 
     it("neutralizes control characters a selection picked up off the screen", async () => {
@@ -170,7 +171,7 @@ describe("installLinuxPrimarySelectionListeners", () => {
       readSelection.mockResolvedValueOnce({ text: "npm run \x1b[Dbuild\x03" });
       hostElement.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
       await flush();
-      expect(writeToPty).toHaveBeenCalledWith("term-1", "npm run \u241b[Dbuild\u2403");
+      expect(writeToPty).toHaveBeenCalledWith("term-1", "npm run \u241b[Dbuild\u2403", undefined);
     });
 
     it("skips PTY write when PRIMARY is empty", async () => {
@@ -229,7 +230,7 @@ describe("installLinuxPrimarySelectionListeners", () => {
       child.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true }));
       await flush();
       expect(readSelection).toHaveBeenCalledTimes(1);
-      expect(writeToPty).toHaveBeenCalledWith("term-1", "pasted");
+      expect(writeToPty).toHaveBeenCalledWith("term-1", "pasted", undefined);
     });
 
     it("handles two rapid middle-clicks without corrupting state", async () => {
@@ -241,8 +242,8 @@ describe("installLinuxPrimarySelectionListeners", () => {
       await flush();
       expect(readSelection).toHaveBeenCalledTimes(2);
       expect(writeToPty).toHaveBeenCalledTimes(2);
-      expect(writeToPty).toHaveBeenNthCalledWith(1, "term-1", "first");
-      expect(writeToPty).toHaveBeenNthCalledWith(2, "term-1", "second");
+      expect(writeToPty).toHaveBeenNthCalledWith(1, "term-1", "first", undefined);
+      expect(writeToPty).toHaveBeenNthCalledWith(2, "term-1", "second", undefined);
     });
   });
 

@@ -7,7 +7,9 @@ import { create } from "zustand";
  * when the condition clears, so the next occurrence shows again.
  */
 export type DismissibleGlobalBannerSlot =
-  "watchdog-disabled" | "plugin-document" | "online-only-files";
+  | "watchdog-disabled"
+  | "plugin-document"
+  | "online-only-files";
 
 interface GlobalBannerDismissalState {
   dismissed: ReadonlySet<DismissibleGlobalBannerSlot>;

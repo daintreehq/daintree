@@ -13,7 +13,10 @@ export interface ProjectLink {
 
 /** A manifest at the project's root that can name the project's addresses (#17252, #17254). */
 export type DeclaredProjectLinkSource =
-  "package.json" | "pyproject.toml" | "Cargo.toml" | "catalog-info.yaml";
+  | "package.json"
+  | "pyproject.toml"
+  | "Cargo.toml"
+  | "catalog-info.yaml";
 
 /**
  * A link one of the project's own manifests declares. Read from the file each
@@ -41,7 +44,11 @@ export interface ProjectLinksChangePayload {
 }
 
 export type ProjectLinkRefusal =
-  "invalid-title" | "invalid-url" | "limit" | "not-found" | "not-added-by-assistant";
+  | "invalid-title"
+  | "invalid-url"
+  | "limit"
+  | "not-found"
+  | "not-added-by-assistant";
 
 /** `saved` rather than `ok`: an IPC handler's result can't carry the envelope's own keys. */
 export type ProjectLinksChangeResult =

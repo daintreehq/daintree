@@ -325,7 +325,8 @@ describe("usePendingPlacementResume", () => {
     }
     const lastWrite = () =>
       update.mock.calls.at(-1)?.[0] as
-        { hostId: string; pendingPlacement: PendingHostPlacement | null } | undefined;
+        | { hostId: string; pendingPlacement: PendingHostPlacement | null }
+        | undefined;
 
     it("is held until the window lands there with the worktree open, then goes", async () => {
       const { switchRequest } = await handOff();

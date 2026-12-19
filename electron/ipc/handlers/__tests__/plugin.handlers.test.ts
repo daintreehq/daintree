@@ -310,6 +310,11 @@ import {
   setPluginContributionScope,
 } from "../../../services/plugin/PluginContributionBroadcaster.js";
 import {
+  clearPluginCustomIconsForTests,
+  registerPluginCustomIcons,
+} from "../../../../shared/config/pluginCustomIconRegistry.js";
+import { markProjectlessView } from "../../../window/projectlessViews.js";
+import {
   clearPluginHostedViewRegistry,
   registerPluginHostedViews,
 } from "../../../services/plugin/PluginHostedViewRegistry.js";
@@ -2417,6 +2422,50 @@ describe("pull handlers scope contributions to the sender's project", () => {
 
     expect(await getHandler("plugin:actions-get")({ sender: { id: 1 } })).toEqual([globalAction]);
   });
+
+  it("gives the Canopy window every project's custom icons, and other senders their slice (#18433)", async () => {
+    setPluginContributionScope(LOCAL_A, "project-a");
+    setPluginContributionScope(LOCAL_B, "project-b");
+    const icon = (pluginId: string) => ({
+      key: `plugin-icon:${pluginId}:./icons/pi.svg`,
+      pluginId,
+      pluginName: pluginId,
+      svg: "<svg/>",
+    });
+    for (const pluginId of [GLOBAL_PLUGIN, LOCAL_A, LOCAL_B]) {
+      registerPluginCustomIcons(pluginId, [icon(pluginId)]);
+    }
+    const canopyId = 4242;
+    let destroyCanopyView = () => {};
+    markProjectlessView(
+      {
+        id: canopyId,
+        once: (_event: string, listener: () => void) => {
+          destroyCanopyView = listener;
+        },
+      } as unknown as Electron.WebContents,
+      {} as Electron.BrowserWindow
+    );
+    try {
+      const keysFor = async (senderId: number) =>
+        (
+          (await getHandler("plugin:icons-get")({ sender: { id: senderId } })) as Array<{
+            key: string;
+          }>
+        ).map((asset) => asset.key);
+
+      mockGetProjectForWebContents.mockReturnValue(null);
+      expect(await keysFor(canopyId)).toEqual(
+        [GLOBAL_PLUGIN, LOCAL_A, LOCAL_B].map((id) => icon(id).key)
+      );
+      expect(await keysFor(1)).toEqual([icon(GLOBAL_PLUGIN).key]);
+      mockGetProjectForWebContents.mockReturnValue("project-a");
+      expect(await keysFor(2)).toEqual([icon(GLOBAL_PLUGIN).key, icon(LOCAL_A).key]);
+    } finally {
+      destroyCanopyView();
+      clearPluginCustomIconsForTests();
+    }
+  });
 });
 
 describe("PLUGIN_FORGE_PROVIDERS_GET handler", () => {
@@ -4412,6 +4461,8 @@ describe("plugin:invoke over the link", () => {
   beforeEach(() => {
     _resetIpcDispatcherForTesting();
     _resetPluginFrontendRoutingForTesting();
+    // plugin:invoke is hybrid (#18513); a host admits its host leg at startup.
+    getIpcDispatcher().allowHybridOverLink("plugin:invoke");
     getIpcDispatcher().setInvokeEnveloper(async (_channel, _args, call) => {
       try {
         return wrapSuccess(await call());

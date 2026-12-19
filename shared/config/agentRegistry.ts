@@ -1,6 +1,7 @@
 import type { PrerequisiteSpec } from "../types/ipc/system.js";
 import type { CompletionSourceConfig } from "../types/completionSources.js";
 import type { LaunchMcpInjection } from "./launchMcp.js";
+import type { AgentInferenceSupport, InferenceEndpointLink } from "./inferenceEndpoints.js";
 import type { DangerousMode } from "../types/dangerousMode.js";
 
 export interface AgentHelpConfig {
@@ -48,7 +49,11 @@ export interface AgentExternalLink {
  * agent from a captured screen: grey is a legitimate colour for typed text in
  * some themes, so no generic rule applies.
  */
-export interface AgentInputSuggestionConfig {
+/** How a CLI draws its input box, so a screen read can say what the box holds. */
+export type AgentInputSuggestionConfig = AgentPromptBoxConfig | AgentEditorBoxConfig;
+
+/** A box whose first row opens with a prompt glyph. */
+export interface AgentPromptBoxConfig {
   /** The CLI as a plain-text read's mark names it: `[suggested by Claude Code: …]`. */
   label: string;
   /**
@@ -88,6 +93,24 @@ export interface AgentInputSuggestionConfig {
    * with nothing visible in it holds something not drawn and reads `unknown`.
    */
   emptyShowsPlaceholder?: boolean;
+}
+
+/**
+ * A box with no prompt glyph (#18476): every row between two rules the CLI
+ * draws in a colour or dim, which typed text never is, with the CLI's own
+ * cursor drawn as the one inverse cell inside. Anything else inside that is
+ * styled means the rules frame something other than the editor (a selector
+ * drawn in its place), which reads `unknown`. It reads `empty` only as one row
+ * holding nothing but that cursor in its first column, which typed spaces
+ * with the cursor moved back to the start also draw; blanks before the cursor
+ * are typed spaces or padding, so they read `unknown`. The CLI draws no
+ * suggestion or placeholder.
+ */
+export interface AgentEditorBoxConfig {
+  label: string;
+  frame: "editor";
+  /** A rule above or below the box, as plain text. */
+  borderPattern: string;
 }
 
 /**
@@ -332,6 +355,14 @@ export interface AgentPreset {
    * can't name.
    */
   accountId?: string;
+  /**
+   * The inference endpoint (#18446) this preset launches through. Its URL,
+   * model and key are applied by main at every spawn, never stored here, so
+   * an edit to the endpoint reaches every preset linked to it. Only the
+   * endpoint's own operations set it, and only the user's own presets keep
+   * it: a link from a project file or any other bucket is dropped on read.
+   */
+  inferenceEndpoint?: InferenceEndpointLink;
 }
 
 /**
@@ -737,12 +768,34 @@ export interface AgentPromptForm {
    * Omitted means no limitation is recorded, not that the form was verified.
    */
   caveat?: "may-be-ignored" | "exits-after-reply";
+  /** Optional and changes nothing: only {@link AgentPromptFormDeclined}'s `false` declines. */
+  supported?: true;
 }
+
+/**
+ * A launch mode that takes no first prompt (#18536): a launch in it with a
+ * nonblank prompt is refused before a terminal opens, while one without a
+ * prompt launches as usual. Only the literal `false` declines, so a misspelt
+ * or omitted mode is never read as one.
+ */
+export interface AgentPromptFormDeclined {
+  supported: false;
+}
+
+/** One launch mode's entry in {@link AgentInitialPromptForm}. */
+export type AgentPromptModeForm = AgentPromptForm | AgentPromptFormDeclined;
 
 /** An agent's {@link AgentPromptForm} for each launch mode. */
 export interface AgentInitialPromptForm {
-  interactive: AgentPromptForm;
-  headless: AgentPromptForm;
+  interactive: AgentPromptModeForm;
+  headless: AgentPromptModeForm;
+}
+
+export type AgentPromptLaunchMode = "interactive" | "headless";
+
+/** Whether a mode's entry declines first prompts rather than giving a form. */
+export function isPromptFormDeclined(form: AgentPromptModeForm): form is AgentPromptFormDeclined {
+  return form.supported === false;
 }
 
 const POSITIONAL_PROMPT_FORM: AgentPromptForm = Object.freeze({
@@ -750,16 +803,73 @@ const POSITIONAL_PROMPT_FORM: AgentPromptForm = Object.freeze({
 });
 
 /**
+ * A declaration's form for `mode`: the declared form, a bare positional
+ * argument when nothing is declared, or `null` for a declined mode.
+ */
+function promptFormFor(
+  declared: AgentInitialPromptForm | undefined,
+  mode: AgentPromptLaunchMode
+): AgentPromptForm | null {
+  const form = declared?.[mode];
+  if (!form) return POSITIONAL_PROMPT_FORM;
+  return isPromptFormDeclined(form) ? null : form;
+}
+
+/**
  * How `agentId` takes a launch prompt in the given mode: its declared
- * {@link AgentConfig.initialPromptForm}, or a bare positional argument for an
- * agent that declares none.
+ * {@link AgentConfig.initialPromptForm}, a bare positional argument for an
+ * agent that declares none, or `null` for a mode the agent declines.
  */
 export function getAgentPromptForm(
   agentId: string | undefined,
-  mode: "interactive" | "headless"
-): AgentPromptForm {
-  const declared = agentId ? getEffectiveAgentConfig(agentId)?.initialPromptForm : undefined;
-  return declared?.[mode] ?? POSITIONAL_PROMPT_FORM;
+  mode: AgentPromptLaunchMode
+): AgentPromptForm | null {
+  return promptFormFor(
+    agentId ? getEffectiveAgentConfig(agentId)?.initialPromptForm : undefined,
+    mode
+  );
+}
+
+/** The launch mode a launch's `interactive` option selects, interactive when unset. */
+export function promptLaunchMode(interactive: boolean | undefined): AgentPromptLaunchMode {
+  return (interactive ?? true) ? "interactive" : "headless";
+}
+
+/**
+ * The refusal for a launch that carries a nonblank first prompt in a mode the
+ * agent declines (#18536), or `undefined` when the launch can go ahead. Names
+ * the agent id and the mode so a caller can choose a route the agent takes.
+ */
+export function promptModeDeclinedMessage(
+  agentId: string,
+  launch: { interactive?: boolean; prompt?: string }
+): string | undefined {
+  return declaredPromptModeRefusal(
+    agentId,
+    launch,
+    getEffectiveAgentConfig(agentId)?.initialPromptForm
+  );
+}
+
+/**
+ * {@link promptModeDeclinedMessage} against a declaration the caller read
+ * itself (main's catalog, where a view's copy can be missing or stale).
+ */
+export function declaredPromptModeRefusal(
+  agentId: string,
+  launch: { interactive?: boolean; prompt?: string },
+  declared: AgentInitialPromptForm | undefined
+): string | undefined {
+  if (!launch.prompt?.trim()) return undefined;
+  const mode = promptLaunchMode(launch.interactive);
+  if (promptFormFor(declared, mode) !== null) return undefined;
+  const other: AgentPromptLaunchMode = mode === "interactive" ? "headless" : "interactive";
+  return (
+    `Agent '${agentId}' takes no first prompt in ${mode} mode. ` +
+    (promptFormFor(declared, other) !== null
+      ? `Launch it with interactive: ${other === "interactive"} to send the prompt, or launch without a prompt.`
+      : `Launch it without a prompt.`)
+  );
 }
 
 /**
@@ -898,6 +1008,13 @@ export interface AgentConfig {
   id: string;
   name: string;
   command: string;
+  /**
+   * The subcommand every launch option belongs to, named right after the
+   * command on every launch, restart and resume (Kiro's `chat`, #18473). It is
+   * part of the command's shape, not a launch flag, so it is never captured
+   * with the flags a restart replays.
+   */
+  launchSubcommand?: string;
   /** Default CLI arguments to pass at spawn (before user flags) */
   args?: string[];
   color: string;
@@ -1143,6 +1260,17 @@ export interface AgentConfig {
   /** How the CLI draws its suggested next prompt; absent, its input box reads as `unknown`. */
   inputSuggestion?: AgentInputSuggestionConfig;
   /**
+   * The status row a CLI draws directly above its input box while a request
+   * it sent is still waiting on an answer, and the hint it draws under the box
+   * only while the turn runs (#18516). Seen together, the pane stays working
+   * however long that row sits unchanged. Read with `inputSuggestion`'s
+   * prompt row and border, which frame the box. Case-insensitive.
+   */
+  liveRequestStatus?: {
+    rowPattern: string;
+    interruptFooterPattern: string;
+  };
+  /**
    * Version detection configuration.
    */
   version?: {
@@ -1160,6 +1288,31 @@ export interface AgentConfig {
     githubRepo?: string;
     /** Release notes URL template (use {version} placeholder) */
     releaseNotesUrl?: string;
+    /**
+     * Majors of the CLI that reject this entry's interactive launch form. A pane
+     * launch is refused before it spawns when the executable it starts reports
+     * one, asked fresh at every launch, with {@link unsupportedMajorFix} as the
+     * way out. A launch is interactive when it carries the inline flag, as every
+     * interactive launch does (#16356); a headless one-shot isn't checked.
+     */
+    unsupportedInteractiveMajors?: readonly number[];
+    /** What the person can do about a refused major, ending in a full stop. */
+    unsupportedMajorFix?: string;
+    /**
+     * A different program that answers to the same command, told apart by what
+     * it prints for {@link args}. Discovery asks the copy it would launch, and a
+     * line starting with `name` and a version at or above `fromVersion` keeps
+     * that copy from launching, with `message` as the reason. Output that says
+     * neither, or no answer in time, leaves the copy launchable.
+     */
+    incompatible?: {
+      /** The product name the other program prints before its version. */
+      name: string;
+      /** The other program's lowest version; this agent's own CLI reports below it. */
+      fromVersion: string;
+      /** Why the copy can't launch and what to do instead. */
+      message: string;
+    };
   };
   /**
    * Update command configuration. Each key names the install method whose
@@ -1307,6 +1460,11 @@ export interface AgentConfig {
    * (base URL, model aliases, timeout) but leaves API-key fields blank.
    */
   providerTemplates?: AgentProviderTemplate[];
+  /**
+   * How the CLI reaches a user's own inference gateway at launch (#18446),
+   * from the CLI's own documentation, or why it can't. Built-in agents only.
+   */
+  inferenceEndpoints?: AgentInferenceSupport;
   /**
    * Declarative input-bar completion sources. The Main-process discovery engine
    * (`electron/services/completions/`) resolves these path templates, scans them

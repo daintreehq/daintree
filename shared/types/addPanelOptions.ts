@@ -256,6 +256,12 @@ export interface AddPanelOptionsBase {
    */
   conversationStore?: ConversationStore;
   /**
+   * PTY-only. The launch promised the conversation in `agentSessionId`: one
+   * the spawn can't find is refused, never started afresh under its id. Handed
+   * to the spawn and never stored on the panel.
+   */
+  exactResume?: true;
+  /**
    * PTY-only. Commit the pane held for recovery (#12434): no startup slot, no
    * prewarm, no spawn. See `PtyPanelData.restoreRecovery`.
    */

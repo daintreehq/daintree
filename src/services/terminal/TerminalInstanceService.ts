@@ -1,7 +1,8 @@
 import type { Terminal } from "@xterm/xterm";
 import { loadXtermCore } from "./xtermCore";
 import { isMac } from "@/lib/platform";
-import { isHostWindows } from "@/hooks/useHostPlatform";
+import { isHostWindows, isRemoteWindow } from "@/hooks/useHostPlatform";
+import { screenReplayStaysOnScreen } from "./screenReplayProbe";
 import {
   isProjectViewCached,
   isProjectViewObservable,
@@ -39,7 +40,8 @@ import {
   sharedTerminalOptions,
   type TerminalLinkTarget,
 } from "./terminalLinkSurface";
-import { TerminalResizeController, hasStreamingWrites } from "./TerminalResizeController";
+import { TerminalResizeController, mainGridChangeDeferred } from "./TerminalResizeController";
+import { getGridCellDimensions, proposeGridDimensions } from "./terminalGridMetrics";
 import { TerminalRendererPolicy } from "./TerminalRendererPolicy";
 import { TerminalWebGLManager } from "./TerminalWebGLManager";
 import { TerminalWebGLPolicy } from "./TerminalWebGLPolicy";
@@ -86,6 +88,7 @@ import { DEFAULT_TERMINAL_FONT_FAMILY, onTerminalFontArrivedLate } from "@/confi
 import { isPtyPanel } from "@shared/types/panel";
 import {
   isUsableTerminalGeometry,
+  normalizeTerminalGridDimension,
   type SerializedTerminalSnapshot,
   type TerminalGeometry,
 } from "@shared/types/terminal";
@@ -147,6 +150,14 @@ const HIDDEN_SKIP_REPAINT_RETRY_MS = 1000;
 // Long enough for a pane's history to land behind its screen; a fill still
 // pending after this is searched as it stands.
 const SEARCH_BACKFILL_WAIT_MS = 3000;
+// A person's Redraw gives up on a host that hasn't answered by then, and the
+// pane keeps what the renderer repair already drew.
+const HARD_REDRAW_RESTORE_TIMEOUT_MS = 5000;
+const HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS = 1000;
+const HARD_REDRAW_READ_ATTEMPTS = 3;
+// How long the PTY stays a row taller: long enough for a busy app's event loop
+// to handle SIGWINCH and read the size, short enough to read as one redraw.
+const HARD_REDRAW_NUDGE_DWELL_MS = 150;
 
 // Cached (#12514) or in a hidden window (#12798): either way nobody can see
 // these terminals, so no foreground tier, burst or WebGL context is earned.
@@ -271,6 +282,10 @@ class TerminalInstanceService {
    * window showed this project, with how many attempts have failed.
    */
   private hiddenSkipRepaints = new Map<string, number>();
+  private hardRedraws = new WeakMap<ManagedTerminal, Promise<void>>();
+  // Cancels a Redraw's host read: a pane that starts following another view
+  // adopts its echoed resizes, which the read's restore window would park.
+  private hardRedrawReads = new Map<string, AbortController>();
   private hiddenSkipRepaintRunning = false;
   // While reactivation re-derives every pane, the panes it queues wait for
   // its own pass, which takes visible ones first.
@@ -295,6 +310,7 @@ class TerminalInstanceService {
 
   constructor() {
     TerminalInstanceService.liveServices.add(this);
+    this.webGLManager.onGridRendererChange((ids) => this.remeasureForGridRenderer(ids));
     // Subscribed before the reflow controller and watchdog so it runs first:
     // their `revealed` sweeps would otherwise find panes still suspended and
     // spend renderer-unpause repair attempts on them. `active` and `revealed`
@@ -551,7 +567,7 @@ class TerminalInstanceService {
       reseedMirrorGeometry: (id, managed) =>
         this.workerIngestController.reseedMirrorGeometry(id, managed),
       applyRendererPolicy: (id, tier) => this.rendererPolicy.applyRendererPolicy(id, tier),
-      fit: (id) => this.resizeController.fit(id),
+      fit: (id) => this.resizeController.fit(id, { automatic: true }),
       fetchAndRestore: (id) => this.restoreController.fetchAndRestore(id),
       notifyAttachSettled: (id) => this.settleWaiters.notifyAttachSettledWaiters(id),
     });
@@ -588,6 +604,7 @@ class TerminalInstanceService {
       shouldHaveWebGL: (managed) => this.webGLPolicy.shouldHaveActiveWebGL(managed),
       ensureWebGL: (id, managed) => this.webGLManager.ensureContext(id, managed),
       reconcileRevealGeometry: (id) => this.reconcileRevealGeometry(id),
+      repairGridSplit: (id, cols, rows) => this.resizeController.repairGridSplit(id, cols, rows),
       isStoreBackgrounded: (id) => usePanelStore.getState().backgroundedTerminals.has(id),
       isStoreHidden: (id) => usePanelStore.getState().panelsById[id]?.isVisible === false,
       repairStoreVisibility: (id) => usePanelStore.getState().updateVisibility(id, true),
@@ -1121,7 +1138,7 @@ class TerminalInstanceService {
     const slot = this.offscreenManager.getOrCreateOffscreenSlot(id, widthPx, heightPx);
     this.attach(id, slot);
 
-    this.resizeController.fit(id);
+    this.resizeController.fit(id, { automatic: true });
     return managed;
   }
 
@@ -1395,6 +1412,7 @@ class TerminalInstanceService {
       managed.ptyGeometryDivergenceSignature = undefined;
     }
     managed.lastPtyResizeResult = result;
+    managed.ptyReplyCurrent = true;
 
     if (this.watchHolds.has(id) && result.appliedCols !== null && result.appliedRows !== null) {
       this.watchEchoSeq.set(id, (this.watchEchoSeq.get(id) ?? 0) + 1);
@@ -1452,6 +1470,7 @@ class TerminalInstanceService {
 
   private watchTerminal(id: string, managed: ManagedTerminal): void {
     if (this.watchHolds.has(id)) return;
+    this.hardRedrawReads.get(id)?.abort();
     this.resizeController.holdGeometry(id);
     this.watchHolds.add(id);
     this.watchUnseeded.add(id);
@@ -2087,6 +2106,13 @@ class TerminalInstanceService {
       id,
       terminal,
       kind,
+      // A finished agent's pane is kept on its tier's DOM renderer once it's
+      // been hidden, and nothing writes to it, so its grid follows DOM cells.
+      rendersWithWebGLWhenShown: () =>
+        !managed.ptyExited &&
+        managed.agentState !== "completed" &&
+        managed.agentState !== "exited" &&
+        this.webGLManager.rendersWithWebGLWhenShown(id),
       launchAgentId,
       runtimeAgentId: launchAgentId,
       agentState: undefined,
@@ -2745,7 +2771,9 @@ class TerminalInstanceService {
         this.resizeController.lockResize(id, false);
       }
       try {
-        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+        this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+          automatic: true,
+        });
         managed.targetCols = undefined;
         managed.targetRows = undefined;
         earlyResizeApplied = true;
@@ -2877,11 +2905,13 @@ class TerminalInstanceService {
 
               try {
                 if (managed.targetCols && managed.targetRows) {
-                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows);
+                  this.resizeController.applyResize(id, managed.targetCols, managed.targetRows, {
+                    automatic: true,
+                  });
                   managed.targetCols = undefined;
                   managed.targetRows = undefined;
                 } else {
-                  this.resizeController.fit(id);
+                  this.resizeController.fit(id, { automatic: true });
                 }
               } finally {
                 if (needsLockBypass) {
@@ -3017,7 +3047,7 @@ class TerminalInstanceService {
     id: string,
     width: number,
     height: number,
-    options: { immediate?: boolean } = {}
+    options: { immediate?: boolean; automatic?: boolean } = {}
   ): { cols: number; rows: number } | null {
     return this.resizeController.resize(id, width, height, options);
   }
@@ -3278,12 +3308,24 @@ class TerminalInstanceService {
     if (this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
       // Deferred to the watchdog — skip the fit.
     } else {
-      const fitResult = this.resizeController.fit(id);
+      const fitResult = this.resizeController.fit(id, { automatic: true });
       if (!fitResult) {
         // Fallback: fit() returned null (terminal offscreen, too small, or
         // resize-locked). PTY-only and lock-aware — it never re-wraps xterm or
-        // bypasses an in-flight layout transition.
-        this.resizeController.forceImmediateResize(id);
+        // bypasses an in-flight layout transition. So it only re-asserts the
+        // grid xterm holds: a target xterm never adopted (a deferred wake
+        // resync leaves one) would split the two grids, and the app would
+        // write for a width the parser doesn't have. That pane goes to the
+        // reveal repair, which moves both together.
+        if (
+          managed.latestCols === managed.terminal.cols &&
+          managed.latestRows === managed.terminal.rows
+        ) {
+          this.resizeController.forceImmediateResize(id);
+        } else {
+          managed.revealPendingRepair = true;
+          managed.revealPendingGeneration = managed.attachGeneration;
+        }
       }
     }
 
@@ -3552,12 +3594,47 @@ class TerminalInstanceService {
   }
 
   /**
+   * The renderer these panes are shown with changed (a settled DOM-mode flip,
+   * a pin moving, WebGL lost or failing to attach), so the cell their grids
+   * are counted in did too, with no box changing to say so. Each is marked for
+   * a fresh measurement, which no pixel dedup can skip, and the ones on screen
+   * are measured now as an automatic fit: a grid change waits for output
+   * already on its way to parse and for an open frame to close. A hidden one
+   * is measured when it's revealed. Deferred a microtask: this arrives from
+   * inside the WebGL manager's mode and pin bookkeeping.
+   */
+  private remeasureForGridRenderer(ids: string[] | null): void {
+    const targets = ids ?? [...this.instances.keys()];
+    for (const id of targets) {
+      const managed = this.instances.get(id);
+      if (!managed) continue;
+      managed.gridCellDirty = true;
+      // A hidden pane's queued grid was counted in the old cell; its reveal
+      // measures again.
+      if (!managed.isVisible) this.resizeController.cancelPendingResize(id);
+    }
+    void (async () => {
+      await Promise.resolve();
+      for (const id of targets) {
+        const managed = this.instances.get(id);
+        if (!managed?.gridCellDirty || !managed.isVisible) continue;
+        try {
+          this.resizeController.fit(id, { automatic: true });
+        } catch (error) {
+          logError("grid re-measure after a renderer change failed", error, { id });
+        }
+        await yieldToScheduler();
+      }
+    })();
+  }
+
+  /**
    * True when the container proposes a grid DIFFERENT from the live xterm grid
    * — i.e. a fit() here would actually re-wrap the buffer, not just re-assert.
    * Shared divergence probe for the out-of-band geometry writers below.
    */
   private proposalDivergesFromGrid(managed: ManagedTerminal): boolean {
-    const proposal = managed.fitAddon?.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
     return (
       proposal !== undefined &&
       proposal.cols > 1 &&
@@ -3571,7 +3648,9 @@ class TerminalInstanceService {
    * geometry writer (fullWakeForVisibilityRestore, handlePostWake,
    * resetRenderer): a fit/deferred-resize that would CHANGE the grid of a
    * still-streaming main-buffer pane re-wraps committed scrollback under the
-   * CLI's cursor-relative repaint — the assistant boot corruption. When that
+   * CLI's cursor-relative repaint — the assistant boot corruption — and one
+   * over output not yet parsed, or inside an open DEC 2026 frame, lands that
+   * output on the wrong rows ({@link mainGridChangeDeferred}). When that
    * hazard is live this arms the reveal-pending obligation (the watchdog's
    * reveal branch runs the fresh atomic reconcile once the stream quiesces)
    * and returns true so the caller skips its geometry step. The
@@ -3584,7 +3663,11 @@ class TerminalInstanceService {
    * decided the pane is broken.
    */
   private deferGridChangeForStream(managed: ManagedTerminal, gridWouldChange: boolean): boolean {
-    if (!gridWouldChange || managed.isAltBuffer || !hasStreamingWrites(managed, Date.now())) {
+    if (
+      !gridWouldChange ||
+      managed.isAltBuffer ||
+      !mainGridChangeDeferred(managed, this.dataBuffer.getQueuedBytes(managed.id), Date.now())
+    ) {
       return false;
     }
     managed.revealPendingRepair = true;
@@ -3634,6 +3717,227 @@ class TerminalInstanceService {
       managed.geometryRepairGaveUp = false;
       managed.geometryRepairGeneration = managed.attachGeneration;
     }
+  }
+
+  /**
+   * A person's Redraw (#18452). The renderer repair alone repaints the cells
+   * xterm holds, and most garbled agent panes have wrong cells in the buffer
+   * itself, so this repaints the screen from the host's copy and then asks a
+   * full-screen app for a fresh frame, for corruption the host shares.
+   * Repeated requests while one runs share it.
+   */
+  hardRedraw(id: string): Promise<void> {
+    const managed = this.instances.get(id);
+    if (!managed) return Promise.resolve();
+    const running = this.hardRedraws.get(managed);
+    if (running) return running;
+    // Never rejects: a person's Redraw has no error to show for a pane it
+    // couldn't rebuild, and the action doesn't wait on it.
+    const run = this.runHardRedraw(id, managed)
+      .catch((error: unknown) => {
+        logWarn(`[TerminalInstanceService] ${id}: hard redraw failed`, { error });
+      })
+      .finally(() => {
+        this.hardRedraws.delete(managed);
+      });
+    this.hardRedraws.set(managed, run);
+    return run;
+  }
+
+  private async runHardRedraw(id: string, managed: ManagedTerminal): Promise<void> {
+    if (!this.resetRenderer(id, { force: true })) return;
+    // An exited pane has no app to repaint and keeps its exit marker; a worker
+    // mirror paints its own snapshots, which a host restore would race.
+    if (managed.ptyExited || this.workerIngestController.getIngest(id)?.shouldDivert()) return;
+
+    // A pane following another view's PTY grid adopts each resize it echoes,
+    // which a restore window would park and replay at the wrong grid.
+    if (!this.followsPty(id)) await this.rebuildFromHost(id, managed);
+    if (this.instances.get(id) !== managed) return;
+    // Whether or not the rebuild ran: corruption the host shares, or a host
+    // that couldn't answer, still leaves the app's own frame to fix it.
+    await this.nudgeAppRepaint(id, managed);
+  }
+
+  /**
+   * Repaint the pane's screen from the host's, under the refill's paint and
+   * input holds, so the stale screen stays up until the new one has parsed and
+   * nothing is typed against a half-painted one. The refill also writes an
+   * exit marker that lands meanwhile after the repaint, not under it. The
+   * pane's history stays as it is: the host's may be shorter (a trimmed
+   * mirror, a respawned session) and is never a safe stand-in for it.
+   *
+   * Under a geometry hold throughout: the restore window parks a resize rather
+   * than applying it, defers output the PTY then writes for the new grid, and
+   * a replay leaving the alternate screen would apply a resize parked for its
+   * exit, so a resize inside the window could reflow the pane's history. Held,
+   * the pane closes on the grid it opened with, and is then measured the way
+   * an observer tick would, with its debounce and resize strategy.
+   */
+  private async rebuildFromHost(id: string, managed: ManagedTerminal): Promise<boolean> {
+    this.resizeController.holdGeometry(id);
+    try {
+      return await this.rebuildFromHostHeld(id, managed);
+    } finally {
+      if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
+        this.measureAfterHold(managed, id);
+      }
+    }
+  }
+
+  /**
+   * Measure a pane whose resizes a hold refused, the way an observer tick
+   * would, with its debounce and resize strategy. The hold also cancelled any
+   * resize queued for a box already cached, which the tick would dedup, so the
+   * cache goes first.
+   */
+  private measureAfterHold(managed: ManagedTerminal, id: string): void {
+    managed.lastWidth = 0;
+    this.runResizePass([id]);
+  }
+
+  private async rebuildFromHostHeld(id: string, managed: ManagedTerminal): Promise<boolean> {
+    const controller = new AbortController();
+    // Bounds the host's answer only: once a snapshot is in hand, the repaint
+    // runs to the end.
+    const deadline = setTimeout(() => controller.abort(), HARD_REDRAW_RESTORE_TIMEOUT_MS);
+    this.hardRedrawReads.set(id, controller);
+    try {
+      return await this.historyRelease.refillBehindScreen(
+        id,
+        async (ready) => {
+          const beforeWrite = async (snapshot: SerializedTerminalSnapshot) => {
+            clearTimeout(deadline);
+            if (controller.signal.aborted || this.followsPty(id)) return false;
+            if (this.screenHoldsImage(managed)) {
+              logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen showing an image`);
+              return false;
+            }
+            if (!(await screenReplayStaysOnScreen(snapshot.data, managed.terminal))) {
+              logDebug(`[TerminalInstanceService] ${id}: Redraw kept a screen that would scroll`);
+              return false;
+            }
+            return ready();
+          };
+          // Output on its way moves the stream past the read; a quiet moment
+          // between chunks is usually one more read away.
+          for (let attempt = 0; attempt < HARD_REDRAW_READ_ATTEMPTS; attempt++) {
+            const outcome = await this.restoreController.repaintScreenKeepingHistory(id, {
+              signal: controller.signal,
+              beforeWrite,
+            });
+            if (outcome !== "moved") return outcome === "painted";
+            if (controller.signal.aborted || this.instances.get(id) === undefined) return false;
+          }
+          logDebug(`[TerminalInstanceService] ${id}: Redraw kept the screen; output kept moving`);
+          return false;
+        },
+        true
+      );
+    } catch (error) {
+      logWarn(`[TerminalInstanceService] ${id}: hard redraw restore threw`, { error });
+      return false;
+    } finally {
+      clearTimeout(deadline);
+      if (this.hardRedrawReads.get(id) === controller) this.hardRedrawReads.delete(id);
+    }
+  }
+
+  /**
+   * Whether the pane's screen shows an image. The host's snapshot carries no
+   * pixels, so a repaint would replace it with text. Images elsewhere are
+   * safe: the clear erases only the active screen, row by row, which keeps
+   * their markers.
+   */
+  private screenHoldsImage(managed: ManagedTerminal): boolean {
+    const images = managed.imageAddon;
+    if (!images || images.storageUsage <= 0) return false;
+    const buffer = managed.terminal.buffer.active;
+    for (let y = buffer.baseY; y < buffer.baseY + managed.terminal.rows; y++) {
+      for (let x = 0; x < managed.terminal.cols; x++) {
+        if (images.getImageAtBufferCell(x, y)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Get a full-screen app to draw its whole frame again: one PTY row more and
+   * back, at the same width. More, because a shorter PTY makes the host's
+   * mirror trim its own history to keep a bottom-row cursor on screen. The width stays put because a narrow-and-restore
+   * is what makes Ink leak duplicate frames into scrollback, and only the PTY
+   * moves, so the pane's own grid never reflows. A same-size resize would be
+   * dropped by the host and by the kernel, and Node apps only see a resize
+   * when the size they read has changed, so the size has to really change.
+   *
+   * Only for the alternate screen: an inline app redraws by cursor-up and
+   * erase over rows it may no longer reach, which is the duplicate-frame
+   * hazard. Never Ctrl+L, which is input to whatever has the foreground. Not
+   * on a Windows host, where ConPTY re-emits and re-wraps the screen on each
+   * resize, nor from a remote window, whose relay coalesces resizes.
+   */
+  private async nudgeAppRepaint(id: string, managed: ManagedTerminal): Promise<void> {
+    if (!managed.isAltBuffer || managed.ptyExited) return;
+    if (isHostWindows() || isRemoteWindow()) return;
+    // Something else owns this pane's grid or output right now: a drag, a
+    // restore replaying at the stable grid, or another view driving the PTY.
+    if (this.resizeController.isResizeLocked(id) || managed.isSerializedRestoreInProgress) return;
+    const cols = managed.ptyCols ?? managed.terminal.cols;
+    const rows = managed.ptyRows ?? managed.terminal.rows;
+    const taller = normalizeTerminalGridDimension(rows + 1);
+    if (taller === rows) return;
+
+    this.resizeController.holdGeometry(id);
+    let returned = false;
+    try {
+      try {
+        const grown = this.awaitPtyGrid(id, cols, taller);
+        terminalClient.resize(id, cols, taller);
+        if (!(await grown)) return;
+        // The app reads its size when it handles SIGWINCH, so the return must
+        // wait for that, or it reads the size it started with and skips the
+        // frame. Best effort: an app busier than this still gets the return.
+        await new Promise((resolve) => setTimeout(resolve, HARD_REDRAW_NUDGE_DWELL_MS));
+      } finally {
+        // Always back to the grid the pane shows, even when the pane went away
+        // or the grow never echoed: a PTY left a row taller would draw past it.
+        if (this.instances.get(id) === managed && !managed.ptyExited) {
+          const back = this.awaitPtyGrid(id, cols, rows);
+          terminalClient.resize(id, cols, rows);
+          returned = await back;
+        }
+      }
+    } finally {
+      // An unconfirmed return leaves the PTY's grid unknown, so the next fit
+      // asserts it rather than trusting the one last sent.
+      if (!returned) {
+        this.resizeController.invalidatePtyGrid(id);
+        // The PTY may still be a row off: the next measurement sends its grid
+        // even when the pane's own grid already fits.
+        managed.reassertPtyGrid = true;
+      }
+      if (this.resizeController.releaseGeometry(id) && this.instances.get(id) === managed) {
+        this.measureAfterHold(managed, id);
+      }
+    }
+  }
+
+  // Only the echo of this grid counts: a result for an earlier resize still in
+  // flight says nothing about the one just sent.
+  private awaitPtyGrid(id: string, cols: number, rows: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsubscribe();
+        resolve(false);
+      }, HARD_REDRAW_RESIZE_ECHO_TIMEOUT_MS);
+      const unsubscribe = terminalClient.onResizeResult((resultId, result) => {
+        if (resultId !== id) return;
+        if (result.appliedCols !== cols || result.appliedRows !== rows) return;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(true);
+      });
+    });
   }
 
   /**
@@ -3707,7 +4011,7 @@ class TerminalInstanceService {
         }
       } else if (!this.deferGridChangeForStream(managed, this.proposalDivergesFromGrid(managed))) {
         try {
-          this.resizeController.fit(id);
+          this.resizeController.fit(id, { automatic: true });
         } catch (error) {
           logError(`resetRenderer fit failed for ${id}`, error);
         }
@@ -3803,7 +4107,7 @@ class TerminalInstanceService {
     if (textMetricsChanged) {
       managed.lastWidth = 0;
       managed.lastHeight = 0;
-      this.resizeController.fit(id);
+      this.resizeController.fit(id, { automatic: true });
     }
     if ("theme" in options) {
       managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -3837,7 +4141,7 @@ class TerminalInstanceService {
       if (changedKeys.some(([key]) => textMetricKeys.includes(key))) {
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       }
       if (changedKeys.some(([key]) => key === "theme")) {
         managed.terminal.refresh(0, managed.terminal.rows - 1);
@@ -3870,7 +4174,7 @@ class TerminalInstanceService {
         // dedups by pixel size — reset so the next observation isn't suppressed.
         managed.lastWidth = 0;
         managed.lastHeight = 0;
-        this.resizeController.fit(id);
+        this.resizeController.fit(id, { automatic: true });
       } catch (error) {
         logError("Failed to repair terminal font grid", error, { id });
       }
@@ -4424,17 +4728,42 @@ function attachE2ETerminalBridges(terminalInstanceService: TerminalPaintPlane): 
   // alongside the grid the terminal is ACTUALLY rendering at. The E2E
   // project-switch garble guard compares the two: after a switch-back the grid
   // must match the container, else the buffer is wrapping at the wrong column.
+  // Also the grid last sent to the PTY and the one it last reported holding,
+  // the capacity counted in the attached renderer's cells, and each renderer's
+  // cell width, for the renderer-swap spec.
   (window as unknown as Record<string, unknown>).__daintreeProposeTerminalDimensions = (
     panelId: string
-  ): { cols: number; rows: number; proposedCols: number; proposedRows: number } | null => {
+  ): {
+    cols: number;
+    rows: number;
+    proposedCols: number;
+    proposedRows: number;
+    ptyCols: number | null;
+    ptyRows: number | null;
+    ptyAppliedCols: number | null;
+    ptyAppliedRows: number | null;
+    liveProposedCols: number | null;
+    domCellWidth: number | null;
+    webglCellWidth: number | null;
+  } | null => {
     const managed = terminalInstanceService.getInstanceForE2E(panelId);
     if (!managed) return null;
-    const proposal = managed.fitAddon.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
+    const cellWidth = (webgl: boolean) =>
+      getGridCellDimensions({ terminal: managed.terminal, rendersWithWebGLWhenShown: () => webgl })
+        ?.width ?? null;
     return {
       cols: managed.terminal.cols,
       rows: managed.terminal.rows,
       proposedCols: proposal?.cols ?? -1,
       proposedRows: proposal?.rows ?? -1,
+      ptyCols: managed.ptyCols ?? null,
+      ptyRows: managed.ptyRows ?? null,
+      ptyAppliedCols: managed.lastPtyResizeResult?.appliedCols ?? null,
+      ptyAppliedRows: managed.lastPtyResizeResult?.appliedRows ?? null,
+      liveProposedCols: managed.fitAddon?.proposeDimensions()?.cols ?? null,
+      domCellWidth: cellWidth(false),
+      webglCellWidth: cellWidth(true),
     };
   };
 

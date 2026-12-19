@@ -15,13 +15,17 @@ import { isIpcEnvelope } from "../shared/types/ipc/errors.js";
 import { deserializeError } from "../shared/utils/ipcErrorSerialization.js";
 import type { AppErrorCode } from "../shared/types/appError.js";
 import type { PanelTitleMode } from "../shared/types/panel.js";
+import type { TerminalInputWriter } from "../shared/types/terminalInputWriter.js";
 import type { HostMemoryPauseSnapshot } from "../shared/types/pty-host.js";
 import type {
   SerializeReadOptions,
   TerminalExitContext,
   TerminalKillOptions,
 } from "../shared/types/terminal.js";
-import type { RendererInputBlockingSnapshot } from "../shared/types/ipc/system.js";
+import type {
+  CliAvailabilitySnapshot,
+  RendererInputBlockingSnapshot,
+} from "../shared/types/ipc/system.js";
 import type { DeploymentTarget } from "../shared/types/forge.js";
 import type {
   McpRuntimeSnapshot,
@@ -166,7 +170,9 @@ import { buildAgentDefaultsPreloadBindings } from "./ipc/handlers/agentDefaults.
 import { buildAgentToolbarPinsPreloadBindings } from "./ipc/handlers/agentToolbarPins.preload.js";
 import { buildProjectClonePreloadBindings } from "./ipc/handlers/projectClone.preload.js";
 import { buildAgentAccountsPreloadBindings } from "./ipc/handlers/agentAccounts.preload.js";
+import { buildInferenceEndpointsPreloadBindings } from "./ipc/handlers/inferenceEndpoints.preload.js";
 import { buildAgentCliCopiesPreloadBindings } from "./ipc/handlers/agentCliCopies.preload.js";
+import { buildCliAvailabilityPreloadBindings } from "./ipc/handlers/cliAvailability.preload.js";
 import { buildEditorConfigPreloadBindings } from "./ipc/handlers/editorConfig.preload.js";
 import { buildWindowChromePreloadBindings } from "./ipc/handlers/windowChrome.preload.js";
 import { buildFleetPreloadBindings } from "./ipc/handlers/fleet.preload.js";
@@ -220,6 +226,7 @@ import type {
   AgentDefaultsSnapshot,
   TerminalConfigChange,
   AgentToolbarPinsSnapshot,
+  InferenceEndpointsSnapshot,
   GitStatus,
   KeyAction,
   TerminalRecipe,
@@ -711,6 +718,40 @@ function _typedOn<K extends Extract<keyof IpcEventMap, string>>(
 }
 
 /**
+ * Main-process toasts that arrived before the App subscribed (#18440). Main
+ * sends to a project view as soon as it attaches, while its App chunk may not
+ * have mounted the listener yet, and an unheard `ipcRenderer` event is gone.
+ * Preload runs before any page script, so it holds them and hands them to the
+ * first subscriber in order. Bounded: only a view that never subscribes fills it.
+ */
+type ShowToastPayload = IpcEventMap[typeof CHANNELS.NOTIFICATION_SHOW_TOAST];
+const SHOW_TOAST_BUFFER_LIMIT = 20;
+const _heldToasts: ShowToastPayload[] = [];
+const _toastListeners = new Set<(payload: ShowToastPayload) => void>();
+ipcRenderer.on(CHANNELS.NOTIFICATION_SHOW_TOAST, (_event, payload: ShowToastPayload) => {
+  if (_toastListeners.size === 0) {
+    if (_heldToasts.length >= SHOW_TOAST_BUFFER_LIMIT) _heldToasts.shift();
+    _heldToasts.push(payload);
+    return;
+  }
+  for (const listener of [..._toastListeners]) listener(payload);
+});
+
+function _onShowToast(callback: (payload: ShowToastPayload) => void): () => void {
+  _toastListeners.add(callback);
+  for (const payload of _heldToasts.splice(0)) {
+    try {
+      callback(payload);
+    } catch (error) {
+      console.error("[preload] held toast listener threw:", error);
+    }
+  }
+  return () => {
+    _toastListeners.delete(callback);
+  };
+}
+
+/**
  * Latched view-cache state, tracked from preload evaluation onward (#11212).
  *
  * The app:view-* signals are non-replaying `ipcRenderer.on` edges, and main
@@ -968,7 +1009,10 @@ function buildElectronApi(): ElectronAPI {
     terminal: {
       spawn: (options: TerminalSpawnOptions) => _unwrappingInvoke(CHANNELS.TERMINAL_SPAWN, options),
 
-      write: (id: string, data: string) => ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data),
+      write: (id: string, data: string, writer?: TerminalInputWriter) =>
+        writer === undefined
+          ? ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data)
+          : ipcRenderer.send(CHANNELS.TERMINAL_INPUT, id, data, writer),
 
       submit: (
         id: string,
@@ -976,9 +1020,10 @@ function buildElectronApi(): ElectronAPI {
         submissionToken?: string,
         handbackCode?: string,
         imagePaths?: string[],
-        guard?: "no-choice-dialog"
+        guard?: "no-choice-dialog",
+        writer?: TerminalInputWriter
       ) =>
-        guard !== undefined
+        guard !== undefined || writer !== undefined
           ? _unwrappingInvoke(
               CHANNELS.TERMINAL_SUBMIT,
               id,
@@ -986,7 +1031,8 @@ function buildElectronApi(): ElectronAPI {
               submissionToken,
               handbackCode,
               imagePaths,
-              guard
+              guard,
+              writer
             )
           : imagePaths === undefined
             ? _unwrappingInvoke(CHANNELS.TERMINAL_SUBMIT, id, text, submissionToken, handbackCode)
@@ -1183,13 +1229,25 @@ function buildElectronApi(): ElectronAPI {
       onBackendReady: (callback: () => void): (() => void) =>
         _eventBusOn("terminal:backend-ready", () => callback()),
 
-      sendKey: (id: string, key: string) => ipcRenderer.send(CHANNELS.TERMINAL_SEND_KEY, id, key),
+      sendKey: (id: string, key: string, writer?: TerminalInputWriter) =>
+        ipcRenderer.send(CHANNELS.TERMINAL_SEND_KEY, id, key, writer),
 
-      batchDoubleEscape: (ids: string[]) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ids),
+      batchDoubleEscape: (ids: string[], writer?: TerminalInputWriter) =>
+        ipcRenderer.send(CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, ids, writer),
 
-      broadcastWrite: (ids: string[], data: string, reportSuccess?: boolean) =>
-        ipcRenderer.send(CHANNELS.TERMINAL_BROADCAST_WRITE, ids, data, reportSuccess === true),
+      broadcastWrite: (
+        ids: string[],
+        data: string,
+        reportSuccess?: boolean,
+        writer?: TerminalInputWriter
+      ) =>
+        ipcRenderer.send(
+          CHANNELS.TERMINAL_BROADCAST_WRITE,
+          ids,
+          data,
+          reportSuccess === true,
+          writer
+        ),
 
       onBroadcastWriteResult: (callback: (data: BroadcastWriteResultPayload) => void) =>
         _typedOn(CHANNELS.TERMINAL_BROADCAST_WRITE_RESULT, callback),
@@ -2028,11 +2086,25 @@ function buildElectronApi(): ElectronAPI {
 
     // An agent's accounts (#16040)
     agentAccounts: buildAgentAccountsPreloadBindings(_unwrappingInvoke),
+
+    // Inference endpoints and their linked presets (#18446)
+    inferenceEndpoints: {
+      ...buildInferenceEndpointsPreloadBindings(_unwrappingInvoke),
+
+      onChanged: (callback: (snapshot: InferenceEndpointsSnapshot) => void) =>
+        _typedOn(CHANNELS.INFERENCE_ENDPOINTS_CHANGED, callback),
+    },
     agentCliCopies: {
       ...buildAgentCliCopiesPreloadBindings(_unwrappingInvoke),
 
       onChanged: (callback: (change: { agentId: string }) => void) =>
         _typedOn(CHANNELS.AGENT_CLI_COPIES_CHANGED, callback),
+    },
+    cliAvailability: {
+      ...buildCliAvailabilityPreloadBindings(_unwrappingInvoke),
+
+      onChanged: (callback: (snapshot: CliAvailabilitySnapshot) => void) =>
+        _typedOn(CHANNELS.CLI_AVAILABILITY_CHANGED, callback),
     },
 
     // A clone that runs in the background as its own project (#16352)
@@ -2728,29 +2800,8 @@ function buildElectronApi(): ElectronAPI {
       acknowledgeWorkingPulse: (terminalId: string) =>
         ipcRenderer.send(CHANNELS.NOTIFICATION_WORKING_PULSE_ACKNOWLEDGE, { terminalId }),
       onShowToast: (
-        callback: (payload: {
-          type: "success" | "error" | "info" | "warning";
-          title?: string;
-          message: string;
-          duration?: number;
-          rateLimitKey?: string;
-          rateLimitLabel?: string;
-          priority?: "high" | "low" | "watch";
-          action?: { label: string; ipcChannel: string; data?: string };
-          pluginActions?: Array<{
-            label: string;
-            actionId: string;
-            args?: Record<string, unknown>;
-          }>;
-          replaceKey?: string;
-          context?: {
-            projectId?: string;
-            worktreeId?: string;
-            panelId?: string;
-            plugin?: { id: string; name: string };
-          };
-        }) => void
-      ) => _typedOn(CHANNELS.NOTIFICATION_SHOW_TOAST, callback),
+        callback: (payload: IpcEventMap[typeof CHANNELS.NOTIFICATION_SHOW_TOAST]) => void
+      ) => _onShowToast(callback),
     },
 
     // Sound API (Web Audio playback via main → renderer push)
@@ -3045,7 +3096,11 @@ function buildElectronApi(): ElectronAPI {
       onEvent: (callback: (event: IpcEventMap["canopy-host:event"]) => void) =>
         _typedOn("canopy-host:event", callback),
     },
-    canopyWindow: buildCanopyWindowPreloadBindings(_unwrappingInvoke),
+    canopyWindow: {
+      ...buildCanopyWindowPreloadBindings(_unwrappingInvoke),
+      onTrashReviewOffered: (callback: () => void) =>
+        _typedOn(CHANNELS.CANOPY_WINDOW_TRASH_REVIEW_OFFERED, () => callback()),
+    },
     portForwards: {
       ...buildPortForwardsPreloadBindings(_unwrappingInvoke),
       onEvent: (callback: (event: IpcEventMap["port-forwards:event"]) => void) =>
@@ -3299,7 +3354,10 @@ function buildElectronApi(): ElectronAPI {
           correctionEnabled: boolean;
           correctionProvider: "openai" | "anthropic";
           correctionModel:
-            "gpt-6.1-terra" | "gpt-6-luna" | "claude-haiku-5-5" | "claude-sonnet-5-5";
+            | "gpt-6.1-terra"
+            | "gpt-6-luna"
+            | "claude-haiku-5-5"
+            | "claude-sonnet-5-5";
           correctionCustomInstructions: string;
           paragraphingStrategy: "spoken-command" | "manual";
           resolveFileLinks: boolean;

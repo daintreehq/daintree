@@ -20,7 +20,7 @@ import type {
   RequestReviewersResult,
   ReviewerRequest,
 } from "../../../../shared/types/forge.js";
-import { GitHubAuth, GITHUB_API_TIMEOUT_MS } from "./GitHubAuth.js";
+import { GitHubAuth, GITHUB_API_TIMEOUT_MS, tokenVerdictFetch } from "./GitHubAuth.js";
 import {
   GET_PR_NODE_ID_QUERY,
   GET_PR_MERGE_STATE_QUERY,
@@ -82,7 +82,7 @@ async function patchIssue(
 ): Promise<Issue> {
   const token = requireGitHubToken(repo.host);
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${issueNumber}`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "PATCH",
     headers: githubMutationHeaders(token),
     body: JSON.stringify(fields),
@@ -131,7 +131,7 @@ async function patchPRState(
 ): Promise<PR> {
   const token = requireGitHubToken(repo.host);
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "PATCH",
     headers: githubMutationHeaders(token),
     body: JSON.stringify({ state }),
@@ -166,7 +166,7 @@ async function patchIssueAssignees(
 ): Promise<ForgeUser[]> {
   const token = requireGitHubToken(repo.host);
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${issueNumber}/assignees`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method,
     headers: githubMutationHeaders(token),
     body: JSON.stringify({ assignees: [username] }),
@@ -227,7 +227,7 @@ export async function submitReviewImpl(
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}/reviews`;
   const payload: Record<string, unknown> = { event };
   if (body !== undefined) payload.body = body;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: REVIEW_WRITE_HEADERS(token),
     body: JSON.stringify(payload),
@@ -261,7 +261,7 @@ export async function dismissReviewImpl(
     throw new Error(missingTokenMessage(repo.host));
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}/reviews/${reviewId}/dismissals`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "PUT",
     headers: REVIEW_WRITE_HEADERS(token),
     body: JSON.stringify({ message, event: "DISMISS" }),
@@ -296,7 +296,7 @@ export async function requestReviewersImpl(
     throw new Error("Provide at least one user or team to request a review from");
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}/requested_reviewers`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: REVIEW_WRITE_HEADERS(token),
     // GitHub keys teams separately as `team_reviewers` (team slugs).
@@ -354,7 +354,7 @@ export async function createIssueImpl(repo: RepoRef, input: CreateIssueInput): P
   if (input.labels && input.labels.length > 0) requestBody.labels = input.labels;
 
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -428,7 +428,7 @@ export async function createPRImpl(repo: RepoRef, input: CreatePRInput): Promise
   if (input.draft) requestBody.draft = true;
 
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: githubMutationHeaders(token),
     body: JSON.stringify(requestBody),
@@ -479,7 +479,7 @@ export async function mergePRImpl(
   if (input?.expectedHeadSha) requestBody.sha = input.expectedHeadSha;
 
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}/merge`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "PUT",
     headers: githubMutationHeaders(token),
     body: JSON.stringify(requestBody),
@@ -731,7 +731,7 @@ export async function commentOnPRImpl(
   if (!body?.trim()) throw new Error("Comment body is required.");
   // PR comments use the issues endpoint — PR number === issue number on GitHub.
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${prNumber}/comments`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: githubMutationHeaders(token),
     body: JSON.stringify({ body }),
@@ -773,7 +773,7 @@ export async function editPRImpl(repo: RepoRef, prNumber: number, input: EditPRI
     throw new Error("Provide a title or body to edit.");
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/pulls/${prNumber}`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "PATCH",
     headers: githubMutationHeaders(token),
     body: JSON.stringify(requestBody),
@@ -841,7 +841,7 @@ export async function addIssueCommentImpl(
     throw new Error("Comment body is required.");
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${issueNumber}/comments`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -899,7 +899,7 @@ export async function addIssueLabelImpl(
     throw new Error("Label name is required.");
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${issueNumber}/labels`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -935,7 +935,7 @@ export async function removeIssueLabelImpl(
     throw new Error("Label name is required.");
   }
   const url = `${githubApiBase(repo.host)}/repos/${repo.owner}/${repo.repo}/issues/${issueNumber}/labels/${encodeURIComponent(name)}`;
-  const response = await fetch(url, {
+  const response = await tokenVerdictFetch(url, {
     method: "DELETE",
     headers: {
       Authorization: `Bearer ${token}`,

@@ -93,6 +93,8 @@ vi.mock("@/components/ui/popover", () => ({
 import { AppPalettePopover } from "@/components/ui/AppPalettePopover";
 import { DockPopoverChildProvider } from "@/components/ui/DockPopoverChildContext";
 import { MoveToWorktreePicker } from "../MoveToWorktreePicker";
+import { useProjectStore } from "@/store/projectStore";
+import type { Project } from "@shared/types";
 
 const createWorktree = (
   overrides: Partial<WorktreeState> & Pick<WorktreeState, "id" | "name">
@@ -295,6 +297,7 @@ beforeEach(() => {
     manualOrder: [],
     worktreeCustomTitles: {},
   };
+  useProjectStore.setState({ projects: [], currentProject: null });
   dispatchMock.mockReset();
   content.props = {};
   content.rootOpenChange = null;
@@ -406,6 +409,18 @@ describe("MoveToWorktreePicker", () => {
       type("restore");
 
       expect(optionLabels()).toEqual(["fix/restore-recovery-cwd"]);
+    });
+
+    it("names main by the view's project and finds it by that name or its folder (#18533)", () => {
+      const project = { id: "p1", name: "My App", emoji: "📱", path: "/repo/daintree" } as Project;
+      useProjectStore.setState({ projects: [project], currentProject: project });
+      render(<Harness />);
+
+      expect(optionLabels()[0]).toBe("My App");
+      type("my app");
+      expect(optionLabels()).toEqual(["My App"]);
+      type("daintree");
+      expect(optionLabels()).toEqual(["My App"]);
     });
 
     it("keeps main first however the rest rank", () => {

@@ -46,3 +46,28 @@ export async function withClosedPanelProcesses(
   const processes = await Promise.all(ids.map((id) => read(id)));
   return { ...result, result: { ...answer, processes } };
 }
+
+/**
+ * Mark each closed process with whether this close noted it for the caller's
+ * `terminal.waitForExit` (#18471): a global close of a worker the caller
+ * didn't launch closes it without that receipt, and the wait refuses the
+ * whole batch on its id. What this close wrote, never a ledger lookup, which
+ * an earlier close of the same id would answer for.
+ */
+export function withWaitableProcesses(
+  result: ActionDispatchResult,
+  noted: ReadonlySet<string>
+): ActionDispatchResult {
+  if (!result.ok) return result;
+  const answer = result.result as { processes?: unknown } | null | undefined;
+  if (answer === null || typeof answer !== "object" || !Array.isArray(answer.processes)) {
+    return result;
+  }
+  const processes = answer.processes.map((entry: unknown) => {
+    const terminalId = (entry as { terminalId?: unknown } | null)?.terminalId;
+    return typeof terminalId === "string"
+      ? { ...(entry as ClosedPanelProcess), waitable: noted.has(terminalId) }
+      : entry;
+  });
+  return { ...result, result: { ...answer, processes } };
+}

@@ -1,6 +1,6 @@
 // Introspecting a generated JSON Schema means narrowing `unknown` records at
 // every step; same trade-off (and same waiver) as agentLaunchOutputSchema.
-/* eslint-disable @typescript-eslint/no-unsafe-type-assertion */
+/* oxlint-disable typescript/no-unsafe-type-assertion */
 import { describe, expect, it, vi } from "vitest";
 import type { ActionId } from "@shared/types/actions";
 import { McpSurfaceResultSchema } from "@shared/types/mcpSurface";
@@ -53,7 +53,8 @@ function registerAll(): ActionService {
 describe("mcp.surface emits a manifest outputSchema (#11549)", () => {
   function schemaOf(): Record<string, unknown> {
     const schema = registerAll().get("mcp.surface" as ActionId)?.outputSchema as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     expect(schema).toBeDefined();
     return schema!;
   }

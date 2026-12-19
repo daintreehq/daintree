@@ -38,6 +38,7 @@ import {
 import { installClipboardSplits } from "./hybrid/clipboard.js";
 import { installPickerSplits } from "./hybrid/pickers.js";
 import { installPluginClient } from "./plugins/install.js";
+import { installGitHubShellRelay } from "./forge/githubShellRelay.js";
 import { installPluginInstallSplits, installPluginParityClient } from "./plugins/parity/install.js";
 import { installSettingsCopyClient } from "./settingsCopy/install.js";
 import { installSettingsControlClient } from "./settingsControl/install.js";
@@ -186,6 +187,8 @@ function startClient(options: StartRemoteHostsOptions): void {
     teardowns.push(
       installPluginClient(endpointFeed, (webContentsId) => hostForView(webContentsId))
     );
+    // GitHub requests for hosts' projects, made here with this machine's credential (#18513).
+    teardowns.push(installGitHubShellRelay());
     // This machine's agents, terminals and projects are not a remote view's.
     teardowns.push(
       setRemoteBoundViewFilter(

@@ -483,7 +483,8 @@ class LeaseImpl implements CdpLease {
   async refreshMainFrameId(): Promise<string | null> {
     if (this.released || this.invalidated_ || this.entry.wc.isDestroyed()) return null;
     const tree = (await send(this.entry, "Page.getFrameTree")) as
-      { frameTree?: { frame?: { id?: string } } } | undefined;
+      | { frameTree?: { frame?: { id?: string } } }
+      | undefined;
     const id = tree?.frameTree?.frame?.id ?? null;
     this.entry.mainFrameId = id;
     return id;

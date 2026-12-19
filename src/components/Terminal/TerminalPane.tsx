@@ -170,6 +170,7 @@ import { VoiceMicNoticeBanner } from "./VoiceMicNoticeBanner";
 import type { TerminalRuntimeIdentity } from "@shared/types/panel";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 export type {};
 
@@ -1976,7 +1977,10 @@ function TerminalPaneComponent({
               onOpenAgentSettings={() =>
                 void actionService.dispatch(
                   "app.settings.openTab",
-                  { tab: "agents", subtab: agentId },
+                  // A different program under the same command is fixed by choosing a copy.
+                  getPanelCliDetail()?.incompatibleVersion !== undefined
+                    ? { tab: "agents", subtab: agentId, sectionId: "agents-cli-copies" }
+                    : { tab: "agents", subtab: agentId },
                   { source: "user" }
                 )
               }
@@ -2130,7 +2134,7 @@ function TerminalPaneComponent({
                           withTerminalService((service) => service.notifyUserInput(id), id);
                         }
                         if (key === "enter") reportCanopySent(id);
-                        terminalClient.sendKey(id, key);
+                        terminalClient.sendKey(id, key, PERSON_WRITER);
                       }
                     }}
                   />

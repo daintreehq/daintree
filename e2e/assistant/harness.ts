@@ -885,11 +885,14 @@ export function registerScenarios(scenarios: readonly Scenario[]): void {
         log(`metrics: ${JSON.stringify(summary)}`);
 
         const worktrees = await dispatch(page, "worktree.list").catch(() => null);
-        const worktreeCount = Array.isArray(worktrees?.result?.worktrees)
-          ? worktrees.result.worktrees.length
-          : Array.isArray(worktrees?.result)
-            ? worktrees.result.length
-            : 0;
+        const worktreeCount =
+          typeof worktrees?.result?.total === "number"
+            ? worktrees.result.total
+            : Array.isArray(worktrees?.result?.worktrees)
+              ? worktrees.result.worktrees.length
+              : Array.isArray(worktrees?.result)
+                ? worktrees.result.length
+                : 0;
 
         // Every check reads the transcript, so a run whose session files were
         // not found fails here rather than passing on the screen alone.

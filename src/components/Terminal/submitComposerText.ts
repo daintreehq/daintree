@@ -6,6 +6,7 @@ import { logWarn } from "@/utils/logger";
 import { noteSubmissionHeld } from "./diffNotesDelivery";
 import { isImageAttachmentPath, MAX_SUBMIT_IMAGE_PATHS } from "@shared/utils/imageAttachmentInput";
 import type { ComposerHoldResult, HeldComposerSend } from "@shared/types/ipc/composerHold";
+import { PERSON_WRITER } from "@shared/utils/terminalInputWriter";
 
 /**
  * Submits a pane's composer text and says whether the terminal accepted it,
@@ -20,18 +21,10 @@ export function submitComposerText(
   imagePaths: string[] | undefined,
   submissionToken?: string
 ): Promise<boolean> {
-  let submission: Promise<void>;
-  if (imagePaths !== undefined && imagePaths.length > 0) {
-    submission =
-      submissionToken === undefined
-        ? terminalClient.submitWithImages(id, text, imagePaths)
-        : terminalClient.submitWithImages(id, text, imagePaths, submissionToken);
-  } else {
-    submission =
-      submissionToken === undefined
-        ? terminalClient.submit(id, text)
-        : terminalClient.submit(id, text, submissionToken);
-  }
+  const submission =
+    imagePaths !== undefined && imagePaths.length > 0
+      ? terminalClient.submitWithImages(id, text, imagePaths, submissionToken, PERSON_WRITER)
+      : terminalClient.submit(id, text, submissionToken, undefined, undefined, PERSON_WRITER);
   return submission.then(
     () => true,
     (err: unknown) => {

@@ -7,7 +7,11 @@ import { create } from "zustand";
  * long the pill dwells and whether it carries the refusal glyph.
  */
 export type TypingLocatorKind =
-  "typing" | "file-added" | "file-refused" | "draft-added" | "draft-refused";
+  | "typing"
+  | "file-added"
+  | "file-refused"
+  | "draft-added"
+  | "draft-refused";
 
 /** Whether the pill reports something that did not happen. */
 export function isRefusalLocatorKind(kind: TypingLocatorKind): boolean {

@@ -698,6 +698,8 @@ describe("terminal.close with no frontend", () => {
   });
 });
 
+const SENDER = { source: "assistant", principal: "abc" } as const;
+
 describe("terminal.interrupt with no frontend", () => {
   it("sends the cancel keystrokes to an agent mid-turn", async () => {
     const pty = makePty({
@@ -706,7 +708,7 @@ describe("terminal.interrupt with no frontend", () => {
     const { deps, send } = makeDeps({ getPtyReader: () => pty });
 
     const result = await executeViewlessAction(
-      request("terminal.interrupt", { terminalId: "t-1" }),
+      { ...request("terminal.interrupt", { terminalId: "t-1" }), inputWriter: SENDER },
       deps
     );
 
@@ -714,7 +716,10 @@ describe("terminal.interrupt with no frontend", () => {
       ok: true,
       result: { terminalId: "t-1", agentId: "claude", agentStateAtDispatch: "working" },
     });
-    expect(send).toHaveBeenCalledWith(PROJECT.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [["t-1"]]);
+    expect(send).toHaveBeenCalledWith(PROJECT.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [
+      ["t-1"],
+      SENDER,
+    ]);
   });
 
   it.each([
@@ -747,13 +752,16 @@ describe("terminal.sendKeys with no frontend", () => {
     const { deps, send } = makeDeps({ getPtyReader: () => pty });
 
     const result = await executeViewlessAction(
-      request("terminal.sendKeys", { terminalId: "t-1", keys: ["Down", "Enter"] }),
+      {
+        ...request("terminal.sendKeys", { terminalId: "t-1", keys: ["Down", "Enter"] }),
+        inputWriter: SENDER,
+      },
       deps
     );
 
     expect(send.mock.calls).toEqual([
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B"]],
-      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r"]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\x1b[B", SENDER]],
+      [PROJECT.id, CHANNELS.TERMINAL_INPUT, ["t-1", "\r", SENDER]],
     ]);
     expect(result).toMatchObject({
       ok: true,
@@ -972,5 +980,150 @@ describe("terminal.setHoldOnRestartOwned with no frontend", () => {
 
     expect(result).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
     expect(store.read()).toEqual(before);
+  });
+});
+
+describe("terminal.closeOwned as a held pane's close with no frontend (#18406)", () => {
+  const HOLD = { reason: "host-ended-uncleanly", restoredAt: 5_000 };
+  const heldSnapshot = (extra: Record<string, unknown> = {}) =>
+    ({
+      id: "h-1",
+      kind: "terminal",
+      title: "Review",
+      location: "grid",
+      cwd: "/repo",
+      launchAgentId: "claude",
+      restoreRecovery: { reason: "host-ended-uncleanly" },
+      restoreProvenance: { at: 5_000, disposition: "held" },
+      ...extra,
+    }) as ProjectState["terminals"][number];
+
+  it("forgets a pane the layout still holds as asked, trashing no process", async () => {
+    const { deps, store, invoke } = makeDeps(
+      { getPtyReader: () => makePty() },
+      { state: savedState([heldSnapshot()]) }
+    );
+
+    const result = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+      deps
+    );
+
+    expect(result).toEqual({ ok: true, result: { closedIds: ["h-1"] } });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.read()?.terminals).toEqual([]);
+  });
+
+  it.each([
+    ["no longer held", heldSnapshot({ restoreRecovery: undefined })],
+    ["held for another reason", heldSnapshot({ restoreRecovery: { reason: "held-by-plugin" } })],
+    [
+      "held again by a later restore",
+      heldSnapshot({ restoreProvenance: { at: 9_000, disposition: "held" } }),
+    ],
+    ["in the trash", heldSnapshot({ location: "trash" })],
+    ["not a terminal", heldSnapshot({ kind: "browser" })],
+  ])("leaves a pane %s where it is", async (_what, snapshot) => {
+    const { deps, store } = makeDeps(
+      { getPtyReader: () => makePty() },
+      { state: savedState([snapshot]) }
+    );
+
+    const result = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+      deps
+    );
+
+    expect(result).toEqual({ ok: true, result: { closedIds: [] } });
+    expect(store.read()?.terminals).toEqual([snapshot]);
+  });
+
+  it("leaves a pane a spawn took while the write waited its turn", async () => {
+    const pty = makePty();
+    const { deps, store } = makeDeps(
+      { getPtyReader: () => pty },
+      { state: savedState([heldSnapshot()]) }
+    );
+    const queued = store.enqueueProjectStateUpdate.getMockImplementation()!;
+    store.enqueueProjectStateUpdate.mockImplementationOnce(async (projectId, updater) => {
+      pty.records["h-1"] = { kind: "terminal" };
+      return queued(projectId, updater);
+    });
+
+    const result = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+      deps
+    );
+
+    expect(result).toEqual({ ok: true, result: { closedIds: [] } });
+    expect(store.read()?.terminals.map((t) => t.id)).toEqual(["h-1"]);
+  });
+
+  it("leaves a pane a spawn placed in no project took while the write waited", async () => {
+    const pty = makePty();
+    const { deps, store } = makeDeps(
+      { getPtyReader: () => pty },
+      { state: savedState([heldSnapshot()]) }
+    );
+    const queued = store.enqueueProjectStateUpdate.getMockImplementation()!;
+    store.enqueueProjectStateUpdate.mockImplementationOnce(async (projectId, updater) => {
+      pty.unplaced.set("h-1", 1);
+      return queued(projectId, updater);
+    });
+
+    const result = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+      deps
+    );
+
+    expect(result).toEqual({ ok: true, result: { closedIds: [] } });
+    expect(store.read()?.terminals.map((t) => t.id)).toEqual(["h-1"]);
+  });
+
+  it.each([
+    [
+      "isn't the held pane",
+      heldSnapshot({ restoreRecovery: undefined, restoreProvenance: undefined }),
+    ],
+    ["is held the same way, in another folder", heldSnapshot({ cwd: "/repo-wt/other" })],
+  ])("forgets nothing when another saved row under the id %s", async (_what, other) => {
+    for (const rows of [
+      [heldSnapshot(), other],
+      [other, heldSnapshot()],
+    ]) {
+      const { deps, store } = makeDeps(
+        { getPtyReader: () => makePty() },
+        { state: savedState(rows) }
+      );
+
+      const result = await executeViewlessAction(
+        request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+        deps
+      );
+
+      expect(result).toEqual({ ok: true, result: { closedIds: [] } });
+      expect(store.read()?.terminals).toHaveLength(2);
+    }
+  });
+
+  it("runs nothing without the hold main checked, or with no pty-host to ask", async () => {
+    const { deps, store } = makeDeps(
+      { getPtyReader: () => makePty() },
+      { state: savedState([heldSnapshot()]) }
+    );
+    const unguarded = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1" }),
+      deps
+    );
+    expect(unguarded).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+
+    const blind = makeDeps({ getPtyReader: () => null }, { state: savedState([heldSnapshot()]) });
+    const unread = await executeViewlessAction(
+      request("terminal.closeOwned", { terminalId: "h-1", held: HOLD }),
+      blind.deps
+    );
+    expect(unread).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+    expect(store.read()?.terminals).toHaveLength(1);
+    expect(blind.store.read()?.terminals).toHaveLength(1);
   });
 });

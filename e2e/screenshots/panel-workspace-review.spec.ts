@@ -271,7 +271,8 @@ interface TerminalRow {
 
 async function listTerminals(page: Page): Promise<TerminalRow[]> {
   const result = (await act(page, "terminal.list", {})) as
-    TerminalRow[] | { terminals?: TerminalRow[] };
+    | TerminalRow[]
+    | { terminals?: TerminalRow[] };
   return Array.isArray(result) ? result : (result?.terminals ?? []);
 }
 

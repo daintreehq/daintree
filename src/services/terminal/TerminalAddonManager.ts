@@ -73,7 +73,7 @@ function loadSearchAddon(): Promise<SearchAddonConstructor> {
 let Unicode11AddonClass: Unicode11AddonConstructor | null = null;
 let unicode11AddonLoadPromise: Promise<Unicode11AddonConstructor> | null = null;
 
-function loadUnicode11Addon(): Promise<Unicode11AddonConstructor> {
+export function loadUnicode11Addon(): Promise<Unicode11AddonConstructor> {
   if (Unicode11AddonClass) return Promise.resolve(Unicode11AddonClass);
   if (unicode11AddonLoadPromise) return unicode11AddonLoadPromise;
   unicode11AddonLoadPromise = import("@xterm/addon-unicode11").then(

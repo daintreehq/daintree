@@ -104,7 +104,9 @@ export async function containSourcePath(roots: SourceRoots, relative: string): P
 }
 
 export type BoundedRead =
-  { status: "ok"; bytes: Uint8Array } | { status: "missing" } | { status: "too-large" };
+  | { status: "ok"; bytes: Uint8Array }
+  | { status: "missing" }
+  | { status: "too-large" };
 
 /**
  * At most `limitBytes` of one regular file, which `absolute` must name by its

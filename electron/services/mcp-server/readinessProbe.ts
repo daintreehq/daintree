@@ -47,9 +47,9 @@ export interface SseProbeOptions extends ProbeOptions {
  * that the OS socket is bound.
  *
  * On success the probe immediately tears down its own session via DELETE
- * so the probe doesn't linger as a zombie session for the 30-minute idle
- * window. DELETE failures are logged but non-fatal — the session will
- * idle out on its own.
+ * so the probe doesn't linger as a zombie session. DELETE failures are logged
+ * but non-fatal — an Assistant's session never idles out (#18517), so
+ * `HelpSessionService` closes whatever a probe on its bearer leaves behind.
  *
  * Throws if every attempt fails within the hard timeout.
  */
@@ -77,7 +77,7 @@ export async function probeMcpServer(
     try {
       const result = await sendInitialize(port, bearerToken, perAttemptTimeout);
       // Best-effort cleanup so the probe session doesn't sit in the
-      // session map for 30 minutes. Detached so the probe returns
+      // session map for the help session's lifetime. Detached so the probe returns
       // immediately on success — the hard timeout only bounds initialize.
       // Cleanup gets its own per-request timeout regardless of remaining
       // budget; failures are logged but never bubble up.
@@ -271,7 +271,8 @@ function sendDelete(
         (res) => {
           const status = res.statusCode ?? 0;
           res.resume();
-          if (status === 405) {
+          // 404: provisioning closed the probe's session first (#18517).
+          if (status === 405 || status === 404) {
             settle(() => resolve());
             return;
           }

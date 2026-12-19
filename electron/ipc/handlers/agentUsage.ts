@@ -13,10 +13,17 @@ import { AGENT_USAGE_METHOD_CHANNELS } from "./agentUsage.preload.js";
 import type {
   AgentUsageSnapshot,
   AgentUsageTrackingSnapshot,
+  ClearAgentUsageSidebarReadingPayload,
 } from "../../../shared/types/ipc/agentUsage.js";
 
 const setFollowingSchema = z.object({ following: z.boolean() }).strict();
 const setTrackingSchema = z.object({ enabled: z.boolean() }).strict();
+const clearSidebarReadingSchema = z
+  .object({
+    hostId: z.string().min(1).max(256),
+    agentId: z.enum(["codex", "claude", "antigravity"]),
+  })
+  .strict();
 
 /** Each following view's watch for going away without saying so, by WebContents id. */
 const followers = new Map<number, () => void>();
@@ -95,6 +102,17 @@ export const agentUsageNamespace = defineIpcNamespace({
       setTrackingSchema,
       async (payload: { enabled: boolean }): Promise<AgentUsageTrackingSnapshot> =>
         setAgentUsageTracking(payload.enabled)
+    ),
+    /**
+     * Stops the sidebar showing what an agent on a machine was seen to use up
+     * to now (#18425); every following view hears of it on `agent-usage:changed`.
+     */
+    clearSidebarReading: opValidated(
+      AGENT_USAGE_METHOD_CHANNELS.clearSidebarReading,
+      clearSidebarReadingSchema,
+      async (payload: ClearAgentUsageSidebarReadingPayload): Promise<void> => {
+        getAgentUsageReadouts().clearSidebarReading(payload.hostId, payload.agentId);
+      }
     ),
   },
 });

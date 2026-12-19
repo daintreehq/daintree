@@ -82,6 +82,7 @@ function makeHost() {
     onDidChangeWorktrees: vi.fn((_cb: any) => vi.fn()),
     onDidWake: vi.fn((_cb: any) => vi.fn()),
     onDidChangeTerminalLifecycle: vi.fn((_cb: any) => vi.fn()),
+    onDidReceiveTerminalInput: vi.fn((_cb: any) => vi.fn()),
     registerForgeProvider: vi.fn(() => vi.fn()),
     registerFileDecorationProvider: vi.fn(() => vi.fn()),
     registerWorktreeSetupStep: vi.fn((_stepId: string, _handler: any) => vi.fn()),
@@ -108,6 +109,10 @@ function makeHost() {
     agents: {
       list: vi.fn(async () => [{ terminalId: "t-1", canDraft: true }]),
       listAll: vi.fn(async () => ({ agents: [], degraded: false, lastSuccessfulAt: 1 })),
+      snapshot: vi.fn(async () => ({
+        coverage: "partial",
+        agents: [{ terminalId: "t-1", launchedByThisPlugin: true }],
+      })),
       interrupt: vi.fn(async () => ({ status: "sent", cancelKey: "advertised" })),
       sendKeys: vi.fn(async () => ({ status: "sent", keys: ["Enter"] })),
       submit: vi.fn(async () => ({ status: "not-found" })),
@@ -1118,6 +1123,26 @@ describe("PluginDevWorkerMainBridge", () => {
     expect(evt).toMatchObject({
       subscriptionId: "s-wake",
       payload: { sleepDuration: 42_000, timestamp: 1234 },
+    });
+  });
+
+  it("routes a terminal-input subscription to host.onDidReceiveTerminalInput (#18528)", async () => {
+    const { host, workerHost } = makeBridge();
+    let emitInput: ((e: unknown) => void) | undefined;
+    host.onDidReceiveTerminalInput.mockImplementation((cb: any) => {
+      emitInput = cb;
+      return vi.fn();
+    });
+    workerHost.emit("worker-message", {
+      type: "subscribe",
+      subscriptionId: "s-input",
+      kind: "terminal-input",
+    });
+    const payload = { terminalId: "t1", kind: "submit", source: "person", timestamp: 1 };
+    emitInput?.(payload);
+    expect(workerHost.sent.find((m) => m.type === "subscription-event")).toMatchObject({
+      subscriptionId: "s-input",
+      payload,
     });
   });
 
@@ -3238,6 +3263,59 @@ describe("PluginDevWorkerMainBridge app-wide agent list (#13154)", () => {
     });
   });
 
+  it("routes agents.snapshot to the real host and returns its coverage", async () => {
+    const { host, workerHost } = makeBridge();
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps1",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(host.agents.snapshot).toHaveBeenCalledTimes(1);
+    expect(workerHost.sent.find((m) => m.requestId === "ps1")).toMatchObject({
+      ok: true,
+      result: { coverage: "partial", agents: [{ terminalId: "t-1", launchedByThisPlugin: true }] },
+    });
+  });
+
+  it("passes on the real host's refusal of agents.snapshot", async () => {
+    const { host, workerHost } = makeBridge();
+    (host.agents.snapshot as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('PERMISSION_REQUIRED: plugin "acme" agents.snapshot requires "agent:read"')
+    );
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps2",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(workerHost.sent.find((m) => m.requestId === "ps2")).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^PERMISSION_REQUIRED:/),
+    });
+  });
+
+  it("answers agents.snapshot unavailable for a host without the method", async () => {
+    const { host, workerHost } = makeBridge();
+    delete (host.agents as { snapshot?: unknown }).snapshot;
+    workerHost.emit("worker-message", {
+      type: "host-call",
+      requestId: "ps3",
+      method: "agents.snapshot",
+      params: undefined,
+    });
+    await flush();
+
+    expect(workerHost.sent.find((m) => m.requestId === "ps3")).toMatchObject({
+      ok: true,
+      result: { coverage: "unavailable", agents: [] },
+    });
+  });
+
   it("subscribes all-agents through the real host and pushes each snapshot", async () => {
     const { host, workerHost } = makeBridge({ capabilities: ["agent:read"] });
     let deliver: ((snapshot: unknown) => void) | undefined;
@@ -3266,10 +3344,10 @@ describe("PluginDevWorkerMainBridge app-wide agent list (#13154)", () => {
 });
 
 describe("PluginDevWorkerMainBridge focused-panel subscription", () => {
-  it("subscribes focused-panel through the host and pushes each focus", async () => {
+  it("subscribes focused-panel through the host and pushes each focus with its observation", async () => {
     const { host, workerHost } = makeBridge({ capabilities: ["panel:focus-read"] });
-    let deliver: ((focus: unknown) => void) | undefined;
-    (host as any).onDidChangeFocusedPanel = vi.fn(async (cb: (focus: unknown) => void) => {
+    let deliver: ((focus: unknown, observation: unknown) => void) | undefined;
+    (host as any).onDidChangeFocusedPanel = vi.fn(async (cb: typeof deliver) => {
       deliver = cb;
       return vi.fn();
     });
@@ -3277,18 +3355,25 @@ describe("PluginDevWorkerMainBridge focused-panel subscription", () => {
       type: "subscribe",
       subscriptionId: "s-focus",
       kind: "focused-panel",
+      debounceMs: 0,
     });
     await flush();
 
     expect((host as any).onDidChangeFocusedPanel).toHaveBeenCalledWith(expect.any(Function), {
-      debounceMs: undefined,
+      debounceMs: 0,
     });
+    const found = { kind: "terminal", agent: true, worktreeId: "wt-0" };
     const focus = { kind: "diff", agent: false, worktreeId: "wt-1" };
-    deliver?.(focus);
-    const evt = workerHost.sent.find(
+    const observation = { initial: false, observedAt: 1_700_000_000_040 };
+    deliver?.(found, { initial: true, observedAt: null });
+    deliver?.(focus, observation);
+    const events = workerHost.sent.filter(
       (m: any) => m.type === "subscription-event" && m.subscriptionId === "s-focus"
     );
-    expect(evt.payload).toEqual(focus);
+    expect(events.map((e: any) => e.payload)).toEqual([
+      { focus: found, observation: { initial: true, observedAt: null } },
+      { focus, observation },
+    ]);
   });
 });
 

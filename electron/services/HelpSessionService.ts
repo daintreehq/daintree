@@ -65,6 +65,7 @@ import {
   isAssistantSessionDirName,
   isValidAssistantSlot,
   projectIdFromSlotKey,
+  slotFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 
 export {
@@ -173,11 +174,23 @@ interface ProvisionInput {
    */
   vacantOnly?: boolean;
   /**
+   * Whether the view asking still drives the project, read when its launch
+   * stands in another's way (#14981): a launch whose view lost control can no
+   * longer spawn, end itself, or let go of its claim, so main ends it then.
+   */
+  viewDrives?: () => boolean;
+  /**
    * Refuse with `LANE_KEPT` a lane that keeps a stopped conversation, or one
    * claimed for a resume (#16763): a start never takes the person's
    * conversation over, so it can't replace the lane's pointer at its spawn.
    */
   refuseKept?: true;
+  /**
+   * The stopped conversation the caller is starting over: refuse with
+   * `LANE_KEPT` if the lane's pointer now names another one, so a view that
+   * last saw an older pause can't replace the conversation that followed it.
+   */
+  expectKept?: { agentId: string; agentSessionId: string };
   /**
    * The claim a main-side resume holds on the lane (`claimLaneResume`): the
    * one provision a lane being resumed admits, and only while the claim still
@@ -263,7 +276,8 @@ export type KeptLaneForgottenListener = (
 ) => void;
 
 export type ForgetKeptLaneOutcome =
-  { status: "forgotten" } | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
+  | { status: "forgotten" }
+  | { status: "refused"; reason: "none" | "running" | "busy" | "changed" };
 
 /** What `claimLaneResume` got: the lane's pointer, or why there is none to take. */
 export type LaneResumeClaim =
@@ -296,7 +310,11 @@ export interface ProvisionResult {
 
 /** Why a help session stopped being the one its lane runs. */
 export type HelpSessionEndReason =
-  "probe-failed" | "revoked" | "displaced" | "relaunched" | "discarded";
+  | "probe-failed"
+  | "revoked"
+  | "displaced"
+  | "relaunched"
+  | "discarded";
 
 export interface HelpSessionEndedEvent {
   projectId: string;
@@ -449,6 +467,15 @@ interface HelpSessionRecord {
    * closing that view ends it as before.
    */
   outlivesView?: true;
+  /**
+   * The lane claim this launch's view took for it before it spawned (#14981):
+   * by a cold restore before provisioning, or by a named resume after. Main
+   * lets go of exactly this claim when it ends the launch itself (an orphan
+   * sweep, a displacement, a refused resume), and never a later one.
+   */
+  heldClaimId?: string;
+  /** Whether its view still drives the project (`ProvisionInput.viewDrives`). */
+  viewDrives?: () => boolean;
   /** Who asked for it, when the host started it with no view (#13511). */
   startedBy?: HelpSessionStartedBy;
   /**
@@ -542,6 +569,11 @@ export function conversationOwnershipFor(
     forget: (conversationOwnershipId) =>
       service.forgetAssistantConversation(conversationOwnershipId),
   };
+}
+
+function laneOfSlotKey(slotKey: string): { projectId: string; slot: number } | null {
+  const slot = slotFromSlotKey(slotKey);
+  return slot === null ? null : { projectId: projectIdFromSlotKey(slotKey), slot };
 }
 
 /** The ownership id a pointer write carries for the conversation `record` runs (#17919). */
@@ -667,6 +699,19 @@ export class HelpSessionService {
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
   // can't land on a conversation that replaced the one it was captured from.
   private readonly laneRevisionBySlotKey = new Map<string, number>();
+  // The latest launch into each lane that kept nothing, with the pointer it
+  // wrote and the revision after it (#18497). Held apart from the session, so
+  // a spawn proven never to have run can give the lane back after a view's
+  // probe revoked its session. Any later launch in the lane replaces it.
+  private readonly vacantLaneLaunches = new Map<
+    string,
+    {
+      sessionId: string;
+      terminalId: string | undefined;
+      entry: PendingHelpHibernation;
+      revision: number;
+    }
+  >();
   // #10815: per-project assistant-panel visibility, reported by the renderer
   // whenever its `isOpen` changes. Read at capture time to stamp
   // `panelWasOpen` onto the eviction hibernation entry so cold switch-back can
@@ -726,10 +771,11 @@ export class HelpSessionService {
   /**
    * Wire the eager MCP-session teardown invoked on revoke (#9151). Given the
    * revoked help session's raw bearer token and its session id, the callback
-   * drops the live MCP session(s) it owns so tier/grants/pin don't linger until
-   * the idle reaper, and revokes the ownership principal its records are held
-   * under (#12993). Invoked in the same synchronous step that removes the token
-   * from `sessionsByToken`. Idempotent — re-set on every `ensureMcpServerReady`.
+   * drops the live MCP session(s) it owns, which never idle out (#18517), so
+   * tier/grants/pin don't linger, and revokes the ownership principal its
+   * records are held under (#12993). Invoked in the same synchronous step that
+   * removes the token from `sessionsByToken`. Idempotent — re-set on every
+   * `ensureMcpServerReady`.
    */
   setOnMcpSessionRevoked(cb: ((token: string, sessionId: string) => void) | null): void {
     this.onMcpSessionRevokedFn = cb;
@@ -1416,10 +1462,34 @@ export class HelpSessionService {
     // and the provision below.
     if (input.vacantOnly) {
       const occupant = this.laneOccupant(input.projectId, slot);
-      if (occupant) {
+      if (occupant && this.lostControlUnspawned(occupant)) {
+        this.endLaunchFromMain(occupant);
+      } else if (occupant) {
         throw new HelpSessionError(
           "LANE_OCCUPIED",
           `Assistant ${slot + 1} of this project is already in use; it was left running.`
+        );
+      }
+    }
+
+    if (input.expectKept && this.pendingHibernationStore) {
+      // A run still being captured can publish its conversation after this
+      // check, so the lane isn't free to start over until that settles.
+      if (this.pendingCapturesBySlotKey.has(slotKey)) {
+        throw new HelpSessionError(
+          "LANE_OCCUPIED",
+          `Assistant ${slot + 1} of this project is still stopping; try again in a moment.`
+        );
+      }
+      const kept = this.pendingHibernationStore.get(slotKey);
+      if (
+        kept &&
+        (kept.agentId !== input.expectKept.agentId ||
+          kept.agentSessionId !== input.expectKept.agentSessionId)
+      ) {
+        throw new HelpSessionError(
+          "LANE_KEPT",
+          `Assistant ${slot + 1} of this project keeps a newer conversation now; it was left for resuming.`
         );
       }
     }
@@ -1440,7 +1510,7 @@ export class HelpSessionService {
     // from its cooperative cleanup paths — this enforcement is defense-in-depth
     // for when those paths drop the kill or never fire (crash, project
     // switch, hibernate race).
-    this.displacePriorSessions(input.projectId, slot);
+    this.displacePriorSessions(input.projectId, slot, resuming ? input.resumeClaimId : undefined);
 
     // Gathered before taking the directory lock so a slow git call, or a wait
     // for plugins to start, doesn't serialize sibling lanes behind it. Neither
@@ -1542,7 +1612,8 @@ export class HelpSessionService {
       createdAt: now,
       revoked: false,
       actionContext: input.actionContext,
-      ...(resuming ? { resumingLane: true as const } : {}),
+      ...(resuming ? { resumingLane: true as const, heldClaimId: input.resumeClaimId } : {}),
+      ...(input.viewDrives && !input.startedBy ? { viewDrives: input.viewDrives } : {}),
       ...(input.startedBy
         ? {
             startedBy: { ...input.startedBy },
@@ -1592,6 +1663,15 @@ export class HelpSessionService {
           // substitution in its `.mcp.json`, and Antigravity from the literal
           // bearer in its lane's `.agents/mcp_config.json`.
           await probeMcpServer(port, token);
+          // The CLI hasn't started, so every transport on this bearer is a
+          // probe's. One whose own cleanup failed would never idle out
+          // (#18517) and, being the oldest, would be taken for the Assistant's
+          // when a grant is issued or its status read.
+          try {
+            this.onMcpSessionRepinnedFn?.(token);
+          } catch (err) {
+            console.warn("[HelpSessionService] Closing the readiness probe's MCP failed:", err);
+          }
         }
       } catch (err) {
         record.revoked = true;
@@ -1749,6 +1829,42 @@ export class HelpSessionService {
     return { projectId: record.projectId, slot: record.slot };
   }
 
+  /**
+   * The lane whose conversation `conversationOwnershipId` is (#18407): the one
+   * a live session runs or its lane's pointer can resume, else a lane's
+   * previous one it can pick back, which it holds only until the lane leaves
+   * it behind. Null when no lane keeps it where it could run again.
+   */
+  laneOfConversation(
+    conversationOwnershipId: string
+  ): { projectId: string; slot: number; previous: boolean } | null {
+    for (const record of this.sessionsById.values()) {
+      if (record.revoked || record.ending) continue;
+      if (record.conversationOwnershipId === conversationOwnershipId) {
+        return { projectId: record.projectId, slot: record.slot, previous: false };
+      }
+    }
+    const pointed = this.pendingHibernationStore?.slotKeyOfConversation(conversationOwnershipId);
+    const current = pointed != null ? laneOfSlotKey(pointed) : null;
+    if (current !== null) return { ...current, previous: false };
+    for (const [slotKey, previous] of this.previousConversationBySlotKey) {
+      // With no resume id the lane can never pick it back (`laneConversationFor`).
+      if (previous.conversationOwnershipId !== conversationOwnershipId) continue;
+      if (previous.agentSessionId === "") continue;
+      const lane = laneOfSlotKey(slotKey);
+      if (lane !== null) return { ...lane, previous: true };
+    }
+    return null;
+  }
+
+  /** Whether the lane pointers this launch loaded could resume the conversation (#16845, #18407). */
+  resumableAtBoot(conversationOwnershipId: string): boolean {
+    return (
+      this.pendingHibernationStore?.loadedConversationOwnershipIds().has(conversationOwnershipId) ??
+      false
+    );
+  }
+
   /** A session's record goes; a schedule's run it was started for is remembered (#16169). */
   private dropSessionRecord(record: HelpSessionRecord): void {
     this.sessionsById.delete(record.sessionId);
@@ -1826,6 +1942,9 @@ export class HelpSessionService {
   ): Promise<void> {
     const record = this.sessionsById.get(sessionId);
     if (!record || record.revoked) return;
+    // An ended launch spends no claim, and its view's own release may never
+    // come (it lost the drive lease, #14981).
+    this.releaseLaunchClaim(record);
     // Before the capture await: the lane stops being reachable now, while the
     // bearer stays valid for the agent flushing its transcript.
     if (!record.ending) {
@@ -1949,11 +2068,10 @@ export class HelpSessionService {
 
     // Eagerly tear down the live MCP session(s) bound to this bearer (#9151).
     // Without this the MCP session keeps its tier, grants, and renderer pin
-    // until the abuse policy trips on accumulated 401s or the 30-minute idle
-    // reaper collects it — up to a full 30 minutes of stale state for a
-    // session that goes idle right after revoke. Fires unconditionally (the
-    // MCP session is live regardless of whether we captured a hibernation
-    // resume ID); a no-op when the agent never reached the MCP server.
+    // until the client closes it: an Assistant's session has no idle reaper
+    // (#18517). Fires unconditionally (the MCP session is live regardless of
+    // whether we captured a hibernation resume ID); a no-op when the agent
+    // never reached the MCP server.
     try {
       this.onMcpSessionRevokedFn?.(record.token, record.sessionId);
     } catch (err) {
@@ -2111,7 +2229,8 @@ export class HelpSessionService {
   async takePendingHibernation(
     projectId: string,
     slot: number,
-    ownerWebContentsId?: number
+    ownerWebContentsId?: number,
+    forToken?: string
   ): Promise<{
     agentId: string;
     agentSessionId: string;
@@ -2131,14 +2250,41 @@ export class HelpSessionService {
     const entry = this.pendingHibernationStore.get(slotKey);
     if (!entry) return null;
     const owner = ownerWebContentsId ?? null;
+    // Taken for a launch the view already provisioned (#14981): tied to that
+    // launch, so main lets the claim go with it, and refused when that launch
+    // has ended, since no one would then spend or release it.
+    let forLaunch: HelpSessionRecord | undefined;
+    if (forToken !== undefined) {
+      forLaunch = this.sessionsByToken.get(forToken);
+      if (
+        !forLaunch ||
+        forLaunch.revoked ||
+        forLaunch.ending ||
+        forLaunch.projectId !== projectId ||
+        forLaunch.slot !== slot ||
+        forLaunch.projectViewWebContentsId !== owner ||
+        this.terminalBySessionId.has(forLaunch.sessionId)
+      ) {
+        return null;
+      }
+    }
     const held = this.claimsBySlotKey.get(slotKey);
-    if (held && held.ownerWebContentsId !== owner) return null;
+    if (held && held.ownerWebContentsId !== owner) {
+      // Held for another view's launch that lost control of the project
+      // before it spawned: that view can't spend or release it any more.
+      const holder = [...this.sessionsById.values()].find(
+        (record) => record.heldClaimId === held.claimId && this.lostControlUnspawned(record)
+      );
+      if (!holder) return null;
+      this.endLaunchFromMain(holder);
+    }
     // #10048: invalidate the in-flight capture owner so the post-gracefulKill
     // finalize block can't overwrite the entry the renderer just claimed with
     // the already-killed agent's resume ID. Mirrors displacePriorSessions.
     this.pendingCapturesBySlotKey.delete(slotKey);
     const claimId = randomUUID();
     this.claimsBySlotKey.set(slotKey, { claimId, ownerWebContentsId: owner });
+    if (forLaunch) forLaunch.heldClaimId = claimId;
     return {
       agentId: entry.agentId,
       agentSessionId: entry.agentSessionId,
@@ -2168,11 +2314,9 @@ export class HelpSessionService {
     const slotKey = assistantSlotKey(projectId, slot);
     const held = this.claimsBySlotKey.get(slotKey);
     if (!held || held.claimId !== claimId) return false;
-    if (
-      held.ownerWebContentsId !== null &&
-      ownerWebContentsId !== undefined &&
-      held.ownerWebContentsId !== ownerWebContentsId
-    ) {
+    // A view lets go of only its own claim: since a view may release after
+    // losing the drive lease (#14981), never one main's own launch holds.
+    if (ownerWebContentsId !== undefined && held.ownerWebContentsId !== ownerWebContentsId) {
       return false;
     }
     this.claimsBySlotKey.delete(slotKey);
@@ -2253,7 +2397,9 @@ export class HelpSessionService {
             heldCapturedAt,
             ...(kept?.panelWasOpen !== undefined ? { heldPanelWasOpen: kept.panelWasOpen } : {}),
           }
-        : options
+        : kept === null
+          ? { ...options, intoVacantLane: true }
+          : options
     );
   }
 
@@ -2271,6 +2417,7 @@ export class HelpSessionService {
       spawnRefused?: true;
       heldCapturedAt?: number;
       heldPanelWasOpen?: boolean;
+      intoVacantLane?: true;
     }
   ): Promise<void> {
     const store = this.pendingHibernationStore;
@@ -2304,6 +2451,16 @@ export class HelpSessionService {
     const written = store.isKeptRunning(slotKey)
       ? store.set(slotKey, entry, this.laneRuns.get(slotKey)?.confirmed === true)
       : store.set(slotKey, entry);
+    if (options?.intoVacantLane === true) {
+      this.vacantLaneLaunches.set(slotKey, {
+        sessionId: record.sessionId,
+        terminalId: this.terminalBySessionId.get(record.sessionId),
+        entry,
+        revision: this.laneRevisionBySlotKey.get(slotKey) ?? 0,
+      });
+    } else {
+      this.vacantLaneLaunches.delete(slotKey);
+    }
     if (conversationOwnershipId !== undefined) {
       try {
         this.conversationOwnership?.bind(record.sessionId, conversationOwnershipId);
@@ -2312,6 +2469,57 @@ export class HelpSessionService {
       }
     }
     return written;
+  }
+
+  /**
+   * Give back the lane a launch took while it kept nothing, once its spawn is
+   * proven never to have run (#18497): an id-less pointer would otherwise
+   * strand the slot as kept, though no conversation or work came of it. Only
+   * while the pointer is still the one its launch wrote and no other session
+   * runs in the lane, so a takeover, a capture or a resume claim keeps it. The
+   * session itself may already be revoked. Resolves whether the lane was freed.
+   */
+  releaseUnstartedLane(sessionId: string): Promise<boolean> {
+    const store = this.pendingHibernationStore;
+    const slotKey = [...this.vacantLaneLaunches].find(
+      ([, launch]) => launch.sessionId === sessionId
+    )?.[0];
+    if (!store || slotKey === undefined) return Promise.resolve(false);
+    return this.withLaneLock(slotKey, async () => {
+      const launch = this.vacantLaneLaunches.get(slotKey);
+      const record = this.sessionsById.get(sessionId);
+      const occupant = [...this.sessionsByToken.values()].find(
+        (other) => !other.revoked && assistantSlotKey(other.projectId, other.slot) === slotKey
+      );
+      if (
+        launch?.sessionId !== sessionId ||
+        (occupant !== undefined && occupant.sessionId !== sessionId) ||
+        store.get(slotKey) !== launch.entry ||
+        (this.laneRevisionBySlotKey.get(slotKey) ?? 0) !== launch.revision ||
+        this.claimsBySlotKey.has(slotKey) ||
+        this.resumingSlotKeys.has(slotKey) ||
+        this.pendingCapturesBySlotKey.has(slotKey)
+      ) {
+        return false;
+      }
+      this.vacantLaneLaunches.delete(slotKey);
+      this.bumpLaneRevision(slotKey);
+      if (
+        launch.terminalId !== undefined &&
+        this.laneRuns.get(slotKey)?.terminalId === launch.terminalId
+      ) {
+        this.laneRuns.delete(slotKey);
+      }
+      if (record) {
+        record.agentSessionId = undefined;
+        record.conversationOwnershipId = undefined;
+      }
+      if (launch.entry.conversationOwnershipId !== undefined) {
+        this.forgetConversationOwnership(launch.entry.conversationOwnershipId);
+      }
+      await store.clear(slotKey, { keepRunningChoice: true });
+      return true;
+    });
   }
 
   /**
@@ -2926,10 +3134,87 @@ export class HelpSessionService {
   }
 
   /** The unrevoked session in the lane, running or still provisioned. */
+  /**
+   * Lets go of the lane claim a never-spawned launch held, when main ends that
+   * launch itself: the view's own release needs the drive lease it may have
+   * lost (#14981), and a claim left behind would refuse every later resume of
+   * the lane until that view closed. Only that launch's own claim, matched by
+   * id: a later one the same view took for another attempt stays.
+   */
+  private releaseLaunchClaim(record: HelpSessionRecord): void {
+    if (record.heldClaimId === undefined) return;
+    const slotKey = assistantSlotKey(record.projectId, record.slot);
+    if (this.claimsBySlotKey.get(slotKey)?.claimId === record.heldClaimId) {
+      this.claimsBySlotKey.delete(slotKey);
+    }
+  }
+
+  /**
+   * A view's launch that hasn't spawned and whose view no longer drives the
+   * project (#14981). Its spawn would be refused, and its view's revoke and
+   * claim release all need the lease it lost, so it holds its lane and claim
+   * for nobody until the orphan sweep.
+   */
+  private lostControlUnspawned(record: HelpSessionRecord): boolean {
+    if (record.revoked || record.ending || record.startedBy || record.outlivesView) return false;
+    if (this.terminalBySessionId.has(record.sessionId)) return false;
+    return record.viewDrives !== undefined && !record.viewDrives();
+  }
+
+  /** Ends a view's launch from main: its session, and the claim its view took. */
+  private endLaunchFromMain(record: HelpSessionRecord): void {
+    this.releaseLaunchClaim(record);
+    void this.revokeSession(record.sessionId).catch((err: unknown) => {
+      console.warn("[HelpSessionService] Ending a launch from main failed:", err);
+    });
+  }
+
   private laneOccupant(projectId: string, slot: number): HelpSessionRecord | undefined {
     return [...this.sessionsByToken.values()].find(
       (record) => !record.revoked && record.projectId === projectId && record.slot === slot
     );
+  }
+
+  /**
+   * The last word on an assistant launch (#14981), taken as its spawn is
+   * dispatched: the lookups before it await, and the project can change hands
+   * meanwhile. A session that ended meanwhile (a discard or a displacement
+   * revokes one not yet spawned) is refused as it stands. A view's launch is
+   * refused when that view no longer drives the project (`stillDriving`),
+   * which would leave an assistant running that it can no longer stop, since
+   * its revoke, claim release and kill all need the lease; and an exact resume
+   * (`exactAgentSessionId`) when the lane no longer points at that
+   * conversation (another window discarded or replaced it), which would write
+   * back a pointer that was cleared. For those two main ends the attempt
+   * itself: its session is revoked and the claim its view took is let go,
+   * freeing the lane for whoever acts on it next. Null for anything else,
+   * which starts as before.
+   */
+  refuseStaleLaunch(
+    token: string,
+    exactAgentSessionId: string | undefined,
+    stillDriving: (projectId: string) => boolean
+  ): "session-ended" | "conversation-gone" | "driven-elsewhere" | null {
+    const record = this.sessionsByToken.get(token);
+    if (!record || record.revoked || record.ending) return "session-ended";
+    // Main's own launches (the global assistant, its switches, a host start)
+    // settle their spawns themselves.
+    if (isGlobalAssistantId(record.projectId) || record.switchingTo || record.startedBy) {
+      return null;
+    }
+    const store = this.pendingHibernationStore;
+    const kept = store ? store.get(assistantSlotKey(record.projectId, record.slot)) : undefined;
+    const refusal =
+      store &&
+      exactAgentSessionId !== undefined &&
+      (kept?.agentId !== record.agentId || kept.agentSessionId !== exactAgentSessionId)
+        ? ("conversation-gone" as const)
+        : !stillDriving(record.projectId)
+          ? ("driven-elsewhere" as const)
+          : null;
+    if (refusal === null) return null;
+    this.endLaunchFromMain(record);
+    return refusal;
   }
 
   /** Whether `claimId` still holds the lane's pointer; a discard drops it. */
@@ -3248,13 +3533,16 @@ export class HelpSessionService {
    * This is why `record.slot` is required rather than optional: a record whose
    * lane were unknown would be displaced by nobody and would protect nobody.
    */
-  private displacePriorSessions(projectId: string, slot: number): void {
+  private displacePriorSessions(projectId: string, slot: number, keepClaimId?: string): void {
     const slotKey = assistantSlotKey(projectId, slot);
     const priors = [...this.sessionsById.values()].filter(
       (record) => record.projectId === projectId && record.slot === slot && !record.revoked
     );
     for (const prior of priors) {
       prior.revoked = true;
+      // A displaced launch leaves no claim behind (#14981), except the one a
+      // resuming provision brought, which is the new launch's.
+      if (prior.heldClaimId !== keepClaimId) this.releaseLaunchClaim(prior);
       this.sessionsByToken.delete(prior.token);
       this.dropSessionRecord(prior);
       // #9639: if this displaced session owns an in-flight capture, release
@@ -3273,8 +3561,8 @@ export class HelpSessionService {
       }
       // Tear down the displaced session's live MCP transport too (#9151).
       // Displacement is just a same-lane re-provision flavour of revoke —
-      // without this the old bearer keeps its tier/grants/pin until the
-      // 30-minute idle reaper, exactly the stale state this issue closes on
+      // without this the old bearer keeps its tier/grants/pin with no idle
+      // reaper to end it (#18517), exactly the stale state this issue closes on
       // the `revokeSession` path.
       try {
         this.onMcpSessionRevokedFn?.(prior.token, prior.sessionId);
@@ -3674,7 +3962,12 @@ export class HelpSessionService {
         !this.terminalBySessionId.has(record.sessionId) &&
         record.createdAt <= cutoff
     );
-    await Promise.all(orphans.map((record) => this.revokeSession(record.sessionId)));
+    await Promise.all(
+      orphans.map((record) => {
+        this.releaseLaunchClaim(record);
+        return this.revokeSession(record.sessionId);
+      })
+    );
   }
 
   dispose(): void {
@@ -4006,6 +4299,7 @@ export class HelpSessionService {
     );
     this.setOnMcpSessionRepinned((token) => mcpServerService.resetHelpTransports(token));
     this.setConversationOwnershipListener(conversationOwnershipFor(mcpServerService));
+    mcpServerService.setAssistantLaneReader(this);
     if (!mcpServerService.isEnabled()) {
       // setEnabled() will only call start() internally if it has its own
       // `registry` already set — which it doesn't on cold boot if the

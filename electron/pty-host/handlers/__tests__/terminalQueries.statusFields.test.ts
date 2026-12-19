@@ -8,6 +8,7 @@ interface FakeRecord {
   projectId?: string;
   lastOutputChangeAt?: number;
   lastTypedInputAt?: number;
+  usageLimitObservedAt?: number;
 }
 
 /**
@@ -105,6 +106,28 @@ describe("get-terminal-status-fields (#17809)", () => {
       lastOutputChangeAt: 5_000,
       lastTypedInputAt: 7_000,
     });
+  });
+
+  it("projects a usage-limit sighting the record holds (#18511)", () => {
+    const { query } = setup([
+      {
+        id: "t1",
+        projectId: "project-a",
+        lastOutputChangeAt: 5_000,
+        usageLimitObservedAt: 9_000,
+      },
+      { id: "t2", projectId: "project-a" },
+    ]);
+
+    const [limited, plain] = query(["t1", "t2"]);
+
+    expect(limited).toEqual({
+      id: "t1",
+      projectId: "project-a",
+      lastOutputChangeAt: 5_000,
+      usageLimitObservedAt: 9_000,
+    });
+    expect(plain).not.toHaveProperty("usageLimitObservedAt");
   });
 
   it("leaves out an id the shard holds no record for, so it can't read as observed", () => {

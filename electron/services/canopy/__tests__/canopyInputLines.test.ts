@@ -13,6 +13,10 @@ interface Terminal {
   screen: string;
   agent?: string;
   isExited?: boolean;
+  typedAt?: number;
+  promptAt?: number;
+  ownedPromptAt?: number;
+  stateAt?: number;
 }
 
 function client(terminals: Record<string, Terminal>) {
@@ -27,6 +31,13 @@ function client(terminals: Record<string, Terminal>) {
           spawnedAt: terminal.spawnedAt,
           isExited: terminal.isExited,
           detectedAgentId: terminal.agent,
+          lastTypedInputAt: terminal.typedAt,
+          lastForeignPromptInputAt: terminal.promptAt,
+          lastOwnedPromptInput:
+            terminal.ownedPromptAt === undefined
+              ? undefined
+              : { owner: "a", at: terminal.ownedPromptAt },
+          lastStateChange: terminal.stateAt,
         }
       : null;
   });
@@ -41,6 +52,56 @@ function states(readings: Array<{ runId: string; state: string }>): Record<strin
 }
 
 describe("readInputLines", () => {
+  it("carries the input its host recorded, so a paste or send its screen can't show still counts (#18494)", async () => {
+    const terminals: Record<string, Terminal> = {
+      pasted: { spawnedAt: 1, agent: "pi", screen: "nothing a rule can read", typedAt: 42 },
+      // Sent by someone else after an assistant's own earlier prompt: the later one counts.
+      sent: {
+        spawnedAt: 1,
+        agent: "pi",
+        screen: "nothing a rule can read",
+        promptAt: 30,
+        ownedPromptAt: 20,
+        stateAt: 25,
+      },
+      unscreened: { spawnedAt: 1, agent: "pi", screen: "", typedAt: 5 },
+      untouched: { spawnedAt: 1, agent: "claude", screen: screen("❯ ") },
+      respawned: { spawnedAt: 2, agent: "claude", screen: screen("❯ "), typedAt: 7 },
+    };
+    const { ptyClient, getSerializedStateAsync } = client(terminals);
+    // A paste lands while the screen is being read: the later record carries it.
+    getSerializedStateAsync.mockImplementation(async (id: string) => {
+      if (id === "unscreened") return null;
+      if (id === "pasted") terminals.pasted!.typedAt = 43;
+      const terminal = terminals[id];
+      return terminal ? { data: terminal.screen, cols: 80, rows: 24 } : null;
+    });
+    const readings = await readInputLines(ptyClient, [
+      { runId: "pasted", spawnedAt: 1 },
+      { runId: "sent", spawnedAt: 1 },
+      { runId: "unscreened", spawnedAt: 1 },
+      { runId: "untouched", spawnedAt: 1 },
+      { runId: "respawned", spawnedAt: 1 },
+    ]);
+    const byId = new Map(readings.map((reading) => [reading.runId, reading]));
+    expect(byId.get("pasted")).toEqual({
+      runId: "pasted",
+      state: "unknown",
+      mark: { typedAt: 43 },
+    });
+    expect(byId.get("sent")).toEqual({
+      runId: "sent",
+      state: "unknown",
+      mark: { promptAt: 30, stateAt: 25 },
+    });
+    // No screen to read, so no mark: a draft already there can't be ruled out.
+    expect(byId.get("unscreened")).toEqual({ runId: "unscreened", state: "unknown" });
+    // Read, and nothing ever went in: a mark with nothing in it, not none.
+    expect(byId.get("untouched")).toEqual({ runId: "untouched", state: "empty", mark: {} });
+    // Another incarnation's input is none of this one's.
+    expect(byId.get("respawned")).toEqual({ runId: "respawned", state: "unknown" });
+  });
+
   it("tells typed text from the agent's own suggestion and an empty box, by the agent's rule", async () => {
     const { ptyClient, getSerializedStateAsync } = client({
       typed: { spawnedAt: 1, agent: "claude", screen: screen("❯ fix the login bug") },

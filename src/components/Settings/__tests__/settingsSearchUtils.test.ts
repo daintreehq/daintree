@@ -6,7 +6,7 @@ import {
   HighlightText,
   parseQuery,
 } from "../settingsSearchUtils";
-import { SETTINGS_SEARCH_INDEX } from "../settingsSearchIndex";
+import { SETTINGS_SEARCH_INDEX, type SettingsSearchEntry } from "../settingsSearchIndex";
 import type { SettingsTab } from "../SettingsDialog";
 
 // Golden query regression test dataset
@@ -497,6 +497,99 @@ describe("voice tab coverage", () => {
   it("returns results for 'transcription' query", () => {
     const results = filterSettings(SETTINGS_SEARCH_INDEX, "transcription");
     expect(results.some((r) => r.tab === "voice")).toBe(true);
+  });
+});
+
+function entry(overrides: Partial<SettingsSearchEntry> & { id: string }): SettingsSearchEntry {
+  return {
+    tab: "code-forge",
+    tabLabel: "Code forge",
+    scope: "global",
+    kind: "section",
+    section: "Forge",
+    title: overrides.id,
+    description: "",
+    ...overrides,
+  };
+}
+
+describe("subtab pages", () => {
+  // The same row twice, once as a page of its own and once as a section, the section
+  // listed first so nothing but the page bonus can put the page ahead.
+  const fields = { title: "Acme", keywords: ["Acme"], subtab: "acme", subtabLabel: "Acme" };
+  const index = [
+    entry({ id: "acme-section", ...fields }),
+    entry({ id: "acme-page", kind: "tab-nav", ...fields }),
+  ];
+
+  it("ranks a subtab shown as a page first for its exact name", () => {
+    expect(filterSettings(index, "acme")[0]?.id).toBe("acme-page");
+  });
+
+  it("gives the parent page's name to the parent page, not to its subtab pages", () => {
+    const withParent = [
+      ...index,
+      entry({ id: "parent-page", kind: "tab-nav", title: "Code forge" }),
+    ];
+    expect(filterSettings(withParent, "code forge")[0]?.id).toBe("parent-page");
+  });
+
+  it("leaves a row that only shares the subtab's label without the page bonus", () => {
+    const rows = [
+      entry({ id: "under-acme", title: "Token", subtab: "acme", subtabLabel: "Acme" }),
+      entry({ id: "named-acme", title: "Acme sync" }),
+    ];
+    expect(filterSettings(rows, "acme")[0]?.id).toBe("named-acme");
+  });
+});
+
+describe("one-letter words beside longer ones", () => {
+  const index = [
+    entry({ id: "generic", title: "Token", keywords: ["token"] }),
+    entry({ id: "x-token", title: "X token", keywords: ["token"] }),
+    entry({ id: "get-token", title: "Get a token", keywords: ["token"] }),
+  ];
+
+  it("no longer fail every row", () => {
+    expect(filterSettings(index, "get a token").map((e) => e.id)).toEqual(["get-token"]);
+  });
+
+  it("rank first the row with a word they start", () => {
+    expect(filterSettings(index, "x token")[0]?.id).toBe("x-token");
+    // Without the letter, the row named just "Token" is ahead.
+    expect(filterSettings(index, "token")[0]?.id).toBe("generic");
+    expect(filterSettings(index, "a token")[0]?.id).toBe("get-token");
+  });
+
+  it("never drop a row, since a lone letter is as often half a word", () => {
+    const typing = [
+      entry({
+        id: "dictation",
+        title: "Dictating answers",
+        description: "Voice that isn't sent",
+      }),
+      entry({ id: "transcription", title: "Voice transcription", keywords: ["voice"] }),
+      entry({ id: "voice-other", title: "Voice input", keywords: ["voice"] }),
+    ];
+    const results = filterSettings(typing, "voice t").map((e) => e.id);
+    expect(results[0]).toBe("transcription");
+    expect(results).toContain("voice-other");
+    expect(filterSettings(index, "2 token").map((e) => e.id)).toHaveLength(3);
+  });
+
+  it("are marked only where they start a word", () => {
+    const html = renderToStaticMarkup(HighlightText({ text: "Get a token", query: "get a token" }));
+    expect(html.match(/bg-overlay-medium/g)).toHaveLength(3);
+    // The "a" inside "Stand" is no word's start.
+    const other = renderToStaticMarkup(HighlightText({ text: "Stand by", query: "a by" }));
+    expect(other.match(/bg-overlay-medium/g)).toHaveLength(1);
+    // The longer word wins where both start, and a letter may start a word.
+    const longer = renderToStaticMarkup(
+      HighlightText({ text: "Keyboard shortcuts", query: "s shortcuts" })
+    );
+    expect(longer).toContain(">shortcuts</span>");
+    const start = renderToStaticMarkup(HighlightText({ text: "Set token", query: "s token" }));
+    expect(start).toContain(">S</span>");
   });
 });
 

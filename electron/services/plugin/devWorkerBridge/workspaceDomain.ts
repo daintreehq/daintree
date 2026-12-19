@@ -3,6 +3,7 @@
 // event subscriptions, and the plugin's logger.
 
 import type { PluginHostApi } from "../../../../shared/types/plugin.js";
+import { UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT } from "../../../../shared/utils/pluginProjectAgentsSnapshot.js";
 import type {
   ActionsGetParams,
   AgentsInterruptParams,
@@ -14,6 +15,7 @@ import type {
   PluginHostCallMethod,
   PluginHostNotifyMethod,
   PluginWorkerSubscriptionKind,
+  PluginWorkerFocusedPanelEvent,
   PluginWorkerWorktreesEvent,
   ReloadPanelParams,
   RunRecipeParams,
@@ -142,6 +144,12 @@ export class WorkspaceDomain {
     "agents.listAll": async () => {
       return this.ctx.host.agents.listAll();
     },
+    "agents.snapshot": async () => {
+      const snapshot = this.ctx.host.agents.snapshot;
+      return snapshot === undefined
+        ? UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT
+        : snapshot.call(this.ctx.host.agents);
+    },
     "agents.interrupt": async (params) => {
       const p = params as AgentsInterruptParams;
       return p.options === undefined
@@ -230,14 +238,20 @@ export class WorkspaceDomain {
       }),
     "terminal-lifecycle": async (_msg, push) =>
       this.ctx.host.onDidChangeTerminalLifecycle((event) => push(event)),
+    "terminal-input": async (_msg, push) =>
+      this.ctx.host.onDidReceiveTerminalInput((event) => push(event)),
     "all-agents": async (msg, push) =>
       this.ctx.host.onDidChangeAllAgents((snapshot) => push(snapshot), {
         debounceMs: msg.debounceMs,
       }),
     "focused-panel": async (msg, push) =>
-      this.ctx.host.onDidChangeFocusedPanel((focus) => push(focus), {
-        debounceMs: msg.debounceMs,
-      }),
+      this.ctx.host.onDidChangeFocusedPanel(
+        (focus, observation) =>
+          push({ focus, observation } satisfies PluginWorkerFocusedPanelEvent),
+        {
+          debounceMs: msg.debounceMs,
+        }
+      ),
     "project-presence": async (msg, push) =>
       this.ctx.host.onDidChangeProjectPresence((presence) => push(presence), {
         debounceMs: msg.debounceMs,

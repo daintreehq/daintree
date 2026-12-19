@@ -714,7 +714,8 @@ export interface PluginOverflowToolbarSeparator {
 }
 
 export type PluginOverflowToolbarItem =
-  PluginOverflowToolbarAction | PluginOverflowToolbarSeparator;
+  | PluginOverflowToolbarAction
+  | PluginOverflowToolbarSeparator;
 
 /**
  * Props of `OverflowToolbar`: a `Toolbar` whose controls fold into a "More

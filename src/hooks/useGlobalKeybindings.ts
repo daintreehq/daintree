@@ -25,6 +25,7 @@ import { routeVoiceWaitKey } from "@/lib/voiceWaitKeys";
 import { hasWaitingStopAndSend } from "@/services/voiceDraftSend";
 import { isVoiceStartAction, noteVoiceShortcutKeydown } from "@/services/voiceRecordingRuntime";
 import { useAnnouncerStore } from "@/store/accessibilityAnnouncerStore";
+import { reportFileBrowserRefusal } from "@/lib/fileBrowserRefusal";
 import {
   UNDO_CLOSE_ACTION_ID,
   isTextUndoKey,
@@ -519,6 +520,11 @@ export function useGlobalKeybindings(enabled: boolean = true): void {
                 logError(`[GlobalKeybinding] Action "${dispatchId}" failed`, undefined, {
                   error: dispatchResult.error,
                 });
+                // The shortcut stays live while the toolbar button is disabled,
+                // so its refusal needs the same cause and recovery (#18436).
+                if (dispatchId === "worktree.openFileBrowserPanel") {
+                  reportFileBrowserRefusal(dispatchResult.error);
+                }
               }
             });
         }

@@ -170,7 +170,7 @@ describe("isDockPanelRendered — plugin kinds follow the registry (#11332)", ()
   });
 
   const makePluginPanel = (id: string, kind: string): PanelInstance => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- plugin kinds are cast into the closed PanelInstance union (mirrors addPanel.ts)
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- plugin kinds are cast into the closed PanelInstance union (mirrors addPanel.ts)
     return { id, kind, title: "Plugin", location: "dock", worktreeId: "wt-a" } as PanelInstance;
   };
 

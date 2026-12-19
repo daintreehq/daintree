@@ -159,7 +159,9 @@ export interface DigitalOceanCreateDropletBody {
 }
 
 export type DigitalOceanDropletActionBody =
-  { type: "shutdown" } | { type: "power_on" } | { type: "rename"; name: string };
+  | { type: "shutdown" }
+  | { type: "power_on" }
+  | { type: "rename"; name: string };
 
 type FetchFn = typeof fetch;
 

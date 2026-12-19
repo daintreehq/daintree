@@ -52,6 +52,12 @@ export interface WorktreeTerminalRestoreSnapshot {
   conversationStore?: PtyPanelData["conversationStore"];
   /** Held for recovery (#12434): comes back held, never launched by a rollback. */
   restoreRecovery?: PtyPanelData["restoreRecovery"];
+  /**
+   * How restore held it, kept only with the hold (#18406), so its listing
+   * still reports it held and why. A pane the rollback launches has a new
+   * process, which the old record doesn't describe.
+   */
+  restoreProvenance?: PtyPanelData["restoreProvenance"];
   /** The pane's own notes (#12835): a rollback brings the terminal back whole. */
   scratchpad?: PtyPanelData["scratchpad"];
   /** What the run was first asked (#14592), for the same reason. */
@@ -144,6 +150,8 @@ function snapshotTerminal(panel: PtyPanelData): WorktreeTerminalRestoreSnapshot 
     conversationCwd: panel.conversationCwd,
     conversationStore: panel.conversationStore,
     restoreRecovery: panel.restoreRecovery,
+    ...(panel.restoreRecovery &&
+      panel.restoreProvenance && { restoreProvenance: panel.restoreProvenance }),
     ...(panel.scratchpad && { scratchpad: panel.scratchpad }),
     ...(panel.firstPrompt && { firstPrompt: panel.firstPrompt }),
     ...readSpawnProvenance(panel.spawnedBy, panel.scheduledRun),
@@ -281,6 +289,8 @@ export async function restoreClosedTerminals(
         conversationCwd: snap.conversationCwd,
         conversationStore: snap.conversationStore,
         restoreRecovery: snap.restoreRecovery,
+        ...(snap.restoreRecovery &&
+          snap.restoreProvenance && { restoreProvenance: snap.restoreProvenance }),
         ...(snap.scratchpad && { scratchpad: snap.scratchpad }),
         ...(snap.firstPrompt && { firstPrompt: snap.firstPrompt }),
         spawnedBy: snap.spawnedBy,

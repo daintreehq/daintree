@@ -25,7 +25,8 @@ const PLUGIN = "acme.orchestrator";
 const pty = { getTerminalProjectId: (id: string) => (id.startsWith("t-") ? "p1" : null) };
 const stored = () =>
   storeMock._state.get("pluginLaunchedAgents") as
-    Record<string, { pluginId: string; seenAt: number }> | undefined;
+    | Record<string, { pluginId: string; seenAt: number }>
+    | undefined;
 
 beforeEach(() => {
   _resetPluginLaunchesForTests();

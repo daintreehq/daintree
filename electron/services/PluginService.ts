@@ -679,7 +679,8 @@ const logger = createLogger("main:PluginService");
 function readProjectPluginTrust(projectId: string): ProjectPluginTrustRecord | undefined {
   try {
     const all = store.get("projectPluginTrust") as
-      Record<string, ProjectPluginTrustRecord> | undefined;
+      | Record<string, ProjectPluginTrustRecord>
+      | undefined;
     const record = all?.[projectId];
     if (!record || (record.decision !== "enabled" && record.decision !== "disabled")) {
       return undefined;

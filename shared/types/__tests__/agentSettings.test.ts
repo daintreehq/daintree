@@ -259,7 +259,7 @@ describe("buildResumeLatestCommand", () => {
     // Kiro captures no id, so without this a restore had nothing to rebuild.
     expect(buildResumeLatestCommand("kiro")).toBe("kiro-cli chat --resume");
     expect(buildResumeLatestCommand("kiro", ["--trust-all-tools"], "/opt/kiro")).toBe(
-      "/opt/kiro --trust-all-tools chat --resume"
+      "/opt/kiro chat --trust-all-tools --resume"
     );
   });
 
@@ -660,6 +660,51 @@ describe("generateAgentCommand per-agent prompt injection", () => {
     expect(interactiveCmd).not.toContain("--no-interactive");
     expect(interactiveCmd).toContain("'Fix the bug'");
     expect(oneShotCmd).toMatch(/chat --no-interactive\s+'Fix the bug'/);
+  });
+
+  it("kiro names chat before every option it passes (#18473)", () => {
+    const entry = { dangerousEnabled: true, customFlags: "--agent reviewer" };
+    const options = { modelId: "claude-sonnet-4", presetArgs: ["--preset-flag"] };
+    const words = (cmd: string) => cmd.split(" ");
+    for (const extra of [
+      {},
+      { initialPrompt: "Fix the bug" },
+      { initialPrompt: "Fix the bug", interactive: false },
+    ]) {
+      const cmd = generateAgentCommand("kiro-cli", entry, "kiro", { ...options, ...extra });
+      expect(words(cmd).slice(0, 2)).toEqual(["kiro-cli", "chat"]);
+      expect(words(cmd).filter((word) => word === "chat")).toHaveLength(1);
+      expect(cmd).toContain("--trust-all-tools");
+      expect(cmd).toContain("--model claude-sonnet-4");
+    }
+    const flags = buildAgentLaunchFlags(entry, "kiro", options);
+    const resumed =
+      "kiro-cli chat --model 'claude-sonnet-4' --preset-flag --trust-all-tools --agent 'reviewer' --resume";
+    expect(buildResumeCommand("kiro", "ignored", flags)).toBe(resumed);
+    expect(buildResumeLatestCommand("kiro", flags)).toBe(resumed);
+    // Flags captured before #18473 hold no `chat`; replaying them still names it first.
+    expect(buildLaunchCommandFromFlags("kiro-cli", "kiro", ["--trust-all-tools"])).toBe(
+      "kiro-cli chat --trust-all-tools"
+    );
+    expect(buildResumeCommand("kiro", "ignored", ["--trust-all-tools"])).toBe(
+      "kiro-cli chat --trust-all-tools --resume"
+    );
+  });
+
+  it("kiro keeps one chat when a user's own flags lead with it (#18473)", () => {
+    // Written to get `chat` in place before the fix; a `chat` that is an option's value stays.
+    const entry = { customFlags: "chat --agent chat" };
+    expect(generateAgentCommand("kiro-cli", entry, "kiro", {})).toBe(
+      "kiro-cli chat --agent 'chat'"
+    );
+    const flags = buildAgentLaunchFlags(entry, "kiro", {});
+    expect(buildResumeCommand("kiro", "ignored", flags)).toBe(
+      "kiro-cli chat --agent 'chat' --resume"
+    );
+    expect(buildResumeLatestCommand("kiro", flags)).toBe("kiro-cli chat --agent 'chat' --resume");
+    expect(buildLaunchCommandFromFlags("kiro-cli", "kiro", flags)).toBe(
+      "kiro-cli chat --agent 'chat'"
+    );
   });
 });
 

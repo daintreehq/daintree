@@ -36,7 +36,10 @@ import {
   toNonRendererOwnedTools,
 } from "../../../shared/config/helpAssistantTierAllowlists.js";
 import { MCP_EXTERNAL_TIER_TOOLS } from "../../../shared/config/mcpExternalTierAllowlist.js";
-import { MCP_WORKSPACE_ID_HEADER as MCP_WORKSPACE_ID_HEADER_CANONICAL } from "../../../shared/config/mcpClientConfigs.js";
+import {
+  MCP_TOOL_NAME_STYLE_HEADER as MCP_TOOL_NAME_STYLE_HEADER_CANONICAL,
+  MCP_WORKSPACE_ID_HEADER as MCP_WORKSPACE_ID_HEADER_CANONICAL,
+} from "../../../shared/config/mcpClientConfigs.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../shared/config/mcpLimits.js";
 import { safeSerializeToolResult } from "../../utils/safeSerializeToolResult.js";
 import { buildToolCallTextResult } from "./toolCallResult.js";
@@ -235,6 +238,11 @@ export interface WorkspaceDispatchOptions {
    */
   callerOrigin?: "global-assistant";
   /**
+   * The calling session's opaque name (#18528), for who an action that writes
+   * to a terminal is reported as. Set by main, never from a call's arguments.
+   */
+  inputPrincipal?: string;
+  /**
    * Asked as a person's approval is about to run the action (#18255): why it
    * may no longer, or null. Set by the bridge itself, never by a caller.
    */
@@ -318,12 +326,12 @@ export const MAX_PORT_RETRIES = 10;
 export const MCP_SSE_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
- * Live sessions one pane bearer may hold, across both transports. A pane
- * session never idles out (#13635), so this bounds a client that keeps
- * initializing without closing; the pane's least recently used session is
- * retired to admit a new one. Same bound as the plugin route's (#13532).
+ * Live sessions one pane or help-session bearer may hold, across both
+ * transports. They never idle out (#13635, #18517), so this bounds a client
+ * that keeps initializing without closing; `SessionStore.armIdleTimer` retires
+ * one to admit a new one. Same bound as the plugin route's (#13532).
  */
-export const MCP_PANE_SESSION_CAP = 8;
+export const MCP_PRINCIPAL_SESSION_CAP = 8;
 
 /**
  * Cadence of the SSE comment heartbeat on an open `/sse` stream. Well inside
@@ -343,8 +351,9 @@ export const MCP_SSE_HEARTBEAT_INTERVAL_MS = 15_000;
  * corrected via {@link SystemSleepService.getAwakeTimeSince} so suspend time
  * doesn't count against it, exactly like the idle reaper. Intentionally
  * equal to {@link MCP_SSE_IDLE_TIMEOUT_MS}: a tier can never silently apply
- * to a session the idle reaper has already collected. A pane bearer's session
- * is never reaped (#13635); the elevation still decays on this timer.
+ * to a session the idle reaper has already collected. A pane or help-session
+ * bearer's session is never reaped (#13635, #18517); the elevation still decays
+ * on this timer.
  */
 export const MCP_TIER_ELEVATION_TTL_MS = 30 * 60 * 1000;
 
@@ -439,6 +448,13 @@ export const SESSION_GONE = "SESSION_GONE";
  * Daintree, or ask for something the host can do alone" from a lost route.
  */
 export const NO_FRONTEND_ATTACHED_CODE = "NO_FRONTEND_ATTACHED";
+/**
+ * A dispatch refused before it reached any view because the call's own
+ * deadline left no room to run it (#18468): nothing ran, so a retry with more
+ * time is safe. Distinct from {@link EXECUTION_ERROR_CODE} so a reader such as
+ * `host.status` can say the read ran out of time rather than that it failed.
+ */
+export const DISPATCH_NOT_SENT_CODE = "DISPATCH_NOT_SENT";
 export const MCP_DEDUP_KEY_COLLISION_CODE = "MCP_DEDUP_KEY_COLLISION";
 export const PRE_AUTH_FAILED_CODE = "PRE_AUTH_FAILED";
 export const INVALID_URL_CODE = "INVALID_URL";
@@ -481,6 +497,9 @@ export const MCP_WORKSPACE_ID_HEADER = MCP_WORKSPACE_ID_HEADER_CANONICAL.toLower
 
 /** Query-param spelling of {@link MCP_WORKSPACE_ID_HEADER}, for clients that cannot set headers. */
 export const MCP_WORKSPACE_ID_QUERY_PARAM = "workspaceId";
+
+/** Lookup key for the tool-name-style header (#18461), lower-cased as Node delivers it. */
+export const MCP_TOOL_NAME_STYLE_HEADER = MCP_TOOL_NAME_STYLE_HEADER_CANONICAL.toLowerCase();
 
 /**
  * `capabilities.experimental` key carrying the workspace a session resolved to,
@@ -1320,14 +1339,14 @@ export interface McpSseSession {
   // same reason; the SSE path previously let the reference go out of scope
   // after `server.connect(transport)`.
   server: import("@modelcontextprotocol/sdk/server/index.js").Server;
-  /** Absent for a per-pane bearer's session, which never idles out (#13635). */
+  /** Absent for a pane or help-session bearer's session, which never idles out (#13635, #18517). */
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 export interface McpHttpSession {
   transport: import("@modelcontextprotocol/sdk/server/streamableHttp.js").StreamableHTTPServerTransport;
   server: import("@modelcontextprotocol/sdk/server/index.js").Server;
-  /** Absent for a per-pane bearer's session, which never idles out (#13635). */
+  /** Absent for a pane or help-session bearer's session, which never idles out (#13635, #18517). */
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
 

@@ -39,7 +39,12 @@ export type TerminalStatusSource = "renderer" | "pty";
  * `lastTypedInputAt` rides the same read (#12718) and drops out with it.
  */
 export type TerminalStatusUnavailableField =
-  "armed" | "lastCheckResult" | "exitCode" | "hasPty" | "lastOutputChangeAt" | "lastTypedInputAt";
+  | "armed"
+  | "lastCheckResult"
+  | "exitCode"
+  | "hasPty"
+  | "lastOutputChangeAt"
+  | "lastTypedInputAt";
 
 /**
  * Model-facing description of `lastOutputChangeAt`, shared by the status and
@@ -158,6 +163,14 @@ export interface TerminalStatusEntry {
    * working. Read on both surfaces, from the panel and from the pty-host record.
    */
   updateInstalled?: UpdateInstalledObservation;
+  /**
+   * When the pane last showed an agent's usage-limit banner, held until its
+   * agent is seen working again (#16136, #18511): a new session in the same
+   * pane keeps it. An observation of printed text, not an account fact, and
+   * never a reason to act on its own. Read off the pty-host record; the
+   * `renderer` answer reads it best-effort, so absent there is "none read".
+   */
+  usageLimitObservedAt?: number;
   recentOutput?: string | null;
   /**
    * The input box as `recentOutput`'s screen showed it (#16189). Read off the
@@ -197,7 +210,24 @@ export interface TerminalStatusEntry {
    * as an Assistant's own pane.
    */
   heardBy?: string | null;
+  /** Whose Assistant conversation holds its creation record (#18407); main adds it for Assistant callers. */
+  creationHeldBy?: TerminalCreationHolder;
   error?: string;
+}
+
+/**
+ * Whose Assistant conversation holds a pane's creation record (#18407): a
+ * project lane, a global lane, another machine's assistant, or none. Names
+ * lanes, never a session or conversation id.
+ */
+export interface TerminalCreationHolder {
+  kind: "assistant" | "global" | "remote" | "none";
+  /** The project lane's project: `assistant` only. */
+  projectId?: string;
+  /** The lane: `assistant` and `global` only. */
+  slot?: number;
+  /** The record is held by that lane's earlier conversation, not the one it runs or would resume. */
+  previous?: boolean;
 }
 
 /** `heardBy` naming the global coordinator, where a project lane is named by its terminal id. */
@@ -214,7 +244,13 @@ export const HEARD_BY_GLOBAL = "global";
  * changed.
  */
 export type TerminalOutputActivityLookup =
-  | { status: "read"; lastOutputChangeAt?: number; lastTypedInputAt?: number }
+  | {
+      status: "read";
+      lastOutputChangeAt?: number;
+      lastTypedInputAt?: number;
+      /** The pane's usage-limit sighting (#18511), read on every status call. */
+      usageLimitObservedAt?: number;
+    }
   | { status: "unreadable" };
 
 export interface TerminalStatusResult {

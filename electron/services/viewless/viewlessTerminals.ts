@@ -11,6 +11,7 @@ import { captureTerminalTail } from "../../../shared/utils/terminalInputLine.js"
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import { readClientMetadata } from "../../../shared/utils/mcpClientMetadata.js";
 import {
+  isHeldAsGuarded,
   restoredField,
   sanitizeLiveRestoreProvenance,
 } from "../../../shared/utils/restoreProvenance.js";
@@ -53,6 +54,7 @@ import type {
   ViewlessPtyReader,
   ViewlessTerminalRecord,
 } from "./ViewlessActionExecutor.js";
+import { GlobalHeldCloseArgsSchema } from "../../../shared/types/assistantControl.js";
 import { forgetViewlessTerminal, setViewlessTerminalHold } from "./projectStateAuthoring.js";
 import { SetHoldOnRestartOwnedArgsSchema } from "./viewlessArgsSchemas.js";
 import {
@@ -564,6 +566,53 @@ export async function runTerminalClose(
  * ownership gate already checked the session launched it; what is left is the
  * saved layout, which is all a restore reads, so the hold lands there.
  */
+/**
+ * The global Assistant's close of a held pane in a project no view has open
+ * (#18406), dispatched by main under the owned close with the hold its person
+ * said yes to. Only the saved layout knows the pane, so the close forgets it
+ * there, and only while the queued write still finds it held exactly so with
+ * nothing running under its id: a pane started since stays.
+ */
+export async function runTerminalCloseHeld(
+  request: ViewlessActionRequest,
+  project: Project,
+  deps: ViewlessDeps
+): Promise<ActionDispatchResult> {
+  const parsed = GlobalHeldCloseArgsSchema.safeParse(request.args);
+  if (!parsed.success) {
+    return failure(
+      "VALIDATION_ERROR",
+      `${request.actionId} runs here only as the close of a held panel the host already checked.`
+    );
+  }
+  const { terminalId, held } = parsed.data;
+  const pty = deps.getPtyReader();
+  if (!pty) return failure("EXECUTION_ERROR", "Terminal service is not available");
+  let closed = false;
+  try {
+    await forgetViewlessTerminal(deps.stateWriter, project.id, terminalId, (existing) => {
+      if (
+        pty.getTerminalProjectId(terminalId) !== null ||
+        (pty.getLiveGeneration?.(terminalId) ?? null) !== null
+      ) {
+        return false;
+      }
+      // The write forgets every row under the id, and the person was shown one.
+      const snapshots = existing?.terminals?.filter((terminal) => terminal.id === terminalId) ?? [];
+      const snapshot = snapshots.length === 1 ? snapshots[0] : undefined;
+      closed =
+        snapshot !== undefined &&
+        snapshot.location !== "trash" &&
+        panelKindHasPty((snapshot.kind ?? "terminal") as Parameters<typeof panelKindHasPty>[0]) &&
+        isHeldAsGuarded(snapshot, held);
+      return closed;
+    });
+  } catch (err) {
+    return failure("EXECUTION_ERROR", formatErrorMessage(err, "Failed to close terminal"));
+  }
+  return success({ closedIds: closed ? [terminalId] : [] });
+}
+
 export async function runTerminalSetHoldOnRestartOwned(
   request: ViewlessActionRequest,
   project: Project,
@@ -617,7 +666,7 @@ export async function runTerminalInterrupt(
   // A refusal says why nothing was written, and is not worth retrying as is.
   if (!assessment.eligible) return failure("VALIDATION_ERROR", assessment.reason);
 
-  deps.send(project.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [[terminalId]]);
+  deps.send(project.id, CHANNELS.TERMINAL_BATCH_DOUBLE_ESCAPE, [[terminalId], request.inputWriter]);
   return success({
     terminalId,
     agentId: assessment.agentId,
@@ -664,7 +713,11 @@ export async function runTerminalSendKeys(
   // One write per key, spaced out, as the view's action writes them.
   for (const [index, key] of keys.entries()) {
     if (index > 0) await deps.sleep(SEND_KEYS_GAP_MS);
-    deps.send(project.id, CHANNELS.TERMINAL_INPUT, [terminalId, keySequence(key)]);
+    deps.send(project.id, CHANNELS.TERMINAL_INPUT, [
+      terminalId,
+      keySequence(key),
+      request.inputWriter,
+    ]);
   }
   await deps.sleep(SEND_KEYS_SETTLE_MS);
   const screen = await readScreen(SEND_KEYS_SCREEN_LINES).catch(() => null);

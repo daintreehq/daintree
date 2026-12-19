@@ -14,6 +14,9 @@ import type {
   HostThrowawayOwner,
   HostThrowawayOwnerGone,
 } from "../../remote/assistant/throwawayRelay.js";
+import type { TerminalInputWriter } from "../../../shared/types/terminalInputWriter.js";
+import { principalOwnerKey, relayOwnershipPrincipal } from "../mcp-server/resourceOwnership.js";
+import { assistantInputWriter } from "../pty/terminalInputFeed.js";
 
 export type { HostThrowawayOwner };
 
@@ -53,8 +56,9 @@ export interface HostThrowawayRunsDeps {
   spawn(spec: { terminalId: string; agentId: string; cancelled(): boolean }): Promise<boolean>;
   /** The terminal's tail; null, or a throw, when it couldn't be read. */
   readScreen(terminalId: string, maxLines: number): Promise<HostThrowawayScreen | null>;
-  submit(terminalId: string, command: string): Promise<void>;
-  write(terminalId: string, data: string): Promise<void>;
+  /** `writer` is the assistant that holds the run, on both (#18528). */
+  submit(terminalId: string, command: string, writer: TerminalInputWriter): Promise<void>;
+  write(terminalId: string, data: string, writer: TerminalInputWriter): Promise<void>;
   /** Ends the process outright: no trash, no graceful capture, nothing journaled. */
   kill(terminalId: string): void;
 }
@@ -65,7 +69,10 @@ export interface HostThrowawayRunsDeps {
  * isn't brought back, or the host stopped serving throwaway runs.
  */
 export type HostThrowawayCloseReason =
-  "expiry" | HostThrowawayOwnerGone | "terminal-lost" | "host-stopped";
+  | "expiry"
+  | HostThrowawayOwnerGone
+  | "terminal-lost"
+  | "host-stopped";
 
 export interface HostThrowawayClosedEntry {
   runId: string;
@@ -77,7 +84,8 @@ export interface HostThrowawayClosedEntry {
 }
 
 export type HostThrowawayOutcome =
-  { ok: true; result: HostThrowawayToolResult } | { ok: false; reason: HostThrowawayFailure };
+  | { ok: true; result: HostThrowawayToolResult }
+  | { ok: false; reason: HostThrowawayFailure };
 
 /** Runs one host holds at once, across every owner. */
 export const MAX_HOST_THROWAWAY_RUNS = 8;
@@ -98,6 +106,12 @@ interface Held extends HostThrowawayRunEntry {
 
 const sameOwner = (a: HostThrowawayOwner, b: HostThrowawayOwner): boolean =>
   a.senderId === b.senderId && a.helpSessionId === b.helpSessionId;
+
+/** The same name its input to this host's project terminals carries. */
+const inputWriterOf = (owner: HostThrowawayOwner): TerminalInputWriter =>
+  assistantInputWriter(
+    principalOwnerKey(relayOwnershipPrincipal(owner.senderId, owner.helpSessionId))
+  );
 
 /**
  * The throwaway agents this host runs for Shell assistants (#14445), with no
@@ -177,7 +191,7 @@ export class HostThrowawayRuns implements HostThrowawayExecutor {
       case "throwaway.sendCommand": {
         if (run.state !== "running") return { ok: false, reason: "exited" };
         try {
-          await this.deps.submit(run.terminalId, call.args.command);
+          await this.deps.submit(run.terminalId, call.args.command, inputWriterOf(owner));
         } catch {
           return { ok: false, reason: "input-failed" };
         }
@@ -190,7 +204,7 @@ export class HostThrowawayRuns implements HostThrowawayExecutor {
             if (index > 0) await this.deps.sleep(SEND_KEYS_GAP_MS);
             if (!this.holds(run)) return { ok: false, reason: "not-found" };
             if (run.state !== "running") return { ok: false, reason: "exited" };
-            await this.deps.write(run.terminalId, keySequence(key));
+            await this.deps.write(run.terminalId, keySequence(key), inputWriterOf(owner));
           }
         } catch {
           return { ok: false, reason: "input-failed" };

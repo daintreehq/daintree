@@ -80,7 +80,8 @@ export type AgentPresetMutation =
     });
 
 export type AgentPresetMutationPlan =
-  { ok: true; mutation: AgentPresetMutation } | { ok: false; message: string };
+  | { ok: true; mutation: AgentPresetMutation }
+  | { ok: false; message: string };
 
 interface PresetPatch {
   name?: string;

@@ -79,6 +79,8 @@ export interface ActionCallbacks {
     agentId: string,
     options?: {
       location?: "grid" | "dock" | "overlay" | "background";
+      /** A person started it: follow a redirect out of a deleted worktree (#18436). */
+      followRedirect?: boolean;
       cwd?: string;
       worktreeId?: string;
       prompt?: string;

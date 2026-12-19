@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // oxlint runs only the type-aware rules (`oxlint --type-aware`, through
+  // oxlint-tsgolint). ESLint runs everything else untyped; building a typed
+  // program per ESLint worker was what made lint take minutes and 15 GB.
+  // scripts/lint-ratchet.mjs merges both into one ratchet. Suppress these
+  // rules with `// oxlint-disable-next-line typescript/<rule> -- why`.
+  // eslint-disable comments stay ESLint's alone: oxlint ignores them, and
+  // ESLint reports one naming these rules as unused, which fails the ratchet.
+  "options": {
+    "typeAware": true,
+    "respectEslintDisableDirectives": false
+  },
+  "categories": {
+    "correctness": "off"
+  },
+  "plugins": ["typescript"],
+  "rules": {},
+  "overrides": [
+    {
+      "files": ["src/**/*.ts", "src/**/*.tsx"],
+      "rules": {
+        // why: ratcheting plan from #6029. `ignoreVoid` keeps the explicit
+        // `void X()` escape hatch for non-IPC fire-and-forget; ESLint's
+        // no-restricted-syntax bans `void window.electron.*`, so IPC goes
+        // through `safeFireAndForget`, the sanctioned escape hatch.
+        "typescript/no-floating-promises": [
+          "warn",
+          {
+            "ignoreVoid": true,
+            "allowForKnownSafeCalls": [{ "from": "file", "name": "safeFireAndForget" }]
+          }
+        ],
+        // Flags narrowing assertions (`value as Foo` where value is
+        // any/unknown); broadening ones (`value as unknown`) stay allowed.
+        // Issue #5975.
+        "typescript/no-unsafe-type-assertion": "warn"
+      }
+    }
+  ]
+}

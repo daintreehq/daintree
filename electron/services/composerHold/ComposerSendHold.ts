@@ -70,7 +70,8 @@ export interface ComposerHoldRequest {
 }
 
 export type ComposerHoldAdmission =
-  { ok: true; send: HeldComposerSend } | { ok: false; reason: "already-held" | "unavailable" };
+  | { ok: true; send: HeldComposerSend }
+  | { ok: false; reason: "already-held" | "unavailable" };
 
 export interface ComposerSendNowRequest {
   terminalId: string;

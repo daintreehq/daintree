@@ -237,6 +237,23 @@ export class PendingHelpHibernationStore {
     return this.persist();
   }
 
+  /**
+   * The lane whose pointer names the conversation `conversationOwnershipId`
+   * and can resume it (#18407), or null. A pointer with no resume id reopens
+   * nothing, as `loadedConversationOwnershipIds` reads it.
+   */
+  slotKeyOfConversation(conversationOwnershipId: string): string | null {
+    for (const [slotKey, entry] of this.entries) {
+      if (
+        entry.conversationOwnershipId === conversationOwnershipId &&
+        entry.agentSessionId !== ""
+      ) {
+        return slotKey;
+      }
+    }
+    return null;
+  }
+
   /** `slotKey` is `assistantSlotKey(projectId, slot)` — see #12108. */
   get(slotKey: string): PendingHelpHibernation | null {
     return this.entries.get(slotKey) ?? null;

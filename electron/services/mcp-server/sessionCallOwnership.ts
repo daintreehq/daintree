@@ -300,7 +300,7 @@ export const OWNED_RESOURCE_TOOLS: Record<string, OwnedResourceTool> = {
 };
 
 /** The listing whose `owned` filter main resolves against the ledger (#12308). */
-const TERMINAL_LIST_TOOL = "terminal.list";
+export const TERMINAL_LIST_TOOL = "terminal.list";
 
 /**
  * Split a `terminal.list` call's `owned` flag off the arguments the renderer
@@ -670,7 +670,7 @@ export async function dispatchOwnedResource(
  * own result, never its arguments, so an empty `closedIds` notes nothing. A
  * session that lost its transport mid-close notes nothing either, as with a
  * creation. `generationOf` names the incarnation each close reached, read
- * before the close was sent where the call named it.
+ * before the close was sent where the call named it. Returns the ids noted.
  */
 export function noteClosedTerminals(
   call: {
@@ -683,20 +683,21 @@ export function noteClosedTerminals(
   },
   envelope: DispatchEnvelope,
   generationOf: (terminalId: string) => number | undefined
-): void {
+): ReadonlySet<string> {
   const { sessionId, sessionStore, ownershipOwner } = call;
-  if (!envelope.result.ok) return;
+  const none: ReadonlySet<string> = new Set();
+  if (!envelope.result.ok) return none;
   const result = envelope.result.result;
-  if (typeof result !== "object" || result === null || Array.isArray(result)) return;
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return none;
   const closedIds = (result as { closedIds?: unknown }).closedIds;
-  if (!Array.isArray(closedIds) || closedIds.length === 0) return;
+  if (!Array.isArray(closedIds) || closedIds.length === 0) return none;
   if (
     !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner) &&
     !sessionStore.hasLiveTransport(sessionId)
   ) {
-    return;
+    return none;
   }
-  sessionStore.resourceOwnership.noteClosed(
+  return sessionStore.resourceOwnership.noteClosed(
     ownershipOwner,
     closedIds
       .filter((id): id is string => typeof id === "string" && id.length > 0)

@@ -9,7 +9,13 @@ import { onDevPreviewResume } from "@/store/devPreviewResumeSignal";
 import { onDevPreviewStopRequested } from "@/store/devPreviewStopSignal";
 
 export type DevPreviewStatus =
-  "stopped" | "starting" | "installing" | "running" | "stopping" | "error" | "restored-stopped";
+  | "stopped"
+  | "starting"
+  | "installing"
+  | "running"
+  | "stopping"
+  | "error"
+  | "restored-stopped";
 
 export interface UseDevServerOptions {
   panelId: string;

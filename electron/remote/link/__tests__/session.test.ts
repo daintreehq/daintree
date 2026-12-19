@@ -731,6 +731,45 @@ describe("LinkSession liveness", () => {
     host.close("host shutting down");
     await expect(closed).resolves.toEqual({ reason: "host shutting down", by: "remote" });
   });
+
+  it("carries a Disconnect's number on the GOODBYE to the peer", async () => {
+    const { host, client } = await pair();
+    const closed = closedPromise(client);
+    host.close("disconnected by host", { disconnectEpoch: 12 });
+    await expect(closed).resolves.toEqual({
+      reason: "disconnected by host",
+      by: "remote",
+      disconnectEpoch: 12,
+    });
+    expect(host.closedWith).toEqual({
+      reason: "disconnected by host",
+      by: "local",
+      disconnectEpoch: 12,
+    });
+  });
+
+  it("hears a Disconnect's number on a GOODBYE in place of the handshake's answer", async () => {
+    const { a, b } = await socketPair(dir);
+    const session = new LinkSession(a, { role: "client" });
+    sessions.push(session);
+    session.onHandshake(() => {});
+    const closed = closedPromise(session);
+    b.write(
+      encodeFrame(
+        messageToFrame({
+          lane: Lane.CONTROL,
+          kind: ControlKind.GOODBYE,
+          body: { reason: "disconnected by host", disconnectEpoch: 3 },
+        })
+      )
+    );
+    await expect(closed).resolves.toEqual({
+      reason: "disconnected by host",
+      by: "remote",
+      disconnectEpoch: 3,
+    });
+    b.destroy();
+  });
 });
 
 describe("LinkSession validation", () => {

@@ -60,7 +60,13 @@ export interface ProcIdentity {
  * terminating signal is pending. `unreadable` counts as alive.
  */
 export type ProcState =
-  "running" | "unreadable" | "gone" | "replaced" | "exited" | "exiting" | "signalled";
+  | "running"
+  | "unreadable"
+  | "gone"
+  | "replaced"
+  | "exited"
+  | "exiting"
+  | "signalled";
 
 const TERMINATING_STATES: ReadonlySet<ProcState> = new Set<ProcState>([
   "gone",

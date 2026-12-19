@@ -692,6 +692,8 @@ export const CHANNELS = {
   HELP_LIST_KEPT_CONVERSATIONS: "help:list-kept-conversations",
   HELP_FORGET_KEPT_CONVERSATION: "help:forget-kept-conversation",
   HELP_KEPT_CONVERSATION_FORGOTTEN: "help:kept-conversation-forgotten",
+  HELP_LIST_KEPT_PREFERENCES: "help:list-kept-preferences",
+  HELP_EDIT_KEPT_PREFERENCE: "help:edit-kept-preference",
   HELP_GET_KEEP_RUNNING: "help:get-keep-running",
   HELP_SET_KEEP_RUNNING: "help:set-keep-running",
   HELP_LIST_PAST_SESSIONS: "help:list-past-sessions",
@@ -1526,12 +1528,20 @@ export const CHANNELS = {
   AGENT_TOOLBAR_PINS_SET: "agent-toolbar-pins:set",
   AGENT_TOOLBAR_PINS_CHANGED: "agent-toolbar-pins:changed",
 
+  // Inference endpoints and their linked presets (#18446)
+  INFERENCE_ENDPOINTS_LIST: "inference-endpoints:list",
+  INFERENCE_ENDPOINTS_CREATE: "inference-endpoints:create",
+  INFERENCE_ENDPOINTS_UPDATE: "inference-endpoints:update",
+  INFERENCE_ENDPOINTS_REMOVE: "inference-endpoints:remove",
+  INFERENCE_ENDPOINTS_CHANGED: "inference-endpoints:changed",
+
   // The sidebar's agent usage readout (#17318)
   AGENT_USAGE_SET_FOLLOWING: "agent-usage:set-following",
   AGENT_USAGE_CHANGED: "agent-usage:changed",
   AGENT_USAGE_GET_TRACKING: "agent-usage:get-tracking",
   AGENT_USAGE_SET_TRACKING: "agent-usage:set-tracking",
   AGENT_USAGE_TRACKING_CHANGED: "agent-usage:tracking-changed",
+  AGENT_USAGE_CLEAR_SIDEBAR_READING: "agent-usage:clear-sidebar-reading",
 
   // The person's own prompt templates, from a folder on this machine (#16398)
   USER_PROMPT_TEMPLATES_LIST: "user-prompt-templates:list",
@@ -1550,6 +1560,11 @@ export const CHANNELS = {
   AGENT_CLI_COPIES_CHOOSE: "agent-cli-copies:choose",
   AGENT_CLI_COPIES_RESET: "agent-cli-copies:reset",
   AGENT_CLI_COPIES_CHANGED: "agent-cli-copies:changed",
+
+  // The host's last published CLI check, versioned so every view keeps the newest (#18466)
+  CLI_AVAILABILITY_SNAPSHOT: "cli-availability:snapshot",
+  // A check published a different result, for every view of the host (#18466)
+  CLI_AVAILABILITY_CHANGED: "cli-availability:changed",
 
   // Per-project presentation profile (#13771)
   PROJECT_PRESENTATION_GET: "project-presentation:get",
@@ -1948,6 +1963,8 @@ export const CHANNELS = {
   CANOPY_WINDOW_FOCUS_LAST_PROJECT_WINDOW: "canopy-window:focus-last-project-window",
   CANOPY_WINDOW_GO_TO_RUN: "canopy-window:go-to-run",
   CANOPY_WINDOW_OPEN_ASSISTANT: "canopy-window:open-assistant",
+  CANOPY_WINDOW_TAKE_TRASH_REVIEW: "canopy-window:take-trash-review",
+  CANOPY_WINDOW_TRASH_REVIEW_OFFERED: "canopy-window:trash-review-offered",
 
   // Remote Hosts: portForwards (shell).
   PORT_FORWARDS_LIST: "port-forwards:list",

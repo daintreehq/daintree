@@ -1,5 +1,6 @@
 export type PtyIntegration<T> =
-  { available: true; modules: T } | { available: false; reason: string };
+  | { available: true; modules: T }
+  | { available: false; reason: string };
 
 export interface LoadPtyIntegrationOptions {
   /** Defaults to `Boolean(process.env.CI)`: CI builds node-pty, so a skip there hides a broken build. */

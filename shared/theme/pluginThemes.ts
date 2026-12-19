@@ -181,7 +181,8 @@ export interface PluginThemeFile {
 }
 
 export type PluginThemeFileResult =
-  { ok: true; file: PluginThemeFile } | { ok: false; errors: string[] };
+  | { ok: true; file: PluginThemeFile }
+  | { ok: false; errors: string[] };
 
 function ownKeys(value: unknown): string[] {
   return value !== null && typeof value === "object" && !Array.isArray(value)

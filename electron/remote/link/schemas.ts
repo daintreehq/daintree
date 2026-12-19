@@ -3,12 +3,17 @@ import type { IpcEnvelope } from "../../../shared/types/ipc/errors.js";
 import { MAX_TERMINAL_GRID_DIMENSION } from "../../../shared/types/terminal.js";
 import { MAX_HOST_SUMMARY_DRIVERS } from "../../../shared/types/remoteHosts.js";
 import {
+  ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS,
   CLAUDE_USAGE_STATEMENTS,
   CLAUDE_USAGE_WINDOWS,
+  MAX_ANTIGRAVITY_QUOTA_GROUPS,
+  MAX_ANTIGRAVITY_QUOTA_NAME_CHARS,
+  MAX_ANTIGRAVITY_QUOTA_WINDOWS,
 } from "../../../shared/types/ipc/agentQuota.js";
 import {
   MAX_AGENT_USAGE_ACCOUNT_NAMES,
   MAX_AGENT_USAGE_ACCOUNT_NAME_CHARS,
+  MAX_AGENT_USAGE_SHORTLIST,
   type AgentUsageReading,
 } from "../../../shared/types/ipc/agentUsage.js";
 import { BULK_CHUNK_BYTES, Lane, type LinkFrame } from "./frames.js";
@@ -37,6 +42,8 @@ const shortText = z.string().max(4096);
 const channel = z.string().min(1).max(256);
 const args = z.array(z.unknown()).max(64);
 const epochMs = z.number().finite();
+/** A host's number for one of its Disconnects. */
+const disconnectEpoch = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 /** A project name a host sends: longer ones are cut there, since a body over its bounds ends the session. */
 export const MAX_PROJECT_NAME_CHARS = 1024;
 
@@ -71,6 +78,9 @@ export const HelloSchema = z.object({
   resumeSecret: z.string().max(256).nullable().optional(),
   messageFragments: z.boolean().optional(),
   reconnect: z.literal(true).optional().catch(undefined),
+  // An ask naming a number this side cannot read names no Disconnect it knows,
+  // which is not the same as an older Shell's, which names none at all.
+  reconnectEpoch: disconnectEpoch.nullable().optional().catch(null),
 });
 
 const WelcomeSchema = z.object({
@@ -167,6 +177,36 @@ const usageDefaultLoginName = z
   .optional()
   .catch(undefined);
 
+const antigravityName = z.string().trim().min(1).max(MAX_ANTIGRAVITY_QUOTA_NAME_CHARS);
+
+const AntigravityQuotaSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("ok"),
+    groups: z
+      .array(
+        z.object({
+          name: antigravityName,
+          windows: z
+            .array(
+              z.object({
+                window: antigravityName,
+                usedPercent: percent,
+                resetsAt: epochMs.nullable(),
+              })
+            )
+            .min(1)
+            .max(MAX_ANTIGRAVITY_QUOTA_WINDOWS),
+        })
+      )
+      .min(1)
+      .max(MAX_ANTIGRAVITY_QUOTA_GROUPS),
+  }),
+  z.object({
+    status: z.literal("unavailable"),
+    reason: z.enum(ANTIGRAVITY_QUOTA_UNAVAILABLE_REASONS),
+  }),
+]);
+
 const AgentUsageReadingSchema = z.discriminatedUnion("agentId", [
   z.object({
     agentId: z.literal("codex"),
@@ -189,6 +229,16 @@ const AgentUsageReadingSchema = z.discriminatedUnion("agentId", [
     resetsAt: epochMs.nullable(),
     observedAt: epochMs,
   }),
+  // Its windows carry the resets; the reading itself names none (#18414).
+  z.object({
+    agentId: z.literal("antigravity"),
+    accountNames: usageAccountNames,
+    isDefault: z.boolean(),
+    defaultLoginName: usageDefaultLoginName,
+    resetsAt: z.null(),
+    observedAt: epochMs,
+    quota: AntigravityQuotaSchema,
+  }),
 ]);
 
 /** `used` names a percent and `over` a floor; a message that gave no figure never ranks as one. */
@@ -202,7 +252,7 @@ function figureMatchesStatement(reading: AgentUsageReading): boolean {
 // out rather than failing this Shell's whole summary.
 const AgentUsageSchema = z
   .array(z.unknown())
-  .max(16)
+  .max(MAX_AGENT_USAGE_SHORTLIST)
   .transform((items) =>
     items.flatMap((item): AgentUsageReading[] => {
       const parsed = AgentUsageReadingSchema.safeParse(item);
@@ -274,7 +324,11 @@ const HostSummarySchema = z.object({
   agentUsage: AgentUsageSchema.optional(),
 });
 
-const GoodbyeSchema = z.object({ reason: shortText });
+const GoodbyeSchema = z.object({
+  reason: shortText,
+  // One this side cannot read is dropped: the GOODBYE then reads as an older host's.
+  disconnectEpoch: disconnectEpoch.optional().catch(undefined),
+});
 
 const SerializedErrorSchema = z.looseObject({
   name: z.string().max(256),

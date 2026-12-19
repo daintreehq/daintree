@@ -1,4 +1,5 @@
 import type { AgentConfig } from "../agentRegistry.js";
+import { DAINTREE_INFERENCE_KEY_ENV } from "../inferenceEndpoints.js";
 import { buildLaunchMcpInjection } from "../launchMcp.js";
 
 export const config: AgentConfig = {
@@ -31,6 +32,11 @@ export const config: AgentConfig = {
     githubRepo: "anomalyco/opencode",
     npmPackage: "opencode-ai",
     releaseNotesUrl: "https://github.com/anomalyco/opencode/releases",
+    // OpenCode 2 moved `--mini` and `-m` under its `mini` subcommand, so this
+    // entry's launch prints root help and exits there (#18472).
+    unsupportedInteractiveMajors: [2],
+    unsupportedMajorFix:
+      "Daintree runs OpenCode 1 for now. Put a 1.x copy first on this host with 'npm install -g opencode-ai@latest', or, for Homebrew's 'opencode' formula, 'brew uninstall opencode' and then 'brew install anomalyco/tap/opencode'.",
   },
   update: {
     npm: "npm install -g opencode-ai@latest",
@@ -173,6 +179,44 @@ export const config: AgentConfig = {
     envVar: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"],
   },
   account: { kind: "api-key", keyVars: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GOOGLE_API_KEY"] },
+  // OpenCode 1.x `provider.<id>` blocks (opencode.ai/v1/docs/providers), where
+  // the AI SDK package decides the protocol. @ai-sdk/anthropic's base ends in
+  // /v1, which an Anthropic base for Claude Code leaves off.
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "opencode-config",
+        family: "openai-chat",
+        npm: "@ai-sdk/openai-compatible",
+        keyEnv: DAINTREE_INFERENCE_KEY_ENV,
+        requiresModel: true,
+      },
+      {
+        kind: "opencode-config",
+        family: "anthropic-messages",
+        npm: "@ai-sdk/anthropic",
+        baseUrlSuffix: "/v1",
+        keyEnv: DAINTREE_INFERENCE_KEY_ENV,
+        requiresModel: true,
+      },
+      {
+        kind: "opencode-config",
+        family: "openai-responses",
+        npm: "@ai-sdk/openai",
+        keyEnv: DAINTREE_INFERENCE_KEY_ENV,
+        requiresModel: true,
+      },
+      // @ai-sdk/google's base ends in /v1beta, which a Gemini base leaves off.
+      {
+        kind: "opencode-config",
+        family: "gemini",
+        npm: "@ai-sdk/google",
+        baseUrlSuffix: "/v1beta",
+        keyEnv: DAINTREE_INFERENCE_KEY_ENV,
+        requiresModel: true,
+      },
+    ],
+  },
   prerequisites: [
     {
       tool: "opencode",

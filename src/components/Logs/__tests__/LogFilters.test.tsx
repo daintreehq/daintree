@@ -53,9 +53,12 @@ describe("LogFilters accessibility", () => {
 
   it("toggles aria-expanded when sources popover opens and closes", async () => {
     render(<LogFilters {...baseProps} />);
-    expect(screen.getByText(/Sources/).closest("button")!.getAttribute("aria-expanded")).not.toBe(
-      "true"
-    );
+    expect(
+      screen
+        .getByText(/Sources/)
+        .closest("button")!
+        .getAttribute("aria-expanded")
+    ).not.toBe("true");
     const trigger = await openSources();
     pressEscape();
     await waitFor(() => {
@@ -150,9 +153,7 @@ describe("LogFilters accessibility", () => {
 
     onFiltersChange.mockClear();
     await new Promise((r) => setTimeout(r, 250));
-    expect(onFiltersChange).not.toHaveBeenCalledWith(
-      expect.objectContaining({ search: "foo" })
-    );
+    expect(onFiltersChange).not.toHaveBeenCalledWith(expect.objectContaining({ search: "foo" }));
   });
 
   it("renders source counts beside source names in dropdown", async () => {
@@ -204,7 +205,9 @@ describe("LogFilters accessibility", () => {
     expect(preloadBtn.getAttribute("aria-pressed")).toBe("true");
     expect(preloadBtn.classList.contains("text-text-secondary")).toBe(false);
     expect(preloadBtn.dataset.empty).toBeUndefined();
-    expect(preloadBtn.className.split(/\s+/)).not.toContainEqual(expect.stringMatching(/^opacity-/));
+    expect(preloadBtn.className.split(/\s+/)).not.toContainEqual(
+      expect.stringMatching(/^opacity-/)
+    );
   });
 
   it("does not dim non-zero source rows", async () => {

@@ -64,8 +64,13 @@ import {
   unlessHostDisconnected,
   type CanopyTerminalApi,
 } from "./canopyHostSource";
-import { CanopyTerminalMenu, type CanopyTerminalMenuHandle } from "./CanopyTerminalMenu";
+import {
+  CanopyTerminalMenu,
+  type CanopyTerminalMenuExtras,
+  type CanopyTerminalMenuHandle,
+} from "./CanopyTerminalMenu";
 import { gridRise, lastKeptRow } from "./canopyGridRise";
+import { trackTypedInput } from "@/services/terminal/typedInputWriter";
 
 const SCROLLBACK = 2_000;
 /** The smallest grid worth handing an agent; a smaller measure is a pane mid-layout. */
@@ -161,6 +166,8 @@ interface CanopyTerminalProps {
   uses?: number;
   /** What the pane says once its terminal has exited; Canopy's own words by default. */
   endedMessage?: string;
+  /** Rows its host adds to the terminal's menu; none by default. */
+  menuExtras?: CanopyTerminalMenuExtras;
   /**
    * Take the keyboard when it first opens, unless the person has moved it out
    * of the dialog around the pane, or into a field there, meanwhile.
@@ -210,6 +217,7 @@ export function CanopyTerminal({
   uses = 0,
   endedMessage = "This terminal has exited. Archive it, or trash it to clear it away.",
   autoFocus = false,
+  menuExtras,
 }: CanopyTerminalProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -708,7 +716,8 @@ export function CanopyTerminal({
     };
     frame.addEventListener("mousedown", claimOnPress, true);
     const joinSurrogatePairs = createSurrogatePairJoiner();
-    const forwardInput = (data: string) => {
+    const typedInput = trackTypedInput(terminal);
+    const forwardInput = (data: string, typed: boolean) => {
       const watchId = stream.watchId;
       // A reply to the program's own query, or a focus change, can fall
       // inside a gesture: the terminal's own pane answers those, and focus
@@ -717,7 +726,7 @@ export function CanopyTerminal({
         return;
       }
       if (!isMouseReport(data)) claimSize();
-      api.terminalInput(watchId, data).then(
+      api.terminalInput(watchId, data, typed).then(
         () => {
           if (isTerminalSubmission(data)) onSubmittedRef.current?.();
         },
@@ -725,11 +734,12 @@ export function CanopyTerminal({
       );
     };
     const input = terminal.onData((data) => {
+      const typed = typedInput.take() !== undefined;
       if (!gesture || stream.watchId === null || reconnectingRef.current) {
         joinSurrogatePairs.reset();
         return;
       }
-      for (const chunk of joinSurrogatePairs.join(data)) forwardInput(chunk);
+      for (const chunk of joinSurrogatePairs.join(data)) forwardInput(chunk, typed);
     });
 
     // The link under the pointer when the menu opened: the hover ends as the pointer reaches it.
@@ -774,10 +784,11 @@ export function CanopyTerminal({
               bracketedPasteMode: terminal.modes.bracketedPasteMode,
             });
             claimSize();
-            return api.terminalInput(watchId, data);
+            return api.terminalInput(watchId, data, true);
           })
           .catch((error: unknown) => logWarn("[Canopy] paste refused", { error }));
       },
+      redraw: () => reopenRef.current?.("opening"),
       refocus: () => {
         if (disposed) return;
         const active = document.activeElement;
@@ -948,6 +959,7 @@ export function CanopyTerminal({
       offResync();
       offData();
       input.dispose();
+      typedInput.dispose();
       if (menuRef.current === menu) menuRef.current = null;
       disposeTerminalLinkProviders(linkSlots);
       hideTerminalLinkTooltip(terminal);
@@ -1037,7 +1049,7 @@ export function CanopyTerminal({
 
   return (
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <CanopyTerminalMenu handle={menuRef}>
+      <CanopyTerminalMenu handle={menuRef} extras={menuExtras}>
         <div
           ref={frameRef}
           data-canopy-terminal=""

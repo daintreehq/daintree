@@ -141,6 +141,7 @@ import { registerAgentUsageHandlers } from "./handlers/agentUsage.js";
 import { registerUserPromptTemplatesHandlers } from "./handlers/userPromptTemplates.js";
 import { registerProjectCloneHandlers } from "./handlers/projectClone.js";
 import { registerAgentAccountsHandlers } from "./handlers/agentAccounts.js";
+import { registerInferenceEndpointsHandlers } from "./handlers/inferenceEndpoints.js";
 import { registerProjectPresenceHandlers } from "./handlers/projectPresence.js";
 import { registerOnlineOnlyFilesHandlers } from "./handlers/onlineOnlyFiles.js";
 import { registerProjectPresentationHandlers } from "./handlers/projectPresentation.js";
@@ -321,6 +322,7 @@ export function registerIpcHandlers(deps: HandlerDependencies): () => void {
     register(() => registerUserPromptTemplatesHandlers());
     register(() => registerProjectCloneHandlers());
     register(() => registerAgentAccountsHandlers());
+    register(() => registerInferenceEndpointsHandlers());
     register(() => registerProjectPresenceHandlers(deps));
     register(() => registerOnlineOnlyFilesHandlers(deps));
     register(() => registerProjectPresentationHandlers());

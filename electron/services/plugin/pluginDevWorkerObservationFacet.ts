@@ -11,13 +11,20 @@ import type {
   PluginPanelLifecycleEvent,
   PluginSystemWakeEvent,
 } from "../../../shared/types/plugin.js";
+import { toPluginTerminalInputEvent } from "../../../shared/utils/pluginTerminalInput.js";
 import { toPluginTerminalLifecycleEvent } from "../../../shared/utils/pluginTerminalLifecycle.js";
-import { toPluginFocusedPanel } from "../../../shared/utils/pluginFocusedPanel.js";
+import {
+  toPluginFocusedPanel,
+  toPluginFocusedPanelObservation,
+} from "../../../shared/utils/pluginFocusedPanel.js";
 import { toPluginProjectPresence } from "../../../shared/utils/pluginProjectPresence.js";
 import { normalizePluginAllAgentsSnapshot } from "../../../shared/utils/pluginAllAgentsSnapshot.js";
 import { PLUGIN_PUSH_MAX_PAYLOAD_BYTES } from "../../../shared/config/pluginBudgets.js";
 import { assertPayloadWithinLimit } from "./pluginPayloadLimits.js";
-import type { PluginWorkerWorktreesEvent } from "../../../shared/types/pluginDevWorker.js";
+import type {
+  PluginWorkerFocusedPanelEvent,
+  PluginWorkerWorktreesEvent,
+} from "../../../shared/types/pluginDevWorker.js";
 import type { HostProxyFacetDeps, PluginDevWorkerRpc } from "./pluginDevWorkerRpcClient.js";
 /** Push channels one worker may watch for listeners; past it `hasListeners` answers `true`. */
 const MAX_WATCHED_PUSH_CHANNELS = 256;
@@ -48,6 +55,7 @@ export type ObservationHostApi = Pick<
   | "getAgentState"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -287,6 +295,15 @@ export class PluginDevWorkerObservationFacet {
         });
         return Promise.resolve(dispose);
       },
+      onDidReceiveTerminalInput: (callback) => {
+        this.assertActivationOpen("onDidReceiveTerminalInput");
+        // Re-projected on arrival, as onDidChangeTerminalLifecycle is.
+        const dispose = this.rpc.subscribe("terminal-input", (payload) => {
+          const event = toPluginTerminalInputEvent(payload);
+          return event === null ? undefined : callback(event);
+        });
+        return Promise.resolve(dispose);
+      },
       onDidChangeAllAgents: (callback, options) => {
         this.assertActivationOpen("onDidChangeAllAgents");
         // Same re-freeze as listAll: the snapshot arrives as a plain clone.
@@ -305,7 +322,13 @@ export class PluginDevWorkerObservationFacet {
         // back a plain mutable object.
         const dispose = this.rpc.subscribe(
           "focused-panel",
-          (payload) => callback(toPluginFocusedPanel(payload)),
+          (payload) => {
+            const event = (payload ?? {}) as Partial<PluginWorkerFocusedPanelEvent>;
+            return callback(
+              toPluginFocusedPanel(event.focus),
+              toPluginFocusedPanelObservation(event.observation)
+            );
+          },
           undefined,
           undefined,
           options?.debounceMs

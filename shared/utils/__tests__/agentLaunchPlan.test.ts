@@ -572,6 +572,30 @@ describe("buildAgentLaunchPlan", () => {
     expect(plan.callerLaunchFlags).toEqual(["--model", "opus"]);
   });
 
+  it("doesn't name Kiro's chat twice when the caller's flags lead with it (#18473)", async () => {
+    const plan = await buildAgentLaunchPlan(
+      input({
+        agentId: "kiro",
+        agentConfig: getEffectiveAgentConfig("kiro"),
+        options: { agentLaunchFlags: ["chat", "--trust-all-tools"] },
+      })
+    );
+
+    expect(plan.command).toBe("kiro-cli chat --trust-all-tools");
+    expect(plan.callerLaunchFlags).toEqual(["--trust-all-tools"]);
+    expect(plan.launchFlags).toEqual(["--trust-all-tools"]);
+
+    const bare = await buildAgentLaunchPlan(
+      input({
+        agentId: "kiro",
+        agentConfig: getEffectiveAgentConfig("kiro"),
+        options: { agentLaunchFlags: ["chat"] },
+      })
+    );
+    expect(bare.command).toBe("kiro-cli chat");
+    expect(bare.callerLaunchFlags).toBeUndefined();
+  });
+
   it("launches a multi-word preset element as one argument, as its resume flags replay it (#15638)", async () => {
     const plan = await buildAgentLaunchPlan(
       input({

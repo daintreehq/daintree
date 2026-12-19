@@ -167,6 +167,9 @@ import path from "path";
 import { resolve as pathResolve } from "path";
 import { WorkspaceClient } from "../WorkspaceClient.js";
 import { projectStore } from "../ProjectStore.js";
+import { CHANNELS } from "../../ipc/channels.js";
+import { setWindowRegistry } from "../../window/windowRef.js";
+import type { WindowRegistry } from "../../window/WindowRegistry.js";
 
 type MockHost = InstanceType<typeof MockWorkspaceHostProcess>;
 
@@ -180,6 +183,8 @@ function createMockWebContents() {
   return {
     id: nextWcId++,
     isDestroyed: vi.fn(() => false),
+    isCrashed: vi.fn(() => false),
+    getURL: vi.fn(() => "app://daintree/index.html"),
     send: vi.fn(),
     postMessage: vi.fn(),
   };
@@ -2059,6 +2064,70 @@ describe("WorkspaceClient multi-process manager", () => {
       const result = await statesPromise;
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe("wt-c");
+    });
+  });
+
+  describe("held kept-stores warnings (#18440)", () => {
+    const retained = {
+      type: "worktree-prune-retained",
+      entries: [
+        {
+          adminDir: "/project-a/.git/worktrees/wt",
+          worktreePath: "/project-a-wt",
+          loss: "1 submodule commit that exists nowhere else (abc subj)",
+        },
+      ],
+    };
+    const toastCalls = (wc: ReturnType<typeof createMockWebContents>) =>
+      wc.send.mock.calls.filter(([channel]) => channel === CHANNELS.NOTIFICATION_SHOW_TOAST);
+
+    it("shows a warning from before the view attached once a view attaches", async () => {
+      const wc = createMockWebContents();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+
+      h(0).emit("host-event", retained);
+      client.attachDirectPort(1, wc as any);
+
+      expect(toastCalls(wc)).toHaveLength(1);
+    });
+
+    it("shows a warning at once to a view already attached", async () => {
+      const wc = createMockWebContents();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      client.attachDirectPort(1, wc as any);
+
+      h(0).emit("host-event", retained);
+
+      expect(toastCalls(wc)).toHaveLength(1);
+    });
+
+    it("reaches a view of the project re-added under a new id while its host stayed warm", async () => {
+      const wc = createMockWebContents();
+      const load = client.loadProject("/project-a", 1);
+      await readyAndResolveLoad(0);
+      await load;
+      client.attachDirectPort(1, wc as any);
+
+      // Removed and added back: the registry and the view carry a new id, the
+      // warm host the one it was spawned with.
+      const resolveId = vi.mocked(projectStore.resolveProjectIdForPath);
+      resolveId.mockImplementation(() => "re-added-id");
+      setWindowRegistry({
+        getByWebContentsId: () => ({
+          services: { projectViewManager: { getProjectIdForWebContents: () => "re-added-id" } },
+        }),
+      } as unknown as WindowRegistry);
+      try {
+        h(0).emit("host-event", retained);
+        expect(toastCalls(wc)).toHaveLength(1);
+      } finally {
+        resolveId.mockImplementation((p: string) => `id-for-${p}`);
+        setWindowRegistry(null as unknown as WindowRegistry);
+      }
     });
   });
 

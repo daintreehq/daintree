@@ -38,7 +38,8 @@ export type ParsedPluginManifest = Extract<
 >["data"];
 
 export type PluginManifestLoadResult =
-  { ok: true; manifest: ParsedPluginManifest } | { ok: false; refusal?: PluginManifestRefusal };
+  | { ok: true; manifest: ParsedPluginManifest }
+  | { ok: false; refusal?: PluginManifestRefusal };
 
 /**
  * Read, parse and validate `plugin.json` for one load. Touches no registry and

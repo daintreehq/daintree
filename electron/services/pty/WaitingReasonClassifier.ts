@@ -271,6 +271,100 @@ export function endsOnWorkingDialog(lines: string[], agentId: string | undefined
   return endsOnNotedChoice(withoutTrailingChecklist(stripped, stripped.length), notes);
 }
 
+interface LiveRequestRule {
+  promptRow: RegExp;
+  border: RegExp;
+  status: RegExp;
+  footer: RegExp;
+}
+
+const liveRequestRuleCache = new Map<string, LiveRequestRule | null>();
+
+function liveRequestRuleFor(agentId: string | undefined): LiveRequestRule | null {
+  if (agentId === undefined) return null;
+  const config = getEffectiveAgentConfig(agentId);
+  const live = config?.liveRequestStatus;
+  const box = config?.inputSuggestion;
+  if (live === undefined || box === undefined || !("promptRowPattern" in box)) return null;
+  const key = [
+    agentId,
+    live.rowPattern,
+    live.interruptFooterPattern,
+    box.promptRowPattern,
+    box.borderPattern,
+  ].join("\0");
+  let rule = liveRequestRuleCache.get(key);
+  if (rule === undefined) {
+    try {
+      rule = {
+        promptRow: new RegExp(box.promptRowPattern, "u"),
+        border: new RegExp(box.borderPattern, "u"),
+        status: new RegExp(live.rowPattern, "iu"),
+        footer: new RegExp(live.interruptFooterPattern, "iu"),
+      };
+    } catch {
+      rule = null;
+    }
+    liveRequestRuleCache.set(key, rule);
+  }
+  return rule;
+}
+
+/** Whether `agentId`'s config names a status row for a request still in flight (#18516). */
+export function hasLiveRequestStatus(agentId: string | undefined): boolean {
+  return liveRequestRuleFor(agentId) !== null;
+}
+
+const MAX_LIVE_REQUEST_BOX_ROWS = 20;
+// Rows the CLI draws under its box (the interrupt hint, mode and status lines),
+// and rows the status can take above it once a narrow pane wraps it.
+const LIVE_REQUEST_FOOTER_ROWS = 6;
+const LIVE_REQUEST_SPACER_ROWS = 2;
+const LIVE_REQUEST_STATUS_ROWS = 3;
+
+/** The last input box on screen, `top` and `bottom` its borders. */
+function lastPromptBox(
+  rows: readonly string[],
+  rule: LiveRequestRule
+): { top: number; bottom: number } | null {
+  candidates: for (let top = rows.length - 2; top >= 0; top--) {
+    if (!rule.border.test(rows[top]!) || !rule.promptRow.test(rows[top + 1]!)) continue;
+    for (let r = top + 2; r < rows.length && r <= top + 1 + MAX_LIVE_REQUEST_BOX_ROWS; r++) {
+      if (rule.border.test(rows[r]!)) return { top, bottom: r };
+      if (rows[r] !== "" && !/^\s/u.test(rows[r]!)) continue candidates;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether `lines`, the whole viewport, show a request `agentId`'s CLI is still
+ * waiting on (#18516): its status row right above the last input box, past at
+ * most two blank spacers, and its interrupt hint among the few footer rows that
+ * are all there is under the box, a task checklist aside. The CLI repaints that
+ * row in place, so a copy left in the transcript is never right above the live
+ * box, and a turn that ended with it drops the hint. A dialog drawn under an
+ * old frame's box is no footer, so it is read as the wait it is.
+ */
+export function showsLiveRequest(lines: string[], agentId: string | undefined): boolean {
+  const rule = liveRequestRuleFor(agentId);
+  if (rule === null) return false;
+  const plain = lines.map((l) => stripAnsi(l).replace(/\s+$/u, ""));
+  const rows = withoutTrailingChecklist(plain, plain.length);
+  const box = lastPromptBox(rows, rule);
+  if (box === null) return false;
+  const below = rows.slice(box.bottom + 1);
+  const under = below.filter((row) => row !== "");
+  if (under.length > LIVE_REQUEST_FOOTER_ROWS || endsOnChoiceDialog(below)) return false;
+  if (!under.some((row) => rule.footer.test(row.trim()))) return false;
+  let r = box.top - 1;
+  for (let blank = 0; blank < LIVE_REQUEST_SPACER_ROWS && r >= 0 && rows[r] === ""; blank++) r--;
+  for (let n = 0; n < LIVE_REQUEST_STATUS_ROWS && r >= 0 && rows[r] !== ""; n++, r--) {
+    if (rule.status.test(rows[r]!.trim())) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the bottom of the screen is a selector by its structure alone
  * (#16209): a numbered option list, or an unnumbered one under the footer

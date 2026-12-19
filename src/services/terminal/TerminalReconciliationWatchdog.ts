@@ -3,8 +3,13 @@ import { TerminalRefreshTier } from "@/types";
 import { isSidebarMeasurementLocked } from "@/lib/layoutTransitionLock";
 import { isProjectViewCached, subscribeProjectViewLifecycle } from "@/lib/viewCacheState";
 import { logDebug, logWarn } from "@/utils/logger";
-import { normalizeTerminalGridDimension } from "@shared/types/terminal";
-import { altFrameInFlight, hasStreamingWrites } from "./TerminalResizeController";
+import { isUsableTerminalGeometry, normalizeTerminalGridDimension } from "@shared/types/terminal";
+import { altFrameInFlight, mainGridChangeDeferred } from "./TerminalResizeController";
+import {
+  getGridCellDimensions,
+  getLiveCellDimensions,
+  proposeGridDimensions,
+} from "./terminalGridMetrics";
 import {
   MAX_RENDERER_UNPAUSE_ATTEMPTS,
   attemptRendererUnpause,
@@ -37,6 +42,13 @@ export const WATCHDOG_MAX_HEAVY_REPAIRS_PER_TICK = 2;
 // converge, stop repairing and log once, matching TerminalWebGLManager's
 // LOSS_THRESHOLD one-way-trip pattern. Reset on genuine convergence or re-attach.
 export const WATCHDOG_MAX_GEOMETRY_REPAIR_ATTEMPTS = 3;
+
+/**
+ * Repairs of one PTY/xterm split before the watchdog stops trying it. A split
+ * that survives this many accepted repairs is owned by something the repair
+ * can't move; trying every cooldown would starve the repairs below it.
+ */
+export const GRID_SPLIT_REPAIR_ATTEMPTS = 3;
 
 /** Narrow structural type for the private xterm.js render-pause flag. */
 interface XtermCoreRenderPause {
@@ -91,6 +103,11 @@ export interface ReconciliationWatchdogDeps {
    * repaint into a surface that isn't foreground-presenting).
    */
   reconcileRevealGeometry: (id: string) => boolean;
+  /**
+   * Repair: the PTY holds a grid xterm doesn't. Move whichever half is off to
+   * this grid. False when the controller refused it (lock, restore, grid).
+   */
+  repairGridSplit?: (id: string, cols: number, rows: number) => boolean;
   isStoreBackgrounded: (id: string) => boolean;
   /** Store-side panel.isVisible === false — the one store state DOM geometry can prove wrong. */
   isStoreHidden: (id: string) => boolean;
@@ -272,7 +289,7 @@ export class TerminalReconciliationWatchdog {
    */
   private altGridChangeDeferred(id: string, managed: ManagedTerminal): boolean {
     if (!altFrameInFlight(managed, this.deps.getQueuedBytes(id))) return false;
-    const proposal = managed.fitAddon.proposeDimensions?.();
+    const proposal = proposeGridDimensions(managed);
     if (!proposal || proposal.cols <= 1 || proposal.rows <= 1) return true;
     return (
       normalizeTerminalGridDimension(proposal.cols) !== managed.terminal.cols ||
@@ -300,7 +317,7 @@ export class TerminalReconciliationWatchdog {
   private diagnoseGeometryDivergence(id: string, managed: ManagedTerminal): void {
     this.diagnosePtyGeometryDivergence(id, managed);
     try {
-      const proposal = managed.fitAddon.proposeDimensions?.();
+      const proposal = proposeGridDimensions(managed);
       if (!proposal || proposal.cols <= 1 || proposal.rows <= 1) return;
       const { cols, rows } = managed.terminal;
       // Normalize before comparing: xterm is capped at the shared ceiling, so an
@@ -322,11 +339,71 @@ export class TerminalReconciliationWatchdog {
           xtermRows: rows,
           proposedCols,
           proposedRows,
+          ...this.rendererSnapshot(id, managed),
         }
       );
     } catch {
       // Diagnostic only — never let a measurement throw break the sweep.
     }
+  }
+
+  /**
+   * Which renderer the pane has and which one its grid is counted for, with
+   * both cell widths: a divergence whose widths differ came from a renderer
+   * swap, one whose widths agree from somewhere else.
+   */
+  private rendererSnapshot(id: string, managed: ManagedTerminal): Record<string, unknown> {
+    try {
+      return {
+        webglActive: this.deps.isWebGLActive(id),
+        gridForWebGL: managed.rendersWithWebGLWhenShown?.() ?? null,
+        liveCellWidth: getLiveCellDimensions(managed.terminal)?.width ?? null,
+        gridCellWidth: getGridCellDimensions(managed)?.width ?? null,
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * The grid a split closes on: the container's, counted in the cell of the
+   * renderer the pane is shown with. When the container can't be measured to
+   * a usable grid, the PTY's: the app is already writing for it.
+   */
+  private gridSplitTarget(
+    managed: ManagedTerminal,
+    split: { cols: number; rows: number }
+  ): { cols: number; rows: number } {
+    const proposal = proposeGridDimensions(managed);
+    if (!proposal) return split;
+    const target = {
+      cols: normalizeTerminalGridDimension(proposal.cols),
+      rows: normalizeTerminalGridDimension(proposal.rows),
+    };
+    return isUsableTerminalGeometry(target) ? target : split;
+  }
+
+  /**
+   * The PTY's grid when it differs from xterm's and nothing newer is on its
+   * way: the reply answers the last grid this renderer sent, and that grid is
+   * the one the PTY reported holding. A reply an outstanding resize will
+   * overtake, one from before an invalidation, or a PTY grid this renderer
+   * never sent (another view owns it) is no split to repair.
+   */
+  private confirmedGridSplit(managed: ManagedTerminal): { cols: number; rows: number } | null {
+    if (managed.ptyReplyCurrent !== true) return null;
+    const result = managed.lastPtyResizeResult;
+    if (!result || result.appliedCols === null || result.appliedRows === null) return null;
+    if (
+      result.appliedCols === managed.terminal.cols &&
+      result.appliedRows === managed.terminal.rows
+    ) {
+      return null;
+    }
+    if (managed.ptyCols !== result.appliedCols || managed.ptyRows !== result.appliedRows) {
+      return null;
+    }
+    return { cols: result.appliedCols, rows: result.appliedRows };
   }
 
   /**
@@ -367,6 +444,9 @@ export class TerminalReconciliationWatchdog {
         xtermCols: cols,
         xtermRows: rows,
         divergenceCount: managed.ptyGeometryDivergenceCount,
+        lastSentCols: managed.ptyCols ?? null,
+        lastSentRows: managed.ptyRows ?? null,
+        ...this.rendererSnapshot(id, managed),
         ...(result.error ? { error: result.error } : {}),
       }
     );
@@ -482,9 +562,9 @@ export class TerminalReconciliationWatchdog {
     const inSynchronizedBlock = managed.terminal.modes?.synchronizedOutputMode === true;
     const element = managed.terminal.element;
 
-    // A streaming main-buffer pane (recent or still-parsing writes) will have
-    // any grid-changing reconcile deferred by reconcileGeometryFresh's
-    // quiescence gate (#10863). Issuing a geometry repair anyway would stamp
+    // A streaming main-buffer pane (recent, still-parsing or still-queued
+    // writes, or an open DEC 2026 frame) will have any grid-changing reconcile
+    // deferred by reconcileGeometryFresh's quiescence gate (#10863). Issuing a geometry repair anyway would stamp
     // the 6s repair cooldown and spend heavy budget on a guaranteed no-op, so
     // both geometry branches below skip the attempt and fall through to the
     // cheaper render-pause / WebGL layers, retrying once the stream pauses.
@@ -494,7 +574,53 @@ export class TerminalReconciliationWatchdog {
     // runs while the app keeps writing.
     const streamingDeferred = managed.isAltBuffer
       ? this.altGridChangeDeferred(id, managed)
-      : hasStreamingWrites(managed, now);
+      : mainGridChangeDeferred(managed, this.deps.getQueuedBytes(id), now);
+
+    // The PTY holds a grid xterm doesn't. Everything the app writes now is
+    // laid out for the PTY's width and parsed at xterm's, so waiting for a quiet
+    // stream, as the container branch below does, only adds damage: a busy
+    // agent repaints faster than that window and the split outlives the switch.
+    // It still waits for a moment with nothing left to parse and no frame open,
+    // so no write is parsed half at one width and half at the other. Ahead of
+    // the container branch and its breaker, which judge xterm against the
+    // container and never look at the PTY. A split the controller keeps
+    // refusing, or one still there after GRID_SPLIT_REPAIR_ATTEMPTS, is left to
+    // the branches below.
+    if (!resizeTransitioning && this.deps.repairGridSplit) {
+      const split = this.confirmedGridSplit(managed);
+      if (!split) {
+        managed.gridSplitRepairSignature = undefined;
+        managed.gridSplitRepairAttempts = undefined;
+      } else if (!mainGridChangeDeferred(managed, this.deps.getQueuedBytes(id), now, false)) {
+        const signature = `${split.cols}x${split.rows}:${managed.terminal.cols}x${managed.terminal.rows}`;
+        if (managed.gridSplitRepairSignature !== signature) {
+          managed.gridSplitRepairSignature = signature;
+          managed.gridSplitRepairAttempts = 0;
+        }
+        if ((managed.gridSplitRepairAttempts ?? 0) < GRID_SPLIT_REPAIR_ATTEMPTS) {
+          if (heavyBudget <= 0) return 0;
+          const target = this.gridSplitTarget(managed, split);
+          if (this.deps.repairGridSplit(id, target.cols, target.rows)) {
+            managed.gridSplitRepairAttempts = (managed.gridSplitRepairAttempts ?? 0) + 1;
+            managed.lastWatchdogRepairAt = now;
+            logWarn(
+              "[TerminalReconciliationWatchdog] PTY and xterm grids split — moving the half that's off to the container's grid",
+              {
+                id,
+                ptyCols: split.cols,
+                ptyRows: split.rows,
+                xtermCols: managed.terminal.cols,
+                xtermRows: managed.terminal.rows,
+                targetCols: target.cols,
+                targetRows: target.rows,
+                attempt: managed.gridSplitRepairAttempts,
+              }
+            );
+            return 1;
+          }
+        }
+      }
+    }
 
     // Reveal-pending guaranteed redraw (#10632). The project-switch suppression
     // window cleared while this host was still detached/occluded, so its one-shot
@@ -558,7 +684,7 @@ export class TerminalReconciliationWatchdog {
     // converges in one tick, and the breaker below stays a guard against a
     // genuine fight rather than a latch that structural no-ops always trip.
     if (!inSynchronizedBlock && !resizeTransitioning) {
-      const proposal = managed.fitAddon.proposeDimensions?.();
+      const proposal = proposeGridDimensions(managed);
       if (proposal && proposal.cols > 1 && proposal.rows > 1) {
         // Normalize before comparing, exactly as the diagnostic does. Both
         // resize primitives clamp to the shared ceiling, so an above-ceiling

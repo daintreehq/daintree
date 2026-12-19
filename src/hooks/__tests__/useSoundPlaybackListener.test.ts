@@ -18,7 +18,8 @@ import { useSoundPlaybackListener } from "../useSoundPlaybackListener";
 
 describe("useSoundPlaybackListener", () => {
   let triggerCallback:
-    ((payload: { soundFile: string; detune?: number; volume?: number }) => void) | null = null;
+    | ((payload: { soundFile: string; detune?: number; volume?: number }) => void)
+    | null = null;
   let cancelCallback: (() => void) | null = null;
   const cleanupTrigger = vi.fn();
   const cleanupCancel = vi.fn();

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { isGitBackedProject, type Project, type Scratch } from "@shared/types";
+import { isAwaitingClone, isGitBackedProject, type Project, type Scratch } from "@shared/types";
 import { useProjectStore } from "@/store/projectStore";
 // Leaf imports, never the `@/store` barrel: many suites mock the barrel
 // wholesale without listing these stores, and a barrel import would crash them
@@ -80,6 +80,32 @@ export function useWorkspaceRoot(): WorkspaceRoot | null {
   );
 
   return useMemo(() => toWorkspaceRoot(project, scratch), [project, scratch]);
+}
+
+/**
+ * Whether this view has anything for the sidebar to hold: a workspace of any
+ * kind whose checkout exists. A project still awaiting its clone (#16352) has no
+ * worktrees and main connects it no workspace service, so a sidebar there could
+ * only report a lost connection (#18532). Resolved from the view's own project,
+ * as {@link useWorkspaceRoot} is.
+ *
+ * Main records the checkout before it connects the workspace service, so a list
+ * refresh in between has a ready row while `currentProject`, which the canvas
+ * draws from, still shows the clone. Either copy saying so holds the sidebar
+ * back until the view reloads.
+ */
+export function useHasSidebar(): boolean {
+  const viewWorkspaceId = getViewWorkspaceId();
+  const hasWorkspace = useWorkspaceRoot() !== null;
+  const awaitingClone = useProjectStore((state) => {
+    const own = selectViewProject(viewWorkspaceId, state);
+    if (own === undefined) return false;
+    const { currentProject } = state;
+    return (
+      isAwaitingClone(own) || (currentProject?.id === own.id && isAwaitingClone(currentProject))
+    );
+  });
+  return hasWorkspace && !awaitingClone;
 }
 
 /** Non-reactive read, for paths that resolve once per event (keybinding `when` clauses). */

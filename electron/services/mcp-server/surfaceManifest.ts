@@ -112,7 +112,9 @@ export function buildSurfaceManifest(
   tier: McpTier,
   role: McpSessionRole,
   appVersion: string,
-  session: SessionSurfacePolicy = UNBOUND_SESSION_SURFACE
+  session: SessionSurfacePolicy = UNBOUND_SESSION_SURFACE,
+  // The names the session's listing uses, when they are not the ids (#18461).
+  nameOf: (id: string) => string = (id) => id
 ): McpSurfaceManifest {
   const exposed = manifest.filter((entry) => shouldExposeTool(entry, tier, session));
   exposed.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -125,7 +127,7 @@ export function buildSurfaceManifest(
   for (const entry of exposed) {
     const annotations = buildAnnotations(entry);
     const tool: McpSurfaceTool = {
-      id: entry.id,
+      id: nameOf(entry.id),
       tier: resolveToolTier(entry, tier, session),
       kind: entry.kind,
       readOnlyHint: annotations.readOnlyHint ?? false,
@@ -134,7 +136,9 @@ export function buildSurfaceManifest(
         ? {
             deprecated: {
               reason: entry.deprecated.reason,
-              ...(entry.deprecated.replacedBy ? { replacedBy: entry.deprecated.replacedBy } : {}),
+              ...(entry.deprecated.replacedBy
+                ? { replacedBy: nameOf(entry.deprecated.replacedBy) }
+                : {}),
             },
           }
         : {}),

@@ -108,7 +108,8 @@ export function remoteCanopyApi(hostId: HostId): CanopyApi {
 
 /** What one host said to a screen search: the runs it found, or that it couldn't search. */
 export type CanopyScreenSearchOutcome =
-  { hostId: HostId; runIds: string[] } | { hostId: HostId; failed: true };
+  | { hostId: HostId; runIds: string[] }
+  | { hostId: HostId; failed: true };
 
 /**
  * A screen search with each host's answer kept apart, so a host that couldn't

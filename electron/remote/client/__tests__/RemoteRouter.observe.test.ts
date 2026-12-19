@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RemoteHostManager } from "../RemoteHostManager.js";
 import {
+  interceptForwardedInvokes,
   observeForwardedInvokes,
   RemoteRouterImpl,
   type ForwardedInvoke,
@@ -43,5 +44,34 @@ describe("observeForwardedInvokes", () => {
     broken();
     await router.forwardInvoke("studio-01", 9, "dev-preview:ensure", []);
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe("interceptForwardedInvokes", () => {
+  it("holds each interceptor's note for exactly as long as the call is in flight", async () => {
+    let settle: (envelope: unknown) => void = () => {};
+    const invoke = vi.fn(() => new Promise((resolve) => (settle = resolve)));
+    const manager = { get: () => ({ invoke }) } as unknown as RemoteHostManager;
+    const router = new RemoteRouterImpl(manager, new WindowHostBinding(), {
+      projectKeyFor: () => "studio-01:proj",
+      windowIdFor: () => null,
+    });
+    const release = vi.fn();
+    const stop = interceptForwardedInvokes(({ channel }) =>
+      channel === "forge:merge-pr" ? release : undefined
+    );
+    const broken = interceptForwardedInvokes(() => {
+      throw new Error("interceptor bug");
+    });
+
+    const call = router.forwardInvoke("studio-01", 9, "forge:merge-pr", [{ prNumber: 7 }]);
+    await Promise.resolve();
+    expect(release).not.toHaveBeenCalled();
+    settle({ ok: false, error: { message: "refused" } });
+    await expect(call).resolves.toMatchObject({ ok: false });
+    expect(release).toHaveBeenCalledTimes(1);
+
+    stop();
+    broken();
   });
 });

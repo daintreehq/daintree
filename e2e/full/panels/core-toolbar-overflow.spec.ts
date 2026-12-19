@@ -13,7 +13,7 @@ function toolbarButton(page: AppContext["window"], name: string) {
 
 // Right-side overflow trigger, only matched while it is actually surfacing
 // hidden items (`data-visible="true"`). The default right group owns all the
-// priority-5 buttons (settings, copy-tree, notification-center, problems), so
+// low-priority buttons (settings, resume-sessions, notification-center), so
 // it is the group that overflows first at narrow widths.
 function rightOverflowTrigger(page: AppContext["window"]) {
   return page
@@ -213,20 +213,29 @@ test.describe.serial("Core: Toolbar Overflow", () => {
     const overflowTrigger = rightOverflowTrigger(window);
     await expect(overflowTrigger).toBeVisible({ timeout: T_MEDIUM });
 
-    // Priority-5 buttons (copy-tree, settings) are first into overflow: their
+    // Low-priority buttons such as Settings are first into overflow: their
     // wrapper is aria-hidden once evicted. The sidebar toggle is a priority-1
     // fixed control and must stay on the visible surface.
-    await expect(toolbarItemWrapper(window, "copy-tree")).toHaveAttribute("aria-hidden", "true", {
+    await expect(toolbarItemWrapper(window, "settings")).toHaveAttribute("aria-hidden", "true", {
       timeout: T_SHORT,
     });
     await expect(toolbarButton(window, "Toggle sidebar")).toBeVisible({ timeout: T_SHORT });
 
-    // Opening the trigger must reveal the evicted priority-5 Settings item,
-    // proving it routed into the real overflow dropdown.
+    // Opening the trigger must reveal the evicted Settings item, proving it
+    // routed into the real overflow dropdown. Copy context is no longer a
+    // toolbar button (#18514), so it has no row there.
     await overflowTrigger.first().click();
     const settingsItem = window.getByRole("menuitem", { name: /^Settings(?:\s|$)/i });
     await expect(settingsItem).toBeVisible({ timeout: T_SHORT });
+    await expect(window.getByRole("menuitem", { name: /^Copy context/i })).toHaveCount(0);
     await window.keyboard.press("Escape");
+    // Nor anywhere else on the toolbar, visible strip or left overflow.
+    await expect(toolbarItemWrapper(window, "copy-tree")).toHaveCount(0);
+    await expect(
+      window.getByRole("toolbar", { name: "Main toolbar" }).getByRole("button", {
+        name: /^Copy context/i,
+      })
+    ).toHaveCount(0);
   });
 
   test("overflow set is stable across 1px boundary jitter", async () => {

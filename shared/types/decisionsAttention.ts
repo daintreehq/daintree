@@ -173,7 +173,8 @@ export interface DecisionsAttentionItem {
  *   relay set up, revoked, or stopped), so none can be read or acted on.
  */
 export type DecisionsAttentionList =
-  { result: "listed"; items: DecisionsAttentionItem[] } | { result: "not-running" };
+  | { result: "listed"; items: DecisionsAttentionItem[] }
+  | { result: "not-running" };
 
 /** A pane an answer could be typed into instead: an agent running here now. */
 export interface DecisionsAnswerDestination {

@@ -31,6 +31,8 @@ describe("channel lease policy", () => {
       "review-marks:capture",
       "review-marks:compare",
       "review-marks:file-since",
+      // A view letting go of its own resume claim, after losing the lease too (#14981).
+      "help:restore-pending-hibernation",
     ]) {
       expect(getChannelLeasePolicy(channel), channel).toBe("free");
     }

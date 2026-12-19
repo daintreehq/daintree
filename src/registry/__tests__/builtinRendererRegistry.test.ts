@@ -9,6 +9,7 @@ import {
   unregisterBuiltinView,
   useBuiltinPanelView,
   useBuiltinView,
+  useBuiltinViewSearch,
 } from "../builtinRendererRegistry";
 import { usePluginRuntimeStore } from "@/store/pluginRuntimeStore";
 
@@ -240,6 +241,80 @@ describe("builtinRendererRegistry", () => {
       await waitFor(() => {
         expect(result.current).toBe(resolved);
       });
+    });
+  });
+
+  describe("useBuiltinViewSearch", () => {
+    const SEARCH = {
+      sections: [{ id: "token", title: "GitHub personal access token" }],
+    };
+
+    it("answers a slot's search metadata only while its view would resolve", async () => {
+      const { renderHook, waitFor, act } = await import("@testing-library/react");
+      registerBuiltinView("github.forgeSettingsTab", StubComponent, {
+        pluginId: GITHUB,
+        search: SEARCH,
+      });
+
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      // Enablement not known yet: the tab wouldn't show, so neither does its search.
+      expect(result.current("github.forgeSettingsTab")).toBeNull();
+
+      act(() => seedKnownPlugins(GITHUB));
+      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBe(SEARCH));
+
+      act(() => {
+        usePluginRuntimeStore.setState({
+          disabledPluginIds: new Set([GITHUB]),
+        });
+      });
+      await waitFor(() => expect(result.current("github.forgeSettingsTab")).toBeNull());
+    });
+
+    it("tells a resolving slot with nothing declared from one that doesn't resolve", async () => {
+      const { renderHook } = await import("@testing-library/react");
+      registerBuiltinView("gitlab.forgeSettingsTab", StubComponent, {
+        pluginId: "daintree.gitlab",
+      });
+      seedKnownPlugins("daintree.gitlab");
+
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      expect(result.current("gitlab.forgeSettingsTab")).toEqual({});
+      expect(result.current("never.registered")).toBeNull();
+    });
+
+    it("picks up a slot registered after the consumer mounted", async () => {
+      const { renderHook, waitFor, act } = await import("@testing-library/react");
+      seedKnownPlugins(GITHUB);
+      const { result } = renderHook(() => useBuiltinViewSearch());
+      const before = result.current;
+      expect(before("github.forgeSettingsTab")).toBeNull();
+
+      act(() =>
+        registerBuiltinView("github.forgeSettingsTab", StubComponent, {
+          pluginId: GITHUB,
+          search: SEARCH,
+        })
+      );
+      // A new resolver, so whatever a consumer memoised on the old one is rebuilt.
+      await waitFor(() => expect(result.current).not.toBe(before));
+      expect(result.current("github.forgeSettingsTab")).toBe(SEARCH);
+
+      const registered = result.current;
+      act(() => {
+        unregisterBuiltinView("github.forgeSettingsTab");
+      });
+      await waitFor(() => expect(result.current).not.toBe(registered));
+      expect(result.current("github.forgeSettingsTab")).toBeNull();
+    });
+
+    it("keeps the same resolver while nothing it reads changes", async () => {
+      const { renderHook } = await import("@testing-library/react");
+      seedKnownPlugins(GITHUB);
+      const { result, rerender } = renderHook(() => useBuiltinViewSearch());
+      const first = result.current;
+      rerender();
+      expect(result.current).toBe(first);
     });
   });
 

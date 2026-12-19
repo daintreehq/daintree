@@ -7,6 +7,7 @@ import {
 } from "../analysis/WorkerAnalysisBackend.js";
 import { AnalysisWorkerRuntime } from "../analysis/AnalysisWorkerRuntime.js";
 import type { HostToWorkerMessage, WorkerToHostMessage } from "../analysisWorkerProtocol.js";
+import type { ActivityStateMetadata } from "../../ActivityMonitor.js";
 
 class FakeWorker implements WorkerLike {
   posted: HostToWorkerMessage[] = [];
@@ -301,6 +302,76 @@ describe("AnalysisWorkerPool", () => {
     expect(local[1].messagesOfType("create")[0]).toMatchObject({ bracketedPasteMode: true });
     expect(backend.isBracketedPasteMode()).toBe(true);
     localPool.dispose();
+  });
+
+  it("tells the host a fresh monitor now watches its record (#18538)", async () => {
+    vi.useFakeTimers();
+    const delegate = { ...makeDelegate(), onMonitorReseeded: vi.fn() };
+    const backend = pool.createBackend(makeSpec("t1"), delegate)!;
+    backend.startMonitor({ agentId: "claude", initialState: "idle", skipInitialStateEmit: false });
+    expect(delegate.onMonitorReseeded).not.toHaveBeenCalled();
+
+    workers[0].emit("exit", 1);
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(workers[1].messagesOfType("monitor-start")).toHaveLength(1);
+    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("lets no superseded generation's read end an approval hold, and still holds sends on it (#18538)", async () => {
+    vi.useFakeTimers();
+    const delegate = { ...makeDelegate(), onMonitorReseeded: vi.fn() };
+    const backend = pool.createBackend(makeSpec("t1"), delegate)!;
+    backend.startMonitor({ agentId: "claude", initialState: "idle", skipInitialStateEmit: false });
+    workers[0].emit("exit", 1);
+    await vi.advanceTimersByTimeAsync(600);
+    const replacement = workers[1];
+    const epoch = replacement.messagesOfType("create")[0].epoch as number;
+    const [[rebuiltAt]] = delegate.onMonitorReseeded.mock.calls;
+    delegate.onMonitorReseeded.mockClear();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const send = (metadata: ActivityStateMetadata, at: number) =>
+      replacement.emit("message", {
+        type: "activity-state",
+        terminalId: "t1",
+        spawnedAt: 1000,
+        state: "idle",
+        metadata,
+        epoch: at,
+      });
+    const gone: ActivityStateMetadata = { trigger: "pattern", approvalHeld: false, readAt: 5 };
+    const reread: ActivityStateMetadata = {
+      trigger: "pattern",
+      waitingReason: "approval",
+      rereadAt: 5,
+    };
+    const prompt: ActivityStateMetadata = {
+      trigger: "pattern",
+      waitingReason: "prompt",
+      rereadAt: 5,
+    };
+    const delivered = () => vi.mocked(delegate.onActivityState).mock.calls.map((call) => call[2]);
+
+    send(gone, epoch - 1);
+    send(prompt, epoch - 1);
+    expect(delivered()).toEqual([prompt]);
+    expect(delegate.onMonitorReseeded).not.toHaveBeenCalled();
+
+    // Delivered, so sends stay held off the selector, then held again.
+    send(reread, epoch - 1);
+    expect(delivered()).toEqual([prompt, reread]);
+    // After the reread lands, and dated from the rebuild, not from now.
+    expect(delegate.onMonitorReseeded.mock.calls).toEqual([[rebuiltAt]]);
+    expect(delegate.onMonitorReseeded.mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(delegate.onActivityState).mock.invocationCallOrder[1]!
+    );
+
+    send(gone, epoch);
+    send(reread, epoch);
+    expect(delivered()).toEqual([prompt, reread, gone, reread]);
+    expect(delegate.onMonitorReseeded).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 
   it("seeds the respawned monitor busy when the host FSM is mid-work", async () => {

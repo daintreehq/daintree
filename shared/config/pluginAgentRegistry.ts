@@ -1,5 +1,6 @@
 import type { AgentConfig } from "./agentRegistry.js";
 import { buildLaunchMcpInjection } from "./launchMcp.js";
+import { buildInputLineReader } from "./inputLineReaders.js";
 import type { PluginAgentContribution } from "../types/plugin.js";
 
 /**
@@ -21,6 +22,27 @@ import type { PluginAgentContribution } from "../types/plugin.js";
  * agents are purely additive for new IDs and can never shadow a built-in.
  */
 const byPlugin = new Map<string, Map<string, AgentConfig>>();
+
+/**
+ * Each plugin agent's manifest `env` (#18449), its `${settings:…}` templates
+ * unresolved. Kept off {@link AgentConfig}, which is broadcast to every
+ * renderer: only main's spawn handler reads it, resolving the templates there,
+ * so a launch env never needs to leave main. Main-process only.
+ */
+const launchEnvByPlugin = new Map<string, Map<string, Readonly<Record<string, string>>>>();
+
+/**
+ * The first plugin to declare each agent id this session, and the ids another
+ * plugin has declared since. A launch's command is built in the renderer
+ * against whichever plugin owned the id then, so once a second plugin has
+ * claimed it, at the same time or after the first unloaded, a queued or saved
+ * launch could carry one plugin's executable and the other's env. Neither
+ * plugin's env applies to such an id until restart, and nor does its input
+ * reader (#18476): a pane still running the first plugin's CLI would otherwise
+ * be read by the other's rule.
+ */
+const firstAgentClaimant = new Map<string, string>();
+const envContestedAgentIds = new Set<string>();
 
 let snapshot: Record<string, AgentConfig> = {};
 
@@ -117,6 +139,9 @@ function contributionToAgentConfig(
     ...(contribution.launchMcp
       ? { capabilities: { launchMcp: buildLaunchMcpInjection(contribution.launchMcp.format) } }
       : {}),
+    ...(contribution.inputLine
+      ? { inputSuggestion: buildInputLineReader(contribution.inputLine.reader, contribution.name) }
+      : {}),
     ...(contribution.permissionBypassArgs?.length
       ? { permissionBypassArgs: [...contribution.permissionBypassArgs] }
       : {}),
@@ -163,6 +188,12 @@ function findContestedExecutableNames(): Set<string> {
   return contested;
 }
 
+function withoutContestedReader(agentId: string, config: AgentConfig): AgentConfig {
+  if (config.inputSuggestion === undefined || !envContestedAgentIds.has(agentId)) return config;
+  const { inputSuggestion: _contested, ...rest } = config;
+  return Object.freeze(rest);
+}
+
 function withoutContestedNames(config: AgentConfig, contested: Set<string>): AgentConfig {
   const names = config.executableNames;
   if (!names || contested.size === 0 || !names.some((name) => contested.has(name))) {
@@ -203,7 +234,7 @@ function rebuildSnapshot(): void {
         );
         continue;
       }
-      next[agentId] = withoutContestedNames(config, contested);
+      next[agentId] = withoutContestedReader(agentId, withoutContestedNames(config, contested));
     }
   }
   snapshot = next;
@@ -223,21 +254,31 @@ export function registerPluginAgents(
   pluginDir?: string
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
+  launchEnvByPlugin.delete(pluginId);
   if (!Array.isArray(contributions) || contributions.length === 0) {
     if (byPlugin.delete(pluginId)) rebuildSnapshot();
     return;
   }
   const agents = new Map<string, AgentConfig>();
+  const launchEnvs = new Map<string, Readonly<Record<string, string>>>();
   for (const contribution of contributions) {
+    const claimant = firstAgentClaimant.get(contribution.id);
+    if (claimant === undefined) firstAgentClaimant.set(contribution.id, pluginId);
+    else if (claimant !== pluginId) envContestedAgentIds.add(contribution.id);
     agents.set(contribution.id, Object.freeze(contributionToAgentConfig(contribution, pluginDir)));
+    if (contribution.env && Object.keys(contribution.env).length > 0) {
+      launchEnvs.set(contribution.id, Object.freeze({ ...contribution.env }));
+    }
   }
   byPlugin.set(pluginId, agents);
+  if (launchEnvs.size > 0) launchEnvByPlugin.set(pluginId, launchEnvs);
   rebuildSnapshot();
 }
 
 /** Remove every agent contributed by `pluginId`. Idempotent. Main-process only. */
 export function unregisterPluginAgents(pluginId: string): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
+  launchEnvByPlugin.delete(pluginId);
   if (byPlugin.delete(pluginId)) rebuildSnapshot();
 }
 
@@ -281,9 +322,31 @@ export function getPluginIdForAgent(agentId: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The manifest `env` of the plugin agent that won `agentId` (#18449), with the
+ * plugin that declared it, its `${settings:…}` templates unresolved; `undefined`
+ * for a built-in or unknown agent, or one that declares none. Follows the same
+ * first-registered-wins resolution as {@link getPluginIdForAgent}, so a losing
+ * plugin's env never rides the winner's launch, and an id two plugins have
+ * declared this session, together or one after the other, gets none.
+ * Main-process only.
+ */
+export function getPluginAgentLaunchEnv(
+  agentId: string
+): { pluginId: string; env: Readonly<Record<string, string>> } | undefined {
+  if (envContestedAgentIds.has(agentId)) return undefined;
+  const pluginId = getPluginIdForAgent(agentId);
+  if (pluginId === undefined) return undefined;
+  const env = launchEnvByPlugin.get(pluginId)?.get(agentId);
+  return env ? { pluginId, env } : undefined;
+}
+
 /** Test-isolation helper: clear the per-plugin map, snapshot, and subscribers. */
 export function clearPluginAgentRegistryForTests(): void {
   byPlugin.clear();
+  launchEnvByPlugin.clear();
+  firstAgentClaimant.clear();
+  envContestedAgentIds.clear();
   snapshot = {};
   registryListeners.clear();
 }

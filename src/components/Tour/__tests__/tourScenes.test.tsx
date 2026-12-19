@@ -47,9 +47,16 @@ function momentsOf(cues: Record<string, number>): number[] {
 }
 
 /** Mount a chapter's scene frozen at `t` and return the rendered canvas. */
-function sceneAt(chapterId: string, t: number, keyboard: TourKeyboard = "mac"): HTMLElement {
-  const chapter = TOUR_CHAPTERS.find((c) => c.id === chapterId)!;
-  const player = new TourPlayer([resolveChapterTiming(chapter, keyboard)], {
+function sceneAt(
+  chapterId: string,
+  t: number,
+  keyboard: TourKeyboard = "mac",
+  timing = resolveChapterTiming(
+    TOUR_CHAPTERS.find((c) => c.id === chapterId)!,
+    keyboard
+  )
+): HTMLElement {
+  const player = new TourPlayer([timing], {
     createAudio: (url) => new SilentAudio(url),
     now: () => 0,
     requestFrame: () => 0,
@@ -146,6 +153,69 @@ describe("tour scenes", () => {
       );
       cleanup();
     }
+  });
+
+  // Menus and dialogs stay mounted while hidden, so an anchor can be rendered
+  // and still be invisible when the pointer presses it.
+  const filesShows = (anchor: string, cue: string, offset: number) => {
+    const chapter = TOUR_CHAPTERS.find((c) => c.id === "files")!;
+    const canvas = sceneAt("files", resolveChapterTiming(chapter).cues[cue]! + offset);
+    const el = canvas.querySelector(`[data-tour-anchor="${anchor}"]`);
+    const shown = el !== null && el.closest(".opacity-0") === null;
+    cleanup();
+    return shown;
+  };
+
+  it("files: every click lands on something showing", () => {
+    const clicked = FILES_CURSOR.flatMap((step) =>
+      step.click && "anchor" in step.at ? [{ ...step, anchor: step.at.anchor }] : []
+    );
+    expect(clicked.map((step) => step.anchor)).toEqual(
+      expect.arrayContaining(["tree-options", "copy-menu-0", "chat-composer"])
+    );
+    for (const { anchor, cue, offset = 0 } of clicked) {
+      expect(filesShows(anchor, cue, offset + 0.02), `"${anchor}" when clicked`).toBe(true);
+    }
+  });
+
+  // The recording sets the pace, so lines spoken back to back still have to
+  // find their target open and give the pointer its 450ms glide to reach it.
+  it("files: keeps up when the cues land close together", () => {
+    const timing = resolveChapterTiming(TOUR_CHAPTERS.find((c) => c.id === "files")!);
+    const { copy, clipboard } = timing.cues;
+    const full = copy! + 0.3;
+    const paste = clipboard! + 0.2;
+    const tight = { ...timing, cues: { ...timing.cues, full, paste } };
+    const at = (t: number) => {
+      const canvas = sceneAt("files", t, "mac", tight);
+      const cursor = canvas.querySelector<HTMLElement>("[data-tour-cursor]");
+      const anchor = cursor?.dataset.tourCursor;
+      const el = canvas.querySelector(`[data-tour-anchor="${anchor}"]`);
+      const state = {
+        anchor,
+        shown: el !== null && el.closest(".opacity-0") === null,
+        clicking: cursor?.querySelector(".tour-click-ring") != null,
+      };
+      cleanup();
+      return state;
+    };
+    for (const [anchor, cue] of [
+      ["copy-menu-0", full],
+      ["chat-composer", paste],
+    ] as const) {
+      expect(at(cue + 0.02)).toEqual({ anchor, shown: true, clicking: false });
+      expect(at(cue + 0.45)).toEqual({ anchor, shown: true, clicking: false });
+      expect(at(cue + 0.52)).toEqual({ anchor, shown: true, clicking: true });
+    }
+  });
+
+  it("files: each menu opens on its own line and both close on the copy", () => {
+    expect(filesShows("options-menu-4", "options", 0.3)).toBe(false);
+    expect(filesShows("options-menu-4", "copy", 0.02)).toBe(true);
+    expect(filesShows("copy-menu-0", "copy", 0.02)).toBe(false);
+    expect(filesShows("copy-menu-0", "full", 0.02)).toBe(true);
+    expect(filesShows("options-menu-4", "full", 0.7)).toBe(false);
+    expect(filesShows("copy-menu-0", "full", 0.7)).toBe(false);
   });
 
   // The toolbar's project pill names the selected worktree's branch; a frame

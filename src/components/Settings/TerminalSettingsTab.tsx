@@ -125,7 +125,12 @@ const TERMINAL_SUBTABS: SettingsSubtabItem[] = [
 const TERMINAL_SUBTAB_IDS = TERMINAL_SUBTABS.map((s) => s.id);
 
 type SaveGroup =
-  "resources" | "project-views" | "grid-layout" | "scrollback" | "accessibility" | "clipboard";
+  | "resources"
+  | "project-views"
+  | "grid-layout"
+  | "scrollback"
+  | "accessibility"
+  | "clipboard";
 
 /** What an `apply` returns when it declined to run, so nothing settles. */
 const SAVE_SKIPPED = Symbol("save-skipped");

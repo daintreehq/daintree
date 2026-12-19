@@ -1,8 +1,11 @@
 import {
   MAX_AGENT_USAGE_ACCOUNT_NAMES,
   MAX_AGENT_USAGE_ACCOUNT_NAME_CHARS,
+  MAX_AGENT_USAGE_SHORTLIST,
   type AgentUsageReading,
+  type AntigravityAgentUsageReading,
 } from "../types/ipc/agentUsage.js";
+import type { AntigravityQuotaGroup, AntigravityQuotaWindow } from "../types/ipc/agentQuota.js";
 
 /** Names cut to what a link carries, so a long preset list never costs a host its reading. */
 export function boundAgentUsageAccountNames(names: readonly string[]): string[] {
@@ -18,11 +21,11 @@ export function boundAgentUsageAccountNames(names: readonly string[]): string[] 
  */
 export const AGENT_USAGE_ATTENTION_PERCENT = 80;
 
-/** How often main asks Codex for the quota of an account with an agent running. */
+/** How often main asks Codex, or Antigravity, for the quota of an account with an agent running. */
 export const AGENT_USAGE_CODEX_READ_INTERVAL_MS = 5 * 60_000;
 
 /**
- * A Codex reading older than this missed its read. Judged by the five-minute
+ * A Codex or Antigravity reading older than this missed its read. Judged by the five-minute
  * cadence, not the two minutes Settings uses, which would read stale most of
  * the time; the slack covers the watch's own tick and a slow read.
  */
@@ -35,7 +38,16 @@ export const AGENT_USAGE_STALE_AFTER_MS = AGENT_USAGE_CODEX_READ_INTERVAL_MS + 2
  * sits, so "12% used" never hides "approaching". No percent is made up for a
  * message that gave none.
  */
-function rank(reading: AgentUsageReading): [tier: number, percent: number, over: number] {
+function rank(
+  reading: AgentUsageReading,
+  now?: number
+): [tier: number, percent: number, over: number] {
+  if (reading.agentId === "antigravity") {
+    const windows = antigravityWindowsShown(reading, now).map(({ window }) => window);
+    if (windows.length === 0) return [0, 0, 0];
+    const percent = Math.max(...windows.map((window) => window.usedPercent));
+    return [percent >= AGENT_USAGE_ATTENTION_PERCENT ? 3 : 1, percent, 0];
+  }
   if (reading.agentId === "claude") {
     if (reading.statement === "reached") return [4, 0, 0];
     if (reading.usedPercent === null || reading.statement === "approaching") return [2, 0, 0];
@@ -45,9 +57,43 @@ function rank(reading: AgentUsageReading): [tier: number, percent: number, over:
   return [percent >= AGENT_USAGE_ATTENTION_PERCENT ? 3 : 1, percent, over];
 }
 
-/** Past the threshold, or a message that says it is near or reached. */
-export function isAgentUsagePastAttention(reading: AgentUsageReading): boolean {
-  return rank(reading)[0] >= 2;
+/**
+ * Past the threshold, or a message that says it is near or reached. With
+ * `now`, an Antigravity window whose reset has passed no longer counts.
+ */
+export function isAgentUsagePastAttention(reading: AgentUsageReading, now?: number): boolean {
+  return rank(reading, now)[0] >= 2;
+}
+
+/**
+ * An Antigravity reading's windows with their groups, less any whose reset
+ * has passed by `now`: that window is over, and no figure is guessed for the
+ * one that follows it. Every window without `now`.
+ */
+export function antigravityWindowsShown(
+  reading: AntigravityAgentUsageReading,
+  now?: number
+): Array<{ group: AntigravityQuotaGroup; window: AntigravityQuotaWindow }> {
+  if (reading.quota.status !== "ok") return [];
+  return reading.quota.groups.flatMap((group) =>
+    group.windows
+      .filter((window) => now === undefined || window.resetsAt === null || window.resetsAt > now)
+      .map((window) => ({ group, window }))
+  );
+}
+
+/**
+ * When what a reading shows next changes: it ends, or one of an Antigravity
+ * reading's windows resets. Infinity when nothing is left to change.
+ */
+export function agentUsageNextChange(reading: AgentUsageReading, now: number): number {
+  const ends = [agentUsageShownUntil(reading)];
+  if (reading.agentId === "antigravity") {
+    for (const { window } of antigravityWindowsShown(reading, now)) {
+      if (window.resetsAt !== null) ends.push(window.resetsAt);
+    }
+  }
+  return Math.min(...ends.filter((at) => at > now));
 }
 
 /**
@@ -110,13 +156,20 @@ export function tightestAgentUsage<T>(
  * Per agent, the tightest reading still shown and the tightest of the rest
  * shown longer: what takes over once it resets or ages out. Sent together, so
  * a machine whose clock reaches that moment first still has the next reading
- * to show.
+ * to show. With them, every reading tighter than all of its agent's newer
+ * ones, so a sidebar that stopped showing whatever was observed up to some
+ * moment (#18425) still has the tightest of what came after, whatever the
+ * moment. In the order given, so a tie goes the same way as it would among
+ * every reading; at most `MAX_AGENT_USAGE_SHORTLIST`, the newest of those
+ * extras kept first.
  */
 export function agentUsageWithSuccessors(
   readings: readonly AgentUsageReading[],
   now: number
 ): AgentUsageReading[] {
-  return tightestAgentUsage(readings, (reading) => reading, now).flatMap((winner) => {
+  const kept = new Set<AgentUsageReading>();
+  for (const winner of tightestAgentUsage(readings, (reading) => reading, now)) {
+    kept.add(winner);
     const until = agentUsageShownUntil(winner);
     const [successor] = tightestAgentUsage(
       readings.filter(
@@ -128,6 +181,29 @@ export function agentUsageWithSuccessors(
       (reading) => reading,
       now
     );
-    return successor ? [winner, successor] : [winner];
-  });
+    if (successor) kept.add(successor);
+  }
+  // A moment at a time, newest first: what one read saw counts as one, its
+  // tightest picked as among every reading, so a looser window of the same
+  // read never rides along.
+  const byMoment = new Map<number, AgentUsageReading[]>();
+  for (const reading of readings) {
+    const moment = byMoment.get(reading.observedAt);
+    if (moment) moment.push(reading);
+    else byMoment.set(reading.observedAt, [reading]);
+  }
+  const tightestSoFar = new Map<AgentUsageReading["agentId"], AgentUsageReading>();
+  const moments = [...byMoment.keys()].sort((a, b) => b - a);
+  for (const moment of moments) {
+    for (const reading of tightestAgentUsage(byMoment.get(moment)!, (entry) => entry, now)) {
+      const tightest = tightestSoFar.get(reading.agentId);
+      if (tightest !== undefined && compareAgentUsage(reading, tightest) <= 0) continue;
+      tightestSoFar.set(reading.agentId, reading);
+      if (kept.has(reading)) continue;
+      // Past the cap, the oldest of these go: the newer a moment, the likelier a clear reaches it.
+      if (kept.size >= MAX_AGENT_USAGE_SHORTLIST) return readings.filter((r) => kept.has(r));
+      kept.add(reading);
+    }
+  }
+  return readings.filter((reading) => kept.has(reading));
 }

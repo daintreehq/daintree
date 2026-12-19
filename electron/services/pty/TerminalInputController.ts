@@ -10,6 +10,10 @@ import {
   type WakeGateOptions,
   type WakeGateSnapshot,
 } from "../../../shared/utils/terminalWakeGate.js";
+import type {
+  TerminalInputWriter,
+  TerminalInputWritten,
+} from "../../../shared/types/terminalInputWriter.js";
 import type { AnalysisBackend } from "./analysis/AnalysisBackend.js";
 import { IdentityWatcher, normalizeShellCommandText } from "./IdentityWatcher.js";
 import { WriteQueue, type SubmitExecutionContext } from "./WriteQueue.js";
@@ -148,6 +152,9 @@ export interface TerminalInputControllerHost {
    * else's (#18192).
    */
   noteInput?(data: string, owner: string | undefined): void;
+  /** Whether each write the pty takes is reported (#18528); asked first, so nothing is worked out otherwise. */
+  isInputObserved?(): boolean;
+  onInputWritten?(input: TerminalInputWritten): void;
 }
 
 function wakeGateSnapshot(terminal: TerminalInfo): WakeGateSnapshot {
@@ -253,7 +260,11 @@ export class TerminalInputController {
    * through `logWriteError` rather than returning them; broadcast keystrokes
    * are always well under that, so the distinction never bites in practice.
    */
-  tryWrite(data: string, traceId?: string): { ok: boolean; error?: NodeJS.ErrnoException } {
+  tryWrite(
+    data: string,
+    traceId?: string,
+    writer?: TerminalInputWriter
+  ): { ok: boolean; error?: NodeJS.ErrnoException } {
     const terminal = this.host.terminalInfo;
     if (this.isInputLocked) {
       // EBUSY rather than EBADF: the PTY is fine, it is just not ours to write
@@ -280,7 +291,7 @@ export class TerminalInputController {
     if (data.length > 512) {
       // write() swallows the throw into logWriteError, so we lose precise
       // per-call failure visibility — but that path isn't used by broadcast.
-      this.write(data, traceId);
+      this.write(data, traceId, undefined, writer);
       return { ok: true };
     }
 
@@ -293,6 +304,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     if (traceId !== undefined) {
       terminal.traceId = traceId || undefined;
     }
@@ -306,7 +318,9 @@ export class TerminalInputController {
 
     try {
       terminal.ptyProcess.write(data);
-      this.noteTypedSubmit(data, reachesPrompt);
+      const pastes = this.carriesPaste(data);
+      const submits = this.noteTypedSubmit(data, reachesPrompt);
+      this.reportWritten(data, submits, pastes, writer, onDialog);
       return { ok: true };
     } catch (error) {
       this.host.logWriteError(error, { operation: "tryWrite", traceId });
@@ -326,9 +340,13 @@ export class TerminalInputController {
     if (keysReachPrompt(terminal)) stampPromptInput(terminal, at, inputOwner);
   }
 
-  /** `inputOwner` names the assistant the bytes were written for (#16094); absent, they are a person's. */
-  write(data: string, traceId?: string, inputOwner?: string): void {
-    this.writeInternal(data, traceId, false, inputOwner);
+  /**
+   * `inputOwner` names the assistant the bytes were written for (#16094);
+   * absent, they are filed as someone else's, whoever that was. `writer` says
+   * who sent them, for anyone observing input (#18528), and moves nothing else.
+   */
+  write(data: string, traceId?: string, inputOwner?: string, writer?: TerminalInputWriter): void {
+    this.writeInternal(data, traceId, false, inputOwner, writer);
   }
 
   /**
@@ -348,15 +366,18 @@ export class TerminalInputController {
    * guard declined (input locked, terminal exited, no handle) — nothing was
    * written and nothing threw.
    */
-  private writeStrict(data: string, traceId?: string): boolean {
-    return this.writeInternal(data, traceId, true);
+  private writeStrict(data: string, writer: TerminalInputWriter | undefined): boolean {
+    return this.writeInternal(data, undefined, true, undefined, writer, true);
   }
 
   private writeInternal(
     data: string,
     traceId: string | undefined,
     rethrow: boolean,
-    inputOwner?: string
+    inputOwner?: string,
+    writer?: TerminalInputWriter,
+    /** Text Daintree writes whole rather than keys as they are pressed. */
+    whole = false
   ): boolean {
     const terminal = this.host.terminalInfo;
     if (this.isInputLocked) {
@@ -370,6 +391,7 @@ export class TerminalInputController {
     // Read before the analysis hears the keys: in-thread, it can move the
     // state on before the write returns.
     const reachesPrompt = keysReachPrompt(terminal);
+    const onDialog = !reachesPrompt && terminal.approvalHeldSince === undefined;
     // `rethrow` is the submit lane's own body and Enter, which leave the
     // composer empty once the Enter lands; only raw input can leave a draft.
     if (!rethrow && !isTerminalReportOnly(data)) {
@@ -455,8 +477,8 @@ export class TerminalInputController {
         this.host.logWriteError(error, { operation: "write(bracketed-paste)", traceId });
         return false;
       }
-      if (rethrow) this.trackPaste(data);
-      else this.noteTypedSubmit(data, reachesPrompt);
+      const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
+      this.reportWritten(data, submits, true, writer, onDialog);
       return true;
     }
 
@@ -474,9 +496,43 @@ export class TerminalInputController {
     }
     // The submit lane drops the handback once its own Enter lands; typed keys
     // are the other way a prompt reaches the agent.
-    if (rethrow) this.trackPaste(data);
-    else this.noteTypedSubmit(data, reachesPrompt);
+    const pastes = this.carriesPaste(data, whole);
+    const submits = rethrow ? this.trackPaste(data) : this.noteTypedSubmit(data, reachesPrompt);
+    this.reportWritten(data, submits, pastes, writer, onDialog);
     return true;
+  }
+
+  /**
+   * Whether `data` was written whole, or opens or lands inside a bracketed
+   * paste. Asked before {@link trackPaste} moves on, and only worked out for
+   * {@link reportWritten}, so not while nobody observes.
+   */
+  private carriesPaste(data: string, whole = false): boolean {
+    if (this.host.isInputObserved?.() !== true) return false;
+    return whole || this.pasteOpenIn !== null || data.includes(BRACKETED_PASTE_START);
+  }
+
+  /**
+   * Tell whoever observes input that the pty took a write (#18528), and who
+   * sent it: never what it said. A terminal's own reports aren't input. An
+   * Enter on a dialog says so (#18538), from the reading `onDialog` took
+   * before the analysis heard the keys: never an approval held over a screen
+   * that no longer reads as one.
+   */
+  private reportWritten(
+    data: string,
+    submits: boolean,
+    pastes: boolean,
+    writer: TerminalInputWriter | undefined,
+    onDialog: boolean
+  ): void {
+    if (this.host.isInputObserved?.() !== true || isTerminalReportOnly(data)) return;
+    this.host.onInputWritten?.({
+      kind: submits ? "submit" : pastes ? "paste" : "keys",
+      ...(writer !== undefined ? { writer } : {}),
+      ...(submits && onDialog ? { dialogBeforeWrite: true as const } : {}),
+      at: Date.now(),
+    });
   }
 
   /**
@@ -487,13 +543,15 @@ export class TerminalInputController {
    * paste submits: a soft newline is ESC followed by CR, a pasted CR is text,
    * and keys on an approval dialog pick an option rather than reach the
    * prompt. `reachesPrompt` is read before the analysis heard the keys.
+   * Returns whether the data held that Enter.
    */
-  private noteTypedSubmit(data: string, reachesPrompt: boolean): void {
+  private noteTypedSubmit(data: string, reachesPrompt: boolean): boolean {
     const submits = this.trackPaste(data);
     const terminal = this.host.terminalInfo;
-    if (!submits || !reachesPrompt || terminal.lastHandback === undefined) return;
+    if (!submits || !reachesPrompt || terminal.lastHandback === undefined) return submits;
     terminal.lastHandback = undefined;
     terminal.lastHandbackUnpublished = false;
+    return submits;
   }
 
   /**
@@ -530,7 +588,8 @@ export class TerminalInputController {
     onPtyWritten?: () => void,
     guard?: TerminalSubmitGuard,
     imagePaths?: readonly string[],
-    readsPaused?: () => boolean
+    readsPaused?: () => boolean,
+    writer?: TerminalInputWriter
   ): void {
     // A choice dialog on screen would take the line (#16209): refused before
     // the monitor is told of a submission, which would clear the very reading
@@ -597,7 +656,8 @@ export class TerminalInputController {
       holdsAtEnter,
       guard === "settled-prompt-notice"
         ? { ...(readsPaused !== undefined ? { readsPaused } : {}) }
-        : undefined
+        : undefined,
+      writer
     );
   }
 
@@ -682,7 +742,7 @@ export class TerminalInputController {
    * already accepted, and once written it is typed text like any other: a
    * guarded submission queued after it sees the draft and stays out.
    */
-  stage(text: string): void {
+  stage(text: string, writer?: TerminalInputWriter): void {
     const terminal = this.host.terminalInfo;
     if (this.isInputLocked || terminal.isExited || !terminal.ptyProcess) {
       return;
@@ -707,23 +767,25 @@ export class TerminalInputController {
         owner.agentId === undefined && detected === launchHint
           ? { ...owner, agentId: detected }
           : owner;
-      if (this.isStillOwnedBy(generation, recipient)) this.writeStaged(body);
+      if (this.isStillOwnedBy(generation, recipient)) this.writeStaged(body, writer);
     });
   }
 
-  private writeStaged(body: string): void {
+  private writeStaged(body: string, writer: TerminalInputWriter | undefined): void {
     const terminal = this.host.terminalInfo;
     terminal.lastInputTime = Date.now();
     const useBracketedPaste = body.includes("\n") || body.length > PASTE_THRESHOLD_CHARS;
+    const write = (data: string) =>
+      this.writeInternal(data, undefined, false, undefined, writer, true);
     if (useBracketedPaste && supportsBracketedPaste(terminal)) {
       // The shared formatter, not a hand-built wrapper: it neutralises ESC in
       // the body, so text carrying its own `ESC[201~` cannot end the paste
       // early and hand the rest to the program as typed input.
-      this.write(formatWithBracketedPaste(body.replace(/\n/g, "\r")));
+      write(formatWithBracketedPaste(body.replace(/\n/g, "\r")));
     } else if (body.includes("\n")) {
-      this.write(body.replace(/\n/g, getSoftNewlineSequence(terminal)));
+      write(body.replace(/\n/g, getSoftNewlineSequence(terminal)));
     } else {
-      this.write(body);
+      write(body);
     }
   }
 
@@ -791,7 +853,7 @@ export class TerminalInputController {
         }
       }
       identityWatcher.armSuppressSignal();
-      if (this.writeStrict(enterSuffix)) ctx?.markPtyWritten();
+      if (this.writeStrict(enterSuffix, ctx?.writer)) ctx?.markPtyWritten();
       return;
     }
 
@@ -830,7 +892,7 @@ export class TerminalInputController {
 
     let bodyWritten: boolean;
     if (imageSegments) {
-      const outcome = await this.writeImageSegments(imageSegments, generation, owner);
+      const outcome = await this.writeImageSegments(imageSegments, generation, owner, ctx?.writer);
       // Abandoned only after a paste went in.
       if (outcome === "abandoned") {
         leaveDraft();
@@ -842,12 +904,12 @@ export class TerminalInputController {
       // whatever follows would reach the agent as keystrokes, submits included.
       // Page-derived text (DOM ids, labels) reaches here from the Element Picker.
       const payload = formatWithBracketedPaste(body.replace(/\n/g, "\r"));
-      bodyWritten = this.writeStrict(payload);
+      bodyWritten = this.writeStrict(payload, ctx?.writer);
     } else if (body.includes("\n") && !supportsBracketedPaste(terminal)) {
       const softNewline = getSoftNewlineSequence(terminal);
-      bodyWritten = this.writeStrict(body.replace(/\n/g, softNewline));
+      bodyWritten = this.writeStrict(body.replace(/\n/g, softNewline), ctx?.writer);
     } else {
-      bodyWritten = this.writeStrict(body);
+      bodyWritten = this.writeStrict(body, ctx?.writer);
     }
 
     // A declined body write means the pty went away between the entry guards
@@ -975,7 +1037,7 @@ export class TerminalInputController {
     else identityWatcher.onShellSubmit(body);
     let enterWritten = false;
     try {
-      enterWritten = this.writeStrict(enterSuffix);
+      enterWritten = this.writeStrict(enterSuffix, ctx?.writer);
     } finally {
       // Settles may have been published while it waited: still a draft.
       if (afterHold && !enterWritten) leaveDraft();
@@ -1174,7 +1236,8 @@ export class TerminalInputController {
   private async writeImageSegments(
     segments: readonly ImageInputSegment[],
     generation: number,
-    owner: AgentOwner
+    owner: AgentOwner,
+    writer: TerminalInputWriter | undefined
   ): Promise<"written" | "declined" | "abandoned"> {
     const gapMs = getSubmitEnterDelay(this.host.terminalInfo);
     let first = true;
@@ -1185,7 +1248,7 @@ export class TerminalInputController {
         await delay(gapMs);
         if (!this.isStillOwnedBy(generation, owner)) return "abandoned";
       }
-      if (!this.writeStrict(formatWithBracketedPaste(payload))) {
+      if (!this.writeStrict(formatWithBracketedPaste(payload), writer)) {
         return first ? "declined" : "abandoned";
       }
       first = false;

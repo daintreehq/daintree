@@ -11,6 +11,7 @@ import {
   SettingsSection,
 } from "@daintreehq/plugin-ui";
 import { useGitHubConfigStore } from "../stores/githubConfigStore";
+import { useGitHubTokenRejected } from "../hooks/useGitHubTokenRejected";
 import { actionService } from "@/services/ActionService";
 import { BUILTIN_GITHUB_PROVIDER_ID } from "@shared/utils/forgeProviderIds";
 import type { GitHubTokenValidation } from "../../shared/types.js";
@@ -29,7 +30,7 @@ import { GitHubEnterpriseSection } from "./GitHubEnterpriseSection";
 import { GhCliSignInConfirm, GhCliSignInRow, useGhCliSignIn } from "./GitHubCliSignIn";
 import { useSettingsTabValidation } from "@/components/Settings/SettingsValidationRegistry";
 import { useTabLoad } from "@/hooks";
-import { forgeNotConnectedLabel, useRemoteHostName } from "@/hooks/useSettingsOwner";
+import { useRemoteHostName } from "@/hooks/useSettingsOwner";
 import { logError } from "@/utils/logger";
 import { isEnterToSubmit } from "@/lib/enterToSubmit";
 
@@ -52,8 +53,10 @@ const SCOPE_DESCRIPTIONS: Record<(typeof GITHUB_REQUIRED_SCOPES)[number], string
 };
 
 export function GitHubSettingsTab() {
-  // The token is the host's own sign-in in a window attached to another host.
+  // The token is this computer's, even in a window attached to another host:
+  // that host's GitHub requests are made here with it (#18513).
   const remoteHostName = useRemoteHostName();
+  const tokenRejected = useGitHubTokenRejected();
   const {
     config: githubConfig,
     error: storeError,
@@ -66,7 +69,9 @@ export function GitHubSettingsTab() {
   const [isTesting, setIsTesting] = useState(false);
   const [validationResult, setValidationResult] = useState<ValidationResult>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const isGhAvailable = useGitHubCliAvailable();
+  // The probe asks the window's host about its gh, but the import runs on this
+  // computer, so a remote window offers it and the import reports a missing gh.
+  const isGhAvailable = useGitHubCliAvailable() || remoteHostName !== null;
   const [isClearing, setIsClearing] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [cliImportPhase, setCliImportPhase] = useState<CliImportPhase>("idle");
@@ -316,16 +321,20 @@ export function GitHubSettingsTab() {
               label="Status"
               control={
                 <span className="flex items-center gap-1 text-xs text-text-secondary">
-                  {githubConfig.hasToken && <Icon name="check" className="w-3 h-3" />}
+                  {githubConfig.hasToken &&
+                    (tokenRejected ? (
+                      <Icon
+                        name="alert-triangle"
+                        className="w-3 h-3 shrink-0 text-status-warning"
+                      />
+                    ) : (
+                      <Icon name="check" className="w-3 h-3" />
+                    ))}
                   {!githubConfig.hasToken
-                    ? remoteHostName === null
-                      ? "No token saved"
-                      : forgeNotConnectedLabel("GitHub", remoteHostName)
-                    : `${
-                        githubConfig.username
-                          ? `Token saved for @${githubConfig.username}`
-                          : "Token saved"
-                      }${remoteHostName === null ? "" : ` on ${remoteHostName}`}`}
+                    ? "No token saved"
+                    : `${tokenRejected ? "GitHub rejected the token" : "Token saved"}${
+                        githubConfig.username ? ` for @${githubConfig.username}` : ""
+                      }`}
                 </span>
               }
             />
@@ -365,11 +374,15 @@ export function GitHubSettingsTab() {
               </div>
             )}
           />
-          <GhCliSignInRow
-            signIn={ghSignIn}
-            machine={machine}
-            disabled={isValidating || isTesting || isImporting}
-          />
+          {/* The token is saved on this computer, so a window on another host
+              doesn't offer to put it in that host's gh (#18513). */}
+          {remoteHostName === null && (
+            <GhCliSignInRow
+              signIn={ghSignIn}
+              machine={machine}
+              disabled={isValidating || isTesting || isImporting}
+            />
+          )}
           <SettingsActions
             status={
               tokenStatus || ghSignIn.status ? (

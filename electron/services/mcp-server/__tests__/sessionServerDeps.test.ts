@@ -15,6 +15,7 @@ import {
   type SessionServerDepsSource,
 } from "../sessionServerDeps.js";
 import { setMcpDriveTargetResolver, type McpDriveTarget } from "../driveTarget.js";
+import { assistantInputPrincipal } from "../../pty/terminalInputFeed.js";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import { SessionBindingError } from "../rendererBridge.js";
 import { helpNotifyKey } from "../terminalNotify.js";
@@ -656,7 +657,8 @@ describe("createSessionServerDeps", () => {
           dispatchActionForWorkspace.mock.calls.map(
             (call) =>
               (call as unknown[])[5] as
-                { callerOrigin?: string; relay?: { readOnly?: boolean } } | undefined
+                | { callerOrigin?: string; relay?: { readOnly?: boolean } }
+                | undefined
           );
         return { sessionDeps, options };
       };
@@ -739,6 +741,63 @@ describe("createSessionServerDeps", () => {
     } finally {
       uninstall();
     }
+  });
+
+  // #18468: `host.status` gives a read 5 seconds; holding back the dialog's
+  // margin from it left the dispatch's deadline already past when it was sent.
+  it("runs a relayed read nobody is asked about to its call's own deadline", async () => {
+    const deadline = 100_000;
+    const deps = fakeSource();
+    (deps as { getCachedManifest?: unknown }).getCachedManifest = vi.fn(() => [
+      { id: "terminal.getStatus", kind: "query", danger: "safe" },
+      { id: "terminal.list", kind: "query", danger: "safe" },
+      { id: "recipe.peek", kind: "query", danger: "safe" },
+      { id: "worktree.delete", kind: "command", danger: "confirm" },
+      { id: "terminal.focus", kind: "command", danger: "safe" },
+    ]);
+    const dispatchActionForWorkspace = vi.fn(async () => ({ result: { ok: true, result: null } }));
+    (deps as { dispatchActionForWorkspace?: unknown }).dispatchActionForWorkspace =
+      dispatchActionForWorkspace;
+    const askShell = vi.fn(async () => ({ decision: "approved" as const, deadline: 1 }));
+    const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
+      sessionId: "s",
+      role: ROLE,
+      workspaceBinding: { workspaceId: WS_A },
+      relay: {
+        linkSessionId: "local",
+        senderId: "local",
+        helpSessionId: "help-1",
+        shellName: "Mac",
+        local: true,
+        global: true,
+        requestApproval: askShell,
+        callDeadline: () => deadline,
+      } as never,
+    });
+    type Options = {
+      holdUntil?: number;
+      relay?: { requestApproval?: (ask: Record<string, unknown>) => Promise<unknown> };
+    };
+    const holdOf = async (actionId: string, args: Record<string, unknown>) => {
+      dispatchActionForWorkspace.mockClear();
+      await sessionDeps.dispatchAction(actionId, args, false, undefined, "call-1");
+      return ((dispatchActionForWorkspace.mock.calls[0] as unknown[])[5] as Options).holdUntil;
+    };
+
+    expect(await holdOf("terminal.getStatus", { terminalIds: ["w"] })).toBe(deadline);
+    expect(await holdOf("terminal.list", {})).toBe(deadline);
+    // Anything that may still ask keeps the room for its answer.
+    const asking = deadline - MCP_REMOTE_CONFIRM_MARGIN_MS;
+    expect(await holdOf("recipe.peek", { recipeId: "r" })).toBe(asking);
+    expect(await holdOf("worktree.delete", { worktreeId: "w" })).toBe(asking);
+    expect(await holdOf("terminal.focus", { terminalId: "w" })).toBe(asking);
+    expect(await holdOf("not.in.the.catalog", {})).toBe(asking);
+
+    // A dialog the read raised after all is still held inside the margin.
+    await holdOf("terminal.getStatus", {});
+    const options = (dispatchActionForWorkspace.mock.calls[0] as unknown[])[5] as Options;
+    await options.relay!.requestApproval!({ actionId: "terminal.getStatus" });
+    expect(askShell).toHaveBeenCalledWith(expect.objectContaining({ holdUntil: asking }));
   });
 
   // #14551: only a relay caller its Shell's runtime named global is handed the
@@ -840,6 +899,29 @@ describe("createSessionServerDeps", () => {
     };
     await expect(steer.closeTarget("p", "t")).resolves.toBe(found);
     expect(closeTarget).toHaveBeenCalledWith("p", "t");
+  });
+
+  // #18406: a held pane's close asks the steer bound at each call, and none is no evidence.
+  it("asks the steer bound at each call whether nothing runs under an id", () => {
+    const { state, host } = mutableHost();
+    const steer = createSessionServerDeps(fakeSource(), host, {
+      sessionId: "s",
+      role: ROLE,
+      relay: { ...RELAY, global: true },
+    }).globalSteer!;
+
+    expect(steer.noProcess("t")).toBe(false);
+
+    const noProcess = vi.fn(() => true);
+    state.binding = {
+      control: {} as AssistantControlBinding["control"],
+      sessionProject: () => null,
+      steer: { noProcess } as never,
+    };
+    expect(steer.noProcess("t")).toBe(true);
+    expect(noProcess).toHaveBeenCalledWith("t");
+    noProcess.mockReturnValue(false);
+    expect(steer.noProcess("t")).toBe(false);
   });
 
   // #16750: the close's question goes to the Shell inside the call's own wait.
@@ -946,6 +1028,27 @@ describe("createSessionServerDeps", () => {
     );
   });
 
+  // #18528: a terminal write names the session that asked, by the name its
+  // owned writes in main go by.
+  it("names the session on a dispatch that writes to a terminal, and on no other", async () => {
+    const deps = fakeSource();
+    (deps.sessionStore as { resourceOwnership?: unknown }).resourceOwnership = {
+      ownerOf: (sessionId: string) => `owner:${sessionId}`,
+    };
+    const sessionDeps = createSessionServerDeps(deps, mutableHost().host, {
+      sessionId: "x",
+      role: ROLE,
+    });
+    const args = { terminalId: "t1", command: "go" };
+
+    await sessionDeps.dispatchAction("terminal.sendCommand", args, false);
+    await sessionDeps.dispatchAction("terminal.list", {}, false);
+
+    const calls = vi.mocked(deps.dispatchAction).mock.calls as unknown[][];
+    expect(calls[0]?.[6]).toEqual({ inputPrincipal: assistantInputPrincipal("owner:x") });
+    expect(calls[1]).toHaveLength(5);
+  });
+
   // #17036: main's own actions.list walk asks a local view for one large page,
   // and only on the routes that reach one.
   describe("main's own actions.list walk", () => {
@@ -1042,7 +1145,8 @@ describe("createSessionServerDeps", () => {
       });
 
       const sent = (dispatchActionForWebContents.mock.calls[1] as unknown[])[6] as
-        Record<string, unknown> | undefined;
+        | Record<string, unknown>
+        | undefined;
       expect(sent?.delegationOffer).toBeUndefined();
     });
 

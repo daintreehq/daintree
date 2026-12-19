@@ -16,6 +16,11 @@ vi.mock("@/store/createWorktreeStore", () => ({
 }));
 
 import { registerWorktreeQueryActions } from "../worktreeQueryActions";
+import { WorktreeListResultSchema } from "../schemas";
+import { UnactionableTargetError } from "../../unactionableTarget";
+import type { ActionContext } from "@shared/types/actions";
+
+const NO_CONTEXT: ActionContext = {};
 
 type ActionFactory = () => AnyActionDefinition;
 
@@ -64,6 +69,80 @@ describe("worktree.list result shape", () => {
     const result = await definition.run(undefined as never, {} as never);
 
     expect(definition.resultSchema?.safeParse(result).success).toBe(true);
+  });
+
+  it("answers with no arguments as before, plus the paging fields", async () => {
+    const definition = getDefinition(
+      "worktree.list",
+      [
+        { id: "wt-2", path: "/repo-wt/b", branch: "b", isMainWorktree: false },
+        { id: "wt-1", path: "/repo", branch: "main", isMainWorktree: true },
+      ],
+      "wt-2"
+    );
+
+    expect(definition.argsSchema?.safeParse(undefined).success).toBe(true);
+    const parsed = WorktreeListResultSchema.parse(await definition.run(undefined, NO_CONTEXT));
+
+    expect(parsed).toMatchObject({
+      worktrees: [
+        { id: "wt-1", isMain: true, isActive: false },
+        { id: "wt-2", branch: "b", isActive: true },
+      ],
+      total: 2,
+      hasMore: false,
+      nextOffset: null,
+      restarted: false,
+    });
+  });
+
+  it("continues from a page it handed back", async () => {
+    const worktrees = Array.from({ length: 3 }, (_, i) => ({
+      id: `wt-${i}`,
+      path: `/repo-wt/${i}`,
+      branch: `b-${i}`,
+      isMainWorktree: false,
+    }));
+    const definition = getDefinition("worktree.list", worktrees);
+    expect(definition.resultSchema).toBe(WorktreeListResultSchema);
+
+    const first = WorktreeListResultSchema.parse(await definition.run({ limit: 2 }, NO_CONTEXT));
+    expect(first.worktrees.map((w) => w.id)).toEqual(["wt-0", "wt-1"]);
+
+    const args: unknown = definition.argsSchema!.parse({
+      offset: first.nextOffset,
+      setFingerprint: first.setFingerprint,
+    });
+    const second = WorktreeListResultSchema.parse(await definition.run(args, NO_CONTEXT));
+    expect(second).toMatchObject({ worktrees: [{ id: "wt-2" }], nextOffset: null });
+  });
+
+  it("keeps an oversized row's omissions through its result schema", async () => {
+    const definition = getDefinition("worktree.list", [
+      {
+        id: "wt-big",
+        path: "/repo-wt/big",
+        branch: "big",
+        isMainWorktree: false,
+        linked: { pr: { ref: { number: 7 }, title: "t".repeat(60_000), url: "https://pr/7" } },
+      },
+    ]);
+
+    // Parsed as dispatch parses it, which strips any key the schema does not declare.
+    const page = WorktreeListResultSchema.parse(await definition.run(undefined, NO_CONTEXT));
+
+    expect(page.worktrees[0]).toMatchObject({ id: "wt-big", prTitle: null, prNumber: 7 });
+    expect(page.worktrees[0]!.omittedFields).toEqual(["prTitle"]);
+  });
+
+  it("refuses a worktree too large to list as unactionable, not as worth retrying", async () => {
+    const definition = getDefinition("worktree.list", [
+      { id: "wt-huge", path: "/p".repeat(30_000), branch: "huge", isMainWorktree: false },
+    ]);
+
+    await expect(definition.run(undefined, NO_CONTEXT)).rejects.toBeInstanceOf(
+      UnactionableTargetError
+    );
   });
 });
 

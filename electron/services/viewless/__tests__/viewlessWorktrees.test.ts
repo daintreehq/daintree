@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../../../ipc/channels.js";
 import { DEV_PREVIEW_METHOD_CHANNELS } from "../../../ipc/handlers/devPreview.preload.js";
 import { WORKTREE_BRANCH_KEPT_MARKER } from "../../../../shared/utils/worktreeSummary.js";
@@ -50,7 +50,100 @@ describe("worktree.list with no frontend", () => {
 
     const result = await executeViewlessAction(request("worktree.list", undefined), deps);
 
-    expect(result).toEqual({ ok: true, result: { worktrees: [] } });
+    expect(result).toMatchObject({
+      ok: true,
+      result: {
+        worktrees: [],
+        total: 0,
+        hasMore: false,
+        nextOffset: null,
+        restarted: false,
+      },
+    });
+  });
+
+  it("pages and filters the host's worktrees as a view does (#18463)", async () => {
+    const worktrees = [FEATURE, makeWorktree()];
+    const { deps } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) }, { worktrees });
+
+    const first = await executeViewlessAction(request("worktree.list", { limit: 1 }), deps);
+    expect(first).toMatchObject({
+      ok: true,
+      // Main first whatever order the host listed them in, so offsets match a view's.
+      result: { worktrees: [{ id: "/repo" }], total: 2, nextOffset: 1 },
+    });
+    const { setFingerprint } = (first as { result: { setFingerprint: string } }).result;
+    const second = await executeViewlessAction(
+      request("worktree.list", { limit: 1, offset: 1, setFingerprint }),
+      deps
+    );
+    expect(second).toMatchObject({
+      ok: true,
+      result: {
+        worktrees: [{ id: "/repo-wt/feature" }],
+        nextOffset: null,
+        restarted: false,
+      },
+    });
+
+    const filtered = await executeViewlessAction(
+      request("worktree.list", { branch: "feature" }),
+      deps
+    );
+    expect(filtered).toMatchObject({
+      ok: true,
+      result: { worktrees: [{ id: "/repo-wt/feature" }], total: 1 },
+    });
+  });
+
+  it("fails a filtered or continued read the host could not answer, rather than claim none", async () => {
+    const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+    invoke.mockRejectedValue(new Error("workspace host down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      const filtered = await executeViewlessAction(
+        request("worktree.list", { branch: "feature" }),
+        deps
+      );
+      expect(filtered).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+      // The host's own error text can name another project's path.
+      expect(JSON.stringify(filtered)).not.toContain("workspace host down");
+      const continued = await executeViewlessAction(
+        request("worktree.list", { offset: 2, setFingerprint: "f" }),
+        deps
+      );
+      expect(continued).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+      // A plain listing keeps answering, as it always has.
+      const plain = await executeViewlessAction(request("worktree.list", undefined), deps);
+      expect(plain).toMatchObject({ ok: true, result: { worktrees: [], total: 0 } });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("reads a host that never became ready as unknown, not as no worktrees", async () => {
+    const { deps, invoke } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+    invoke.mockResolvedValue({ worktrees: [], gitBacked: null });
+
+    const filtered = await executeViewlessAction(
+      request("worktree.list", { branch: "feature" }),
+      deps
+    );
+    expect(filtered).toMatchObject({ ok: false, error: { code: "EXECUTION_ERROR" } });
+    const plain = await executeViewlessAction(request("worktree.list", undefined), deps);
+    expect(plain).toMatchObject({ ok: true, result: { worktrees: [], total: 0 } });
+  });
+
+  it("refuses a continuation without its fingerprint", async () => {
+    const { deps } = makeDeps({ getWorkspaceHosts: () => makeHosts(false) });
+
+    const result = await executeViewlessAction(request("worktree.list", { offset: 3 }), deps);
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
   });
 });
 

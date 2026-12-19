@@ -83,6 +83,19 @@ export interface ManagedTerminal {
   agentState?: AgentState;
   agentStateSubscribers: Set<AgentStateCallback>;
   fitAddon: FitAddon;
+  /**
+   * Whether this pane renders with WebGL when it's on screen, so its grid is
+   * counted in that renderer's cell whichever one is attached now
+   * (terminalGridMetrics). Absent, the grid follows the live renderer.
+   */
+  rendersWithWebGLWhenShown?: () => boolean;
+  /**
+   * The cell this pane's grid is counted in changed since it was last
+   * measured, so no pixel dedup may skip the next measurement.
+   */
+  gridCellDirty?: boolean;
+  /** Whether the pane's last measurement counted WebGL cells. */
+  measuredForWebGL?: boolean;
   serializeAddon: SerializeAddon;
   imageAddon: ImageAddon | null;
   searchAddon: SearchAddon | null;
@@ -153,6 +166,14 @@ export interface ManagedTerminal {
   // view the renderer has of the backend grid — everything else here describes
   // xterm's side.
   lastPtyResizeResult?: TerminalResizeResult;
+  /**
+   * Whether `lastPtyResizeResult` answers the last grid this renderer sent:
+   * false from a send or an invalidation until the next reply.
+   */
+  ptyReplyCurrent?: boolean;
+  /** The PTY/xterm split the watchdog is repairing, and how often it has tried. */
+  gridSplitRepairSignature?: string;
+  gridSplitRepairAttempts?: number;
   // Divergence episodes seen between the applied PTY grid and xterm's grid.
   // Counts episodes, not watchdog ticks: it advances only when the divergence
   // signature changes, so it stays in step with what was logged.

@@ -43,6 +43,8 @@ export const CHANNEL_LEASE_POLICY = {
   "agent-cli-copies:choose": "free",
   "agent-cli-copies:list": "free",
   "agent-cli-copies:reset": "free",
+  "cli-availability:changed": "free",
+  "cli-availability:snapshot": "free",
   "agent-capabilities:get-agent-ids": "free",
   "agent-capabilities:get-agent-metadata": "free",
   "agent-capabilities:get-ccr-presets": "free",
@@ -379,6 +381,10 @@ export const CHANNEL_LEASE_POLICY = {
   "help:list-kept-conversations": "free",
   "help:forget-kept-conversation": "driver",
   "help:kept-conversation-forgotten": "free",
+  "help:list-kept-preferences": "free",
+  // A project's change what its Assistant reads at launch (#18415); the
+  // global scope names no project and is host-wide, like `agent-settings:set`.
+  "help:edit-kept-preference": "driver",
   "help:get-keep-running": "free",
   "help:set-keep-running": "driver",
   "help:get-folder-path": "free",
@@ -410,7 +416,10 @@ export const CHANNEL_LEASE_POLICY = {
   "help:peek-pending-hibernation": "free",
   "help:provision-session": "driver",
   "help:report-panel-open": "free",
-  "help:restore-pending-hibernation": "driver",
+  // A view letting go of its own claim, which main checks is that view's: it
+  // takes nothing from anyone, and a view that lost the lease must still be
+  // able to, or the claim holds the lane against the new driver (#14981).
+  "help:restore-pending-hibernation": "free",
   "help:revoke-session": "driver",
   "help:take-pending-hibernation": "driver",
   "help:unmark-terminal": "free",
@@ -424,6 +433,12 @@ export const CHANNEL_LEASE_POLICY = {
   "idle-terminal:get-config": "free",
   "idle-terminal:notify": "free",
   "idle-terminal:update-config": "free",
+  // Host-wide settings, like `agent-settings:set` (#18446).
+  "inference-endpoints:changed": "free",
+  "inference-endpoints:create": "free",
+  "inference-endpoints:list": "free",
+  "inference-endpoints:remove": "free",
+  "inference-endpoints:update": "free",
   "issue:detected": "free",
   "issue:not-found": "free",
   "keep-awake:get-state": "free",
@@ -1025,12 +1040,12 @@ export const CHANNEL_LEASE_TARGETS = {
   "help:adopt-detached-session": PROJECT_ARG,
   "help:discard-conversation": PROJECT_ARG,
   "help:forget-kept-conversation": PROJECT_ARG,
+  "help:edit-kept-preference": [{ from: "project", at: [1], optional: true }],
   "help:set-keep-running": PROJECT_ARG,
   "help:provision-session": [
     { from: "project", at: [0, "projectId"] },
     { from: "path", at: [0, "projectPath"] },
   ],
-  "help:restore-pending-hibernation": PROJECT_ARG,
   "help:revoke-session": [{ from: "help-session", at: [0] }],
   "help:take-pending-hibernation": PROJECT_ARG,
   "idle-terminal:close-project": PROJECT_ARG,

@@ -417,6 +417,8 @@ export function startMcpServerOnce(registry: WindowRegistry): Promise<void> {
       helpSessionService.setConversationOwnershipListener(
         conversationOwnershipFor(mcpServerService)
       );
+      // And whose lane holds each pane, for an Assistant's listing (#18407).
+      mcpServerService.setAssistantLaneReader(helpSessionService);
       // Before the first session, so none opens without what keeps assistants
       // out of its reach (#13496).
       await helpSessionService.ensureAssistantControl();

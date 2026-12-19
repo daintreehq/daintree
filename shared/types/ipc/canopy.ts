@@ -16,7 +16,13 @@ import type { WorktreeLocalWork } from "../worktreeLocalWork.js";
 
 /** The screen's current state, as the classifier read it. */
 export type CanopyCategory =
-  "approval" | "question" | "finished" | "error" | "working" | "running" | "idle";
+  | "approval"
+  | "question"
+  | "finished"
+  | "error"
+  | "working"
+  | "running"
+  | "idle";
 
 export const CANOPY_CATEGORIES: readonly CanopyCategory[] = [
   "approval",
@@ -652,6 +658,25 @@ export interface CanopyScreenSearchTarget extends CanopyTarget {
 /** A run a bulk action names, in the incarnation the panel listed. */
 export interface CanopyRunTarget extends CanopyTarget {
   runId: string;
+  /**
+   * For a bulk trash of runs the global Assistant handed over (#18494): what
+   * its input box had taken when the person reviewed it. The run goes only if
+   * its host records the same now, and it isn't working, asking or sending.
+   */
+  unchanged?: CanopyInputMark;
+}
+
+/**
+ * When input last went into a terminal, and its agent state last changed, as
+ * its host recorded them (#18494): anything that could have put text in its
+ * input box, and anything its agent could have taken as a prompt. Held against
+ * a later record, a paste or a send its screen can't show still counts.
+ * Absent fields were never recorded.
+ */
+export interface CanopyInputMark {
+  typedAt?: number;
+  promptAt?: number;
+  stateAt?: number;
 }
 
 /**
@@ -661,6 +686,25 @@ export interface CanopyRunTarget extends CanopyTarget {
 export interface CanopyInputLineReading {
   runId: string;
   state: TerminalInputLineState;
+  /** Its input as its host recorded it when read (#18494); absent when the run wasn't read. */
+  mark?: CanopyInputMark;
+}
+
+/** One run a Trash review names: an agent terminal on this machine, in one incarnation. */
+export interface CanopyTrashReviewRun {
+  workspaceId: string;
+  runId: string;
+  spawnedAt: number;
+}
+
+/**
+ * Runs the global Assistant handed to the person's Trash review (#18494),
+ * shown with nothing ticked. A later request replaces one not yet shown.
+ */
+export interface CanopyTrashReviewRequest {
+  /** Unique for the app's run, so a request is shown once. */
+  id: number;
+  runs: CanopyTrashReviewRun[];
 }
 
 /**
@@ -674,7 +718,8 @@ export interface CanopyWorktreeReading {
 
 /** One run of a bulk trash: the receipt Undo takes back, or why that run alone was not trashed. */
 export type CanopyTrashOutcome =
-  { runId: string; receipt: number } | { runId: string; error: string };
+  | { runId: string; receipt: number }
+  | { runId: string; error: string };
 
 /** One receipt of a bulk Undo: put back, or why that one was not. */
 export interface CanopyUntrashOutcome {

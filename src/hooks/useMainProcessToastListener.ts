@@ -1,12 +1,19 @@
 import { useEffect } from "react";
-import { notify } from "@/lib/notify";
+import { notify, type CoalesceOptions } from "@/lib/notify";
+import { pluralize } from "@/lib/pluralize";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { ClientAppError } from "@/utils/clientAppError";
 import type { MainProcessToastPayload } from "@shared/types/ipc/maps";
 import { useDistributionStore } from "@/store/distributionStore";
 import { actionService } from "@/services/ActionService";
+import { useUIStore } from "@/store/uiStore";
+import { useToolbarPreferencesStore } from "@/store/toolbarPreferencesStore";
 import type { NotificationAction } from "@/store/notificationStore";
 import type { ActionId } from "@shared/types/actions";
+import {
+  globalAssistantSessionNumber,
+  isGlobalAssistantSlot,
+} from "@shared/config/globalAssistantSessions";
 
 const TRUSTED_EXTERNAL_HOST = "daintree.org";
 
@@ -128,6 +135,64 @@ function toAgentCliCopiesAction(agentId: string): NotificationAction {
   };
 }
 
+/**
+ * A main-process group as `notify()`'s coalesce, which takes callbacks main
+ * can't send. Keys are namespaced so a main group never joins a renderer burst.
+ * The grouped toast opens the Notification Center, where each toast kept its
+ * own row and button.
+ */
+function toGroupCoalesce(group: NonNullable<MainProcessToastPayload["group"]>): CoalesceOptions {
+  return {
+    key: `main-toast:${group.key}`,
+    buildTitle: () => group.title,
+    buildMessage: (count) => pluralize(count, group.singular, group.plural),
+    buildAction: () => ({
+      label: "View all",
+      onClick: () => useUIStore.getState().openNotificationCenter(),
+    }),
+  };
+}
+
+/**
+ * The Notification Center opens from the toolbar bell, which isn't rendered
+ * once unpinned: "View all" would lead nowhere, so a group's toasts stay
+ * separate cards, each with its own button.
+ */
+function canOpenNotificationCenter(): boolean {
+  return (
+    useToolbarPreferencesStore.getState().layout.pinnedButtons["notification-center"] !== false
+  );
+}
+
+/**
+ * The coordinating session stopped at a usage limit (#18510): the offer's
+ * button, an action so the inbox row keeps it once the toast is gone. Null for
+ * an offer that names no two sessions.
+ */
+function toHandCoordinationAction(
+  offer: NonNullable<MainProcessToastPayload["coordinatorHandover"]>
+): NotificationAction | null {
+  const { from, to, fromSession, toSession } = offer;
+  if (!isGlobalAssistantSlot(from) || !isGlobalAssistantSlot(to) || from === to) return null;
+  const sessionId = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 200;
+  if (!sessionId(fromSession) || !sessionId(toSession)) return null;
+  const args = { from, to, fromSession, toSession };
+  return {
+    label: `Hand to Session ${globalAssistantSessionNumber(to)}`,
+    variant: "primary",
+    actionId: "help.handGlobalCoordination",
+    actionArgs: args,
+    onClick: async () => {
+      const result = await actionService.dispatch("help.handGlobalCoordination", args, {
+        source: "user",
+      });
+      if (!result.ok) {
+        console.warn("[MainProcessToast] Couldn't hand coordination over:", result.error);
+      }
+    },
+  };
+}
+
 export function useMainProcessToastListener(): void {
   useEffect(() => {
     if (!window.electron?.notification?.onShowToast) return;
@@ -201,16 +266,25 @@ export function useMainProcessToastListener(): void {
         type: payload.type,
         title: payload.title,
         message: payload.message,
+        ...(payload.inboxMessage !== undefined ? { inboxMessage: payload.inboxMessage } : {}),
+        ...(payload.historyId !== undefined ? { historyId: payload.historyId } : {}),
         duration: payload.duration,
         rateLimitKey: payload.rateLimitKey,
         rateLimitLabel: payload.rateLimitLabel,
         priority: payload.priority,
         action: payload.agentCliCopies
           ? toAgentCliCopiesAction(payload.agentCliCopies.agentId)
-          : action,
+          : payload.coordinatorHandover
+            ? (toHandCoordinationAction(payload.coordinatorHandover) ?? undefined)
+            : action,
         ...(payload.urgent !== undefined ? { urgent: payload.urgent } : {}),
         ...(pluginActions ? { actions: pluginActions, urgent: false } : {}),
         ...(payload.replaceKey !== undefined ? { replaceKey: payload.replaceKey } : {}),
+        ...(payload.group !== undefined &&
+        payload.replaceKey === undefined &&
+        canOpenNotificationCenter()
+          ? { coalesce: toGroupCoalesce(payload.group) }
+          : {}),
         // Where it came from and what it is about (#13818): the inbox row's
         // source, its "Silence <Plugin>" and its Go to source.
         ...(payload.context !== undefined ? { context: payload.context } : {}),

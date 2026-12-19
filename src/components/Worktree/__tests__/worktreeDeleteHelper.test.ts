@@ -277,6 +277,38 @@ describe("restoreClosedTerminals", () => {
     );
   });
 
+  // #18406: its listing then still reports it held and why, so the global Assistant can close it.
+  it("brings a held pane back with how restore held it, and a launched one without", async () => {
+    const restoreProvenance = { at: 5_000, disposition: "held" as const };
+    seed([
+      ptyPanel({
+        id: "held",
+        cwd: "/repo/wt",
+        command: "codex",
+        launchAgentId: "codex",
+        restoreRecovery: { reason: "host-ended-uncleanly" },
+        restoreProvenance,
+      }),
+      ptyPanel({
+        id: "resumed",
+        cwd: "/repo/wt",
+        command: "codex",
+        launchAgentId: "codex",
+        restoreProvenance: { at: 5_000, disposition: "resume" },
+      }),
+    ]);
+
+    await restoreClosedTerminals(captureWorktreeTerminalSnapshot("wt-1"));
+
+    const added = addPanelMock.mock.calls.map(([options]) => options as Record<string, unknown>);
+    expect(added.find((options) => options.requestedId === "held")).toMatchObject({
+      restoreProvenance,
+    });
+    expect(added.find((options) => options.requestedId === "resumed")).not.toHaveProperty(
+      "restoreProvenance"
+    );
+  });
+
   it("brings back what the run was first asked with the terminal (#14592)", async () => {
     const firstPrompt = { text: "Port the parser", via: "launch" as const, at: 1_000 };
     seed([

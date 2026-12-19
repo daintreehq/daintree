@@ -33,8 +33,19 @@ import { agentToolbarPin } from "@shared/types/ipc/agentToolbarPins";
 import { userAgentRegistryClient } from "@/clients/userAgentRegistryClient";
 import { BUILT_IN_AGENT_IDS } from "@shared/config/agentIds";
 import { isAgentToolbarVisible } from "@shared/utils/agentPinned";
-import { buildAvailableAgentListing, listedAgentIds } from "@shared/utils/agentListing";
-import { launchModelRefusal, unknownAgentIdMessage } from "@/utils/agentLaunchValidation";
+import {
+  buildAvailableAgentListing,
+  listedAgentIds,
+  runAvailabilityRecheck,
+  type AvailableAgentRecheck,
+} from "@shared/utils/agentListing";
+import {
+  launchConversationSelectorRefusal,
+  launchModelRefusal,
+  launchPromptFormRefusal,
+  launchPromptModeRefusal,
+  unknownAgentIdMessage,
+} from "@/utils/agentLaunchValidation";
 import { isAgentInstalled } from "@shared/utils/agentAvailability";
 import { hasSystemPromptOverride, resolveSystemPromptArgs } from "@shared/utils/agentSystemPrompt";
 import { UnactionableTargetError } from "@/services/actions/unactionableTarget";
@@ -59,6 +70,7 @@ import { findUnloadedLaunchPreset } from "@shared/utils/agentLaunchPlan";
 import { isPtyPanel, type TerminalSpawnSource } from "@shared/types/panel";
 import {
   AgentListAccountsArgsSchema,
+  AgentListAvailableArgsSchema,
   AgentListModelsArgsSchema,
   AgentListPresetsArgsSchema,
   BookmarkAndCloseArgsSchema,
@@ -121,7 +133,7 @@ async function withReadDeadline<T>(work: Promise<T>, leg: string): Promise<T> {
   }
 }
 
-const readAgentDiscoveryState = async () => {
+const readAgentDiscoveryState = async (recheck?: AvailableAgentRecheck) => {
   // These are the same renderer stores the toolbar reads: this machine's pins
   // (#14702) and the view's host's availability. Fall back to IPC only before
   // they hydrate.
@@ -132,17 +144,25 @@ const readAgentDiscoveryState = async () => {
   const pinsState = useAgentToolbarPinsStore.getState();
   const pins = pinsState.revision >= 0 ? pinsState.pins : (await agentToolbarPinsClient.get()).pins;
   const availabilityStore = useCliAvailabilityStore.getState();
-  const availability = availabilityStore.hasRealData
-    ? availabilityStore.availability
-    : await cliAvailabilityClient.get();
+  // After a failed recheck a cold read would wait on the check it gave up on;
+  // the store's placeholder certifies nothing, as `checkedAt` is still null.
+  const availability =
+    availabilityStore.hasRealData || recheck?.status === "failed"
+      ? availabilityStore.availability
+      : await cliAvailabilityClient.get();
   // `hasRealData` flips true the moment the localStorage cache hydrates, where
-  // absent agents are synthesized as "missing" — only `isInitialized` proves a
-  // live CLI probe has actually completed this session. listAvailable uses this
+  // absent agents are synthesized as "missing" — only `checkedAt` proves this
+  // view holds a check the host published this session. listAvailable uses it
   // so it never certifies a never-probed agent as "missing"; listToolbar keeps
   // reading `availability` directly because it must mirror the live toolbar,
   // which renders from the same hydrating store.
-  const availabilityLive = availabilityStore.isInitialized === true;
-  return { pins, availability, availabilityLive };
+  const checkedAt = availabilityStore.checkedAt;
+  return { pins, availability, checkedAt, details: availabilityStore.details, recheck };
+};
+
+const recheckAvailability = async (): Promise<AvailableAgentRecheck> => {
+  const { useCliAvailabilityStore } = await import("@/store/cliAvailabilityStore");
+  return runAvailabilityRecheck(() => useCliAvailabilityStore.getState().recheck());
 };
 
 /**
@@ -156,16 +176,39 @@ const readAgentDiscoveryState = async () => {
  * leaves its handlers attached, so the leg stays handled after the deadline
  * has already won.
  */
-const readAvailableAgentSources = async () => {
-  const pending = new Set(["agentDiscoveryState", "agentRegistry", "userAgentRegistry"]);
-  const track = <T>(leg: string, work: Promise<T>): Promise<T> =>
-    work.finally(() => pending.delete(leg));
+const readAvailableAgentSources = async (options: { recheck?: boolean } = {}) => {
+  const pending = new Set<string>();
+  const track = <T>(leg: string, work: Promise<T>): Promise<T> => {
+    pending.add(leg);
+    return work.finally(() => pending.delete(leg));
+  };
+  const readRegistries = (after = "") =>
+    Promise.all([
+      track(`agentRegistry${after}`, agentCapabilitiesClient.getRegistry()),
+      track(`userAgentRegistry${after}`, userAgentRegistryClient.get()),
+    ]);
 
-  const sources = Promise.all([
-    track("agentDiscoveryState", readAgentDiscoveryState()),
-    track("agentRegistry", agentCapabilitiesClient.getRegistry()),
-    track("userAgentRegistry", userAgentRegistryClient.get()),
-  ]);
+  const sources = (async () => {
+    if (!options.recheck) {
+      const [discovery, [registry, userRegistry]] = await Promise.all([
+        track("agentDiscoveryState", readAgentDiscoveryState()),
+        readRegistries(),
+      ]);
+      return [discovery, registry, userRegistry] as const;
+    }
+    // Read alongside the recheck, so one that runs out of time still leaves
+    // the deadline room to answer with `recheckError`. It lists the registry as
+    // of the call. The check the recheck waits for starts after the call, so it
+    // probed every agent listed; one removed meanwhile is named in `recheckError`.
+    const registries = readRegistries();
+    void registries.catch(() => {});
+    const recheck = await track("recheck", recheckAvailability());
+    const [discovery, [registry, userRegistry]] = await Promise.all([
+      track("agentDiscoveryState", readAgentDiscoveryState(recheck)),
+      registries.catch(() => readRegistries(" after the recheck")),
+    ]);
+    return [discovery, registry, userRegistry] as const;
+  })();
 
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -362,7 +405,8 @@ async function runPresetWrite(
 export async function launchAgentShortcut(
   id: string,
   args: unknown,
-  callbacks: ActionCallbacks
+  callbacks: ActionCallbacks,
+  ctx?: ActionContext
 ): Promise<unknown> {
   const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
     location?: "grid" | "dock" | "overlay";
@@ -373,6 +417,7 @@ export async function launchAgentShortcut(
     location,
     spawnedBy,
     focusPolicy,
+    ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
   });
   if (!result) return null;
   return { terminalId: result.terminalId, location: result.location };
@@ -460,6 +505,16 @@ export const agentActionRuns = {
       agentLaunchFlags,
     });
     if (modelRefusal) throw new UnactionableTargetError(modelRefusal);
+    const promptModeRefusal = launchPromptModeRefusal(agentId, { interactive, prompt });
+    if (promptModeRefusal) throw new UnactionableTargetError(promptModeRefusal);
+    const promptFormRefusal = launchPromptFormRefusal(agentId, {
+      interactive,
+      prompt,
+      agentLaunchFlags,
+    });
+    if (promptFormRefusal) throw new UnactionableTargetError(promptFormRefusal);
+    const selectorRefusal = launchConversationSelectorRefusal(agentId, { agentLaunchFlags });
+    if (selectorRefusal) throw new UnactionableTargetError(selectorRefusal);
     // The handback instruction rides the prompt, so there is nothing to attach
     // it to without one — and a blank prompt is dropped by the launcher
     // (#12488).
@@ -521,6 +576,9 @@ export const agentActionRuns = {
     let decline: LaunchDecline | null = null;
     const result = await callbacks.onLaunchAgent(agentId, {
       location,
+      // A person's launch follows a redirect out of a deleted worktree; an
+      // agent's or plugin's never moves the view (#18436).
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
       cwd,
       worktreeId,
       prompt:
@@ -603,7 +661,7 @@ export const agentActionRuns = {
   "agent.palette": async (_args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
     callbacks.onOpenQuickSwitcher();
   },
-  "agent.terminal": async (args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
+  "agent.terminal": async (args: unknown, ctx: ActionContext, callbacks: ActionCallbacks) => {
     const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
       location?: "grid" | "dock" | "overlay";
       spawnedBy?: TerminalSpawnSource;
@@ -613,11 +671,12 @@ export const agentActionRuns = {
       location,
       spawnedBy,
       focusPolicy,
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
     });
     if (!result) return null;
     return { terminalId: result.terminalId, location: result.location };
   },
-  "agent.browser": async (args: unknown, _ctx: ActionContext, callbacks: ActionCallbacks) => {
+  "agent.browser": async (args: unknown, ctx: ActionContext, callbacks: ActionCallbacks) => {
     const { location, spawnedBy, focusPolicy } = (args ?? {}) as {
       location?: "grid" | "dock" | "overlay";
       spawnedBy?: TerminalSpawnSource;
@@ -627,6 +686,7 @@ export const agentActionRuns = {
       location,
       spawnedBy,
       focusPolicy,
+      ...(isForegroundDispatch(ctx?.dispatchSource) && { followRedirect: true }),
     });
     if (!result) return null;
     return { terminalId: result.terminalId, location: result.location };
@@ -1024,16 +1084,10 @@ export const agentActionRuns = {
       }),
     };
   },
-  "agent.listAvailable": async () => {
-    const [{ pins, availability, availabilityLive }, registry, userRegistry] =
-      await readAvailableAgentSources();
-    return buildAvailableAgentListing({
-      registry,
-      userRegistry,
-      pins,
-      availability,
-      availabilityLive,
-    });
+  "agent.listAvailable": async (args: unknown) => {
+    const recheck = AgentListAvailableArgsSchema.parse(args ?? {})?.recheck === true;
+    const [discovery, registry, userRegistry] = await readAvailableAgentSources({ recheck });
+    return buildAvailableAgentListing({ ...discovery, registry, userRegistry });
   },
   "agent.listPresets": async (args: unknown, ctx: ActionContext) => {
     const { agentId, projectId: requestedProjectId } = AgentListPresetsArgsSchema.parse(args ?? {});

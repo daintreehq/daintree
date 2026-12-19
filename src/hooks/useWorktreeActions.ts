@@ -32,7 +32,10 @@ export { describeEmptyFileCopy, describeEmptyFolderCopy, formatCopyResultMessage
  * so the compiler — not a convention — is what rules it out (#11735).
  */
 export async function copyContextWithFeedback(
-  worktreeId: string,
+  // Null copies the workspace root of a scratch or a non-git project (#13210);
+  // the caller gates it on the view having no worktree the action could fall
+  // back to instead.
+  worktreeId: string | null,
   source: Extract<ActionSource, "context-menu">,
   options?: {
     modified?: boolean;
@@ -59,25 +62,22 @@ export async function copyContextWithFeedback(
   const store = useNotificationStore.getState();
   const isScopedCopy = Boolean(options?.scopePaths?.length || options?.includePaths?.length);
   const isFileScope = isScopedCopy && options?.scopeKind === "file";
-  const toastId = store.addNotification({
-    type: "info",
-    message: options?.modified
+  const toastId = openCopyProgressToast(
+    options?.modified
       ? "Copying modified files…"
       : isFileScope
         ? "Copying file context…"
         : isScopedCopy
           ? "Copying folder context…"
           : "Copying context…",
-    priority: "high",
-    duration: 0,
-    context: { worktreeId },
-  });
+    worktreeId
+  );
 
   try {
     const result = await actionService.dispatch(
       "worktree.copyTree",
       {
-        worktreeId,
+        ...(worktreeId ? { worktreeId } : {}),
         modified: options?.modified,
         includePaths: options?.includePaths,
         scopePaths: options?.scopePaths,
@@ -130,34 +130,126 @@ export async function copyContextWithFeedback(
       dismissed: false,
     });
   } catch (e) {
-    const message = formatErrorMessage(e, "Failed to copy context to clipboard");
+    failCopyContextToast(toastId, worktreeId, e, "WorktreeCard");
+  }
+}
+
+/** The progress toast a user-started copy updates in place to its result. */
+function openCopyProgressToast(message: string, worktreeId: string | null): string {
+  return useNotificationStore.getState().addNotification({
+    type: "info",
+    message,
+    priority: "high",
+    duration: 0,
+    context: worktreeId ? { worktreeId } : {},
+  });
+}
+
+/**
+ * Turn a copy's progress toast into its failure and record the failure for the
+ * Problems panel, which shows `source` verbatim.
+ */
+function failCopyContextToast(
+  toastId: string,
+  worktreeId: string | null,
+  e: unknown,
+  source: string
+): void {
+  const message = formatErrorMessage(e, "Failed to copy context to clipboard");
+  useNotificationStore.getState().updateNotification(toastId, {
+    type: "error",
+    message: `Copy context failed: ${message}`,
+    duration: 5000,
+    dismissed: false,
+  });
+
+  let errorType: ErrorRecord["type"] = "process";
+  if (message.includes("not available") || message.includes("not installed")) {
+    errorType = "config";
+  } else if (
+    message.includes("permission") ||
+    message.includes("EACCES") ||
+    message.includes("denied")
+  ) {
+    errorType = "filesystem";
+  }
+
+  useErrorStore.getState().addError({
+    type: errorType,
+    message: `Copy context failed: ${message}`,
+    details: e instanceof Error ? e.stack : undefined,
+    source,
+    context: worktreeId ? { worktreeId } : {},
+    retryability: "auto",
+    correlationId: crypto.randomUUID(),
+  });
+}
+
+/**
+ * Re-run a stored option set — the recents rows of the file browser's Copy
+ * context submenu (#11733, #18514) — with the same in-place progress-to-result
+ * toast as {@link copyContextWithFeedback}. The submenu closes on the click, so
+ * this toast is the only sign the clipboard changed, and like that helper it
+ * goes straight to the store: the user just asked for the copy, so quiet hours
+ * must not swallow the answer. The file browser dispatches it as
+ * `"context-menu"`, which the action skips its own announcement for, so the
+ * completion is reported once.
+ *
+ * Routed through `copyTree.generateAndCopyFile`, NOT `worktree.copyTree`: that
+ * action's args schema is flat and narrow (`format`, `modified`,
+ * `includePaths`, `scopePaths`), and Zod object parsing strips unknown keys
+ * without erroring — so a record carrying `filter`, `exclude`, `always`,
+ * `changed`, the size budgets, `withLineNumbers`, `charLimit` or `sort` would
+ * replay as a quietly different copy. `generateAndCopyFile` takes the whole
+ * nested options object and validates every field.
+ *
+ * `options` is passed through verbatim. An empty selection array reads as "no
+ * filter" — i.e. the whole worktree — to the SDK, so the schema rejects those
+ * at the validated boundary; normalizing them here would reintroduce exactly
+ * the fail-open this repo already fixed once.
+ *
+ * The target is the worktree the caller hands over — the one the file browser
+ * shows — rather than `record.worktreeId`. The dedupe key covers options alone,
+ * so a record's `worktreeId` adopts whichever worktree ran it last: it is
+ * provenance, not a stable original target, and may name a worktree that no
+ * longer exists. A null id replays against the workspace root (#13210); the
+ * caller gates that on the view having no worktree the action could inherit.
+ */
+export async function replayCopyTreeWithFeedback(
+  worktreeId: string | null,
+  options: CopyTreeOptions,
+  source: ActionSource,
+  copyTreeRunSource?: CopyTreeRunSource
+): Promise<void> {
+  const store = useNotificationStore.getState();
+  const toastId = openCopyProgressToast("Copying context…", worktreeId);
+
+  try {
+    const result = await actionService.dispatch(
+      "copyTree.generateAndCopyFile",
+      worktreeId ? { worktreeId, options } : { options },
+      { source, copyTreeRunSource }
+    );
+    if (!result.ok) {
+      throw new Error(result.error.message);
+    }
+    const payload = result.result as {
+      fileCount: number;
+      stats?: (CopyTreeBudgetStats & { totalSize?: number }) | null;
+    };
     store.updateNotification(toastId, {
-      type: "error",
-      message: `Copy context failed: ${message}`,
-      duration: 5000,
+      type: "success",
+      title: "Context copied",
+      message: formatCopyResultMessage({
+        fileCount: payload.fileCount,
+        stats: payload.stats,
+        format: options.format,
+      }),
+      duration: 3000,
       dismissed: false,
     });
-
-    let errorType: ErrorRecord["type"] = "process";
-    if (message.includes("not available") || message.includes("not installed")) {
-      errorType = "config";
-    } else if (
-      message.includes("permission") ||
-      message.includes("EACCES") ||
-      message.includes("denied")
-    ) {
-      errorType = "filesystem";
-    }
-
-    useErrorStore.getState().addError({
-      type: errorType,
-      message: `Copy context failed: ${message}`,
-      details: e instanceof Error ? e.stack : undefined,
-      source: "WorktreeCard",
-      context: { worktreeId },
-      retryability: "auto",
-      correlationId: crypto.randomUUID(),
-    });
+  } catch (e) {
+    failCopyContextToast(toastId, worktreeId, e, "File browser");
   }
 }
 
@@ -165,11 +257,6 @@ export interface WorktreeActions {
   /** A null worktree copies the workspace root — a non-git project or scratch (#13210). */
   handleCopyTree: (
     worktree: WorktreeSnapshot | null,
-    copyTreeRunSource?: CopyTreeRunSource
-  ) => Promise<void>;
-  handleCopyTreeWithOptions: (
-    worktree: WorktreeSnapshot | null,
-    options: CopyTreeOptions,
     copyTreeRunSource?: CopyTreeRunSource
   ) => Promise<void>;
   handleOpenEditor: (worktree: WorktreeSnapshot) => void;
@@ -182,12 +269,8 @@ export interface WorktreeActions {
 export function useWorktreeActions(): WorktreeActions {
   const addError = useErrorStore((state) => state.addError);
 
-  // Shared failure path for both copy routes below. Classifying and recording
-  // here rather than at each call site keeps a replayed recent reporting the
-  // same way a full copy does — the user cannot tell the two routes apart, so
-  // neither should the error surface.
   const reportCopyFailure = useCallback(
-    (worktreeId: string | undefined, e: unknown, source = "WorktreeCard"): void => {
+    (worktreeId: string | undefined, e: unknown): void => {
       const message = formatErrorMessage(e, "Failed to copy context to clipboard");
       const details = e instanceof Error ? e.stack : undefined;
 
@@ -206,7 +289,7 @@ export function useWorktreeActions(): WorktreeActions {
         type: errorType,
         message: `Copy context failed: ${message}`,
         details,
-        source,
+        source: "WorktreeCard",
         context: {
           worktreeId,
         },
@@ -238,55 +321,6 @@ export function useWorktreeActions(): WorktreeActions {
         }
       } catch (e) {
         reportCopyFailure(worktree?.id, e);
-      }
-    },
-    [reportCopyFailure]
-  );
-
-  /**
-   * Re-run a stored option set — the toolbar's recents rows (#11733).
-   *
-   * Reported against the toolbar rather than the worktree card, which is the
-   * only surface that reaches this path — the Problems panel shows that source
-   * verbatim, so inheriting the full-copy helper's label would point at a
-   * component the user never touched.
-   *
-   * Routed through `copyTree.generateAndCopyFile`, NOT `worktree.copyTree`:
-   * that action's args schema is flat and narrow (`format`, `modified`,
-   * `includePaths`, `scopePaths`), and Zod object parsing strips unknown keys
-   * without erroring — so a record carrying `filter`, `exclude`, `always`,
-   * `changed`, the size budgets, `withLineNumbers`, `charLimit` or `sort` would
-   * replay as a quietly different copy. `generateAndCopyFile` takes the whole
-   * nested options object and validates every field.
-   *
-   * `options` is passed through verbatim. An empty selection array reads as "no
-   * filter" — i.e. the whole worktree — to the SDK, so the schema rejects those
-   * at the validated boundary; normalizing them here would reintroduce exactly
-   * the fail-open this repo already fixed once.
-   *
-   * The target is the worktree the caller hands over — the active one — rather
-   * than `record.worktreeId`. The dedupe key covers options alone, so a record's
-   * `worktreeId` adopts whichever worktree ran it last: it is provenance, not a
-   * stable original target, and may name a worktree that no longer exists.
-   * With no worktree at all the replay lands on the workspace root (#13210).
-   */
-  const handleCopyTreeWithOptions = useCallback(
-    async (
-      worktree: WorktreeSnapshot | null,
-      options: CopyTreeOptions,
-      copyTreeRunSource?: CopyTreeRunSource
-    ): Promise<void> => {
-      try {
-        const result = await actionService.dispatch(
-          "copyTree.generateAndCopyFile",
-          worktree ? { worktreeId: worktree.id, options } : { options },
-          { source: "user", copyTreeRunSource }
-        );
-        if (!result.ok) {
-          throw new Error(result.error.message);
-        }
-      } catch (e) {
-        reportCopyFailure(worktree?.id, e, "Toolbar");
       }
     },
     [reportCopyFailure]
@@ -362,7 +396,6 @@ export function useWorktreeActions(): WorktreeActions {
   return useMemo(
     () => ({
       handleCopyTree,
-      handleCopyTreeWithOptions,
       handleOpenEditor,
       handleOpenIssue,
       handleOpenPR,
@@ -371,7 +404,6 @@ export function useWorktreeActions(): WorktreeActions {
     }),
     [
       handleCopyTree,
-      handleCopyTreeWithOptions,
       handleOpenEditor,
       handleOpenIssue,
       handleOpenPR,

@@ -2230,6 +2230,14 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
       ],
       note: "Only the format is declared; the registry builds capabilities.launchMcp, pinning any env var name, and lifecycle hands the agent the endpoints its project allows.",
     },
+    inputLine: {
+      mode: "derived-input",
+      consumers: [
+        { file: AGENT_REGISTRY, symbol: "contributionToAgentConfig" },
+        { file: "shared/config/inputLineReaders.ts", symbol: "buildInputLineReader" },
+      ],
+      note: "Only the reader's name is declared; the registry builds inputSuggestion from Daintree's own rule, which the terminal and plugin screen reads both take.",
+    },
     resume: {
       mode: "derived-input",
       consumers: [
@@ -2270,6 +2278,15 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
         { file: PROCESS_DETECTOR_REGISTRIES, symbol: "getAgentCliNames" },
       ],
       note: "Resolved in main (a bare command claims its own name when the list is omitted), stripped of any name two plugin agents claim, then keyed into the pty-host detector's name → agent map, which promotes a plain terminal running that executable (#16469).",
+    },
+    env: {
+      mode: "derived-input",
+      consumers: [
+        { file: AGENT_REGISTRY, symbol: "getPluginAgentLaunchEnv" },
+        { file: "electron/ipc/handlers/terminal/lifecycle.ts", symbol: "pluginLaunchEnv" },
+        { file: "electron/services/pty/terminalSpawn.ts", symbol: "buildTerminalEnv" },
+      ],
+      note: "Kept main-only off the broadcast agent config; its `${settings:…}` templates resolve at spawn and the result lands in the PTY env under every intentional layer, never in argv or a launch carrier (#18449).",
     },
   },
   processTools: {

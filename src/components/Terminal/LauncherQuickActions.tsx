@@ -6,8 +6,7 @@ import { ChoiceCard } from "@/components/ui/card";
 import { KbdChord } from "@/components/ui/Kbd";
 import { useEffectiveCombo, useAriaKeyshortcuts } from "@/hooks/useKeybinding";
 import { actionService } from "@/services/ActionService";
-import { isPanelLimitError } from "@/services/actions/definitions/panelLimitError";
-import { notify } from "@/lib/notify";
+import { openFileBrowserFromUi } from "@/lib/fileBrowserRefusal";
 import { getLaunchOptions, type LaunchOption } from "@/components/TerminalPalette/launchOptions";
 import { useCliAvailabilityStore } from "@/store/cliAvailabilityStore";
 import { useAgentToolbarPinsStore } from "@/store/agentToolbarPinsStore";
@@ -205,37 +204,6 @@ export function LauncherQuickActions() {
     []
   );
 
-  // The only chip whose action can legitimately refuse: it resolves its own
-  // target, and a workspace with nothing to browse makes it throw. `dispatch`
-  // turns that into `ok: false` rather than a rejection, so without this the
-  // press would do nothing at all — the silent failure the throw exists to end.
-  // A function declaration so the retry action can name it.
-  function openFileBrowser() {
-    void actionService
-      .dispatch("worktree.openFileBrowserPanel", undefined, { source: "user" })
-      .then((result) => {
-        if (result.ok) return;
-        // A full grid is the one refusal `addPanel` has already reported, with
-        // an accurate message and the actual recovery. Saying "no folder
-        // resolved" on top of it would name the wrong cause (#11666).
-        if (isPanelLimitError(result.error.message)) return;
-        notify({
-          type: "error",
-          title: "Couldn't open the file browser",
-          // Purpose-written rather than the raw error: both refusals this can
-          // hit ("No folder to browse", a worktree that no longer exists) come
-          // down to the same thing for the user, and the recovery is the same.
-          message: "No folder resolved for this workspace. Select a worktree and try again.",
-          // `uiFeedback` is a passive kind that resolves to `priority: "low"`
-          // (inbox only), which would leave this refusal — and its Retry — with
-          // no visible signal at all.
-          priority: "high",
-          context: { eventKind: "uiFeedback" },
-          action: { label: "Retry", onClick: openFileBrowser },
-        });
-      });
-  }
-
   // Every chip in one line, so the roving tab stop can be indexed.
   const chips: Array<{
     key: string;
@@ -271,7 +239,7 @@ export function LauncherQuickActions() {
       icon: <FolderTree className="h-4 w-4" />,
       label: "Browse files",
       actionId: "worktree.openFileBrowserPanel" as ActionId,
-      onClick: openFileBrowser,
+      onClick: openFileBrowserFromUi,
     },
   ];
 

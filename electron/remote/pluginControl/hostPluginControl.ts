@@ -16,6 +16,7 @@ import {
   interruptLaunchedAgent,
   sendKeysToLaunchedAgent,
   submitToLaunchedAgent,
+  pluginInputWriter,
   validateSendKeysCall,
   type LaunchedAgentPty,
 } from "../../services/plugin/pluginLaunchedAgents.js";
@@ -230,6 +231,7 @@ export function createHostPluginControl(deps: HostPluginControlDeps) {
         args: payload.args,
         confirmed: false,
         source: "plugin",
+        inputWriter: pluginInputWriter(payload.pluginId),
         checkWrite,
       });
       return (
@@ -354,7 +356,7 @@ export function createHostPluginControl(deps: HostPluginControlDeps) {
           let result: PluginAgentInputResult | { status: "sent"; [key: string]: unknown };
           switch (input.op) {
             case "interrupt":
-              result = await interruptLaunchedAgent(pty, terminalId, admitWrite);
+              result = await interruptLaunchedAgent(pty, pluginId, terminalId, admitWrite);
               break;
             case "sendKeys": {
               let keys: ReturnType<typeof validateSendKeysCall>;
@@ -370,11 +372,17 @@ export function createHostPluginControl(deps: HostPluginControlDeps) {
                   reason: formatErrorMessage(error, "Those keys can't be pressed."),
                 };
               }
-              result = await sendKeysToLaunchedAgent(pty, terminalId, keys, admitWrite);
+              result = await sendKeysToLaunchedAgent(pty, pluginId, terminalId, keys, admitWrite);
               break;
             }
             case "submit":
-              result = await submitToLaunchedAgent(pty, terminalId, input.text, admitWrite);
+              result = await submitToLaunchedAgent(
+                pty,
+                pluginId,
+                terminalId,
+                input.text,
+                admitWrite
+              );
               break;
           }
           return result as PluginControlAgentInputAnswer;

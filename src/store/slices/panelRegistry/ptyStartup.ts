@@ -333,9 +333,9 @@ export function enqueuePtyStartup(
         // encoded AppError: its code is not a spawn errno, and the person
         // reads its userMessage, never the wire prefix.
         const appError = isClientAppError(error) ? error : null;
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- error shape from node-pty spawn rejection
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- error shape from node-pty spawn rejection
         const err = error as { code?: string; errno?: number; syscall?: string; path?: string };
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- SpawnError construction from caught IPC error
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SpawnError construction from caught IPC error
         const errnoSpawnError = {
           code: appError ? "UNKNOWN" : (err.code ?? "UNKNOWN"),
           message: appError
@@ -698,6 +698,7 @@ export function enqueuePtyStartup(
               options.conversationStore,
               options.agentSessionId
             ),
+            ...(options.exactResume && options.agentSessionId && { exactResume: true }),
             // Live, for the same reason as `title` above: a move landing while
             // the spawn was queued reaches a pty-host with no record yet and is
             // dropped, so the spawn itself has to carry the current filing.

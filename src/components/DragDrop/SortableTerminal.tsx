@@ -89,7 +89,7 @@ export function SortableTerminal({
   // panel content hosts its own buttons, inputs, and xterm textarea. Strip
   // those props — actual drag initiation happens via drag handles passed
   // through DragHandleProvider, not via focusing the outer container.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const destructured = attributes as unknown as Record<string, unknown>;
   const { role: _role, tabIndex: _tabIndex, ...remainingAttributes } = destructured;
   void _role;

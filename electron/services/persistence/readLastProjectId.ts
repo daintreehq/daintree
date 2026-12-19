@@ -95,7 +95,8 @@ export function readLastActiveProjectIdSync(): string | null {
       const readPointer = (key: string): string | null =>
         (
           sqlite.prepare("SELECT value FROM app_state WHERE key = ?").get(key) as
-            { value: string } | undefined
+            | { value: string }
+            | undefined
         )?.value ?? null;
 
       const projectId = readPointer("currentProjectId");
@@ -157,7 +158,8 @@ export function readLastActiveProjectIdentitySync(
 export function readProjectPathSync(projectId: string): string | null {
   return readProjectRowSync((sqlite) => {
     const row = sqlite.prepare("SELECT path FROM projects WHERE id = ?").get(projectId) as
-      { path: string | null } | undefined;
+      | { path: string | null }
+      | undefined;
     return row?.path || null;
   });
 }

@@ -13,7 +13,6 @@ import {
 import {
   DecisionsIcon,
   FolderTree,
-  Folders,
   History,
   Link,
   Package,
@@ -139,11 +138,6 @@ export const TOOLBAR_BUTTON_METADATA: Partial<Record<AnyToolbarButtonId, Toolbar
     icon: Bell,
     description: "Notification history dropdown",
   },
-  "copy-tree": {
-    label: "Copy context",
-    icon: Folders,
-    description: "Copy project context to clipboard",
-  },
   "command-palette": {
     label: "Command palette",
     icon: SquareMenu,
@@ -176,7 +170,7 @@ export const TOOLBAR_BUTTON_METADATA: Partial<Record<AnyToolbarButtonId, Toolbar
  * dividers in arbitrary positions and could split the agent brand marks.
  *
  * `utilities` trails deliberately. Any built-in a user drags onto the left
- * side — settings, copy-tree — plus every plugin contribution lands there, and
+ * side — settings, resume-sessions — plus every plugin contribution lands there, and
  * calling those "panels" would be a lie. On a normal layout the group is empty
  * and the row reads `[launcher] │ [agents] │ [panels]`.
  *

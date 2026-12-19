@@ -372,12 +372,12 @@ describe("showQuitWarning with attached Shells", () => {
 describe("showUpdateWarning", () => {
   it("names the machines and says the update stays ready", async () => {
     const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
-    const confirmed = await showUpdateWarning(
+    const decision = await showUpdateWarning(
       { activeAgents: 0, awaitingApproval: 0, attachedShells: [{ clientName: "MacBook Pro" }] },
       showMessageBox
     );
     const opts = showMessageBox.mock.calls[0]![0];
-    expect(confirmed).toBe(true);
+    expect(decision).toBe("now");
     expect(opts.detail).toContain("disconnects MacBook Pro");
     expect(opts.detail).toContain("stays ready");
     expect(opts.detail).not.toContain("agent");
@@ -386,9 +386,9 @@ describe("showUpdateWarning", () => {
 
   it("asks about working agents with the same count Quit shows", async () => {
     const showMessageBox = vi.fn().mockResolvedValue({ response: 1 });
-    const confirmed = await showUpdateWarning(agents(2), showMessageBox);
+    const decision = await showUpdateWarning(agents(2), showMessageBox);
     const opts = showMessageBox.mock.calls[0]![0];
-    expect(confirmed).toBe(false);
+    expect(decision).toBe("cancel");
     expect(opts.title).toBe("Agents are working");
     expect(opts.message).toBe("2 agents are currently working");
     expect(opts.detail).toContain("interrupt active agents");
@@ -443,5 +443,88 @@ describe("showUpdateWarning", () => {
     expect(opts.detail).toBe(
       "Restarting to update disconnects 2 machines named MacBook Pro and ends the work they have open on this machine. The update stays ready until you restart."
     );
+  });
+});
+
+describe("showUpdateWarning offering to wait for the agents", () => {
+  it("maps each button to its decision, with waiting the default", async () => {
+    const decisions: string[] = [];
+    for (const response of [0, 1, 2, 7]) {
+      const showMessageBox = vi.fn().mockResolvedValue({ response });
+      decisions.push(await showUpdateWarning(agents(1), showMessageBox, null, { offerWait: true }));
+      const opts = showMessageBox.mock.calls[0]![0];
+      expect(opts.buttons[opts.defaultId]).toBe("Update When Agents Finish");
+      expect(opts.buttons[opts.cancelId]).toBe("Cancel");
+      expect(opts.noLink).toBe(true);
+    }
+    expect(decisions).toEqual(["wait", "now", "cancel", "cancel"]);
+  });
+
+  it("says what the wait waits for, and that restarting now interrupts", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 2 });
+    await showUpdateWarning(agents(2, 1), showMessageBox, null, { offerWait: true });
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(opts.message).toBe("1 agent is working and 1 is waiting for permission");
+    expect(opts.detail).toContain("no agent working or waiting for permission");
+    expect(opts.detail).toContain("Restarting now will interrupt them");
+    expect(opts.detail).toContain("stays ready");
+  });
+
+  it("says the wait also waits for attached machines when there are some", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(
+      { activeAgents: 1, awaitingApproval: 0, attachedShells: [{ clientName: "MacBook Pro" }] },
+      showMessageBox,
+      null,
+      { offerWait: true }
+    );
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(decision).toBe("wait");
+    expect(opts.detail).toContain("disconnects MacBook Pro");
+    expect(opts.detail).toContain("waits until no other machine is attached");
+  });
+
+  it("offers no wait when only machines are attached, since no agent is there to finish", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(
+      { activeAgents: 0, awaitingApproval: 0, attachedShells: [{ clientName: "MacBook Pro" }] },
+      showMessageBox,
+      null,
+      { offerWait: true }
+    );
+    expect(showMessageBox.mock.calls[0]![0].buttons).toEqual(["Restart and Update", "Cancel"]);
+    expect(decision).toBe("now");
+  });
+
+  it("asks again while waiting, offering to keep waiting", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(agents(1), showMessageBox, null, {
+      offerWait: true,
+      waiting: true,
+    });
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(decision).toBe("wait");
+    expect(opts.buttons).toEqual(["Keep Waiting", "Restart and Update", "Cancel"]);
+    expect(opts.detail).toContain("Keep Waiting restarts to update once");
+  });
+
+  it("asks while waiting even once nothing is working, and Cancel stops the wait", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 2 });
+    const decision = await showUpdateWarning(agents(0), showMessageBox, null, {
+      offerWait: true,
+      waiting: true,
+    });
+    const opts = showMessageBox.mock.calls[0]![0];
+    expect(decision).toBe("cancel");
+    expect(opts.message).toBe("No agent is working right now");
+    expect(opts.detail).toContain("Cancel stops waiting");
+    expect(opts.buttons).toEqual(["Keep Waiting", "Restart and Update", "Cancel"]);
+  });
+
+  it("offers no wait when the install can't run unattended", async () => {
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+    const decision = await showUpdateWarning(agents(2), showMessageBox, null, { offerWait: false });
+    expect(showMessageBox.mock.calls[0]![0].buttons).toEqual(["Restart and Update", "Cancel"]);
+    expect(decision).toBe("now");
   });
 });

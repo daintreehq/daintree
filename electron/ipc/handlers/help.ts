@@ -37,6 +37,7 @@ import {
   type PinnedActionContextSnapshot,
 } from "../../../shared/types/ipc/help.js";
 import { getPtyClient } from "../../window/serviceRefs.js";
+import { peekDriveLeaseService } from "../../services/DriveLeaseService.js";
 import {
   ASSISTANT_SLOTS,
   DEFAULT_ASSISTANT_SLOT,
@@ -116,7 +117,7 @@ function handleUnmarkTerminal(terminalId: string): void {
   getAgentAvailabilityStore().unmarkAsHelp(terminalId);
 }
 
-async function handleProvisionSession(
+export async function handleProvisionSession(
   ctx: import("../types.js").IpcContext,
   input: {
     projectId: string;
@@ -132,6 +133,8 @@ async function handleProvisionSession(
     slot?: number;
     /** Refuse rather than displace a session already in that lane. */
     vacantOnly?: boolean;
+    /** The stopped conversation being started over; refused if the lane moved on. */
+    expectKept?: { agentId: string; agentSessionId: string };
   }
 ): Promise<{
   sessionId: string;
@@ -162,7 +165,38 @@ async function handleProvisionSession(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    viewDrives: viewDrivesCheck(input.projectId, ctx.endpoint),
+    ...expectKeptFrom(input.expectKept),
   });
+}
+
+/**
+ * Whether the asking view still drives the project, read later when its
+ * launch stands in another's way (#14981). The lease service is looked up then,
+ * since it can start after the launch was provisioned.
+ */
+export function viewDrivesCheck(
+  projectId: string,
+  endpoint: ClientEndpoint | undefined
+): () => boolean {
+  return () => {
+    const lease = peekDriveLeaseService();
+    return !lease || !endpoint || lease.isDriving(projectId, endpoint);
+  };
+}
+
+/** A well-formed expected conversation, or nothing: a malformed one isn't a guard. */
+function expectKeptFrom(
+  value: unknown
+): { expectKept: { agentId: string; agentSessionId: string } } | Record<string, never> {
+  if (!value || typeof value !== "object") return {};
+  const { agentId, agentSessionId } = value as Record<string, unknown>;
+  return typeof agentId === "string" &&
+    agentId !== "" &&
+    typeof agentSessionId === "string" &&
+    agentSessionId !== ""
+    ? { expectKept: { agentId, agentSessionId } }
+    : {};
 }
 
 /**
@@ -397,7 +431,13 @@ async function adoptForLocalView(
 async function provisionForRemoteView(
   helpSessionService: HelpSessionServiceModule.HelpSessionService,
   endpoint: ClientEndpoint,
-  input: { projectId: string; agentId: string; context?: ActionContext; vacantOnly?: boolean },
+  input: {
+    projectId: string;
+    agentId: string;
+    context?: ActionContext;
+    vacantOnly?: boolean;
+    expectKept?: { agentId: string; agentSessionId: string };
+  },
   slot: number
 ): Promise<HelpSessionServiceModule.ProvisionResult | null> {
   // Loaded on use: the project store reads Electron's paths as it loads.
@@ -423,6 +463,8 @@ async function provisionForRemoteView(
     actionContext: input.context,
     slot,
     vacantOnly: input.vacantOnly === true,
+    viewDrives: viewDrivesCheck(project.id, endpoint),
+    ...expectKeptFrom(input.expectKept),
   });
   // The view closed or moved while this ran: the revoke for that found no
   // session yet, so this one would be left live with nobody to end it.
@@ -650,10 +692,11 @@ async function handleGetStarterPrompts(
   return loadProjectStarterPrompts(projectPath);
 }
 
-async function handleTakePendingHibernation(
+export async function handleTakePendingHibernation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
-  rawSlot?: number
+  rawSlot?: number,
+  rawForToken?: string
 ): Promise<{
   agentId: string;
   agentSessionId: string;
@@ -682,7 +725,14 @@ async function handleTakePendingHibernation(
   // binds the resulting claim to this view so no other can release it (#11477).
   // With lanes the claim is keyed by (slot, claimId, owner), so one view
   // holding claims on several lanes keeps them independent.
-  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
+  // A take for a launch the view already provisioned names its token, tying
+  // the claim to that launch (#14981); main checks the launch is this view's.
+  if (rawForToken !== undefined && (typeof rawForToken !== "string" || !rawForToken)) return null;
+  const forToken = rawForToken;
+  if (forToken === undefined) {
+    return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId);
+  }
+  return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
 }
 
 async function handleRestorePendingHibernation(
@@ -753,6 +803,92 @@ export async function handleListKeptConversations(
   if (!ctx.projectId || ctx.projectId !== projectId) return [];
   const { helpSessionService } = await getHelpSessionService();
   return helpSessionService.listStoppedKeptLanes(projectId);
+}
+
+/**
+ * The preferences the person's Assistants keep (#18415): every project's, and
+ * the project the asking view shows. Settings is where they are read, edited
+ * and removed.
+ */
+export async function handleListKeptPreferences(
+  ctx: import("../types.js").IpcContext,
+  projectId: string | null
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferencesListing> {
+  const store = await import("../../services/AssistantKeptPreferences.js");
+  return readKeptPreferencesListing(store, keptPreferencesProject(ctx, projectId));
+}
+
+function keptPreferencesProject(
+  ctx: import("../types.js").IpcContext,
+  projectId: unknown
+): string | null {
+  if (typeof projectId !== "string" || !projectId || isGlobalAssistantId(projectId)) return null;
+  // Only the project the asking view shows: a stale view never reaches another's.
+  return ctx.projectId === projectId ? projectId : null;
+}
+
+async function readKeptPreferencesListing(
+  store: typeof import("../../services/AssistantKeptPreferences.js"),
+  projectId: string | null
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferencesListing> {
+  const [global, project] = await Promise.all([
+    store.readKeptPreferences({ scope: "global", projectId: null }),
+    projectId === null
+      ? Promise.resolve(null)
+      : store.readKeptPreferences({ scope: "project", projectId }),
+  ]);
+  return { global, project };
+}
+
+/**
+ * The person edited or removed a kept preference in Settings (#18415). The
+ * store is the one source every session is provisioned from, so a removal
+ * here is what every later session sees.
+ */
+export async function handleEditKeptPreference(
+  ctx: import("../types.js").IpcContext,
+  scope: import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceScope,
+  projectId: string | null,
+  edit: import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceEdit
+): Promise<import("../../../shared/types/assistantKeptPreferences.js").KeptPreferenceEditResult> {
+  const invalid = {
+    status: "refused",
+    reason: "invalid",
+    message: "That change can't be made.",
+  } as const;
+  const project = keptPreferencesProject(ctx, projectId);
+  if (scope !== "global" && (scope !== "project" || project === null)) return invalid;
+  if (
+    typeof edit !== "object" ||
+    edit === null ||
+    typeof edit.id !== "string" ||
+    typeof edit.keptAt !== "number" ||
+    (edit.kind !== "delete" && (edit.kind !== "update" || typeof edit.text !== "string"))
+  ) {
+    return invalid;
+  }
+  const store = await import("../../services/AssistantKeptPreferences.js");
+  const bucket = { scope, projectId: scope === "global" ? null : project };
+  try {
+    if (edit.kind === "delete") await store.deleteKeptPreference(bucket, edit.id, edit.keptAt);
+    else await store.updateKeptPreference(bucket, edit.id, edit.text, Date.now(), edit.keptAt);
+  } catch (err) {
+    if (err instanceof store.KeptPreferenceError) {
+      return { status: "refused", reason: err.reason, message: err.message };
+    }
+    logger.warn(`Couldn't edit a kept preference: ${formatErrorMessage(err, "unknown error")}`);
+    return {
+      status: "refused",
+      reason: "error",
+      message: formatErrorMessage(err, "Couldn't save the change."),
+    };
+  }
+  // The change is made: a read that fails now must not report it as refused.
+  try {
+    return { status: "ok", listing: await readKeptPreferencesListing(store, project) };
+  } catch {
+    return { status: "ok", listing: null };
+  }
 }
 
 /**
@@ -1043,6 +1179,12 @@ export const helpNamespace = defineIpcNamespace({
       handleForgetKeptConversation,
       { withContext: true }
     ),
+    listKeptPreferences: op(HELP_METHOD_CHANNELS.listKeptPreferences, handleListKeptPreferences, {
+      withContext: true,
+    }),
+    editKeptPreference: op(HELP_METHOD_CHANNELS.editKeptPreference, handleEditKeptPreference, {
+      withContext: true,
+    }),
     getKeepRunning: op(HELP_METHOD_CHANNELS.getKeepRunning, handleGetKeepRunning, {
       withContext: true,
     }),

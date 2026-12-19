@@ -45,6 +45,7 @@ import type {
   CopyTreeOptions,
 } from "../../types/index.js";
 import type { CopyTreeRunSource } from "../../../shared/types/ipc/copyTreeHistory.js";
+import { DAINTREE_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 
 type CopyTreeFormat = NonNullable<CopyTreeOptions["format"]>;
 
@@ -1075,7 +1076,7 @@ export function registerCopyTreeHandlers(deps: HandlerDependencies): () => void 
     const stop = (error: string, closePaste = true): string => {
       if (closePaste && opened && isAdmittedTerminalAlive()) {
         try {
-          ptyClient.write(terminalId, BRACKETED_PASTE_END, traceId);
+          ptyClient.write(terminalId, BRACKETED_PASTE_END, traceId, undefined, DAINTREE_WRITER);
         } catch {
           // The write that failed first is the error worth reporting.
         }
@@ -1088,7 +1089,7 @@ export function registerCopyTreeHandlers(deps: HandlerDependencies): () => void 
     if (beforeOpen) return beforeOpen.error;
     if (!isAdmittedTerminalAlive()) return TERMINAL_CLOSED;
     try {
-      ptyClient.write(terminalId, BRACKETED_PASTE_START, traceId);
+      ptyClient.write(terminalId, BRACKETED_PASTE_START, traceId, undefined, DAINTREE_WRITER);
       opened = true;
       for (const source of sources) {
         for (let i = 0; i < source.length;) {
@@ -1106,7 +1107,7 @@ export function registerCopyTreeHandlers(deps: HandlerDependencies): () => void 
           const chunk = neutralizeControlCharacters(source.slice(i, end), {
             insideBracketedPaste: true,
           });
-          ptyClient.write(terminalId, chunk, traceId);
+          ptyClient.write(terminalId, chunk, traceId, undefined, DAINTREE_WRITER);
           i = end;
           await new Promise((resolve) => setImmediate(resolve));
         }
@@ -1121,7 +1122,7 @@ export function registerCopyTreeHandlers(deps: HandlerDependencies): () => void 
     if (afterLast) return stop(afterLast.error, afterLast.closePaste);
     if (!isAdmittedTerminalAlive()) return TERMINAL_CLOSED;
     try {
-      ptyClient.write(terminalId, BRACKETED_PASTE_END, traceId);
+      ptyClient.write(terminalId, BRACKETED_PASTE_END, traceId, undefined, DAINTREE_WRITER);
     } catch (error) {
       return `Failed to write context to the terminal: ${formatErrorMessage(error, "unknown error")}`;
     }

@@ -116,7 +116,7 @@ The overall pill has `rounded-[var(--toolbar-pill-radius, 0.5rem)]` corners, giv
 
 ### Toolbar Icon Buttons
 
-To the right are icon buttons for notifications, settings, terminal problems, portal, and copy context. Each is a 32x32 hit target with:
+To the right are icon buttons for notifications, settings and terminal problems. Each is a 32x32 hit target with:
 
 ```css
 .toolbar-icon-button:hover {

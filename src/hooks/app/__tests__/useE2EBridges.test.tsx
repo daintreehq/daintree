@@ -7,7 +7,7 @@ const installE2EActionDispatchBridgeMock = vi.hoisted(() => vi.fn());
 // Sentinel presence-only stub — the test only checks the global is set/cleared,
 // not the shape of the real 16-member NotificationsE2EApi.
 const notificationsE2EApiSentinel = vi.hoisted(
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- deliberate presence-only test sentinel, not a real NotificationsE2EApi
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- deliberate presence-only test sentinel, not a real NotificationsE2EApi
   () => ({}) as NotificationsE2EApi
 );
 // Mirrors the real installE2ENotificationBackdoor(), which sets this global —

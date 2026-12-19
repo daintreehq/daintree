@@ -15,17 +15,22 @@ export type GhCliFailureReason = "cli-not-found" | "cli-timeout" | "cli-failed" 
  * doesn't name it); `accounts` every login gh names there, active included.
  */
 export type GhAccountObservation =
-  { signedIn: false } | { signedIn: true; account: string | null; accounts: string[] };
+  | { signedIn: false }
+  | { signedIn: true; account: string | null; accounts: string[] };
 
 export type GhAccountStatus =
-  ({ ok: true } & GhAccountObservation) | { ok: false; reason: GhCliFailureReason };
+  | ({ ok: true } & GhAccountObservation)
+  | { ok: false; reason: GhCliFailureReason };
 
 /**
  * `token-changed`: the token saved for the host is no longer the one this
  * window saved (replaced or cleared since), or the host stopped being served.
  */
 export type GhSignInFailureReason =
-  GhCliFailureReason | "refused" | "missing-scopes" | "token-changed";
+  | GhCliFailureReason
+  | "refused"
+  | "missing-scopes"
+  | "token-changed";
 
 /**
  * `gh-changed`: gh no longer holds what the person was shown (another

@@ -2,7 +2,17 @@ import type { ActionCallbacks, ActionRegistry } from "../actionTypes";
 import { defineAction } from "../defineAction";
 import type { ActionContext } from "@shared/types/actions";
 import { z } from "zod";
-import { WorktreeSummarySchema, WorktreeSetupStateSchema } from "./schemas";
+import {
+  WorktreeSummarySchema,
+  WorktreeSetupStateSchema,
+  WorktreeListResultSchema,
+} from "./schemas";
+import {
+  buildWorktreeListPage,
+  WorktreeListArgsSchema,
+  WorktreeListRowTooLargeError,
+} from "@shared/utils/worktreeListPage";
+import { UnactionableTargetError } from "../unactionableTarget";
 import { paginate } from "@shared/utils/boundedOutput";
 import { GIT_PAGE_LIMIT_DEFAULT, GIT_PAGE_LIMIT_MAX } from "@shared/config/gitReadLimits";
 import { withWorktreeLocation, requireWorktreePath, requireWorktreeId } from "./locationArgs";
@@ -56,17 +66,26 @@ export function registerWorktreeQueryActions(
     id: "worktree.list",
     title: "List worktrees",
     description:
-      "List every worktree in the active project with its branch, status and linked issue or pull request, to discover worktree ids. Never fails; empty means the project has none.",
+      "List the active project's worktrees with branch, status and linked issue or PR, to find their ids. Paged: go on from `nextOffset` while set; on `restarted`, start over.",
     category: "worktree",
     kind: "query",
     danger: "safe",
     scope: "renderer",
-    resultSchema: z.object({ worktrees: z.array(WorktreeSummarySchema) }),
-    run: async () => {
+    argsSchema: WorktreeListArgsSchema,
+    resultSchema: WorktreeListResultSchema,
+    run: async (args) => {
       const activeWorktreeId = callbacks.getActiveWorktreeId();
-      return {
-        worktrees: callbacks.getWorktrees().map((w) => toWorktreeSummary(w, activeWorktreeId)),
-      };
+      try {
+        return buildWorktreeListPage(
+          callbacks.getWorktrees().map((w) => toWorktreeSummary(w, activeWorktreeId)),
+          args
+        );
+      } catch (err) {
+        if (err instanceof WorktreeListRowTooLargeError) {
+          throw new UnactionableTargetError(err.message);
+        }
+        throw err;
+      }
     },
   }));
 

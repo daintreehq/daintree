@@ -122,7 +122,13 @@ export interface PluginSparklineProps extends PluginRootAttributes {
  * grey for a comparison series such as "previous period".
  */
 export type PluginChartColor =
-  "blue" | "amber" | "indigo" | "orange" | "violet" | "teal" | "neutral";
+  | "blue"
+  | "amber"
+  | "indigo"
+  | "orange"
+  | "violet"
+  | "teal"
+  | "neutral";
 
 /** One series of a `BarChart` or `LineChart`: the row key its values live under. */
 export interface PluginChartSeries {

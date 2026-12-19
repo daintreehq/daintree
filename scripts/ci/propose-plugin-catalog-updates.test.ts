@@ -12,6 +12,7 @@ import {
 } from "../../electron/services/plugin/pluginCatalogSchema.js";
 import { PLUGIN_CATALOG_MAX_BYTES } from "../../shared/config/pluginCatalog.js";
 import { CATALOG_FILE } from "./check-plugin-catalog.js";
+import { formatSource } from "../lib/format-source.mjs";
 import {
   GitHubApiError,
   LABELS,
@@ -263,10 +264,9 @@ describe("catalogWithEntry", () => {
     expect(raw.$comment).toBe("kept");
     expect(raw.entries).toEqual([before[0], before[1], before[2], added]);
     expect(rewriteProblem(before, content, added)).toBeUndefined();
-    const prettier = await import("prettier");
-    const filepath = path.join(repoRoot, CATALOG_FILE);
-    const config = (await prettier.resolveConfig(filepath)) ?? {};
-    expect(await prettier.check(content, { ...config, filepath })).toBe(true);
+    expect(formatSource(path.join(repoRoot, CATALOG_FILE), content)).toBe(content);
+    // Formatted, not just stable: JSON.stringify would put each capability on its own line.
+    expect(content).toContain(`"capabilities": ["fs:user-data-read", "mcp:expose"]`);
   });
 
   it("groups the entry with its plugin rather than appending it", async () => {

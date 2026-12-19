@@ -10,7 +10,9 @@ import { useAnnouncerStore } from "@/store/accessibilityAnnouncerStore";
 import { logWarn } from "@/utils/logger";
 
 export type PluginContextMenuAvailability =
-  { status: "checking" } | { status: "available" } | { status: "unavailable"; reason: string };
+  | { status: "checking" }
+  | { status: "available" }
+  | { status: "unavailable"; reason: string };
 
 const CHECKING: PluginContextMenuAvailability = { status: "checking" };
 const AVAILABLE: PluginContextMenuAvailability = { status: "available" };

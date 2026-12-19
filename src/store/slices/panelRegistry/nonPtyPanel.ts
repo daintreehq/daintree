@@ -89,7 +89,7 @@ export function addNonPtyPanel(
   const extensionStateVersion =
     options.extensionStateVersion ??
     (options.extensionState !== undefined ? kindConfig?.stateVersion : undefined);
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- panel shape is guaranteed by the registered createDefaults factory
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- panel shape is guaranteed by the registered createDefaults factory
   const terminal = {
     id,
     kind: requestedKind,

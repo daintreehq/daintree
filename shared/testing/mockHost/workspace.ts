@@ -9,8 +9,13 @@ import {
   normalizePluginAgentPlacement,
   normalizePluginAllAgentsSnapshot,
 } from "../../utils/pluginAllAgentsSnapshot.js";
+import {
+  normalizePluginProjectAgentsSnapshot,
+  UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT,
+} from "../../utils/pluginProjectAgentsSnapshot.js";
 import { pluginFocusedPanelEquals, toPluginFocusedPanel } from "../../utils/pluginFocusedPanel.js";
 import { toPluginProjectPresence } from "../../utils/pluginProjectPresence.js";
+import { toPluginTerminalInputEvent } from "../../utils/pluginTerminalInput.js";
 import { toPluginTerminalLifecycleEvent } from "../../utils/pluginTerminalLifecycle.js";
 import { isProjectWorkspaceId } from "../../utils/workspaceIds.js";
 import {
@@ -25,10 +30,13 @@ import type {
   PluginWorktreesChange,
   PluginWorktreesResult,
   PluginAgentSnapshot,
+  PluginTerminalInputEvent,
   PluginTerminalLifecycleEvent,
   PluginAgentPane,
   PluginAgentPaneObservation,
   PluginAllAgentsSnapshot,
+  PluginProjectAgentRun,
+  PluginProjectAgentsSnapshot,
   PluginFocusedPanel,
   PluginProjectPresence,
   PluginProjectPresenceState,
@@ -71,6 +79,7 @@ export type WorkspaceMembers = Pick<
   | "runRecipe"
   | "onDidChangeAgentState"
   | "onDidChangeTerminalLifecycle"
+  | "onDidReceiveTerminalInput"
   | "onDidChangeAllAgents"
   | "onDidChangeFocusedPanel"
   | "onDidChangeProjectPresence"
@@ -87,11 +96,13 @@ export type WorkspaceMembers = Pick<
   | "simulateWorktreesResult"
   | "simulateAgentStateChange"
   | "simulateTerminalLifecycleChange"
+  | "simulateTerminalInput"
   | "simulatePanelLifecycleChange"
   | "simulateSystemWake"
   | "simulateAgentsChange"
   | "simulateAgentLaunched"
   | "simulateAllAgentsChange"
+  | "simulateProjectAgentsChange"
   | "simulateFocusedPanelChange"
   | "simulateProjectPresenceChange"
   | "simulateSendToAgentPick"
@@ -226,8 +237,17 @@ export function createWorkspaceFacet(
     placementOptions
   );
   const allAgentsSubs = new Set<(snapshot: PluginAllAgentsSnapshot) => void>();
+  let projectAgents: {
+    coverage: PluginProjectAgentsSnapshot["coverage"];
+    agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+  } =
+    options.projectAgents === undefined
+      ? { coverage: "complete", agents: [] }
+      : options.projectAgents;
   let focusedPanel: PluginFocusedPanel = toPluginFocusedPanel(options.focusedPanel);
-  const focusedPanelSubs = new Set<(focus: PluginFocusedPanel) => void>();
+  const focusedPanelSubs = new Set<
+    (focus: PluginFocusedPanel, observedAt: number | null) => void
+  >();
   let sendToAgentPick: string | null = null;
   const readScreenCalls: ReadScreenRecord[] = [];
   const agentInputCalls: AgentInputRecord[] = [];
@@ -248,6 +268,7 @@ export function createWorkspaceFacet(
 
   let lastAgentSnapshot: PluginAgentSnapshot | null = null;
   const agentStateSubs = new Set<(snapshot: PluginAgentSnapshot) => void>();
+  const terminalInputSubs = new Set<(event: PluginTerminalInputEvent) => void>();
   const terminalLifecycleSubs = new Set<(event: PluginTerminalLifecycleEvent) => void>();
   const panelLifecycleSubs = new Set<(event: PluginPanelLifecycleEvent) => void>();
   const systemWakeSubs = new Set<(event: PluginSystemWakeEvent) => void>();
@@ -441,6 +462,38 @@ export function createWorkspaceFacet(
       async listAll() {
         assertMockCanReadAllAgents("agents.listAll");
         return allAgentsSnapshot;
+      },
+      // Production's gates in its order: `agent:read`, then a project plugin.
+      async snapshot() {
+        if (!capabilities.has("agent:read")) {
+          throw new Error(
+            'PERMISSION_REQUIRED: agents.snapshot requires "agent:read", which is not declared in manifest.capabilities'
+          );
+        }
+        if (mockProjectId === null) {
+          throw new Error(
+            "PERMISSION_REQUIRED: agents.snapshot reads a project plugin's own project; an installed plugin reads every project with agents.listAll"
+          );
+        }
+        // A seed is checked the way main's answer is in a worker: a malformed
+        // one reads as unavailable, a malformed run as a partial answer.
+        const seed = projectAgents as { coverage?: unknown; agents?: unknown } | null;
+        if (seed?.coverage === "unavailable") return UNAVAILABLE_PLUGIN_PROJECT_AGENTS_SNAPSHOT;
+        return normalizePluginProjectAgentsSnapshot({
+          coverage: seed?.coverage,
+          agents: Array.isArray(seed?.agents)
+            ? (seed.agents as unknown[]).map((run) =>
+                typeof run === "object" && run !== null
+                  ? {
+                      ...run,
+                      launchedByThisPlugin: launchedAgents.has(
+                        launchKey((run as { terminalId?: unknown }).terminalId as string, null)
+                      ),
+                    }
+                  : run
+              )
+            : null,
+        });
       },
       // Same order as production: capability, then argument validation, then
       // whether this plugin launched the agent. No consent prompt and no PTY —
@@ -679,6 +732,18 @@ export function createWorkspaceFacet(
       };
       return Promise.resolve(dispose);
     },
+    onDidReceiveTerminalInput(callback) {
+      if (!capabilities.has("terminal:input-provenance")) {
+        throw new Error(
+          `PERMISSION_REQUIRED: onDidReceiveTerminalInput requires "terminal:input-provenance", which is not declared in manifest.capabilities`
+        );
+      }
+      const subscription = (event: PluginTerminalInputEvent) => callback(event);
+      terminalInputSubs.add(subscription);
+      return Promise.resolve(() => {
+        terminalInputSubs.delete(subscription);
+      });
+    },
     onDidChangeAllAgents(callback, subscribeOptions) {
       assertMockCanReadAllAgents("onDidChangeAllAgents");
       subscriptionOptions.push({
@@ -713,15 +778,16 @@ export function createWorkspaceFacet(
       let delivered: PluginFocusedPanel | null = null;
       let disposed = false;
       // A project plugin's simulated focus is taken to be inside its own project.
-      const subscription = (focus: PluginFocusedPanel) => {
+      const subscription = (focus: PluginFocusedPanel, observedAt: number | null) => {
         if (disposed) return;
         if (delivered !== null && pluginFocusedPanelEquals(delivered, focus)) return;
+        const observation = Object.freeze({ initial: delivered === null, observedAt });
         delivered = focus;
         // Logged and swallowed, sync or async, as the host does for a listener.
         const report = (err: unknown) =>
           console.error("[createMockHost] onDidChangeFocusedPanel callback failed:", err);
         try {
-          const result: unknown = callback(focus);
+          const result: unknown = callback(focus, observation);
           if (result instanceof Promise) result.catch(report);
         } catch (err) {
           report(err);
@@ -729,7 +795,8 @@ export function createWorkspaceFacet(
       };
       focusedPanelSubs.add(subscription);
       // The current focus is replayed, asynchronously like production.
-      queueMicrotask(() => subscription(focusedPanel));
+      // The time focus began is unknown to a subscriber that found it there.
+      queueMicrotask(() => subscription(focusedPanel, null));
       const dispose = () => {
         if (disposed) return;
         disposed = true;
@@ -845,6 +912,17 @@ export function createWorkspaceFacet(
       if (mockProjectId !== null && projected.workspaceId !== mockProjectId) return;
       for (const cb of [...terminalLifecycleSubs]) cb(projected);
     },
+    simulateTerminalInput(event) {
+      // As production: an Enter on a dialog is told only to a plugin with `agent:read`.
+      const projected = toPluginTerminalInputEvent(
+        capabilities.has("agent:read") ? event : { ...event, dialogBeforeWrite: undefined }
+      );
+      if (projected === null) {
+        throw new Error("simulateTerminalInput: not a well-formed terminal input event");
+      }
+      if (mockProjectId !== null && projected.workspaceId !== mockProjectId) return;
+      for (const cb of [...terminalInputSubs]) cb(projected);
+    },
     simulatePanelLifecycleChange(event) {
       // Frozen like production delivery, so a plugin that mutates the event
       // fails in tests rather than in the wild.
@@ -868,9 +946,16 @@ export function createWorkspaceFacet(
       allAgentsSnapshot = normalizePluginAllAgentsSnapshot(snapshot, placementOptions);
       for (const cb of [...allAgentsSubs]) cb(allAgentsSnapshot);
     },
-    simulateFocusedPanelChange(focus) {
-      focusedPanel = toPluginFocusedPanel(focus);
-      for (const cb of [...focusedPanelSubs]) cb(focusedPanel);
+    simulateProjectAgentsChange(snapshot) {
+      projectAgents = snapshot;
+    },
+    simulateFocusedPanelChange(focus, observedAt = Date.now()) {
+      const next = toPluginFocusedPanel(focus);
+      // Production's tracker commits nothing for an unchanged focus, so a
+      // pending replay still finds it with no time.
+      if (pluginFocusedPanelEquals(next, focusedPanel)) return;
+      focusedPanel = next;
+      for (const cb of [...focusedPanelSubs]) cb(focusedPanel, observedAt);
     },
     simulateProjectPresenceChange(change) {
       const presence = toPluginProjectPresence(change);

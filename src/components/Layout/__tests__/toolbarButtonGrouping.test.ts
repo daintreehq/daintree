@@ -270,7 +270,7 @@ describe("stepToolbarButton", () => {
   });
 
   it("round-trips: a step down undoes a step up", () => {
-    const right: AnyToolbarButtonId[] = ["copy-tree", "notification-center", "settings"];
+    const right: AnyToolbarButtonId[] = ["resume-sessions", "notification-center", "settings"];
     const up = stepToolbarButton(right, "settings", -1, all)!;
     expect(stepToolbarButton(up, "settings", 1, all)).toEqual(right);
   });

@@ -369,7 +369,8 @@ export class HibernationManager {
    */
   async seedFromMain(
     projectId: string,
-    gen: number
+    gen: number,
+    forToken?: string
   ): Promise<
     { status: "seeded"; claimId: string; mirrored: boolean } | { status: "released" | "empty" }
   > {
@@ -384,7 +385,8 @@ export class HibernationManager {
     try {
       const pending = await window.electron.help.takePendingHibernation(
         projectId,
-        this.host.getSlot()
+        this.host.getSlot(),
+        forToken
       );
       if (!pending) return { status: "empty" };
       claimId = pending.claimId;

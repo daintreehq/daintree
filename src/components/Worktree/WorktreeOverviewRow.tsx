@@ -24,6 +24,7 @@ import {
   ROW_MENU_TARGET_CLASS,
 } from "@/components/ui/paletteRowStyles";
 import { branchTitle, getWorktreeBranchLabel, getWorktreeHeadline } from "@/lib/worktreeHeadline";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 import { useWorktreeFilterStore } from "@/store/worktreeFilterStore";
 import { getPrStateColor, getPrStateGlyph } from "@/lib/prStateGlyph";
 import { getCIStatusVisual } from "@/lib/worktreeCIStatus";
@@ -395,7 +396,9 @@ export function WorktreeOverviewRow({
   const marks = useSessionMarks(worktree.id);
   const pluginStatuses = useWorktreePluginStatuses(worktree.id);
   const customTitle = useWorktreeFilterStore((state) => state.worktreeCustomTitles[worktree.id]);
-  const headline = getWorktreeHeadline(worktree, customTitle);
+  // Main is named for the view's project, as on its sidebar card (#18533).
+  const mainProjectName = useViewProjectName(!!worktree.isMainWorktree);
+  const headline = getWorktreeHeadline(worktree, customTitle, mainProjectName);
   const branchLabel = getWorktreeBranchLabel(worktree);
   // A custom title (#13409) names the row; the glyph below still follows the
   // computed kind, so it keeps saying where the worktree came from.
@@ -404,7 +407,7 @@ export function WorktreeOverviewRow({
     : headline.kind === "issue" || headline.kind === "pr"
       ? (headline.title ?? branchLabel)
       : worktree.isMainWorktree
-        ? worktree.name
+        ? (mainProjectName ?? worktree.name)
         : branchTitle(branchLabel);
   // The sidebar card's headline glyph: the sprout for main, the issue mark for
   // an issue's worktree, the PR glyph for one made from a PR, and the branch

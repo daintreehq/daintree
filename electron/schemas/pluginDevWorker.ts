@@ -42,6 +42,7 @@ const HOST_CALL_METHODS = {
   sendToActiveAgent: true,
   "agents.list": true,
   "agents.listAll": true,
+  "agents.snapshot": true,
   "agents.interrupt": true,
   "agents.sendKeys": true,
   "agents.submit": true,
@@ -157,6 +158,7 @@ const SUBSCRIPTION_KINDS = {
   account: true,
   "agent-state": true,
   "terminal-lifecycle": true,
+  "terminal-input": true,
   "all-agents": true,
   "focused-panel": true,
   "project-presence": true,
@@ -337,7 +339,8 @@ function summarizeIssues(error: z.ZodError): string {
 }
 
 export type WorkerMessageParseResult =
-  { ok: true; message: PluginWorkerToHostMessage } | { ok: false; issues: string };
+  | { ok: true; message: PluginWorkerToHostMessage }
+  | { ok: false; issues: string };
 
 /** Validate one raw message off the worker's port. Never throws. */
 export function parseWorkerToHostMessage(raw: unknown): WorkerMessageParseResult {

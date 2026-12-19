@@ -186,6 +186,28 @@ export const config: AgentConfig = {
       "AIDER_ANTHROPIC_API_KEY",
     ],
   },
+  // An OpenAI-compatible base and key with the model named `openai/<id>`
+  // (aider.chat/docs/llms/openai-compat.html), through the AIDER_ forms of
+  // --openai-api-base and --openai-api-key (aider.chat/docs/config/options.html):
+  // Aider copies those over OPENAI_API_BASE and OPENAI_API_KEY at startup, and
+  // env outranks its .aider.conf.yml. LiteLLM, which makes the request, reads
+  // OPENAI_BASE_URL before OPENAI_API_BASE, so it gets the URL too. Aider has
+  // no Anthropic base URL.
+  inferenceEndpoints: {
+    routes: [
+      {
+        kind: "env",
+        family: "openai-chat",
+        env: {
+          AIDER_OPENAI_API_BASE: { baseUrl: "full" },
+          OPENAI_BASE_URL: { baseUrl: "full" },
+          AIDER_MODEL: { model: "default", prefix: "openai/" },
+        },
+        keyEnv: "AIDER_OPENAI_API_KEY",
+        requiresModel: true,
+      },
+    ],
+  },
   envSuggestions: [
     { key: "AIDER_MODEL", hint: "Default model id (e.g. sonnet, gpt-5, deepseek)" },
     { key: "AIDER_OPENAI_API_KEY", hint: "OpenAI key when not using OPENAI_API_KEY" },

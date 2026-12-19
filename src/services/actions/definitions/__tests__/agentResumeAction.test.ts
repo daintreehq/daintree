@@ -92,7 +92,7 @@ function record(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRecord
 
 function definition(): AnyActionDefinition {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- resume doesn't touch callbacks; a bare stub builds the registry
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- resume doesn't touch callbacks; a bare stub builds the registry
   registerAgentActions(actions, {} as ActionCallbacks);
   const factory = actions.get(RESUME_ID);
   if (!factory) throw new Error(`missing ${RESUME_ID}`);
@@ -315,7 +315,8 @@ describe("agentSessionHistory.resume — launch target", () => {
     });
     await run({ worktreeId: WT_A, sessionId: "sess-1" }, { ...agentCtx, dispatchSource: "user" });
     const showWorktree = resumeMock.mock.calls[0]?.[2]?.showWorktree as
-      ((worktreeId: string) => void) | undefined;
+      | ((worktreeId: string) => void)
+      | undefined;
     showWorktree?.(WT_B);
     expect(selectWorktreeMock).toHaveBeenCalledWith(WT_B, { source: "user" });
     // And again after settling, for a launch this call only joined.

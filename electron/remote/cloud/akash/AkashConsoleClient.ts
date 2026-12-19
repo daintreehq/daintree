@@ -177,7 +177,8 @@ interface RequestOptions {
 
 /** Who a request goes out as: an account, or nobody for the Console's public routes. */
 type Caller =
-  AkashRequestContext | { apiKey?: undefined; projectId?: undefined; signal?: AbortSignal };
+  | AkashRequestContext
+  | { apiKey?: undefined; projectId?: undefined; signal?: AbortSignal };
 
 /**
  * A narrow typed client for the parts of the Akash Console API that Daintree

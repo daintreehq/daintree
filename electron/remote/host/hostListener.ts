@@ -25,6 +25,7 @@ import { Lane } from "../link/frames.js";
 import { ControlKind, type LinkClientInfo } from "../link/messages.js";
 import type { LinkSession } from "../link/session.js";
 import { attachHostPluginAssets, installPluginHost } from "../plugins/install.js";
+import { installGitHubHostRelay } from "../forge/githubHostRelay.js";
 import { installPluginParityHost } from "../plugins/parity/install.js";
 import { installSettingsCopyHost } from "../settingsCopy/install.js";
 import { installSettingsControlHost } from "../settingsControl/install.js";
@@ -395,6 +396,21 @@ async function buildHostListener(
   // the resolver is also what lets the host run actions with no frontend
   // attached: only Host mode does, so a plain local app routes as it always did.
   const lease = getDriveLeaseService();
+  // GitHub requests for a project driven from another machine are made by that
+  // machine's Shell, with its credential, which never comes here (#18513).
+  teardowns.push(
+    installGitHubHostRelay({
+      remoteDriverFor: async (projectPath) => {
+        const { projectStore } = await import("../../services/ProjectStore.js");
+        const project = await projectStore.getProjectByPath(projectPath).catch(() => null);
+        if (!project) return null;
+        const target = lease.getDriveTarget(project.id);
+        return target.kind === "live" && target.endpoint.kind === "remote-view"
+          ? target.endpoint
+          : null;
+      },
+    })
+  );
   // Only the holder changes a project: the channels that do are refused to
   // everyone else, from a link or from this machine's own views, on whichever
   // project the call targets.

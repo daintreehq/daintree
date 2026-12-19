@@ -531,7 +531,7 @@ describe("Canopy's inbox with no dialog and no project", () => {
     const terminal = document.querySelector<HTMLElement>("[data-canopy-terminal]")!;
     fireEvent.keyDown(terminal, { key: "y" });
     xterm.current!.emitData("y");
-    expect(canopy.terminalInput).toHaveBeenCalledWith(7, "y");
+    expect(canopy.terminalInput).toHaveBeenCalledWith(7, "y", false);
 
     const other = shownRun === "first" ? "second" : "first";
     await act(async () => {
@@ -744,7 +744,7 @@ describe("Canopy's inbox with no dialog and no project", () => {
     fireEvent.keyDown(document.querySelector("[data-canopy-terminal]")!, { key: "Escape" });
     xterm.current!.emitData("\x1b");
 
-    expect(canopy.terminalInput).toHaveBeenCalledWith(7, "\x1b");
+    expect(canopy.terminalInput).toHaveBeenCalledWith(7, "\x1b", false);
     expect(window.electron.window.close).not.toHaveBeenCalled();
   });
 

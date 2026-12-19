@@ -740,7 +740,7 @@ Four things that trip up a first plugin:
 
 ## Keep commands one click
 
-Declaring any of `shell:exec`, `git:write`, `fs:project-write`, `fs:user-data-write`, `agent:input`, `agent:invoke` or `agent:register` raises every command the plugin registers to a confirm dialog — so an app that writes its own data files confirms its Open command. So does a read capability (`fs:*-read`, `git:read`, `agent:read`, `terminal:read`) alongside a `network:fetch` with no `scopes.network.allowedUrls`. Narrow it per command with `requires`: `"requires": []` on the ones that only open a panel, the real list on the ones that write or run something. Put it on the `contributes.commands` entry and on the `registerAction` descriptor, which replaces the manifest entry once registered. Give each command two or three `keywords` and a shared `category` so the palette groups them.
+Declaring any of `shell:exec`, `git:write`, `fs:project-write`, `fs:user-data-write`, `agent:input`, `agent:invoke` or `agent:register` raises every command the plugin registers to a confirm dialog — so an app that writes its own data files confirms its Open command. So does a read capability (`fs:*-read`, `git:read`, `agent:read`, `terminal:read`, `terminal:input-provenance`) alongside a `network:fetch` with no `scopes.network.allowedUrls`. Narrow it per command with `requires`: `"requires": []` on the ones that only open a panel, the real list on the ones that write or run something. Put it on the `contributes.commands` entry and on the `registerAction` descriptor, which replaces the manifest entry once registered. Give each command two or three `keywords` and a shared `category` so the palette groups them.
 
 ## What survives what
 

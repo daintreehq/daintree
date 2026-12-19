@@ -31,12 +31,15 @@ interface TerminalObservations {
   lastOutputChangeAt?: number;
   /** The last handback marker seen for a request this terminal held (#12488). */
   lastHandback?: TerminalHandback;
+  /** When the pane last showed a usage-limit banner, until it works again (#18511). */
+  usageLimitObservedAt?: number;
 }
 
 function pickObservations(
   record: {
     lastOutputChangeAt?: number;
     lastHandback?: TerminalHandback;
+    usageLimitObservedAt?: number;
   } | null
 ): TerminalObservations | undefined {
   if (!record) return undefined;
@@ -45,6 +48,9 @@ function pickObservations(
     observations.lastOutputChangeAt = record.lastOutputChangeAt;
   }
   if (record.lastHandback !== undefined) observations.lastHandback = record.lastHandback;
+  if (record.usageLimitObservedAt !== undefined) {
+    observations.usageLimitObservedAt = record.usageLimitObservedAt;
+  }
   return Object.keys(observations).length > 0 ? observations : undefined;
 }
 

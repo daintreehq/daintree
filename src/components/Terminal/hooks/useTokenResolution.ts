@@ -325,6 +325,18 @@ export function useTokenResolution({
   const voiceProjectId = voice?.projectId;
   const isSendingRef = useRef(false);
 
+  // The palette's record of what this composer sent, whichever way it went:
+  // to this pane here, or to each agent of the fleet that took it.
+  const recordSent = useCallback(
+    (authored: string, sentAt?: number) => {
+      if (!historyProjectId) return;
+      useCommandHistoryStore
+        .getState()
+        .recordPrompt(historyProjectId, authored, agentId ?? null, undefined, sentAt);
+    },
+    [historyProjectId, agentId]
+  );
+
   /**
    * Returns whether the text actually reached the terminal. Every bail-out is
    * `false`: callers that only mirror the user's Enter can keep ignoring it,
@@ -428,11 +440,7 @@ export function useTokenResolution({
           }, retract);
         }
         latest.resetHistoryIndex(latest.terminalId, latest.projectId);
-        if (historyProjectId) {
-          useCommandHistoryStore
-            .getState()
-            .recordPrompt(historyProjectId, authored, agentId ?? null);
-        }
+        recordSent(authored);
 
         // The whole composer reset is one decision: if the draft is newer than
         // what went out, collapsing it and closing the completion the user has
@@ -460,10 +468,9 @@ export function useTokenResolution({
     },
     [
       applyEditorValue,
-      agentId,
       cwd,
       expandContext,
-      historyProjectId,
+      recordSent,
       takesDiffNotes,
       terminalId,
       voiceId,
@@ -475,5 +482,5 @@ export function useTokenResolution({
     ]
   );
 
-  return { sendText };
+  return { sendText, recordSent };
 }

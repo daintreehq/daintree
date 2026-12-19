@@ -265,7 +265,7 @@ describe("installTerminalBoundListeners", () => {
     expect(captured.onData).toBeDefined();
     captured.onData!("hello");
 
-    expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "hello");
+    expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "hello", undefined);
     expect(deps.onUserInput).toHaveBeenCalledWith("t1", "hello");
     expect(deps.noteUserInput).toHaveBeenCalledTimes(1);
 
@@ -277,6 +277,35 @@ describe("installTerminalBoundListeners", () => {
     // A focus report, a cursor-position reply and a mouse report are not typing.
     for (const reply of ["\x1b[I", "\x1b[12;4R", "\x1b[<0;10;5M"]) captured.onData!(reply);
     expect(deps.noteUserInput).toHaveBeenCalledTimes(4);
+  });
+
+  // #18528: xterm's internal user-input event is the only thing that tells a
+  // keystroke from what it sends by itself.
+  it("names a person only for data xterm says a user sent", () => {
+    const captured: CapturedCallbacks = { onTitleChangeHandlers: [] };
+    const terminal = makeMockTerminal(captured);
+    let userInput: (() => void) | undefined;
+    const dispose = vi.fn();
+    Object.assign(terminal._core, {
+      coreService: {
+        onUserInput: (listener: () => void) => {
+          userInput = listener;
+          return { dispose };
+        },
+      },
+    });
+    const managed = installOnMock(terminal, makeDeps());
+
+    userInput!();
+    captured.onData!("\r");
+    captured.onData!("\r");
+
+    expect(writeTerminalInputOrFleetMock.mock.calls).toEqual([
+      ["t1", "\r", { source: "person" }],
+      ["t1", "\r", undefined],
+    ]);
+    for (const stop of managed.listeners) stop();
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 
   describe("taking the size back from a Canopy panel (#16333)", () => {
@@ -294,7 +323,7 @@ describe("installTerminalBoundListeners", () => {
       }
       expect(takeCanopySizeMock).not.toHaveBeenCalled();
       // The replies still reach the program: this pane is its only answerer.
-      expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "\x1b[12;4R");
+      expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "\x1b[12;4R", undefined);
 
       // Keys that aren't typing a prompt are still the user's.
       for (const key of ["y", "\x1b", "\x1b[D", "\x03"]) captured.onData!(key);
@@ -438,7 +467,7 @@ describe("installTerminalBoundListeners", () => {
     captured.onData!(emoji[0]!);
     expect(writeTerminalInputOrFleetMock).not.toHaveBeenCalled();
     captured.onData!(emoji[1]!);
-    expect(writeTerminalInputOrFleetMock.mock.calls).toEqual([["t1", emoji]]);
+    expect(writeTerminalInputOrFleetMock.mock.calls).toEqual([["t1", emoji, undefined]]);
     expect(deps.onUserInput).toHaveBeenCalledWith("t1", emoji);
   });
 
@@ -460,7 +489,7 @@ describe("installTerminalBoundListeners", () => {
     managed.isInputLocked = false;
     captured.onData!("x");
 
-    expect(writeTerminalInputOrFleetMock.mock.calls).toEqual([["t1", "x"]]);
+    expect(writeTerminalInputOrFleetMock.mock.calls).toEqual([["t1", "x", undefined]]);
   });
 
   it("fully suppresses onData when input is locked (no fleet write, no user-input notify, no escape clear)", () => {
@@ -527,7 +556,7 @@ describe("installTerminalBoundListeners", () => {
     }
 
     captured.onData!("z");
-    expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "z");
+    expect(writeTerminalInputOrFleetMock).toHaveBeenCalledWith("t1", "z", undefined);
   });
 
   it("holds typing but answers the program's queries under either lock (#14220, #18185)", () => {

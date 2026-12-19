@@ -17,7 +17,8 @@ export interface PreviewEndpoint {
 }
 
 export type ParsePreviewEndpointResult =
-  { ok: true; endpoint: PreviewEndpoint } | { ok: false; message: string };
+  | { ok: true; endpoint: PreviewEndpoint }
+  | { ok: false; message: string };
 
 /**
  * Parse a resource `status` endpoint into something the preview proxy can dial.

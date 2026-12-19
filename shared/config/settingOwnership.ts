@@ -45,7 +45,11 @@ export type SettingEntry = SettingDeclaration | SplitSetting;
  */
 interface SettingStore {
   readonly kind:
-    "electron-store" | "localStorage" | "sessionStorage" | "project-state-file" | "user-folder";
+    | "electron-store"
+    | "localStorage"
+    | "sessionStorage"
+    | "project-state-file"
+    | "user-folder";
   readonly entries: Readonly<Record<string, SettingEntry>>;
 }
 
@@ -132,9 +136,13 @@ export const SETTING_CATALOG = {
       agentSettings: hostGlobalOrProject,
       // The toolbar is this screen's, so which agents it pins is too (#14702).
       agentToolbarPins: device,
+      // Gateways whose keys this host's keychain seals, for its own presets (#18446).
+      inferenceEndpoints: host,
       // Whether this screen shows agent usage, and asks its hosts for it (#17981).
       // A host's own switch decides whether that host reads it at all.
       agentUsageTrackingEnabled: device,
+      // Which readings this screen's sidebar stopped showing, for each machine it shows (#18425).
+      agentUsageSidebarClears: devicePerHost,
       // Which events alert, when they escalate, quiet hours, and how they reach this
       // person are about whoever is at this screen, not the host doing the work. The
       // host still detects the events; a Shell's own choices decide which of them

@@ -32,7 +32,12 @@ import {
   pluginRecipesClient,
 } from "@/clients";
 import { getAgentConfig, getMergedPreset } from "@/config/agents";
-import { isRetiredAgentId } from "@shared/config/agentIds";
+import { isBuiltInAgentId, isRetiredAgentId } from "@shared/config/agentIds";
+import {
+  declaredPromptModeRefusal,
+  promptModeDeclinedMessage,
+  type AgentConfig,
+} from "@shared/config/agentRegistry";
 import {
   generateAgentCommand,
   mintAssignedSessionId,
@@ -175,6 +180,29 @@ export interface RecipeRunOptions {
  * The failure reason for a step an agent's run never started because the
  * dispatch behind it had already timed out (#15648).
  */
+/** How long a recipe step waits on main's plugin-agent catalog before giving up on it. */
+const PLUGIN_AGENT_CATALOG_WAIT_MS = 5_000;
+
+async function readPluginAgentCatalogWithin(
+  ms: number
+): Promise<Record<string, AgentConfig> | null> {
+  const read = window.electron?.plugin?.getAgents();
+  if (!read) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const RECIPE_DISPATCH_EXPIRED_REASON =
   "The request timed out before this terminal could start";
 
@@ -1435,6 +1463,12 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     ).length;
     const requestedSpawnBatch = options?.spawnBatch;
     const launchCliDetails = new Map<string, Promise<AgentCliDetail | undefined>>();
+    // Read once per run, by prompted steps for agents this view hasn't
+    // mirrored. `null` when the read failed or outlasted its budget: main
+    // waits for its catalog with no deadline of its own.
+    let pluginAgentCatalog: Promise<Record<string, AgentConfig> | null> | undefined;
+    const readPluginAgentCatalog = () =>
+      (pluginAgentCatalog ??= readPluginAgentCatalogWithin(PLUGIN_AGENT_CATALOG_WAIT_MS));
     const spawnBatch =
       requestedSpawnBatch &&
       requestedSpawnBatch.size >= ptySpawnCount &&
@@ -1521,6 +1555,30 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const step = resolveRecipeAgentStep(recipe, terminal, agentId, resolvedContext);
             if (!step.ok) throw new Error(step.reason);
             const { initialPrompt } = step;
+            // A recipe launches interactively (#18536). An agent this view has
+            // mirrored is checked as the builder will read it. One it hasn't
+            // yet would reach the builder as positional, so main says how it
+            // takes a prompt; a read that never answers can't vouch for any.
+            if (initialPrompt?.trim()) {
+              let declined: string | undefined;
+              if (agentConfig || isBuiltInAgentId(agentId)) {
+                declined = promptModeDeclinedMessage(agentId, { prompt: initialPrompt });
+              } else {
+                const catalog = await readPluginAgentCatalog();
+                if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
+                if (catalog === null) {
+                  throw new Error(
+                    `Couldn't read how agent '${agentId}' takes a first prompt, so this step wasn't launched. Run the recipe again, or remove the step's prompt.`
+                  );
+                }
+                declined = declaredPromptModeRefusal(
+                  agentId,
+                  { prompt: initialPrompt },
+                  catalog[agentId]?.initialPromptForm
+                );
+              }
+              if (declined) throw new Error(declined);
+            }
             const systemPromptArgs =
               step.systemPromptArgs.length > 0
                 ? step.systemPromptArgs

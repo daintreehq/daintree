@@ -99,10 +99,15 @@ export type HostAcceptResult = { step: "accepted"; deviceId: string } | HostEnro
  * - `failed`: the Host's handler failed (`detail`).
  */
 export type HostCallFailure =
-  "needs-update" | "disconnected" | "outcome-unknown" | "unexpected-answer" | "failed";
+  | "needs-update"
+  | "disconnected"
+  | "outcome-unknown"
+  | "unexpected-answer"
+  | "failed";
 
 export type HostCallOutcome<T> =
-  { ok: true; value: T } | { ok: false; failure: HostCallFailure; detail?: string };
+  | { ok: true; value: T }
+  | { ok: false; failure: HostCallFailure; detail?: string };
 
 /** One Host link session. A new connection is a new link, never this one again. */
 export interface DecisionsHostLink {

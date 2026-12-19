@@ -1,6 +1,7 @@
 import type React from "react";
 import type { PanelLocation, WorktreeState } from "@/types";
 import { getWorktreeHeadline } from "@/lib/worktreeHeadline";
+import { useViewProjectName } from "@/hooks/useViewProjectIdentity";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -17,7 +18,7 @@ import {
   PanelTopClose,
   RotateCcw,
 } from "lucide-react";
-import { FolderGit2 } from "@/components/icons";
+import { FolderGit2, Sprout } from "@/components/icons";
 import { ICON_CLASS, type MenuActionHandler } from "./menuShared";
 
 // Main, the pins and the most recent few: what a hover submenu is good for.
@@ -41,6 +42,7 @@ export function MoveToWorktreeSubmenu({
 }) {
   const submenuWorktrees = worktrees.slice(0, MOVE_TO_WORKTREE_SUBMENU_LIMIT);
   const hasMoreWorktrees = worktrees.length > submenuWorktrees.length;
+  const mainProjectName = useViewProjectName();
   return (
     <ContextMenuSub>
       <ContextMenuSubTrigger>
@@ -59,8 +61,13 @@ export function MoveToWorktreeSubmenu({
               disabled={isCurrent}
               onSelect={() => onAction(`move-to-worktree:${wt.id}`)}
             >
-              <FolderGit2 className={ICON_CLASS} />
-              {getWorktreeHeadline(wt, customTitles[wt.id]).label}
+              {/* Main is named for its project here, which a branch may share. */}
+              {wt.isMainWorktree ? (
+                <Sprout className={ICON_CLASS} />
+              ) : (
+                <FolderGit2 className={ICON_CLASS} />
+              )}
+              {getWorktreeHeadline(wt, customTitles[wt.id], mainProjectName).label}
             </ContextMenuItem>
           );
         })}

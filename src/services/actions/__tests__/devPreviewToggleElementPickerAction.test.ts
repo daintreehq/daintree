@@ -133,6 +133,21 @@ describe("devPreview.toggleElementPicker", () => {
     expect(useDevPreviewToolStore.getState().activeByPanel).toEqual({});
   });
 
+  it("never focuses a browser an agent's call found outside its context's worktree (#18436)", async () => {
+    // A deleted row is selected, so the context names no worktree; the focus
+    // pointer still names a browser a redirected launch opened in main.
+    previewBesideBrowser("http://localhost:5173/", BROWSER, { browser: "wt-main" });
+    expect(await run(undefined, { dispatchSource: "agent" })).toEqual({
+      panelId: BROWSER,
+      active: true,
+    });
+    expect(dispatch).not.toHaveBeenCalledWith("panel.focus", expect.anything(), expect.anything());
+
+    useDevPreviewToolStore.setState({ activeByPanel: {} });
+    await run(undefined, { dispatchSource: "user" });
+    expect(dispatch).toHaveBeenCalledWith("panel.focus", { panelId: BROWSER }, expect.anything());
+  });
+
   it("refuses a focused browser on a page outside the picker's origins, and opens nothing", async () => {
     previewBesideBrowser("https://example.com/", BROWSER);
     await expect(run()).rejects.toThrow("local address");

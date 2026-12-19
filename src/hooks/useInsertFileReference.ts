@@ -46,7 +46,8 @@ export type InsertFileReferenceRefusalReason =
 
 /** A resolved agent, or the reason there isn't one. Never both, never neither. */
 export type InsertTargetResolution =
-  { targetId: string; reason: null } | { targetId: null; reason: InsertFileReferenceRefusalReason };
+  | { targetId: string; reason: null }
+  | { targetId: null; reason: InsertFileReferenceRefusalReason };
 
 function refuse(reason: InsertFileReferenceRefusalReason): InsertTargetResolution {
   return { targetId: null, reason };

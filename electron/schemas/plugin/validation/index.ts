@@ -11,7 +11,7 @@ import {
   validateAgentPermissionBypass,
   validateAgentPromptFormTerminator,
   validateAgentRegistration,
-  validateMcpServerSettingsTokens,
+  validateSettingsTokens,
   validateProcessTools,
 } from "./agents.js";
 import { validateApplication } from "./application.js";
@@ -106,5 +106,5 @@ export function validatePluginManifest(
   validateTourPanelKinds(manifest, ctx, context);
   validateFileEditorViews(manifest, ctx, context);
   validateViews(manifest, ctx, context);
-  validateMcpServerSettingsTokens(manifest, ctx, context);
+  validateSettingsTokens(manifest, ctx, context);
 }

@@ -76,6 +76,7 @@ export function makeFakePlane() {
     fit: vi.fn((): { cols: number; rows: number } | null => null),
     resize: vi.fn((): { cols: number; rows: number } | null => null),
     resetRenderer: vi.fn((): boolean => false),
+    hardRedraw: vi.fn((): Promise<void> => Promise.resolve()),
   };
 }
 

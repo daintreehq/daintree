@@ -48,9 +48,15 @@ export function makePty(
   records: Record<string, ViewlessTerminalRecord> = {},
   screens: Record<string, string> = {}
 ) {
+  /** Runs main tracks with no project, as a spawn placed in none is. */
+  const unplaced = new Map<string, number>();
   return {
     records,
+    unplaced,
     getTerminalProjectId: vi.fn((id: string) => (Object.hasOwn(records, id) ? PROJECT.id : null)),
+    getLiveGeneration: vi.fn((id: string) =>
+      Object.hasOwn(records, id) ? 1 : (unplaced.get(id) ?? null)
+    ),
     getTerminalAsync: vi.fn(
       async (id: string, _submissionToken?: string, _options?: { strict?: boolean }) =>
         Object.hasOwn(records, id) ? (records[id] ?? null) : null
@@ -151,7 +157,8 @@ export function makeDeps(
         resolvedPath: "/usr/local/bin/claude",
         via: "which",
       }),
-      getAvailability: async () => ({ availability: {}, live: true }),
+      getAvailability: async () => ({ availability: {}, checkedAt: 1 }),
+      recheckAvailability: async () => {},
     },
     readTerminalStatus: async () => ({ terminals: [], source: "pty", unavailableFields: [] }),
     hostPlatform: { shellDialect: "posix", tmpDir: "/tmp", totalMemoryBytes: 64 * 1024 ** 3 },

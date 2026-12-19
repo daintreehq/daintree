@@ -339,7 +339,7 @@ describe("PluginArchiveInstallConfirmDialog", () => {
     // field — the dialog must degrade to the fallback tile, not crash.
     enqueue(
       intent({
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- deliberately drops `category` to model a pre-upgrade payload
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- deliberately drops `category` to model a pre-upgrade payload
         manifest: {
           name: "old.build",
           version: "1.0.0",

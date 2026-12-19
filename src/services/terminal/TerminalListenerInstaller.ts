@@ -28,6 +28,8 @@ import {
   paddingPaintEquals,
   type TerminalPaddingPaint,
 } from "./terminalPaddingPaint";
+import type { TerminalInputWriter } from "@shared/types/terminalInputWriter";
+import { trackTypedInput } from "./typedInputWriter";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wheel forwarding for full-screen mouse-reporting TUIs (grok, lazygit, btop).
@@ -879,7 +881,7 @@ export function installTerminalBoundListeners(
       getBracketedPasteMode: () => deps.getBracketedPasteMode(id),
       isDisposed: () => deps.isDisposed(id),
       isInputLocked: () => deps.isInputLocked(id),
-      writeToPty: (termId, data) => terminalClient.write(termId, data),
+      writeToPty: (termId, data, writer) => terminalClient.write(termId, data, writer),
       notifyUserInput: (termId) => deps.notifyUserInput(termId),
       writeSelection: (text) => window.electron.clipboard.writeSelection(text),
       readSelection: () => window.electron.clipboard.readSelection(),
@@ -888,7 +890,9 @@ export function installTerminalBoundListeners(
   }
 
   const joinSurrogatePairs = createSurrogatePairJoiner();
-  const handleInput = (data: string) => {
+  const typedInput = trackTypedInput(terminal);
+  managed.listeners.push(() => typedInput.dispose());
+  const handleInput = (data: string, writer: TerminalInputWriter | undefined) => {
     if (managed.isInputLocked) {
       // A lock holds typing, not the program's own queries (#14220, #18185).
       if (isTerminalReply(data)) terminalClient.writeReply(id, data);
@@ -921,13 +925,14 @@ export function installTerminalBoundListeners(
       // synchronously during that dispatch on the ordinary per-write path.
       wheelReportBatch.push(data);
     } else {
-      writeTerminalInputOrFleet(id, data);
+      writeTerminalInputOrFleet(id, data, writer);
     }
     if (managed.onInput) {
       managed.onInput(data);
     }
   };
   const inputDisposable = terminal.onData((data) => {
+    const writer = typedInput.take();
     // A report on output whose queries the host or another view answers, or
     // on Daintree's own repaint, which asked nothing (#18367).
     const replyTag = managed.parserReplies?.current();
@@ -936,10 +941,10 @@ export function installTerminalBoundListeners(
     // blocked can't surface with whatever is typed after the block lifts.
     if (managed.isInputLocked || isHostSwitchPending()) {
       joinSurrogatePairs.reset();
-      handleInput(data);
+      handleInput(data, writer);
       return;
     }
-    for (const chunk of joinSurrogatePairs.join(data)) handleInput(chunk);
+    for (const chunk of joinSurrogatePairs.join(data)) handleInput(chunk, writer);
   });
   managed.listeners.push(() => inputDisposable.dispose());
 

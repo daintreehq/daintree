@@ -28,6 +28,7 @@ import {
 import { isTerminalVisible } from "@/lib/terminalVisibility";
 import { isAgentTerminal } from "@/utils/terminalType";
 import { isValidPastTimestamp } from "@/utils/timestamps";
+import { getViewProjectName } from "@/hooks/useViewProjectIdentity";
 
 function normalizeSnapshot(snap: WorktreeSnapshot): WorktreeState {
   return {
@@ -173,6 +174,8 @@ export function getVisibleWorktreesForCycling(
   }
 
   const mainWorktree = rawWorktrees.find((w) => w.isMainWorktree) ?? rawWorktrees[0] ?? null;
+  // The sidebar finds main by its project's name too (#18533), so cycling does.
+  const mainProjectName = getViewProjectName();
 
   const filters: FilterState = {
     query,
@@ -184,6 +187,7 @@ export function getVisibleWorktreesForCycling(
     activityFilters,
     devServerFilters,
     customTitles,
+    mainProjectName,
   };
 
   const hasFacetFiltersActive = filterState.hasFacetFilters();
@@ -243,7 +247,10 @@ export function getVisibleWorktreesForCycling(
       : sortedNonMain;
 
   const topPinned: WorktreeState[] = [];
-  if (mainWorktree && matchesWorktreeQuery(mainWorktree, query, customTitles[mainWorktree.id])) {
+  if (
+    mainWorktree &&
+    matchesWorktreeQuery(mainWorktree, query, customTitles[mainWorktree.id], mainProjectName)
+  ) {
     const mainDerived = derivedMetaMap.get(mainWorktree.id) ?? {
       terminalCount: 0,
       hasAgent: false,
@@ -255,15 +262,20 @@ export function getVisibleWorktreesForCycling(
       buckets: EMPTY_WORKTREE_AGENT_BUCKETS,
       chipState: null,
     };
+    // The sidebar's main card takes the quick-state bar like any other card,
+    // so cycling never lands on a card the sidebar's segment is hiding.
+    const mainMatchesQuickState =
+      quickStateFilter === "all" || matchesQuickStateFilter(quickStateFilter, mainDerived);
     if (
-      !hasFacetFiltersActive ||
-      matchesFilters(
-        mainWorktree,
-        filters,
-        mainDerived,
-        mainWorktree.id === activeWorktreeId,
-        devServerSessions
-      )
+      mainMatchesQuickState &&
+      (!hasFacetFiltersActive ||
+        matchesFilters(
+          mainWorktree,
+          filters,
+          mainDerived,
+          mainWorktree.id === activeWorktreeId,
+          devServerSessions
+        ))
     ) {
       topPinned.push(mainWorktree);
     }

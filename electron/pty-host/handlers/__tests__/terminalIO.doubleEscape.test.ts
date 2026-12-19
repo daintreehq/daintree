@@ -23,8 +23,8 @@ describe("batch-double-escape", () => {
     } as unknown as HostContext)["batch-double-escape"]!;
     return {
       ptyManager,
-      escape: (inputOwner?: unknown) =>
-        handler({ type: "batch-double-escape", ids: ["t1"], inputOwner } as never),
+      escape: (inputOwner?: unknown, writer?: unknown) =>
+        handler({ type: "batch-double-escape", ids: ["t1"], inputOwner, writer } as never),
       restart: () => {
         spawnedAt = 200;
       },
@@ -34,13 +34,13 @@ describe("batch-double-escape", () => {
   it("writes the second Escape to the spawn the first went to, after the gap", () => {
     const { ptyManager, escape } = setup();
     escape();
-    expect(ptyManager.write.mock.calls).toEqual([["t1", "\x1b", undefined, undefined]]);
+    expect(ptyManager.write.mock.calls).toEqual([["t1", "\x1b", undefined, undefined, undefined]]);
     vi.advanceTimersByTime(49);
     expect(ptyManager.write).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(ptyManager.write.mock.calls).toEqual([
-      ["t1", "\x1b", undefined, undefined],
-      ["t1", "\x1b", undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
     ]);
   });
 
@@ -54,13 +54,21 @@ describe("batch-double-escape", () => {
     escape(7);
     vi.advanceTimersByTime(50);
     expect(ptyManager.write.mock.calls).toEqual([
-      ["t1", "\x1b", undefined, "principal-a"],
-      ["t1", "\x1b", undefined, "principal-a"],
-      ["t1", "\x1b", undefined, "principal-b"],
-      ["t1", "\x1b", undefined, "principal-b"],
-      ["t1", "\x1b", undefined, undefined],
-      ["t1", "\x1b", undefined, undefined],
+      ["t1", "\x1b", undefined, "principal-a", undefined],
+      ["t1", "\x1b", undefined, "principal-a", undefined],
+      ["t1", "\x1b", undefined, "principal-b", undefined],
+      ["t1", "\x1b", undefined, "principal-b", undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
+      ["t1", "\x1b", undefined, undefined, undefined],
     ]);
+  });
+
+  it("names who sent both Escapes (#18528)", () => {
+    const { ptyManager, escape } = setup();
+    const writer = { source: "person", broadcast: true };
+    escape(undefined, writer);
+    vi.advanceTimersByTime(50);
+    expect(ptyManager.write.mock.calls.map((call) => call[4])).toEqual([writer, writer]);
   });
 
   // #14551: a restart under the same id in the gap is a new run that asked for no Escape.

@@ -28,7 +28,12 @@ export interface CloneCancelPayload {
  * for the known stages while still accepting them.
  */
 export type CloneRepoStage =
-  "starting" | "complete" | "cancelled" | "error" | "cleanup-failed" | (string & {});
+  | "starting"
+  | "complete"
+  | "cancelled"
+  | "error"
+  | "cleanup-failed"
+  | (string & {});
 
 export interface CloneRepoProgressEvent {
   /** The clone this event belongs to. */

@@ -10,6 +10,7 @@ import type {
   CanopyReadMark,
   CanopyReadRestore,
   CanopyInputLineReading,
+  CanopyInputMark,
   CanopyReadTarget,
   CanopyRunTarget,
   CanopyScreenSearchTarget,
@@ -36,7 +37,7 @@ import {
   CANOPY_SEARCH_MAX_TERMS,
 } from "../../../shared/types/ipc/canopy.js";
 import { getAgentNotificationServiceRef, getPtyClient } from "../../window/serviceRefs.js";
-import type { TerminalInputNotice } from "../../services/PtyClient.js";
+import type { PtyClient, TerminalInputNotice } from "../../services/PtyClient.js";
 import type { TerminalResizeResult } from "../../../shared/types/pty-host.js";
 import {
   notifyCanopyRefinementsChanged,
@@ -63,7 +64,11 @@ import { getLifecycleLedger } from "../../services/pty/lifecycleLedger.js";
 import { attributeClose } from "../../services/pty/closeAttribution.js";
 import { getAgentAvailabilityStore } from "../../services/AgentAvailabilityStore.js";
 import { searchScreens } from "../../services/canopy/canopyScreenSearch.js";
-import { readInputLines } from "../../services/canopy/canopyInputLines.js";
+import { inputMarkOf, readInputLines } from "../../services/canopy/canopyInputLines.js";
+import {
+  answerAttentionFor,
+  questionAttentionFor,
+} from "../../services/runAnswerAttentionSource.js";
 import { readRunWorktrees } from "../../services/canopy/canopyWorktrees.js";
 import { isCanopyMode, readCanopyMode } from "../../services/canopy/canopyMode.js";
 import { CanopyLocalReader, tryReaderModel } from "../../services/canopy/canopyLocalReader.js";
@@ -144,6 +149,7 @@ import { getDefaultPanelTitle } from "../../../shared/config/panelKindRegistry.j
 import type { FleetRunRow } from "../../../shared/types/ipc/fleet.js";
 import type { PanelLocation } from "../../../shared/types/panel.js";
 import { CANOPY_TRASH_LIMIT, TRASH_TTL_MS } from "../../../shared/config/trash.js";
+import { PERSON_WRITER } from "../../../shared/utils/terminalInputWriter.js";
 
 const MAX_INPUT_LENGTH = 64_000;
 const MAX_SUBMIT_LENGTH = 100_000;
@@ -681,9 +687,64 @@ function assertRunTargets(value: unknown): asserts value is CanopyRunTarget[] {
     if (typeof target !== "object" || target === null || Array.isArray(target)) {
       throw new Error("Invalid run");
     }
-    assertRunId((target as Record<string, unknown>).runId);
+    const fields = target as Record<string, unknown>;
+    assertRunId(fields.runId);
+    assertInputMark(fields.unchanged);
     assertTarget(target);
   }
+}
+
+const INPUT_MARK_KEYS: ReadonlySet<string> = new Set(["typedAt", "promptAt", "stateAt"]);
+
+/** A run's input mark, when a target carries one: finite times or nothing. */
+function assertInputMark(value: unknown): void {
+  if (value === undefined) return;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Invalid input mark");
+  }
+  for (const [key, at] of Object.entries(value)) {
+    if (!INPUT_MARK_KEYS.has(key) || typeof at !== "number" || !Number.isFinite(at)) {
+      throw new Error("Invalid input mark");
+    }
+  }
+}
+
+/**
+ * Why a run the person reviewed from a hand-over (#18494) stays, read off the
+ * record its host gave just now and Decisions' counts: it took input or moved
+ * since, or is working, asking or being sent to. A handed run can only be
+ * ticked with nothing in Decisions, so any count there is new. Null when it's
+ * as it was reviewed. The trash follows with nothing awaited in between, so
+ * what the host records next is all it misses.
+ */
+function changedSinceReview(
+  runId: string,
+  record: NonNullable<Awaited<ReturnType<PtyClient["getTerminalAsync"]>>>,
+  unchanged: CanopyInputMark
+): string | null {
+  if (record.agentState === "working" || record.agentState === "directing") {
+    return "It started working since you reviewed it, so it stayed.";
+  }
+  if (
+    record.waitingReason === "approval" ||
+    record.waitingReason === "question" ||
+    answerAttentionFor(runId) !== undefined ||
+    questionAttentionFor(runId) !== undefined
+  ) {
+    return "It's waiting on an approval or a question, so it stayed.";
+  }
+  const now = inputMarkOf(record);
+  if (now.stateAt !== unchanged.stateAt) {
+    return "Its state changed since you reviewed it, so it stayed.";
+  }
+  if (
+    record.hasPendingSubmission === true ||
+    now.typedAt !== unchanged.typedAt ||
+    now.promptAt !== unchanged.promptAt
+  ) {
+    return "Something went into its terminal since you reviewed it, so it stayed.";
+  }
+  return null;
 }
 
 /** Why one run of a bulk action was refused, in the words the user sees. */
@@ -722,7 +783,11 @@ async function assertSameTerminal(runId: string, target: CanopyTarget): Promise<
 async function assertSameIncarnation(
   runId: string,
   target: CanopyTarget
-): Promise<{ run: FleetRunRow; projectId: string | null }> {
+): Promise<{
+  run: FleetRunRow;
+  projectId: string | null;
+  record: NonNullable<Awaited<ReturnType<PtyClient["getTerminalAsync"]>>>;
+}> {
   const snapshot = getFleetSnapshotService()?.getLastBroadcast();
   if (!snapshot || snapshot.degraded) {
     throw new Error("Agent state is unavailable right now — try again in a moment.");
@@ -737,7 +802,7 @@ async function assertSameIncarnation(
   if (!record || record.spawnedAt !== target.spawnedAt) {
     throw new Error("That agent isn't there any more.");
   }
-  return { run, projectId: record.projectId || null };
+  return { run, projectId: record.projectId || null, record };
 }
 
 /** The terminal a view's current stream is for, or a refusal naming nothing on screen. */
@@ -1782,12 +1847,20 @@ function assertSubmission(ctx: IpcContext, text: unknown, imagePaths: unknown): 
   }
 }
 
+/** Only a person's own message in a Canopy composer comes through here. */
 function submitTo(runId: string, text: string, imagePaths: string[] | undefined): void {
-  if (imagePaths !== undefined && imagePaths.length > 0) {
-    requirePtyClient().submit(runId, text, undefined, undefined, undefined, imagePaths);
-  } else {
-    requirePtyClient().submit(runId, text);
-  }
+  requirePtyClient().submit(
+    runId,
+    text,
+    undefined,
+    undefined,
+    undefined,
+    imagePaths !== undefined && imagePaths.length > 0 ? imagePaths : undefined,
+    undefined,
+    undefined,
+    undefined,
+    PERSON_WRITER
+  );
 }
 
 function assertDrivesRun(ctx: IpcContext, runId: string): void {
@@ -2159,17 +2232,27 @@ export const canopyNamespace = defineIpcNamespace({
       });
     }),
 
-    /** Raw keystrokes from the live view, for the terminal it is streaming. */
+    /**
+     * Raw keystrokes from the live view, for the terminal it is streaming.
+     * `typed` says a person typed or pasted them (#18528); a view that doesn't
+     * say leaves them nobody's.
+     */
     terminalInput: op(
       CANOPY_METHOD_CHANNELS.terminalInput,
-      async (ctx, watchId: number, data: string): Promise<void> => {
+      async (ctx, watchId: number, data: string, typed?: boolean): Promise<void> => {
         if (typeof data !== "string" || data.length === 0 || data.length > MAX_INPUT_LENGTH) {
           throw new Error("Invalid input");
         }
         const watched = requireWatched(ctx.webContentsId, watchId);
         assertMayType(watched);
         assertDrivesRun(ctx, watched.runId);
-        requirePtyClient().write(watched.runId, data);
+        requirePtyClient().write(
+          watched.runId,
+          data,
+          undefined,
+          undefined,
+          typed === true ? PERSON_WRITER : undefined
+        );
         // Return submits a line: the user has answered what the screen showed.
         if (!watched.assistant && terminalAnswerOf(data) === "submit") {
           service?.noteUserSent(watched.runId, watched.spawnedAt);
@@ -2231,7 +2314,7 @@ export const canopyNamespace = defineIpcNamespace({
         assertMayType(watched);
         assertDrivesRun(ctx, watched.runId);
         claimWatchedSize(ctx.webContentsId, watchId);
-        requirePtyClient().sendKey(watched.runId, key);
+        requirePtyClient().sendKey(watched.runId, key, PERSON_WRITER);
         if (!watched.assistant && key === "enter") {
           service?.noteUserSent(watched.runId, watched.spawnedAt);
           service?.markHandled(watched.runId, watched.spawnedAt);
@@ -2349,7 +2432,13 @@ export const canopyNamespace = defineIpcNamespace({
           if (seen.has(target.runId)) continue;
           seen.add(target.runId);
           try {
-            const { run, projectId } = await assertSameIncarnation(target.runId, target);
+            const { run, projectId, record } = await assertSameIncarnation(target.runId, target);
+            // A hand-over's run, held to what the person reviewed (#18494).
+            const changed =
+              target.unchanged !== undefined
+                ? changedSinceReview(target.runId, record, target.unchanged)
+                : null;
+            if (changed !== null) throw new Error(changed);
             // As the lease gate finds a terminal's project, and checked with
             // nothing awaited after it: control can move while the host is asked.
             if (peekDriveLeaseService()) {

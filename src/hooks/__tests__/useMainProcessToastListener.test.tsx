@@ -42,6 +42,7 @@ type ToastCallback = (payload: {
   type: "success" | "error" | "info" | "warning";
   title?: string;
   message: string;
+  inboxMessage?: string;
   duration?: number;
   rateLimitKey?: string;
   rateLimitLabel?: string;
@@ -49,6 +50,7 @@ type ToastCallback = (payload: {
   urgent?: boolean;
   action?: { label: string; ipcChannel: string; data?: string };
   agentCliCopies?: { agentId: string };
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   hostSwitchFailure?: {
     hostId: string;
     projectId: string;
@@ -57,6 +59,7 @@ type ToastCallback = (payload: {
   };
   pluginActions?: Array<{ label: string; actionId: string; args?: Record<string, unknown> }>;
   replaceKey?: string;
+  historyId?: string;
   context?: {
     projectId?: string;
     worktreeId?: string;
@@ -163,8 +166,44 @@ describe("useMainProcessToastListener", () => {
     const payload = notifyMock.mock.calls[0]![0];
     expect(payload.actions).toBeUndefined();
     expect(payload.replaceKey).toBeUndefined();
+    expect(payload.inboxMessage).toBeUndefined();
+    expect(payload.historyId).toBeUndefined();
     expect(payload.urgent).toBeUndefined();
     expect(payload.context).toBeUndefined();
+    expect("inboxMessage" in payload).toBe(false);
+  });
+
+  it("keeps main's fuller inbox text apart from the short toast (#18442)", () => {
+    renderHook(() => useMainProcessToastListener());
+    act(() => {
+      capturedCallback!({
+        type: "error",
+        title: "Update failed",
+        message: "Retry, or read the error in the Notification Center.",
+        inboxMessage: "net::ERR_NAME_NOT_RESOLVED",
+      });
+    });
+
+    const payload = notifyMock.mock.calls[0]![0];
+    expect(payload.message).toBe("Retry, or read the error in the Notification Center.");
+    expect(payload.inboxMessage).toBe("net::ERR_NAME_NOT_RESOLVED");
+  });
+
+  it("files main's inbox detail under main's row id, apart from the toast text (#18440)", () => {
+    renderHook(() => useMainProcessToastListener());
+    act(() => {
+      capturedCallback!({
+        type: "warning",
+        message: "Short toast",
+        inboxMessage: "Short toast\n\nwt-a\nRecovery folder: /repo/.git/worktrees/wt-a/modules",
+        historyId: "worktree-prune-retained:1",
+      });
+    });
+
+    const payload = notifyMock.mock.calls[0]![0];
+    expect(payload.message).toBe("Short toast");
+    expect(payload.inboxMessage).toContain("Recovery folder: /repo/.git/worktrees/wt-a/modules");
+    expect(payload.historyId).toBe("worktree-prune-retained:1");
   });
 
   it("hands main's provenance and target to the inbox row (#13818)", () => {
@@ -202,6 +241,49 @@ describe("useMainProcessToastListener", () => {
     }
     expect(switchToHostMock).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("turns a usage-limit offer into a hand-over action the inbox keeps (#18510)", async () => {
+    renderHook(() => useMainProcessToastListener());
+    const show = (coordinatorHandover: {
+      from: number;
+      to: number;
+      fromSession: string;
+      toSession: string;
+    }) => {
+      act(() => {
+        capturedCallback!({
+          type: "warning",
+          title: "Session 1 stopped at a usage limit",
+          message: "It still coordinates the workers, so they wait on it.",
+          coordinatorHandover,
+        });
+      });
+      return notifyMock.mock.calls.at(-1)![0].action;
+    };
+
+    const offer = { from: 0, to: 2, fromSession: "s-a", toSession: "s-b" };
+    const action = show(offer)!;
+    expect(action).toMatchObject({
+      label: "Hand to Session 3",
+      actionId: "help.handGlobalCoordination",
+      actionArgs: offer,
+    });
+    await act(async () => action.onClick!());
+    expect(dispatchMock).toHaveBeenCalledWith("help.handGlobalCoordination", offer, {
+      source: "user",
+    });
+
+    // An offer that names no two sessions gets no button.
+    for (const bad of [
+      { ...offer, to: 7 },
+      { ...offer, from: 2 },
+      { ...offer, from: -1, to: 0 },
+      { ...offer, fromSession: "" },
+      { ...offer, toSession: "x".repeat(201) },
+    ]) {
+      expect(show(bad)).toBeUndefined();
+    }
   });
 
   it("hands a failed host restore to the shared host-switch presenter", async () => {

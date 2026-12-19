@@ -1,8 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type PointerEvent, type Ref } from "react";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 import { useShallow } from "zustand/react/shallow";
-import { FolderClock, Play, RotateCcw } from "lucide-react";
+import { FolderClock, Play, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { TRASH_TTL_SECONDS } from "@/components/Layout/trashCountdown";
 import { InlineStatusBanner } from "@/components/Terminal/InlineStatusBanner";
 import { FindCodexSessionAction } from "@/components/Terminal/FindCodexSessionAction";
 import { getAgentConfig } from "@/config/agents";
@@ -13,6 +15,8 @@ import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { isProjectViewObservable, subscribeProjectViewObservability } from "@/lib/viewCacheState";
 import {
   clearBulkResumeOutcome,
+  closableHeldIds,
+  closeHeldPanes,
   getBulkResumeOutcome,
   heldForHostEndIds,
   launchFromRestoreRecovery,
@@ -209,6 +213,15 @@ export function RestoreRecoveryGate({
   const hostEndHeldCount = usePanelStore(
     (state) => heldForHostEndIds(state.panelsById, state.panelIds).length
   );
+  // Every held pane in this view with no process, whatever held it (#18408):
+  // wider than the Resume all set, which can only take panes it can start.
+  const closableHeldCount = usePanelStore(
+    (state) => closableHeldIds(state.panelsById, state.panelIds).length
+  );
+  // The panes the confirmation names, fixed when it opens.
+  const [pendingCloseIds, setPendingCloseIds] = useState<string[] | null>(null);
+  // Kept past the close so the title holds through the dialog's exit.
+  const [confirmedCloseCount, setConfirmedCloseCount] = useState(0);
   const [isLaunching, setIsLaunching] = useState(false);
   const [outcome, setOutcome] = useState<RestoreRecoveryLaunchResult | null>(null);
   const bulkOutcome = useSyncExternalStore(subscribeBulkResumeOutcomes, () =>
@@ -341,6 +354,26 @@ export function RestoreRecoveryGate({
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {closableHeldCount > 1 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={isLaunching}
+              onClick={() => {
+                // A press is that button's choice. A keyboard one selects the
+                // pane with no pointer-down first, and that selection must not
+                // resume the pane being closed.
+                if (attemptKey !== undefined) autoResumeAttempts.add(attemptKey);
+                const { panelsById, panelIds } = usePanelStore.getState();
+                const ids = closableHeldIds(panelsById, panelIds);
+                setConfirmedCloseCount(ids.length);
+                setPendingCloseIds(ids);
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              {`Close all ${closableHeldCount.toLocaleString()}`}
+            </Button>
+          )}
           {awaitingDestination ? (
             <>
               {filedWorktreePath && !isWithinDirectory(cwd, filedWorktreePath) && (
@@ -410,6 +443,19 @@ export function RestoreRecoveryGate({
           )}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={pendingCloseIds !== null}
+        onClose={() => setPendingCloseIds(null)}
+        title={`Close ${pluralize(confirmedCloseCount, "held panel")}?`}
+        description={`None of them has started here. They stay in Recently closed for ${TRASH_TTL_SECONDS}\u00a0seconds, then close for good.`}
+        confirmLabel="Close panels"
+        variant="destructive"
+        onConfirm={() => {
+          const ids = pendingCloseIds;
+          setPendingCloseIds(null);
+          if (ids) closeHeldPanes(ids);
+        }}
+      />
     </div>
   );
 }

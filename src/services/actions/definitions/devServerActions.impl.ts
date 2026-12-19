@@ -23,6 +23,8 @@ import {
 import { resolveDevPreviewTool } from "@/services/devPreviewTools/builtInTools";
 import { actionService } from "@/services/ActionService";
 import type { DevServerStartArgs } from "./devServerActions";
+import { isForegroundDispatch } from "./dispatchSource";
+import { redirectLaunchFromDeletedWorktree } from "@/store/storeAccessors";
 
 function readActiveWorktreePath(activeWorktreeId: string | undefined): string | undefined {
   if (!activeWorktreeId) return undefined;
@@ -100,7 +102,8 @@ async function toggleBrowserTool(
   tool: DevPreviewToolDefinition,
   panelId: string,
   ctx: ActionContext,
-  source: NonNullable<ActionContext["dispatchSource"]>
+  source: NonNullable<ActionContext["dispatchSource"]>,
+  mayFocus: boolean
 ): Promise<{ panelId: string; active: boolean }> {
   const store = useDevPreviewToolStore.getState();
   if (store.activeByPanel[panelId] !== tool.id) {
@@ -120,7 +123,7 @@ async function toggleBrowserTool(
   }
   useDevPreviewToolStore.getState().toggle(panelId, tool.id);
   const active = useDevPreviewToolStore.getState().activeByPanel[panelId] === tool.id;
-  if (active) void actionService.dispatch("panel.focus", { panelId }, { source });
+  if (active && mayFocus) void actionService.dispatch("panel.focus", { panelId }, { source });
   return { panelId, active };
 }
 
@@ -166,8 +169,16 @@ export async function toggleDevPreviewTool(
   // Nested dispatches keep the caller's source, so an agent's call isn't
   // recorded as the user's last action.
   const source = ctx.dispatchSource ?? "user";
+  // An agent's call that picked a panel itself never focuses one outside
+  // its context's worktree: focusing it would select that worktree. With a
+  // deleted row selected the context has none, so the pick can land in the
+  // live worktree its launches were redirected to (#18436).
+  const mayFocus = (id: string): boolean =>
+    isForegroundDispatch(source) ||
+    requestedPanelId !== undefined ||
+    (usePanelStore.getState().panelsById[id]?.worktreeId ?? undefined) === ctx.activeWorktreeId;
   if (requestedPanelId !== undefined && isLiveBrowser(requestedPanelId)) {
-    return toggleBrowserTool(tool, requestedPanelId, ctx, source);
+    return toggleBrowserTool(tool, requestedPanelId, ctx, source, true);
   }
   if (requestedPanelId !== undefined && !isLivePreview(requestedPanelId)) {
     throw new Error(
@@ -191,7 +202,7 @@ export async function toggleDevPreviewTool(
         focusedBrowser.location === "dock" ? "dock" : "grid"
       ))
   ) {
-    return toggleBrowserTool(tool, focusedId, ctx, source);
+    return toggleBrowserTool(tool, focusedId, ctx, source, mayFocus(focusedId));
   }
   let panelId =
     requestedPanelId ??
@@ -221,7 +232,9 @@ export async function toggleDevPreviewTool(
     seedDevPreviewToolContext(devPreviewToolContext(panelId, ctx));
     store.setActive(panelId, toolId);
     const activated = useDevPreviewToolStore.getState().activeByPanel[panelId] === toolId;
-    if (activated) void actionService.dispatch("panel.focus", { panelId }, { source });
+    if (activated && mayFocus(panelId)) {
+      void actionService.dispatch("panel.focus", { panelId }, { source });
+    }
     return { panelId, active: activated };
   }
   // Switching a tool off is always allowed: a preview that stopped applying
@@ -232,7 +245,9 @@ export async function toggleDevPreviewTool(
   }
   store.toggle(panelId, toolId);
   const active = useDevPreviewToolStore.getState().activeByPanel[panelId] === toolId;
-  if (active) void actionService.dispatch("panel.focus", { panelId }, { source });
+  if (active && mayFocus(panelId)) {
+    void actionService.dispatch("panel.focus", { panelId }, { source });
+  }
   return { panelId, active };
 }
 
@@ -252,7 +267,13 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
     ? await readDevServerCommand(projectId).catch(() => undefined)
     : undefined;
 
+  // A deleted worktree's row is no place for a new preview (#18436).
+  const foreground = isForegroundDispatch(ctx.dispatchSource);
+  // The context's own target when it names one, which wins over whatever is
+  // selected by now, but is redirected too if it was deleted since.
+  const redirect = redirectLaunchFromDeletedWorktree(foreground, ctx.activeWorktreeId);
   const cwd = firstAbsolutePath(
+    redirect?.path,
     ctx.activeWorktreePath,
     readActiveWorktreePath(ctx.activeWorktreeId),
     ctx.projectPath,
@@ -269,11 +290,14 @@ export async function runDevServerStart(args: DevServerStartArgs, ctx: ActionCon
     kind: "dev-preview",
     title: "Dev server",
     cwd,
-    worktreeId: ctx.activeWorktreeId,
+    worktreeId: redirect?.worktreeId ?? ctx.activeWorktreeId,
     location,
     // Folded into the same set() that commits the panel, so the offscreen
     // container's watchdog can't close the popover in the render gap (#6590).
     ...(location === "dock" && { activateDockOnCreate: args?.activateDockOnCreate === true }),
+    // An agent's redirected preview lands without focus, which would select
+    // its worktree and move the view after all.
+    ...(redirect && !foreground && { focusPolicy: "preserve" as const }),
     devCommand: devServerCommand,
   });
   return { panelId };

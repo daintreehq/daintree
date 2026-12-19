@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import type { ForgeTokenHealthChangedPayload } from "@shared/types/ipc/forge";
 import type { ForgeTokenHealthState } from "@shared/types/forge";
 
 const PROVIDER_ID = "daintree.github.github";
 const SUPERSEDE_KEY = `forge-token:${PROVIDER_ID}`;
+// A forge whose token each host keeps for itself; GitHub's is the Shell's (#18513).
+const GITEA_ID = "acme.gitea.gitea";
 
 let healthListener: ((payload: ForgeTokenHealthChangedPayload) => void) | null = null;
 const cleanupMock = vi.fn();
@@ -32,10 +34,12 @@ vi.mock("@/store/projectStore", () => ({
     selector({ currentProject: { id: "proj-1", path: "/repo" } }),
 }));
 
+let resolvedProviderId = PROVIDER_ID;
+
 vi.mock("@/hooks/useResolvedForgeProvider", () => ({
   useResolvedForgeProvider: () => ({
     entry: null,
-    providerId: "daintree.github.github",
+    providerId: resolvedProviderId,
     resolvedVia: null,
     loading: false,
     refresh: () => {},
@@ -50,10 +54,14 @@ import {
 } from "@/store/forgeProviderHealthStore";
 import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
+import { _resetHostPlatformForTests, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 
-function payload(status: "unknown" | "healthy" | "unhealthy"): ForgeTokenHealthChangedPayload {
+function payload(
+  status: "unknown" | "healthy" | "unhealthy",
+  providerId = PROVIDER_ID
+): ForgeTokenHealthChangedPayload {
   return {
-    providerId: PROVIDER_ID,
+    providerId,
     isUnhealthy: status === "unhealthy",
     state: { status, tokenVersion: 0, checkedAt: 0 },
   };
@@ -66,8 +74,27 @@ function isUnhealthy(): boolean {
   );
 }
 
+function attachToHost(id: string, hostName: string | null): void {
+  window.__DAINTREE_HOST_ID__ = { id };
+  setHostPlatformInfo({ hostName });
+}
+
+function activeTitles(): (string | undefined)[] {
+  return useNotificationHistoryStore
+    .getState()
+    .entries.filter((e) => e.supersedeKey?.startsWith("forge-token:") && !e.archivedAt)
+    .map((e) => e.title)
+    .sort();
+}
+
 describe("useForgeTokenHealth", () => {
+  afterEach(() => {
+    delete window.__DAINTREE_HOST_ID__;
+    _resetHostPlatformForTests();
+  });
+
   beforeEach(() => {
+    resolvedProviderId = PROVIDER_ID;
     healthListener = null;
     onTokenHealthChangedMock.mockClear();
     cleanupMock.mockClear();
@@ -81,6 +108,10 @@ describe("useForgeTokenHealth", () => {
           {
             pluginId: "daintree.github",
             contribution: { id: "github", name: "GitHub", matches: ["github.com"] },
+          },
+          {
+            pluginId: "acme.gitea",
+            contribution: { id: "gitea", name: "Gitea", matches: ["gitea.acme.test"] },
           },
         ]),
       },
@@ -171,7 +202,7 @@ describe("useForgeTokenHealth", () => {
       .getState()
       .entries.find((e) => e.supersedeKey === SUPERSEDE_KEY);
     expect(entry?.supersedeKey).toBe(SUPERSEDE_KEY);
-    expect(entry?.title).toBe("GitHub token expired");
+    expect(entry?.title).toBe("GitHub token rejected");
     // Inbox-only backstop: must not surface as a toast, must not bump the badge.
     expect(entry?.seenAsToast).toBe(false);
     expect(entry?.countable).toBe(false);
@@ -238,7 +269,7 @@ describe("useForgeTokenHealth", () => {
       .getState()
       .entries.find(
         (e) =>
-          e.supersedeKey === SUPERSEDE_KEY && e.title === "GitHub token expired" && !e.archivedAt
+          e.supersedeKey === SUPERSEDE_KEY && e.title === "GitHub token rejected" && !e.archivedAt
       );
     expect(active).toBeDefined();
     expect(active?.seenAsToast).toBe(false);
@@ -272,13 +303,13 @@ describe("useForgeTokenHealth", () => {
     act(() => healthListener?.(payload("unhealthy")));
     await act(async () => {});
 
-    // Two distinct "token expired" warning rows were written — one per failure
+    // Two distinct "token rejected" warning rows were written — one per failure
     // cycle. (A recovery "token validated" row sits between them, also sharing
     // the supersedeKey, so filter by title to assert the re-arm specifically.)
-    const expired = useNotificationHistoryStore
+    const rejected = useNotificationHistoryStore
       .getState()
-      .entries.filter((e) => e.title === "GitHub token expired");
-    expect(expired).toHaveLength(2);
+      .entries.filter((e) => e.title === "GitHub token rejected");
+    expect(rejected).toHaveLength(2);
   });
 
   it("emits an inbox-only recovery row on the unhealthy → healthy transition", async () => {
@@ -318,6 +349,172 @@ describe("useForgeTokenHealth", () => {
 
     const entries = useNotificationHistoryStore.getState().entries;
     expect(entries.filter((e) => e.supersedeKey === SUPERSEDE_KEY)).toHaveLength(0);
+  });
+
+  it("does not call a cleared token working again, but acknowledges the next one that is", async () => {
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    for (const reset of [payload("unknown"), { providerId: PROVIDER_ID, isUnhealthy: false }]) {
+      act(() => healthListener?.(payload("unhealthy")));
+      await act(async () => {});
+      act(() => healthListener?.(reset));
+      await act(async () => {});
+      expect(isUnhealthy()).toBe(false);
+      expect(activeTitles()).toEqual(["GitHub token rejected"]);
+    }
+
+    act(() => healthListener?.(payload("healthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token validated"]);
+  });
+
+  it("files the replacement's rejection even when the first row was dismissed", async () => {
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    useNotificationHistoryStore.setState({ entries: [], unreadCount: 0 });
+
+    act(() => healthListener?.(payload("unknown")));
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
+  });
+
+  it.each([
+    ["studio-01", "studio-01"],
+    ["attic", "attic"],
+    // Until the host reports its name, its id stands in.
+    [null, "host-a"],
+  ])("names the remote host in both rows (name %s)", async (hostName, shown) => {
+    resolvedProviderId = GITEA_ID;
+    attachToHost("host-a", hostName);
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy", GITEA_ID)));
+    await act(async () => {});
+    expect(activeTitles()).toEqual([`Gitea token rejected on ${shown}`]);
+
+    act(() => healthListener?.(payload("healthy", GITEA_ID)));
+    await act(async () => {});
+    expect(activeTitles()).toEqual([`Gitea token validated on ${shown}`]);
+  });
+
+  it("names no host for GitHub's token, which is this computer's in every window", async () => {
+    attachToHost("host-a", "studio-01");
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
+  });
+
+  it("says what to do about it without claiming an expiry", async () => {
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    await act(async () => {});
+
+    const [row] = useNotificationHistoryStore.getState().entries;
+    expect(row).toMatchObject({
+      type: "warning",
+      title: "GitHub token rejected",
+      message: "Reconnect to restore GitHub features.",
+    });
+  });
+
+  /** A view is a renderer of its own, sharing only the persisted inbox. */
+  async function inAnotherView(
+    hostId: string | null,
+    statuses: ("healthy" | "unhealthy")[],
+    checkedAt = 0,
+    providerId = GITEA_ID
+  ): Promise<void> {
+    resolvedProviderId = providerId;
+    useForgeProviderHealthStore.setState({ providers: {} });
+    if (hostId === null) delete window.__DAINTREE_HOST_ID__;
+    else attachToHost(hostId, "studio");
+    const view = renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+    for (const status of statuses) {
+      act(() =>
+        healthListener?.({
+          providerId,
+          isUnhealthy: status === "unhealthy",
+          state: { status, tokenVersion: 1, checkedAt },
+        })
+      );
+      await act(async () => {});
+    }
+    view.unmount();
+  }
+
+  it("leaves one machine's row alone when another's token recovers, even under the same name", async () => {
+    await inAnotherView(null, ["unhealthy"]);
+    await inAnotherView("host-a", ["unhealthy"]);
+    await inAnotherView("host-b", ["unhealthy", "healthy"]);
+    expect(activeTitles()).toEqual([
+      "Gitea token rejected",
+      "Gitea token rejected on studio",
+      "Gitea token validated on studio",
+    ]);
+  });
+
+  it("files one row for a verdict every view of a machine hears", async () => {
+    await inAnotherView("host-a", ["unhealthy"], 1_000);
+    await inAnotherView("host-a", ["unhealthy"], 1_000);
+    expect(useNotificationHistoryStore.getState().entries).toHaveLength(1);
+
+    await inAnotherView("host-b", ["unhealthy"], 1_000);
+    await inAnotherView("host-a", ["unhealthy"], 2_000);
+    expect(useNotificationHistoryStore.getState().entries).toHaveLength(3);
+  });
+
+  it("files one GitHub row for a verdict this computer's views hear, whichever host they show", async () => {
+    await inAnotherView(null, ["unhealthy"], 1_000, PROVIDER_ID);
+    await inAnotherView("host-a", ["unhealthy"], 1_000, PROVIDER_ID);
+    await inAnotherView("host-b", ["unhealthy"], 1_000, PROVIDER_ID);
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
+  });
+
+  /** Holds the provider's name back, so a row waits on it, until the returned call. */
+  function holdProviderName(): () => Promise<void> {
+    const providers = window.electron.forge.getProviders();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    window.electron.forge.getProviders = () => held.then(() => providers);
+    return () => act(async () => release());
+  }
+
+  it("files nothing for a rejection that was over before its row could be filed", async () => {
+    const releaseName = holdProviderName();
+    renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    act(() => healthListener?.(payload("healthy")));
+    await releaseName();
+    await act(async () => {});
+    expect(useNotificationHistoryStore.getState().entries).toEqual([]);
+  });
+
+  it("keeps a rejection whose project switched to another forge before the row was filed", async () => {
+    const releaseName = holdProviderName();
+    getTokenHealthMock.mockResolvedValue(null);
+    const { rerender } = renderHook(() => useForgeTokenHealth());
+    await act(async () => {});
+
+    act(() => healthListener?.(payload("unhealthy")));
+    resolvedProviderId = "daintree.gitlab.gitlab";
+    rerender();
+    await releaseName();
+    await act(async () => {});
+    expect(getTokenHealthMock).toHaveBeenLastCalledWith("daintree.gitlab.gitlab");
+    expect(activeTitles()).toEqual(["GitHub token rejected"]);
   });
 
   it("does not emit a recovery row when unmounted before the async notify runs", async () => {

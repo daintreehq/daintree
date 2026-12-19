@@ -61,7 +61,11 @@ export interface TourAlignOptions extends TourCommonOptions {
 }
 
 export type TourChapterOutcome =
-  "voiced" | "aligned" | "up-to-date" | "no-recording" | "not-selected";
+  | "voiced"
+  | "aligned"
+  | "up-to-date"
+  | "no-recording"
+  | "not-selected";
 
 export interface TourChapterReport {
   id: string;

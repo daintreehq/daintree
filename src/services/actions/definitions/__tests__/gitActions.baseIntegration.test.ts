@@ -53,7 +53,7 @@ function setupActions() {
   const actions: ActionRegistry = new Map();
   // None of the git actions read a callback, so supplying the ~40-member real
   // shape here would be noise. Same fixture the sibling adversarial suite builds.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture
   registerGitActions(actions, {} as unknown as ActionCallbacks);
   const git = makeGitStub();
 
@@ -69,7 +69,7 @@ function setupActions() {
     // `run` over the definition union intersects its context parameter to
     // `never`, so a caller cannot name the type it must pass. Same as the
     // sibling adversarial suite.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- union parameter is `never`
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- union parameter is `never`
     return def.run(args, (ctx ?? {}) as never) as Promise<unknown>;
   };
 

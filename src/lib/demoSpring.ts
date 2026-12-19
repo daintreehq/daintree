@@ -101,9 +101,9 @@ export function accumulateSpring<K extends string>(
 ): AccumulateSpringResult<K> {
   // Object.keys widens to string[] and an incrementally-built Record can't be
   // typed as Record<K, V> without an assertion — both are sound here.
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const keys = Object.keys(axes) as K[];
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const next = {} as Record<K, DemoSpringAxisState>;
   for (const key of keys) {
     next[key] = { current: axes[key].current, velocity: axes[key].velocity };

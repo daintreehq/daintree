@@ -41,6 +41,16 @@ import {
   type TerminalLocationFilter,
 } from "@shared/utils/terminalLocationFilter";
 
+/** The pty-host lookup's id cap (`MAX_TERMINAL_LOOKUP_IDS` in main's terminal io handler). */
+const OUTPUT_ACTIVITY_IDS_PER_READ = 256;
+
+/**
+ * Ceiling on the usage-limit read a status call without output makes (#18511),
+ * like the wait's own pty-host lookup: a stalled shard costs the caller the
+ * sighting, never the panel's answer or `host.status`'s whole budget.
+ */
+const USAGE_LIMIT_READ_TIMEOUT_MS = 500;
+
 /**
  * The panel when restore held it rather than launched it (#18171). `addPanel`
  * commits the hold and returns before any spawn, so the pty-host has nothing to
@@ -263,8 +273,12 @@ export const terminalQueryActionRuns = {
     let outputs: Record<string, SerializedTerminalSnapshot | null> | null = null;
     let outputError: string | undefined;
     // `lastOutputChangeAt` lives on the pty-host's viewport tracker, so it is
-    // read only when output was asked for (#12495): that call already pays
-    // for a batched hop, and the default poll still issues none.
+    // reported only when output was asked for (#12495). The same batched read
+    // runs on every call for the usage-limit sighting (#18511), which the
+    // panel never holds; it reads plain record fields and no pty grid (#17809).
+    // Without output the read is best-effort: bounded, and a failure leaves the
+    // sighting out rather than putting an error on a row whose agent the panel
+    // still answers for, which a delivery would take for a stopped agent.
     let activity: Record<string, TerminalOutputActivityLookup> | null = null;
     let activityError: string | undefined;
     // A held pane has no process to read, so it is left out of every pty-host
@@ -273,30 +287,64 @@ export const terminalQueryActionRuns = {
     const readable = resolved.filter(
       (r) => r.terminal !== undefined && heldPanel(r.terminal) === undefined
     );
-    if (includeOutput) {
-      const idsToFetch = readable.map((r) => r.id);
-      // Only a PTY panel has a tracker to read.
-      const activityIds = readable.filter((r) => isPtyPanel(r.terminal!)).map((r) => r.id);
-      // Async wrappers so a bridge that throws synchronously settles as a
-      // rejection like any other failure, rather than escaping the call.
-      const readOutputs = async (): Promise<Record<string, SerializedTerminalSnapshot | null>> =>
-        idsToFetch.length > 0 ? window.electron.terminal.getSerializedStates(idsToFetch) : {};
-      const readActivity = async (): Promise<Record<string, TerminalOutputActivityLookup>> =>
-        activityIds.length > 0 ? terminalClient.getOutputActivity(activityIds) : {};
-      // Independent reads, run side by side so the activity hop adds no
-      // latency on top of serialization, and settled separately so either
-      // can fail without costing the caller the other.
-      const [outputRead, activityRead] = await Promise.allSettled([readOutputs(), readActivity()]);
-      if (outputRead.status === "fulfilled") {
-        outputs = outputRead.value;
-      } else {
-        outputError = formatErrorMessage(outputRead.reason, "Failed to fetch terminal output");
+    const idsToFetch = includeOutput ? readable.map((r) => r.id) : [];
+    // Only a PTY panel has a tracker to read.
+    const activityIds = readable.filter((r) => isPtyPanel(r.terminal!)).map((r) => r.id);
+    // Async wrappers so a bridge that throws synchronously settles as a
+    // rejection like any other failure, rather than escaping the call.
+    const readOutputs = async (): Promise<Record<string, SerializedTerminalSnapshot | null>> =>
+      idsToFetch.length > 0 ? window.electron.terminal.getSerializedStates(idsToFetch) : {};
+    // Chunked to the lookup's id cap: the default poll lists every pane in the
+    // view. A chunk that fails leaves its own ids unread, and only a read that
+    // failed whole fails the batch.
+    const readActivityChunks = async (): Promise<Record<string, TerminalOutputActivityLookup>> => {
+      const chunks: string[][] = [];
+      for (let i = 0; i < activityIds.length; i += OUTPUT_ACTIVITY_IDS_PER_READ) {
+        chunks.push(activityIds.slice(i, i + OUTPUT_ACTIVITY_IDS_PER_READ));
       }
-      if (activityRead.status === "fulfilled") {
-        activity = activityRead.value;
-      } else {
-        activityError = formatErrorMessage(activityRead.reason, "Failed to fetch output activity");
+      const reads = await Promise.allSettled(
+        chunks.map(async (ids) => terminalClient.getOutputActivity(ids))
+      );
+      const firstFailure = reads.find((read) => read.status === "rejected");
+      if (firstFailure !== undefined && reads.every((read) => read.status === "rejected")) {
+        throw firstFailure.reason;
       }
+      const merged: Record<string, TerminalOutputActivityLookup> = {};
+      reads.forEach((read, index) => {
+        if (read.status === "fulfilled") Object.assign(merged, read.value);
+        else for (const id of chunks[index]!) merged[id] = { status: "unreadable" };
+      });
+      return merged;
+    };
+    const readActivity = async (): Promise<Record<string, TerminalOutputActivityLookup>> => {
+      if (activityIds.length === 0) return {};
+      if (includeOutput) return readActivityChunks();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Usage-limit read timed out")),
+          USAGE_LIMIT_READ_TIMEOUT_MS
+        );
+      });
+      try {
+        return await Promise.race([readActivityChunks(), deadline]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    // Independent reads, run side by side so the activity hop adds no
+    // latency on top of serialization, and settled separately so either
+    // can fail without costing the caller the other.
+    const [outputRead, activityRead] = await Promise.allSettled([readOutputs(), readActivity()]);
+    if (outputRead.status === "fulfilled") {
+      outputs = outputRead.value;
+    } else {
+      outputError = formatErrorMessage(outputRead.reason, "Failed to fetch terminal output");
+    }
+    if (activityRead.status === "fulfilled") {
+      activity = activityRead.value;
+    } else {
+      activityError = formatErrorMessage(activityRead.reason, "Failed to fetch output activity");
     }
 
     // Delivery records live in the pty-host, so this is the one thing the
@@ -317,7 +365,17 @@ export const terminalQueryActionRuns = {
       }
     }
 
-    const entries: TerminalStatusEntry[] = resolved.map(({ id, terminal }) => {
+    // The reads above await, so each row is built from its panel as it stands
+    // now (#18511): an agent replaced or exited meanwhile must not answer with
+    // the identity and state it had before. The selection stays the one made.
+    const panelsNow = usePanelStore.getState().panelsById;
+    const current = resolved.map(({ id, terminal }) => {
+      if (terminal === undefined) return { id, terminal };
+      const now = getNarrowPanel(panelsNow, id);
+      return { id, terminal: now !== undefined && !isEphemeralPanel(now) ? now : undefined };
+    });
+
+    const entries: TerminalStatusEntry[] = current.map(({ id, terminal }) => {
       if (!terminal) {
         return {
           terminalId: id,
@@ -451,23 +509,26 @@ export const terminalQueryActionRuns = {
             if (tail.truncated) entry.recentOutputTruncated = true;
           }
         }
+      }
 
-        if (isPtyPanel(terminal)) {
-          if (activityError !== undefined) {
-            appendError(activityError);
-          } else if (activity !== null) {
-            const lookup = activity[terminal.id] ?? { status: "unreadable" as const };
-            if (lookup.status === "unreadable") {
-              // Nothing was read. Left silent, the missing timestamp would
-              // pass for a terminal whose screen has not changed yet.
-              appendError("Output activity unavailable for this terminal");
-            } else {
-              if (lookup.lastOutputChangeAt !== undefined) {
-                entry.lastOutputChangeAt = lookup.lastOutputChangeAt;
-              }
-              if (lookup.lastTypedInputAt !== undefined) {
-                entry.lastTypedInputAt = lookup.lastTypedInputAt;
-              }
+      if (isPtyPanel(terminal)) {
+        if (activityError !== undefined) {
+          if (includeOutput) appendError(activityError);
+        } else if (activity !== null) {
+          const lookup = activity[terminal.id] ?? { status: "unreadable" as const };
+          if (lookup.status === "unreadable") {
+            // Nothing was read. Left silent, a missing timestamp would pass
+            // for a screen that never changed.
+            if (includeOutput) appendError("Output activity unavailable for this terminal");
+          } else {
+            if (includeOutput && lookup.lastOutputChangeAt !== undefined) {
+              entry.lastOutputChangeAt = lookup.lastOutputChangeAt;
+            }
+            if (includeOutput && lookup.lastTypedInputAt !== undefined) {
+              entry.lastTypedInputAt = lookup.lastTypedInputAt;
+            }
+            if (lookup.usageLimitObservedAt !== undefined) {
+              entry.usageLimitObservedAt = lookup.usageLimitObservedAt;
             }
           }
         }
@@ -513,7 +574,7 @@ export const terminalQueryActionRuns = {
       MCP_RESPONSE_TEXT_MAX_BYTES
     );
   },
-  "terminal.sendCommand": async (args: unknown) => {
+  "terminal.sendCommand": async (args: unknown, ctx: ActionContext) => {
     const { terminalId, command, handback } = args as {
       terminalId: string;
       command: string;
@@ -573,7 +634,8 @@ export const terminalQueryActionRuns = {
         appendHandbackInstruction(command, handbackCode, "run"),
         submissionToken,
         handbackCode,
-        "no-choice-dialog"
+        "no-choice-dialog",
+        ctx?.inputWriter
       );
     } else {
       await terminalClient.submit(
@@ -581,7 +643,8 @@ export const terminalQueryActionRuns = {
         command,
         submissionToken,
         undefined,
-        "no-choice-dialog"
+        "no-choice-dialog",
+        ctx?.inputWriter
       );
     }
 

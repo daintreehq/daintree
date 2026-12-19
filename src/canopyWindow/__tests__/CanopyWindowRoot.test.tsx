@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import type { CanopySnapshot } from "@shared/types/ipc/canopy";
+import type { FleetRunRow } from "@shared/types/ipc/fleet";
 import type { CanopyFrame } from "@/components/Canopy/canopyFrame";
+import { derivePilotRunChrome } from "@/components/Pilot/pilotRows";
+import { TerminalIcon } from "@/components/Terminal/TerminalIcon";
+import { setPluginCustomIcons } from "@/components/icons/pluginCustomIconStore";
 import { useCanopyStore } from "@/store/canopyStore";
 import { useVoiceRecordingStore } from "@/store/voiceRecordingStore";
 
@@ -14,6 +18,8 @@ const stops = vi.hoisted(() => ({
   keys: vi.fn(),
 }));
 const shownFrames = vi.hoisted(() => [] as CanopyFrame[]);
+/** Runs the stand-in inbox draws a row's icon for, as Canopy's rows do. */
+const listedRuns = vi.hoisted(() => [] as FleetRunRow[]);
 const notifyMock = vi.hoisted(() => vi.fn());
 const loadProjects = vi.hoisted(() => vi.fn(async () => {}));
 const loadScratches = vi.hoisted(() => vi.fn(async () => {}));
@@ -48,7 +54,15 @@ vi.mock("@/components/Decisions/DecisionsInboxHost", () => ({
 vi.mock("@/components/Canopy/CanopyView", () => ({
   CanopyView: ({ frame }: { frame: CanopyFrame }) => {
     shownFrames.push(frame);
-    return <div data-testid="inbox" />;
+    return (
+      <div data-testid="inbox">
+        {listedRuns.map((run) => (
+          <span key={run.runId} data-testid={`row-${run.runId}`}>
+            <TerminalIcon chrome={derivePilotRunChrome(run)} />
+          </span>
+        ))}
+      </div>
+    );
   },
 }));
 vi.mock("@/components/ui/toaster", () => ({
@@ -105,6 +119,7 @@ import {
 } from "@/store/pluginHostedViewsStore";
 import type { CanopyAssistantItem } from "@/components/Canopy/canopyAssistants";
 import { assistantOpenRefusal } from "@/components/Canopy/openAssistantItem";
+import type { PluginCustomIconAsset } from "@shared/config/pluginCustomIcon";
 import { CanopyWindowRoot } from "../CanopyWindowRoot";
 import { CANOPY_WINDOW_FRAME } from "../canopyWindowFrame";
 
@@ -133,6 +148,7 @@ function snapshot(mode: CanopySnapshot["mode"]): CanopySnapshot {
 
 beforeEach(() => {
   shownFrames.length = 0;
+  listedRuns.length = 0;
   inboxHosts.length = 0;
   toasterProps.length = 0;
   vi.clearAllMocks();
@@ -157,6 +173,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   _resetPluginHostedViewsStoreForTest();
+  setPluginCustomIcons([]);
 });
 
 describe("CanopyWindowRoot", () => {
@@ -254,6 +271,73 @@ describe("CanopyWindowRoot", () => {
 
     act(() => usePluginHostedViewsStore.setState({ views: [] }));
     expect(view.queryByTestId("plugin-support")).toBeNull();
+  });
+
+  it("draws a plugin agent's own mark on its run, with no plugin view offered (#18433)", async () => {
+    const key = "plugin-icon:digitalfrontier.pi:./icons/pi.svg";
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
+    let pushIcons: (payload: { icons: PluginCustomIconAsset[] }) => void = () => {};
+    let pushAgents: (payload: { agents: Record<string, unknown> }) => void = () => {};
+    const offAgents = vi.fn();
+    const offIcons = vi.fn();
+    window.electron = {
+      ...window.electron,
+      plugin: {
+        getAgents: vi.fn(async () => ({
+          pi: {
+            id: "pi",
+            name: "Pi",
+            command: "pi",
+            color: "#3366ff",
+            iconId: key,
+            supportsContextInjection: false,
+          },
+        })),
+        onAgentsChanged: vi.fn((listener: typeof pushAgents) => {
+          pushAgents = listener;
+          return offAgents;
+        }),
+        getIcons: vi.fn(async () => []),
+        onIconsChanged: vi.fn((listener: typeof pushIcons) => {
+          pushIcons = listener;
+          return offIcons;
+        }),
+      },
+    } as unknown as typeof window.electron;
+    listedRuns.push({
+      runId: "run-pi",
+      workspaceId: "project-a",
+      spawnedAt: 1,
+      cwd: "/tmp/app",
+      launchAgentId: "pi",
+      agentState: "waiting",
+      title: "Pi",
+      since: 1,
+    } as FleetRunRow);
+
+    const view = render(<CanopyWindowRoot />);
+    await act(async () => {});
+    expect(view.queryByTestId("plugin-support")).toBeNull();
+    const row = view.getByTestId("row-run-pi");
+    // The agent is known, its SVG not yet: the neutral glyph holds its place.
+    expect(row.querySelector("[data-plugin-icon]")).toBeNull();
+    expect(
+      row.querySelector("[data-terminal-icon-id]")?.getAttribute("data-terminal-icon-id")
+    ).toBe(key);
+
+    act(() =>
+      pushIcons({ icons: [{ key, pluginId: "digitalfrontier.pi", pluginName: "Pi", svg }] })
+    );
+    expect(row.querySelector("svg")?.getAttribute("data-plugin-icon")).toBe(key);
+
+    // The agent's registration goes, and its run falls back to the glyph.
+    act(() => pushAgents({ agents: {} }));
+    expect(row.querySelector("[data-plugin-icon]")).toBeNull();
+
+    view.unmount();
+    expect(offAgents).toHaveBeenCalledTimes(1);
+    expect(offIcons).toHaveBeenCalledTimes(1);
   });
 
   it("says what the voice service announces, such as why the dictation key started nothing", async () => {

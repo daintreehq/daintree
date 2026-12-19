@@ -15,6 +15,12 @@ const ptyMock = vi.hoisted(() => ({
     getTerminalProjectId: (id: string) => string | null;
     getTerminalAsync: (id: string) => Promise<unknown>;
     getSerializedStateAsync: (id: string, options?: unknown) => Promise<unknown>;
+    getAllTerminalsWithCompletenessAsync?: (options?: { readyOnly?: boolean }) => Promise<{
+      terminals: Record<string, unknown>[];
+      degraded: boolean;
+      shardsTotal: number;
+      shardsFailed: number;
+    }>;
   },
 }));
 
@@ -69,12 +75,14 @@ import {
   type PluginAllAgentsSnapshot,
   type PluginDatabaseContribution,
   type PluginFocusedPanel,
+  type PluginFocusedPanelObservation,
   type PluginHostBinding,
   type PluginMcpCaller,
   type PluginMcpToolDefinition,
 } from "../../../../shared/types/plugin.js";
 import type { FleetRunRow, FleetSnapshot } from "../../../../shared/types/ipc/fleet.js";
 import type { LoadedPlugin } from "../PluginServiceTypes.js";
+import { _resetPluginLaunchesForTests, recordPluginLaunch } from "../pluginLaunchedAgents.js";
 
 // One module graph serves every suite below, so the shared doubles start each
 // test from their defaults.
@@ -855,6 +863,158 @@ describe("focused panel", () => {
 
       expect(seen).toHaveLength(1);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    describe("observation time (#18537)", () => {
+      type Received = { worktreeId: string | null; observation: PluginFocusedPanelObservation };
+
+      // A worker that queues each callback and drains them all at once later,
+      // after both the focus change and an independent input stamped at 50ms.
+      async function delayedTrace(focusChangeAt: number): Promise<Received[]> {
+        vi.setSystemTime(0);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, {
+          kind: "terminal",
+          agent: true,
+          worktreeId: "A",
+        });
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const queue: Received[] = [];
+        const dispose = await host.onDidChangeFocusedPanel(
+          (focus, observation) => queue.push({ worktreeId: focus.worktreeId, observation }),
+          { debounceMs: 0 }
+        );
+        vi.setSystemTime(focusChangeAt);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, {
+          kind: "terminal",
+          agent: true,
+          worktreeId: "B",
+        });
+        vi.setSystemTime(100);
+        dispose();
+        return queue;
+      }
+
+      it("lets a delayed consumer place the change on either side of an input", async () => {
+        const inputAt = 50;
+        const early = await delayedTrace(40);
+        tracker.removeSender(VIEW);
+        const late = await delayedTrace(60);
+        tracker.removeSender(VIEW);
+        const tie = await delayedTrace(50);
+
+        for (const trace of [early, late, tie]) {
+          expect(trace.map((r) => r.worktreeId)).toEqual(["A", "B"]);
+          expect(trace[0].observation).toEqual({ initial: true, observedAt: null });
+          expect(trace[1].observation.initial).toBe(false);
+          expect(Object.isFrozen(trace[1].observation)).toBe(true);
+        }
+        expect(early[1].observation.observedAt).toBeLessThan(inputAt);
+        expect(late[1].observation.observedAt).toBeGreaterThan(inputAt);
+        // A tie is visible as a tie, for the consumer to treat as unknown.
+        expect(tie[1].observation.observedAt).toBe(inputAt);
+      });
+
+      it("keeps the time of a change that lands before the first delivery", async () => {
+        vi.setSystemTime(1_000);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        const subscribed = host.onDidChangeFocusedPanel((_f, o) => seen.push(o), {
+          debounceMs: 0,
+        });
+        vi.setSystemTime(1_010);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "diff", worktreeId: "w" });
+        // The raw delivery runs at once, ahead of the queued replay.
+        expect(seen).toEqual([{ initial: true, observedAt: 1_010 }]);
+        await subscribed;
+        await Promise.resolve();
+
+        // The replay then has nothing new to say.
+        expect(seen).toEqual([{ initial: true, observedAt: 1_010 }]);
+      });
+
+      it("replays a change seen before the first delivery with its time under the default window", async () => {
+        vi.setSystemTime(1_000);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        const subscribed = host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+        vi.setSystemTime(1_010);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "diff", worktreeId: "w" });
+        await subscribed;
+        await Promise.resolve();
+        vi.advanceTimersByTime(1_000);
+
+        expect(seen).toEqual([["diff", { initial: true, observedAt: 1_010 }]]);
+      });
+
+      it("stamps a coalesced delivery with when focus settled", async () => {
+        vi.setSystemTime(0);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        await host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+        vi.advanceTimersByTime(10);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "browser", worktreeId: "w" });
+        vi.advanceTimersByTime(10);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "file", worktreeId: "w" });
+        vi.advanceTimersByTime(250);
+
+        expect(seen).toEqual([
+          [null, { initial: true, observedAt: null }],
+          ["file", { initial: false, observedAt: 20 }],
+        ]);
+      });
+
+      it("takes the time before any listener runs, so a slow one can't move it", async () => {
+        vi.setSystemTime(0);
+        tracker.subscribe(() => vi.setSystemTime(Date.now() + 30));
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        await host.onDidChangeFocusedPanel((_f, o) => seen.push(o), { debounceMs: 0 });
+        vi.setSystemTime(5);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "review", worktreeId: "w" });
+
+        expect(seen.at(-1)).toEqual({ initial: false, observedAt: 5 });
+      });
+
+      it("masks another project's churn: no delivery, no new time, no postponed callback", async () => {
+        vi.setSystemTime(0);
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, BOUND);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "file", worktreeId: "w" });
+        const seen: Array<[string | null, PluginFocusedPanelObservation]> = [];
+        await host.onDidChangeFocusedPanel((f, o) => seen.push([f.kind, o]));
+
+        vi.setSystemTime(100);
+        tracker.report(VIEW + 1, WINDOW, OTHER_PROJECT_ID, { kind: "diff", worktreeId: "x" });
+        vi.advanceTimersByTime(200);
+        tracker.report(VIEW + 1, WINDOW, OTHER_PROJECT_ID, { kind: "browser", worktreeId: "y" });
+        vi.advanceTimersByTime(50);
+
+        expect(seen).toEqual([
+          ["file", { initial: true, observedAt: null }],
+          [null, { initial: false, observedAt: 100 }],
+        ]);
+        vi.advanceTimersByTime(1_000);
+        expect(seen).toHaveLength(2);
+      });
+
+      it("keeps the default A to B to A burst silent", async () => {
+        vi.setSystemTime(0);
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "A" });
+        const h = makeHarness();
+        const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+        const seen: PluginFocusedPanelObservation[] = [];
+        await host.onDidChangeFocusedPanel((_f, o) => seen.push(o));
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "B" });
+        tracker.report(VIEW, WINDOW, PROJECT_ID, { kind: "terminal", worktreeId: "A" });
+        vi.advanceTimersByTime(1_000);
+
+        expect(seen).toEqual([{ initial: true, observedAt: null }]);
+      });
     });
 
     it("survives a listener that throws on the replay", async () => {
@@ -2037,5 +2197,359 @@ describe("plugin databases", () => {
       plugins.delete(INSTANCE);
       await expect(host.db.open("cache")).rejects.toThrow(/PLUGIN_UNLOADED/);
     });
+  });
+});
+
+describe("project agent snapshot", () => {
+  const PLUGIN_ID = "acme";
+  const PROJECT_A = "project-a";
+  const BOUND: PluginHostBinding = { projectId: PROJECT_A, projectRoot: "/repos/alpha" };
+
+  interface Read {
+    terminals: Record<string, unknown>[];
+    degraded: boolean;
+    shardsTotal: number;
+    shardsFailed: number;
+  }
+
+  function agent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: "t-1",
+      projectId: PROJECT_A,
+      kind: "terminal",
+      cwd: "/secret/path",
+      title: "Claude: auth",
+      spawnedAt: 1,
+      hasPty: true,
+      detectedAgentId: "claude",
+      launchAgentId: "claude",
+      agentState: "working",
+      worktreeId: "wt-1",
+      agentSessionId: "session-secret",
+      ...overrides,
+    };
+  }
+
+  function healthy(terminals: Record<string, unknown>[]): Read {
+    return { terminals, degraded: false, shardsTotal: 1, shardsFailed: 0 };
+  }
+
+  function makeHarness(
+    options: {
+      capabilities?: string[];
+      binding?: PluginHostBinding;
+      reads?: Array<Read | Error>;
+    } = {}
+  ) {
+    const capabilities = options.capabilities ?? ["agent:read"];
+    const binding = options.binding ?? BOUND;
+    const plugins = new Map<string, LoadedPlugin>([
+      [
+        PLUGIN_ID,
+        {
+          isBuiltin: false,
+          binding,
+          manifest: { name: PLUGIN_ID, capabilities },
+        } as unknown as LoadedPlugin,
+      ],
+    ]);
+    const reads = [...(options.reads ?? [healthy([])])];
+    const projectOf = new Map<string, string>();
+    const read = vi.fn(async (_options?: { readyOnly?: boolean }): Promise<Read> => {
+      const next = reads.length > 1 ? reads.shift()! : reads[0];
+      if (next instanceof Error) throw next;
+      for (const terminal of next.terminals) {
+        if (terminal !== null && typeof terminal.projectId === "string") {
+          projectOf.set(terminal.id as string, terminal.projectId);
+        }
+      }
+      return next;
+    });
+    ptyMock.client = {
+      getTerminalProjectId: (id) => projectOf.get(id) ?? null,
+      getTerminalAsync: vi.fn(),
+      getSerializedStateAsync: vi.fn(),
+      getAllTerminalsWithCompletenessAsync: read,
+    };
+    const sendAgentsListWithHost = vi.fn();
+    const getLastBroadcast = vi.fn(() => null);
+    const deps = {
+      plugins,
+      pluginEventCleanups: new Map(),
+      pluginActions: new Map(),
+      pluginActionHandlers: new Map(),
+      pluginActionOwners: new Map(),
+      actionValidators: new Map(),
+      pluginBadges: new Map(),
+      pluginToolbarBadges: new Map(),
+      emitToolbarBadges: () => {},
+      pluginToolbarStates: new Map(),
+      emitToolbarStates: () => {},
+      pluginWorktreeCardStatuses: new Map(),
+      emitWorktreeCardStatuses: () => {},
+      worktreeCardStatusGeneration: () => 0,
+      pluginWorktreeReviewChecks: new Map(),
+      emitWorktreeReviewChecks: () => {},
+      worktreeReviewChecksGeneration: () => 0,
+      worktreeCardTargetRevision: () => 0,
+      isWorktreeCardTargetRetired: () => false,
+      pluginPanelMenus: new Map(),
+      pluginFsWatchers: new Map(),
+      broadcaster: { schedulePluginActionsBroadcast: vi.fn() },
+      panelLifecycleBroker: { subscribe: vi.fn(() => () => {}) },
+      dispatcher: { sendAgentsListWithHost },
+      promptDispatcher: { requestPrompt: vi.fn() },
+      settings: {},
+      storage: {},
+      getHostGitFactory: () => undefined,
+      getProcessManager: vi.fn(),
+      declaredCapabilities: () => new Set(capabilities),
+      getFleetSnapshotService: () => ({ getLastBroadcast }),
+      fetchWorktreeSnapshotsResult: vi.fn(),
+      fetchWorktreeSnapshotsForProjectResult: vi.fn(),
+      recordPluginLog: vi.fn(),
+      serializePluginBadges: () => ({}),
+      serializePluginPanelMenus: () => ({}),
+      pluginDisplayName: (id: string) => id,
+      pluginDataDir: () => "/tmp/data",
+      isPathUnder: () => false,
+      expandAllowedPathEntries: async () => [],
+      subscribeWorktreeEvent: vi.fn(() => () => {}),
+      getWorktreeCustomTitles: vi.fn(() => ({})),
+      subscribeWorktreeCustomTitles: vi.fn(() => () => {}),
+      registerHandler: vi.fn(),
+      validateAndBuildActionDescriptor: vi.fn(),
+      safeAppendAudit: vi.fn(),
+      safeArgsHash: () => "",
+    } as unknown as PluginHostFactoryDeps;
+    const { host } = createHost(deps, PLUGIN_ID, binding);
+    return { host, plugins, read, sendAgentsListWithHost, getLastBroadcast };
+  }
+
+  function launched(terminalId: string, pluginId = PLUGIN_ID, projectId = PROJECT_A): void {
+    recordPluginLaunch(
+      pluginId,
+      "agent.launch",
+      {},
+      { ok: true, result: { launched: true, terminalId } },
+      projectId
+    );
+  }
+
+  const UNAVAILABLE = { coverage: "unavailable", agents: [] };
+
+  beforeEach(() => {
+    _resetPluginLaunchesForTests();
+  });
+
+  it("answers a truly empty project as complete and empty", async () => {
+    const h = makeHarness({ reads: [healthy([])] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+    expect(h.read).toHaveBeenCalledWith({ readyOnly: true });
+  });
+
+  it("lists the project's runs from main's own read, with no view and no fleet", async () => {
+    const h = makeHarness({ reads: [healthy([agent({ launchAgentId: "codex" })])] });
+    const result = await h.host.agents.snapshot!();
+    expect(result).toEqual({
+      coverage: "complete",
+      agents: [
+        {
+          terminalId: "t-1",
+          worktreeId: "wt-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: false,
+        },
+      ],
+    });
+    expect(Object.isFrozen(result)).toBe(true);
+    expect(Object.isFrozen(result.agents)).toBe(true);
+    expect(Object.isFrozen(result.agents[0])).toBe(true);
+    expect(h.sendAgentsListWithHost).not.toHaveBeenCalled();
+    expect(h.getLastBroadcast).not.toHaveBeenCalled();
+  });
+
+  it("keeps every run, past the view's 256-pane cap", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => agent({ id: `t-${i}` }));
+    const h = makeHarness({ reads: [healthy(many)] });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("complete");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(many.map((t) => t.id));
+  });
+
+  it("lists a run still starting, before detection has named its agent", async () => {
+    const h = makeHarness({
+      reads: [healthy([agent({ detectedAgentId: undefined, agentState: undefined })])],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "complete",
+      agents: [{ terminalId: "t-1", worktreeId: "wt-1", launchedByThisPlugin: false }],
+    });
+  });
+
+  it("leaves out other projects, shells, the assistant, trashed and exited runs", async () => {
+    const h = makeHarness({
+      reads: [
+        healthy([
+          agent({ id: "other", projectId: "project-b" }),
+          agent({ id: "unplaced", projectId: undefined, unplaced: true }),
+          agent({ id: "shell", detectedAgentId: undefined, launchAgentId: undefined }),
+          agent({ id: "demoted", detectedAgentId: undefined, everDetectedAgent: true }),
+          agent({ id: "assistant", isAssistantTerminal: true }),
+          agent({ id: "trashed", isTrashed: true }),
+          agent({ id: "no-pty", hasPty: false }),
+          agent({ id: "exited", agentState: "exited" }),
+          agent({ id: "gone", isExited: true }),
+          agent({ id: "kept" }),
+        ]),
+      ],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("complete");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+  });
+
+  it("answers partial with the runs the answering hosts hold when one fails", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [agent()], degraded: true, shardsTotal: 2, shardsFailed: 1 }],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("partial");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["t-1"]);
+  });
+
+  it("answers partial, never complete, when the hosts that answered hold nothing", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 2, shardsFailed: 1 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "partial", agents: [] });
+  });
+
+  it("answers unavailable when no host answered", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 1, shardsFailed: 1 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers unavailable when every host failed", async () => {
+    const h = makeHarness({
+      reads: [{ terminals: [], degraded: true, shardsTotal: 2, shardsFailed: 2 }],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers partial when an agent's project isn't recorded yet, since it may be this one", async () => {
+    const h = makeHarness({
+      reads: [healthy([agent({ id: "unowned", projectId: undefined }), agent({ id: "kept" })])],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(result.coverage).toBe("partial");
+    expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+  });
+
+  it("answers partial, keeping the rest, when a record can't be read", async () => {
+    const h = makeHarness({
+      reads: [
+        healthy([null as unknown as Record<string, unknown>, agent({ id: "kept" })]),
+        healthy([agent({ id: "bad-state", agentState: "bogus" }), agent({ id: "kept" })]),
+      ],
+    });
+    for (let call = 0; call < 2; call++) {
+      const result = await h.host.agents.snapshot!();
+      expect(result.coverage).toBe("partial");
+      expect(result.agents.map((run) => run.terminalId)).toEqual(["kept"]);
+    }
+  });
+
+  it("answers unavailable when the read itself fails", async () => {
+    const h = makeHarness({ reads: [new Error("broker gone")] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("answers unavailable with no terminal host", async () => {
+    const h = makeHarness();
+    ptyMock.client = null;
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+  });
+
+  it("sees a run started after a clean, empty read on the next call", async () => {
+    const h = makeHarness({
+      reads: [
+        healthy([]),
+        { terminals: [agent({ id: "t-new" })], degraded: true, shardsTotal: 2, shardsFailed: 1 },
+      ],
+    });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({ coverage: "complete", agents: [] });
+    await expect(h.host.agents.snapshot!()).resolves.toEqual({
+      coverage: "partial",
+      agents: [
+        {
+          terminalId: "t-new",
+          worktreeId: "wt-1",
+          agentId: "claude",
+          observedState: "working",
+          launchedByThisPlugin: false,
+        },
+      ],
+    });
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks only this plugin's own launches as launched by it", async () => {
+    launched("mine");
+    launched("theirs", "other-plugin");
+    launched("moved", PLUGIN_ID, "project-b");
+    const h = makeHarness({
+      reads: [
+        healthy([
+          agent({ id: "mine" }),
+          agent({ id: "theirs" }),
+          agent({ id: "user" }),
+          agent({ id: "moved" }),
+        ]),
+      ],
+    });
+    const result = await h.host.agents.snapshot!();
+    expect(
+      Object.fromEntries(result.agents.map((run) => [run.terminalId, run.launchedByThisPlugin]))
+    ).toEqual({ mine: true, theirs: false, user: false, moved: false });
+  });
+
+  it("requires agent:read, before reading anything", async () => {
+    const h = makeHarness({ capabilities: ["agent:input"] });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("refuses an installed plugin, before reading anything", async () => {
+    const h = makeHarness({ binding: UNBOUND_PLUGIN_HOST_BINDING });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*project plugin/);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("checks agent:read before the binding", async () => {
+    const h = makeHarness({ capabilities: [], binding: UNBOUND_PLUGIN_HOST_BINDING });
+    await expect(h.host.agents.snapshot!()).rejects.toThrow(/PERMISSION_REQUIRED:.*agent:read/);
+  });
+
+  it("answers unavailable once the plugin is unloaded", async () => {
+    const h = makeHarness({ reads: [healthy([agent()])] });
+    h.plugins.delete(PLUGIN_ID);
+    await expect(h.host.agents.snapshot!()).resolves.toEqual(UNAVAILABLE);
+    expect(h.read).not.toHaveBeenCalled();
+  });
+
+  it("answers unavailable when the plugin unloads while the read is out", async () => {
+    const h = makeHarness({ reads: [healthy([agent()])] });
+    let answer: (read: Read) => void = () => {};
+    h.read.mockImplementationOnce(() => new Promise<Read>((resolve) => (answer = resolve)));
+    const pending = h.host.agents.snapshot!();
+    await Promise.resolve();
+    expect(h.read).toHaveBeenCalledTimes(1);
+    h.plugins.delete(PLUGIN_ID);
+    answer(healthy([agent()]));
+    await expect(pending).resolves.toEqual(UNAVAILABLE);
   });
 });

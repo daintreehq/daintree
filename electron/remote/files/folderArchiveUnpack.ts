@@ -86,7 +86,8 @@ export interface FolderArchiveRefusal {
 }
 
 export type FolderArchiveUnpackResult =
-  { ok: true; totals: FolderUploadTotals } | ({ ok: false } & FolderArchiveRefusal);
+  | { ok: true; totals: FolderUploadTotals }
+  | ({ ok: false } & FolderArchiveRefusal);
 
 export interface UnpackFolderArchiveOptions {
   /** The received archive, already verified against its digest and never written again. */

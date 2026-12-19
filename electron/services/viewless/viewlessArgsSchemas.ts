@@ -7,6 +7,10 @@ import {
   WaitSecondsSchema,
 } from "../../../shared/types/replyWait.js";
 import { SYSTEM_PROMPT_MAX_LENGTH } from "../../../shared/utils/agentSystemPrompt.js";
+import {
+  launchConversationSelectorRefusal,
+  launchPromptModeRefusal,
+} from "../../../shared/utils/agentLaunchValidation.js";
 import { ForgeListViewSchema } from "../../../shared/utils/forgeListProjection.js";
 import {
   LAUNCH_SETUP_WAIT_MAX_MS,
@@ -169,6 +173,14 @@ export const AgentLaunchInNewWorktreeArgsSchema = AgentLaunchArgsSchema.omit({ w
   .refine((args) => args.handback !== true || (args.prompt ?? "").trim() !== "", {
     message: "handback marks the end of the reply to `prompt`, so it needs a non-empty `prompt`",
     path: ["handback"],
+  })
+  .superRefine((args, ctx) => {
+    const message = launchConversationSelectorRefusal(args.agentId, args);
+    if (message) ctx.addIssue({ code: "custom", message, path: ["agentLaunchFlags"] });
+    // Before the worktree exists, so a prompt the agent declines in this mode
+    // leaves nothing behind (#18536).
+    const declined = launchPromptModeRefusal(args.agentId, args);
+    if (declined) ctx.addIssue({ code: "custom", message: declined, path: ["prompt"] });
   });
 
 /** `slashCommands.list`'s arguments: a project selector, as a view takes it, and a built-in agent. */
@@ -182,6 +194,11 @@ export const SlashCommandsListArgsSchema = z
 
 /** `recipe.list`'s arguments. */
 export const RecipeListArgsSchema = z.object({ worktreeId: z.string().optional() }).optional();
+
+/** `agent.listAvailable`'s arguments (#18466). */
+export const AgentListAvailableArgsSchema = z
+  .object({ recheck: z.boolean().optional() })
+  .optional();
 
 /**
  * `agent.listPresets`'s arguments. The id is any non-empty string, as the

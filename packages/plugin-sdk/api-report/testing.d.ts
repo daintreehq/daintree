@@ -1965,7 +1965,7 @@ type WorktreeSwitchIndex = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 type WorktreeSwitchAction = `worktree.switch${WorktreeSwitchIndex}`;
 type BuiltInKeyAction = "nav.up" | "nav.down" | "nav.left" | "nav.right" | "nav.pageUp" | "nav.pageDown" | "nav.home" | "nav.end" | "nav.expand" | "nav.collapse" | "nav.primary" | "nav.toggleSidebar" | "nav.toggleFocusMode" | "nav.quickSwitcher" | "nav.quickOpenFile" | "nav.focusRegion.next" | "nav.focusRegion.prev" | "file.open" | "file.copyPath" | "file.copyTree" | "ui.refresh" | "ui.escape" | "git.commit" | "git.push" | "git.stageAll" | "git.toggle" | "worktree.next" | "worktree.previous" | "worktree.panel" | WorktreeSwitchAction | "worktree.up" | "worktree.down" | "worktree.upVim" | "worktree.downVim" | "worktree.home" | "worktree.end" | "worktree.select" | "worktree.selectSpace" | "worktree.copyTree" | "worktree.openChanges" | "worktree.markReviewed" | "worktree.clearReviewMark" | "worktree.openEditor" | "worktree.openFileBrowser" | "worktree.openFileBrowserPanel" | "worktree.openPalette" | "worktree.createDialog.open" | "worktree.overview" | "worktree.sessions.minimizeAll" | "worktree.sessions.maximizeAll" | "worktree.sessions.restartAll" | "worktree.sessions.endAll" | "worktree.sessions.closeCompleted" | "worktree.sessions.trashAll" | "worktree.sessions.resetRenderers" | "tab.next" | "tab.previous" | "terminal.close" | "terminal.closeAll" | "terminal.killAll" | "terminal.restartAll" | "terminal.toggleDock" | "terminal.toggleDockAll" | "terminal.new" | "terminal.reopenLast" | "panel.undoClose" | "terminal.resumeSessions" | "terminal.maximize" | "terminal.inject" | "terminal.focusNext" | "terminal.focusPrevious" | "terminal.focusAlternate" | "terminal.toggleInputSurface" | "terminal.focusUp" | "terminal.focusDown" | "terminal.focusLeft" | "terminal.focusRight" | "terminal.focusDock" | "terminal.focusIndex1" | "terminal.focusIndex2" | "terminal.focusIndex3" | "terminal.focusIndex4" | "terminal.focusIndex5" | "terminal.focusIndex6" | "terminal.focusIndex7" | "terminal.focusIndex8" | "terminal.focusIndex9" | "terminal.moveLeft" | "terminal.moveRight" | "terminal.moveUp" | "terminal.moveDown" | "terminal.moveToDock" | "terminal.moveToGrid" | "terminal.watch" | "terminal.duplicate" | "terminal.background" | "terminal.contextMenu" | "terminal.stashInput" | "terminal.popStash" | "terminal.scrollToLastActivity" | "terminal.sendToAgent" | "terminal.copyClean" | "terminal.bulkCommand" | "terminal.armDefault" | "terminal.disarmAll" | "terminal.kill" | "terminal.restart" | "terminal.forceResume" | "terminal.redraw" | "terminal.rename" | "fleet.accept" | "fleet.reject" | "fleet.interrupt" | "fleet.restart" | "fleet.kill" | "fleet.trash" | "fleet.armFocused" | "fleet.armAll" | "agent.palette" | AgentKeyAction | "agent.terminal" | "agent.browser" | "agent.focusNextWaiting" | "agent.focusNextWaitingGlobal" | "agent.focusNextWorking" | "agent.focusNextAgent" | "agent.focusPreviousAgent" | "dock.focusNextWaiting" | "find.inFocusedPanel" | "window.zoomIn" | "window.zoomOut" | "window.zoomReset" | "panel.palette" | "panel.toggleDiagnostics" | "panel.diagnosticsLogs" | "panel.diagnosticsEvents" | "panel.diagnosticsMessages" | "notifications.toggle" | "devPreview.reloadPreview" | "diff.nextChange" | "diff.previousChange" | "diff.nextFile" | "diff.previousFile" | "diff.toggleViewed" | "action.palette" | "action.palette.open" | "action.repeatLast" | "pilot.toggle" | "pilot.openProject" | "canopy.toggle" | "canopy.openWindow" | "decisions.openInbox" | "decisions.openNextQuestion" | "project.switcherPalette" | "project.mruCycleOlder" | "project.openInNewWindow" | "project.sleep" | "project.restart" | "project.sleepIdle" | "project.sleepAll" | "host.switch" | "help.shortcuts" | "help.shortcutsAlt" | "help.launchAgent" | "help.togglePanel" | "app.settings" | "app.theme.toggle" | "app.theme.pick" | "voiceInput.toggle" | "voiceInput.toggleAssistant" | "voiceInput.rewriteSelection" | "voiceInput.togglePause" | "voiceInput.stopAndSend" | "voiceInput.lockTarget" | "voiceInput.unlockTarget" | "voiceInput.recallRecentTarget" | "voiceInput.openRecentDictations" | "layout.undo" | "layout.redo" | "app.newWindow" | "app.quit" | "app.forceQuit" | "modal.close";
 
-declare const BUILT_IN_ACTION_IDS: readonly ["terminal.list", "terminal.getOutput", "terminal.getStatus", "terminal.sendCommand", "terminal.sendCommandOwned", "terminal.sendCommandMany", "terminal.closeMany", "terminal.waitForExit", "terminal.waitUntilIdle", "terminal.waitUntilIdleBatch", "terminal.readLastMessageOwned", "terminal.resumeSessions", "terminal.notifyWhenIdle", "terminal.cancelQueuedSend", "terminal.setClientMetadata", "panel.list", "panel.focus", "panel.focusIndex", "panel.openPluginPanel", "panel.palette", "panel.undoClose", "panel.gridLayout.setStrategy", "panel.gridLayout.setValue", "worktree.list", "worktree.getCurrent", "worktree.refresh", "worktree.reconcileTopology", "worktree.refreshPullRequests", "worktree.restartService", "worktree.retryProjectLoad", "worktree.setActive", "worktree.create", "worktree.delete", "worktree.deleteOwned", "worktree.retireOwned", "worktree.listBranches", "worktree.getDefaultPath", "worktree.reveal", "worktree.openIssue", "worktree.openPR", "worktree.copyContext", "worktree.inject", "worktree.getAvailableBranch", "worktree.waitUntilReady", "worktree.waitForPullRequest", "worktree.createWithRecipe", "worktree.compareDiff", "worktree.reviewReadiness", "worktree.switchIndex", "worktree.quickCreate", "worktree.createDialog.open", "worktree.select", "worktree.copyTree", "worktree.openEditor", "worktree.openReviewHub", "worktree.markReviewed", "worktree.clearReviewMark", "worktree.openFileBrowser", "worktree.openFileBrowserPanel", "worktree.openChanges", "worktree.overview.open", "worktree.overview.close", "worktree.setLabelColor", "worktree.setCustomTitle", "worktree.resource.provision", "worktree.resource.teardown", "worktree.resource.resume", "worktree.resource.pause", "worktree.resource.status", "worktree.resource.connect", "worktree.resource.openOnHost", "worktree.resource.config.get", "worktree.resource.config.set", "worktree.lifecycle.retrySetup", "worktree.sessions.minimizeAll", "worktree.sessions.maximizeAll", "worktree.sessions.restartAll", "worktree.sessions.resetRenderers", "worktree.sessions.closeCompleted", "worktree.sessions.trashAll", "worktree.sessions.endAll", "worktree.sessions.clearHistory", "worktree.bulk.closeSessions", "worktree.bulk.remove", "workflow.startWorkOnIssue", "workflow.prepBranchForReview", "workflow.focusNextAttention", "system.openExternal", "system.openPath", "system.checkCommand", "system.checkDirectory", "system.getHomeDir", "system.getResourceProfileSnapshot", "cliAvailability.get", "cliAvailability.refresh", "sessionRestore.getConfig", "sessionRestore.updateConfig", "windowOpening.getConfig", "windowOpening.updateConfig", "idleTerminalNotify.getConfig", "idleTerminalNotify.updateConfig", "idleTerminalNotify.closeProject", "idleTerminalNotify.muteProject", "idleBackgroundAutoClose.getConfig", "idleBackgroundAutoClose.updateConfig", "agentSettings.get", "agentSettings.set", "agentSettings.reset", "keybinding.getOverrides", "keybinding.setOverride", "keybinding.removeOverride", "keybinding.resetAll", "terminalConfig.get", "terminalConfig.setScrollback", "terminalConfig.setPerformanceMode", "terminalConfig.setFontSize", "terminalConfig.setFontFamily", "terminalConfig.setHybridInputEnabled", "terminalConfig.setHybridInputAutoFocus", "terminalConfig.setScreenReaderMode", "terminalConfig.setCachedProjectViews", "worktreeConfig.get", "worktreeConfig.setPattern", "files.search", "file.view", "file.read", "file.openDiff", "file.openInEditor", "file.openInBrowser", "file.openImageViewer", "file.showItemInFolder", "file.trash", "file.openPanel", "slashCommands.list", "skills.search", "skills.load", "artifact.saveToFile", "artifact.applyPatch", "copyTree.generate", "copyTree.generateAndCopyFile", "copyTree.injectToTerminal", "copyTree.isAvailable", "copyTree.cancel", "copyTree.getFileTree", "git.getProjectPulse", "git.getFileDiff", "git.listCommits", "git.stageFile", "git.unstageFile", "git.stageHunk", "git.unstageHunk", "git.discardFileChanges", "git.stageAll", "git.unstageAll", "git.commit", "git.push", "git.pullRebase", "git.fetch", "git.rebaseOntoBase", "git.mergeBaseIntoBranch", "git.abortRepositoryOperation", "git.continueRepositoryOperation", "git.forcePushWithLease", "git.markSafeDirectory", "git.retryAuthFetch", "git.getStagingStatus", "preferences.showProjectPulse.set", "preferences.showDeveloperTools.set", "preferences.showGridAgentHighlights.set", "preferences.showDockAgentHighlights.set", "preferences.showAgentTaskTitles.set", "preferences.reduceAnimations.set", "window.toggleFullscreen", "window.reload", "window.forceReload", "window.toggleDevTools", "window.zoomIn", "window.zoomOut", "window.zoomReset", "window.close", "forge.openIssues", "forge.openPRs", "forge.openCommits", "forge.openRepo", "forge.openIssue", "forge.openPR", "forge.assignIssue", "forge.unassignIssue", "forge.approvePR", "forge.requestChanges", "forge.dismissReview", "forge.requestReviewers", "forge.createIssue", "forge.closeIssue", "forge.reopenIssue", "forge.editIssue", "forge.addIssueComment", "forge.addIssueLabel", "forge.removeIssueLabel", "forge.validateToken", "forge.getRepoStats", "forge.listIssues", "forge.listPRs", "forge.getIssue", "forge.listIssueComments", "forge.getChecks", "forge.getPR", "forge.getPRs", "forge.getCIStatus", "forge.createPR", "forge.closePR", "forge.reopenPR", "forge.mergePR", "forge.enableAutoMerge", "forge.disableAutoMerge", "forge.convertPRToDraft", "forge.markPRReadyForReview", "forge.commentOnPR", "forge.editPR", "pilot.toggle", "pilot.openProject", "pilot.openRun", "canopy.toggle", "canopy.openWindow", "canopy.markAllRead", "decisions.openInbox", "decisions.openNextQuestion", "project.getAll", "project.getCurrent", "project.add", "project.openInNewWindow", "project.switch", "project.update", "project.toggleNeverAutoSleep", "project.sleep", "project.restart", "project.sleepIdle", "project.sleepAll", "project.remove", "project.archive", "project.unarchive", "project.setGroup", "project.listGroups", "project.createGroup", "project.close", "project.closeActive", "project.openDialog", "project.getSettings", "project.saveSettings", "project.muteNotifications", "project.silenceNotificationKind", "project.detectRunners", "project.runCheck", "project.runCommand", "project.links.list", "project.links.add", "project.links.update", "project.links.remove", "workspace.list", "plugin.validate", "plugin.diagnostics", "plugin.reloadProject", "plugin.reloadPanel", "plugin.capturePanel", "plugin.reloadWindow", "plugin.openSettings", "plugin.backupDatabases", "plugin.setNotificationsSilenced", "project.getStats", "project.settings.open", "project.cloneRepo", "schedules.open", "schedules.runNow", "host.switch", "host.add", "host.overview.open", "project.openOnHost", "host.forwardPort", "app.pluginManager", "app.reloadConfig", "app.exportConfig", "app.importConfig", "app.developerMode.set", "app.theme.pick", "app.theme.toggle", "app.theme.browser.open", "logs.openFile", "logs.clear", "logs.setVerbose", "logs.getVerbose", "logs.getAll", "logs.getSources", "logs.setLogLevel", "logs.getLevelOverrides", "logs.setLevelOverrides", "logs.clearLevelOverrides", "logs.getRegistry", "diagnostics.openReview", "diagnostics.openWhySlow", "diagnostics.openProcesses", "errors.clearAll", "errors.openLogs", "errors.recent", "notifications.recent", "notifications.toggle", "links.open", "eventInspector.getEvents", "eventInspector.getFiltered", "eventInspector.subscribe", "eventInspector.unsubscribe", "eventInspector.clear", "telemetry.togglePreview", "telemetry.clearPreview", "recipe.run", "recipe.list", "recipe.editor.open", "recipe.editor.openFromLayout", "recipe.manager.open", "recipe.saveToRepo", "recipe.delete", "layout.apply", "agent.launch", "agent.launchMany", "agent.launchInNewWorktree", "agent.terminal", "agent.focusNextWaiting", "agent.focusNextWorking", "agent.focusNextAgent", "agent.focusPreviousAgent", "agent.getState", "agent.listToolbar", "agent.listAvailable", "agent.listPresets", "agent.createPreset", "agent.updatePreset", "agent.deletePreset", "agent.listAccounts", "agent.addAccount", "agent.listModels", "agentSessionHistory.list", "agentSessionHistory.resume", "agent.resumeOwned", "agent.moveTerminalsToAccount.claude", "agent.moveTerminalsToAccount.codex", "agent.moveTerminalsToAccount.kimi", "agent.moveTerminalsToAccount.interpreter", "session.bookmarkAndClose", "session.bookmark.promote", "session.bookmark.rename", "session.bookmark.delete", "session.bookmarks.list", "app.settings.openTab", "action.palette.open", "action.repeatLast", "actions.list", "actions.getContext", "actions.persistedStores", "actions.search", "actions.getSchema", "mcp.surface", "terminal.restart", "terminal.restartOnPreset", "terminal.restartOnAccount", "terminal.restartOnPresetOwned", "terminal.restartOnAccountOwned", "terminal.applyClaudeUpdateOwned", "terminal.applyClaudeUpdate", "terminal.startHeld", "terminal.redraw", "terminal.resetModes", "terminal.forceResume", "terminal.toggleInputLock", "terminal.setWhenDone", "terminal.viewInfo", "terminal.restartService", "watchdog.restart", "terminal.new", "terminal.moveToDock", "terminal.moveToGrid", "terminal.toggleDock", "terminal.toggleDockAll", "terminal.toggleMaximize", "terminal.duplicate", "terminal.rename", "terminal.close", "terminal.closeOwned", "terminal.revealOwned", "terminal.placeOwned", "terminal.trash", "terminal.kill", "terminal.killBatch", "terminal.closeAll", "terminal.killAll", "terminal.moveToWorktree", "terminal.moveToNewWorktree", "terminal.watch", "terminal.gridLayout.setStrategy", "terminal.gridLayout.setValue", "terminal.copy", "terminal.copyClean", "terminal.paste", "terminal.copyLink", "terminal.contextMenu", "terminal.sendToAgent", "terminal.inject", "terminal.injectOwned", "terminal.bulkCommand", "terminal.interrupt", "terminal.interruptOwned", "terminal.sendKeys", "terminal.sendKeysOwned", "terminal.stashInput", "terminal.popStash", "terminal.resendLastMessage", "terminal.arm", "terminal.disarm", "terminal.disarmAll", "terminal.armByState", "terminal.armAll", "terminal.armDefault", "terminal.openWorktreeEditor", "terminal.openWorktreeIssue", "terminal.openWorktreePR", "terminal.info.open", "terminal.info.get", "terminal.sessionFile.get", "terminal.setHoldOnRestart", "terminal.setHoldOnRestartOwned", "browser.reload", "browser.navigate", "browser.openUrl", "browser.back", "browser.forward", "browser.openExternal", "browser.copyUrl", "browser.setZoomLevel", "browser.captureScreenshot", "browser.toggleConsole", "browser.clearConsole", "browser.getConsoleMessages", "browser.toggleDevTools", "browser.hardReload", "nav.toggleFocusMode", "nav.quickSwitcher", "nav.quickOpenFile", "nav.showProjectHome", "nav.showProjectSplit", "nav.showGrid", "find.inFocusedPanel", "help.gettingStarted.show", "help.tour.show", "help.tour.status", "help.displayImage", "help.openCommandsFolder", "help.newSessionWithAgent", "help.replaceGlobalAssistant", "help.resumeGlobalConversation", "help.resumePastSession", "assistant.list", "assistant.resume", "assistant.forget", "assistant.start", "agent.readQuota", "host.list", "host.call", "host.ensureProject", "host.settings", "host.watch", "host.bringBack", "host.status", "host.startAgentSignIn", "host.sshHostKeys", "ui.sidebar.resetWidth", "ui.sidebar.switchView", "ui.sidebar.showWorktrees", "devServer.start", "devPreview.stop", "devPreview.toggleTool", "devPreview.toggleElementPicker", "diff.nextChange", "diff.previousChange", "diff.nextFile", "diff.previousFile", "diff.toggleViewed", "devPreview.reloadPreview", "devPreview.restart", "devPreview.restartAndClearCache", "devPreview.reinstallAndRestart", "env.global.get", "env.global.set", "env.project.get", "env.project.set", "fleet.accept", "fleet.reject", "fleet.interrupt", "fleet.restart", "fleet.kill", "fleet.trash", "fleet.armAll", "fleet.armFocused", "fleet.scope.enter", "fleet.scope.exit", "fleet.armMatchingFilter", "fleet.retryFailures", "fleet.saveNamedFleet", "fleet.recallNamedFleet", "fleet.deleteNamedFleet", "fleet.getRunStatus"];
+declare const BUILT_IN_ACTION_IDS: readonly ["terminal.list", "terminal.getOutput", "terminal.getStatus", "terminal.sendCommand", "terminal.sendCommandOwned", "terminal.sendCommandMany", "terminal.closeMany", "terminal.waitForExit", "terminal.waitUntilIdle", "terminal.waitUntilIdleBatch", "terminal.readLastMessageOwned", "terminal.resumeSessions", "terminal.notifyWhenIdle", "terminal.cancelQueuedSend", "terminal.setClientMetadata", "panel.list", "panel.focus", "panel.focusIndex", "panel.openPluginPanel", "panel.palette", "panel.undoClose", "panel.gridLayout.setStrategy", "panel.gridLayout.setValue", "worktree.list", "worktree.getCurrent", "worktree.refresh", "worktree.reconcileTopology", "worktree.refreshPullRequests", "worktree.restartService", "worktree.retryProjectLoad", "worktree.setActive", "worktree.create", "worktree.delete", "worktree.deleteOwned", "worktree.retireOwned", "worktree.listBranches", "worktree.getDefaultPath", "worktree.reveal", "worktree.openIssue", "worktree.openPR", "worktree.copyContext", "worktree.inject", "worktree.getAvailableBranch", "worktree.waitUntilReady", "worktree.waitForPullRequest", "worktree.createWithRecipe", "worktree.compareDiff", "worktree.reviewReadiness", "worktree.switchIndex", "worktree.quickCreate", "worktree.createDialog.open", "worktree.select", "worktree.copyTree", "worktree.openEditor", "worktree.openReviewHub", "worktree.markReviewed", "worktree.clearReviewMark", "worktree.openFileBrowser", "worktree.openFileBrowserPanel", "worktree.openChanges", "worktree.overview.open", "worktree.overview.close", "worktree.setLabelColor", "worktree.setCustomTitle", "worktree.resource.provision", "worktree.resource.teardown", "worktree.resource.resume", "worktree.resource.pause", "worktree.resource.status", "worktree.resource.connect", "worktree.resource.openOnHost", "worktree.resource.config.get", "worktree.resource.config.set", "worktree.lifecycle.retrySetup", "worktree.sessions.minimizeAll", "worktree.sessions.maximizeAll", "worktree.sessions.restartAll", "worktree.sessions.resetRenderers", "worktree.sessions.closeCompleted", "worktree.sessions.trashAll", "worktree.sessions.endAll", "worktree.sessions.clearHistory", "worktree.bulk.closeSessions", "worktree.bulk.remove", "workflow.startWorkOnIssue", "workflow.prepBranchForReview", "workflow.focusNextAttention", "system.openExternal", "system.openPath", "system.checkCommand", "system.checkDirectory", "system.getHomeDir", "system.getResourceProfileSnapshot", "cliAvailability.get", "cliAvailability.refresh", "sessionRestore.getConfig", "sessionRestore.updateConfig", "windowOpening.getConfig", "windowOpening.updateConfig", "idleTerminalNotify.getConfig", "idleTerminalNotify.updateConfig", "idleTerminalNotify.closeProject", "idleTerminalNotify.muteProject", "idleBackgroundAutoClose.getConfig", "idleBackgroundAutoClose.updateConfig", "agentSettings.get", "agentSettings.set", "agentSettings.reset", "keybinding.getOverrides", "keybinding.setOverride", "keybinding.removeOverride", "keybinding.resetAll", "terminalConfig.get", "terminalConfig.setScrollback", "terminalConfig.setPerformanceMode", "terminalConfig.setFontSize", "terminalConfig.setFontFamily", "terminalConfig.setHybridInputEnabled", "terminalConfig.setHybridInputAutoFocus", "terminalConfig.setScreenReaderMode", "terminalConfig.setCachedProjectViews", "worktreeConfig.get", "worktreeConfig.setPattern", "files.search", "file.view", "file.read", "file.openDiff", "file.openInEditor", "file.openInBrowser", "file.openImageViewer", "file.showItemInFolder", "file.trash", "file.openPanel", "slashCommands.list", "skills.search", "skills.load", "artifact.saveToFile", "artifact.applyPatch", "copyTree.generate", "copyTree.generateAndCopyFile", "copyTree.injectToTerminal", "copyTree.isAvailable", "copyTree.cancel", "copyTree.getFileTree", "git.getProjectPulse", "git.getFileDiff", "git.listCommits", "git.stageFile", "git.unstageFile", "git.stageHunk", "git.unstageHunk", "git.discardFileChanges", "git.stageAll", "git.unstageAll", "git.commit", "git.push", "git.pullRebase", "git.fetch", "git.rebaseOntoBase", "git.mergeBaseIntoBranch", "git.abortRepositoryOperation", "git.continueRepositoryOperation", "git.forcePushWithLease", "git.markSafeDirectory", "git.retryAuthFetch", "git.getStagingStatus", "preferences.showProjectPulse.set", "preferences.showDeveloperTools.set", "preferences.showGridAgentHighlights.set", "preferences.showDockAgentHighlights.set", "preferences.showAgentTaskTitles.set", "preferences.reduceAnimations.set", "window.toggleFullscreen", "window.reload", "window.forceReload", "window.toggleDevTools", "window.zoomIn", "window.zoomOut", "window.zoomReset", "window.close", "forge.openIssues", "forge.openPRs", "forge.openCommits", "forge.openRepo", "forge.openIssue", "forge.openPR", "forge.assignIssue", "forge.unassignIssue", "forge.approvePR", "forge.requestChanges", "forge.dismissReview", "forge.requestReviewers", "forge.createIssue", "forge.closeIssue", "forge.reopenIssue", "forge.editIssue", "forge.addIssueComment", "forge.addIssueLabel", "forge.removeIssueLabel", "forge.validateToken", "forge.getRepoStats", "forge.listIssues", "forge.listPRs", "forge.getIssue", "forge.listIssueComments", "forge.getChecks", "forge.getPR", "forge.getPRs", "forge.getCIStatus", "forge.createPR", "forge.closePR", "forge.reopenPR", "forge.mergePR", "forge.enableAutoMerge", "forge.disableAutoMerge", "forge.convertPRToDraft", "forge.markPRReadyForReview", "forge.commentOnPR", "forge.editPR", "pilot.toggle", "pilot.openProject", "pilot.openRun", "canopy.toggle", "canopy.openWindow", "canopy.markAllRead", "decisions.openInbox", "decisions.openNextQuestion", "project.getAll", "project.getCurrent", "project.add", "project.openInNewWindow", "project.switch", "project.update", "project.toggleNeverAutoSleep", "project.sleep", "project.restart", "project.sleepIdle", "project.sleepAll", "project.remove", "project.archive", "project.unarchive", "project.setGroup", "project.listGroups", "project.createGroup", "project.close", "project.closeActive", "project.openDialog", "project.getSettings", "project.saveSettings", "project.muteNotifications", "project.silenceNotificationKind", "project.detectRunners", "project.runCheck", "project.runCommand", "project.links.list", "project.links.add", "project.links.update", "project.links.remove", "workspace.list", "plugin.validate", "plugin.diagnostics", "plugin.reloadProject", "plugin.reloadPanel", "plugin.capturePanel", "plugin.reloadWindow", "plugin.openSettings", "plugin.backupDatabases", "plugin.setNotificationsSilenced", "project.getStats", "project.settings.open", "project.cloneRepo", "schedules.open", "schedules.runNow", "host.switch", "host.add", "host.overview.open", "project.openOnHost", "host.forwardPort", "app.pluginManager", "app.reloadConfig", "app.exportConfig", "app.importConfig", "app.developerMode.set", "app.theme.pick", "app.theme.toggle", "app.theme.browser.open", "logs.openFile", "logs.clear", "logs.setVerbose", "logs.getVerbose", "logs.getAll", "logs.getSources", "logs.setLogLevel", "logs.getLevelOverrides", "logs.setLevelOverrides", "logs.clearLevelOverrides", "logs.getRegistry", "diagnostics.openReview", "diagnostics.openWhySlow", "diagnostics.openProcesses", "errors.clearAll", "errors.openLogs", "errors.recent", "notifications.recent", "notifications.toggle", "links.open", "eventInspector.getEvents", "eventInspector.getFiltered", "eventInspector.subscribe", "eventInspector.unsubscribe", "eventInspector.clear", "telemetry.togglePreview", "telemetry.clearPreview", "recipe.run", "recipe.list", "recipe.editor.open", "recipe.editor.openFromLayout", "recipe.manager.open", "recipe.saveToRepo", "recipe.delete", "layout.apply", "agent.launch", "agent.launchMany", "agent.launchInNewWorktree", "agent.terminal", "agent.focusNextWaiting", "agent.focusNextWorking", "agent.focusNextAgent", "agent.focusPreviousAgent", "agent.getState", "agent.listToolbar", "agent.listAvailable", "agent.listPresets", "agent.createPreset", "agent.updatePreset", "agent.deletePreset", "agent.listAccounts", "agent.addAccount", "agent.listModels", "agentSessionHistory.list", "agentSessionHistory.resume", "agent.resumeOwned", "agent.moveTerminalsToAccount.claude", "agent.moveTerminalsToAccount.codex", "agent.moveTerminalsToAccount.kimi", "agent.moveTerminalsToAccount.interpreter", "session.bookmarkAndClose", "session.bookmark.promote", "session.bookmark.rename", "session.bookmark.delete", "session.bookmarks.list", "app.settings.openTab", "action.palette.open", "action.repeatLast", "actions.list", "actions.getContext", "actions.persistedStores", "actions.search", "actions.getSchema", "mcp.surface", "terminal.restart", "terminal.restartOnPreset", "terminal.restartOnAccount", "terminal.restartOnPresetOwned", "terminal.restartOnAccountOwned", "terminal.applyClaudeUpdateOwned", "terminal.applyClaudeUpdate", "terminal.startHeld", "terminal.redraw", "terminal.resetModes", "terminal.forceResume", "terminal.toggleInputLock", "terminal.setWhenDone", "terminal.viewInfo", "terminal.restartService", "watchdog.restart", "terminal.new", "terminal.moveToDock", "terminal.moveToGrid", "terminal.toggleDock", "terminal.toggleDockAll", "terminal.toggleMaximize", "terminal.duplicate", "terminal.rename", "terminal.close", "terminal.closeOwned", "terminal.revealOwned", "terminal.placeOwned", "terminal.trash", "terminal.kill", "terminal.killBatch", "terminal.closeAll", "terminal.killAll", "terminal.moveToWorktree", "terminal.moveToNewWorktree", "terminal.watch", "terminal.gridLayout.setStrategy", "terminal.gridLayout.setValue", "terminal.copy", "terminal.copyClean", "terminal.paste", "terminal.copyLink", "terminal.contextMenu", "terminal.sendToAgent", "terminal.inject", "terminal.injectOwned", "terminal.bulkCommand", "terminal.interrupt", "terminal.interruptOwned", "terminal.sendKeys", "terminal.sendKeysOwned", "terminal.stashInput", "terminal.popStash", "terminal.resendLastMessage", "terminal.arm", "terminal.disarm", "terminal.disarmAll", "terminal.armByState", "terminal.armAll", "terminal.armDefault", "terminal.openWorktreeEditor", "terminal.openWorktreeIssue", "terminal.openWorktreePR", "terminal.info.open", "terminal.info.get", "terminal.sessionFile.get", "terminal.setHoldOnRestart", "terminal.setHoldOnRestartOwned", "browser.reload", "browser.navigate", "browser.openUrl", "browser.back", "browser.forward", "browser.openExternal", "browser.copyUrl", "browser.setZoomLevel", "browser.captureScreenshot", "browser.toggleConsole", "browser.clearConsole", "browser.getConsoleMessages", "browser.toggleDevTools", "browser.hardReload", "nav.toggleFocusMode", "nav.quickSwitcher", "nav.quickOpenFile", "nav.showProjectHome", "nav.showProjectSplit", "nav.showGrid", "find.inFocusedPanel", "help.gettingStarted.show", "help.tour.show", "help.tour.status", "help.displayImage", "help.openCommandsFolder", "help.newSessionWithAgent", "help.replaceGlobalAssistant", "help.handGlobalCoordination", "help.resumeGlobalConversation", "help.resumePastSession", "assistant.list", "assistant.resume", "assistant.forget", "assistant.keepPreference", "assistant.start", "agent.readQuota", "host.list", "host.call", "host.ensureProject", "host.settings", "host.watch", "host.bringBack", "host.status", "host.startAgentSignIn", "host.sshHostKeys", "host.reviewTrash", "ui.sidebar.resetWidth", "ui.sidebar.switchView", "ui.sidebar.showWorktrees", "devServer.start", "devPreview.stop", "devPreview.toggleTool", "devPreview.toggleElementPicker", "diff.nextChange", "diff.previousChange", "diff.nextFile", "diff.previousFile", "diff.toggleViewed", "devPreview.reloadPreview", "devPreview.restart", "devPreview.restartAndClearCache", "devPreview.reinstallAndRestart", "env.global.get", "env.global.set", "env.project.get", "env.project.set", "fleet.accept", "fleet.reject", "fleet.interrupt", "fleet.restart", "fleet.kill", "fleet.trash", "fleet.armAll", "fleet.armFocused", "fleet.scope.enter", "fleet.scope.exit", "fleet.armMatchingFilter", "fleet.retryFailures", "fleet.saveNamedFleet", "fleet.recallNamedFleet", "fleet.deleteNamedFleet", "fleet.getRunStatus"];
 type BuiltInRuntimeActionId = (typeof BUILT_IN_ACTION_IDS)[number];
 
 /** Agent lifecycle state: idle | working | waiting | directing | completed | exited */
@@ -2758,7 +2758,7 @@ interface PluginPanelActivity {
 }
 /** Value a plugin publishes to `when` clauses via {@link PluginHostApi.setContext}. */
 type PluginContextValue = boolean | string;
-declare const BUILT_IN_PLUGIN_CAPABILITIES: readonly ["fs:project-read", "fs:project-write", "fs:user-data-read", "fs:user-data-write", "network:fetch", "agent:invoke", "agent:read", "agent:register", "agent:input", "agent:launch-preset", "terminal:read", "git:read", "git:write", "clipboard:read", "clipboard:write", "shell:exec", "socket:connect", "mcp:expose", "project:dispatch", "host:dispatch", "panel:focus-read", "notification:os", "artifact:store", "preview:inspect"];
+declare const BUILT_IN_PLUGIN_CAPABILITIES: readonly ["fs:project-read", "fs:project-write", "fs:user-data-read", "fs:user-data-write", "network:fetch", "agent:invoke", "agent:read", "agent:register", "agent:input", "agent:launch-preset", "terminal:read", "terminal:input-provenance", "git:read", "git:write", "clipboard:read", "clipboard:write", "shell:exec", "socket:connect", "mcp:expose", "project:dispatch", "host:dispatch", "panel:focus-read", "notification:os", "artifact:store", "preview:inspect"];
 type BuiltInPluginCapability = (typeof BUILT_IN_PLUGIN_CAPABILITIES)[number];
 /** Third argument to {@link PluginHostApi.dispatch} (#13119). */
 interface PluginDispatchOptions {
@@ -3905,6 +3905,68 @@ interface PluginAgentSnapshot {
     readonly timestamp: number;
 }
 /**
+ * What reached a terminal, as {@link PluginTerminalInputEvent.kind} reports it:
+ *
+ * - `submit`: the write held an Enter outside a bracketed paste, whatever it
+ *   was pressed on. Choosing an option in a dialog with Enter is one, and so is
+ *   a paste of several lines into a program that takes no bracketed paste.
+ * - `paste`: text written whole, with no Enter after it: a paste, a dropped
+ *   file, or the body of a message just before the Enter that sends it.
+ * - `keys`: anything else, as it was pressed.
+ */
+type PluginTerminalInputKind = "keys" | "paste" | "submit";
+/**
+ * Who sent a terminal its input, as {@link PluginTerminalInputEvent.source}
+ * reports it. This is whose action wrote it, not who composed the words:
+ *
+ * - `person`: someone typed, pasted, or pressed a control that sends it.
+ * - `assistant`: an agent or MCP client sent it through Daintree's tools, the
+ *   Daintree Assistant included, whatever the text looks like.
+ * - `plugin`: a plugin sent it through the host API.
+ * - `daintree`: Daintree sent it by itself, such as a notice to a waiting agent.
+ * - `unknown`: the host can't say. Never read it as a person.
+ */
+type PluginTerminalInputSource = "person" | "assistant" | "plugin" | "daintree" | "unknown";
+/**
+ * One write a terminal took, as
+ * {@link PluginActivationApi.onDidReceiveTerminalInput} reports it. Frozen.
+ *
+ * Metadata only, and an explicit allowlist: never the text, its length, or
+ * which keys were pressed.
+ */
+interface PluginTerminalInputEvent {
+    /** The terminal's id, as {@link PluginTerminalLifecycleEventBase.terminalId}. */
+    readonly terminalId: string;
+    /**
+     * The workspace (project or scratch) that owns the terminal. Opaque: compare
+     * it, don't parse it. Absent for a terminal that belongs to no workspace.
+     */
+    readonly workspaceId?: string;
+    readonly kind: PluginTerminalInputKind;
+    readonly source: PluginTerminalInputSource;
+    /**
+     * Which assistant or plugin sent it: a plugin's id, or an opaque name that
+     * stays the same for one assistant session. Compare an assistant's, don't
+     * parse it. Absent when there is none to give, and always for a person.
+     */
+    readonly principal?: string;
+    /** Sent to several terminals at once, each of which reports its own event. */
+    readonly broadcast?: true;
+    /**
+     * On a `submit` only: just before the write, the host's reading of the
+     * terminal was an approval dialog, or a menu the agent's CLI opened over its
+     * turn, where an Enter would choose an option. It is that reading, not what
+     * the keys did, and never which dialog, option or answer. A dialog that
+     * closes onto a draft stops being read as one once its screen settles and
+     * is read again; an Enter sent before that read is still marked. Absent when the
+     * reading was anything else, the plugin lacks `agent:read`, or the terminal
+     * host predates the field: never evidence that a prompt was sent or accepted.
+     */
+    readonly dialogBeforeWrite?: true;
+    /** Unix timestamp in milliseconds when the terminal took the input. */
+    readonly timestamp: number;
+}
+/**
  * How a terminal was started, as {@link PluginTerminalLifecycleEvent.kind}
  * reports it:
  *
@@ -4164,6 +4226,55 @@ interface PluginAllAgentsSnapshot {
     readonly lastSuccessfulAt: number | null;
 }
 /**
+ * One agent run in a project plugin's own project, as
+ * {@link PluginAgentsApi.snapshot} reports it, read from the terminal host's
+ * own records rather than the project's grid.
+ *
+ * `observedState` is what the host last read off the agent's own terminal
+ * output — a heuristic that is often wrong, never a guarantee the agent is
+ * doing (or done doing) anything.
+ */
+interface PluginProjectAgentRun {
+    /**
+     * The run's terminal id, the one {@link PluginAgentPane.terminalId} and the
+     * input methods use. Not a lasting identity: a restarted pane can come back
+     * under the same id.
+     */
+    readonly terminalId: string;
+    /** The worktree the run belongs to, when it has one. An id only — no name or branch. */
+    readonly worktreeId?: string;
+    /**
+     * The agent detected in the run (`claude`, `codex`, …), once detection has
+     * named it. Absent for a run that is still starting.
+     */
+    readonly agentId?: string;
+    /** Last observed agent state, when there is one. An observation, not a fact. */
+    readonly observedState?: AgentState;
+    /** As {@link PluginAgentPane.launchedByThisPlugin}, from the same launch record. */
+    readonly launchedByThisPlugin: boolean;
+}
+/**
+ * What {@link PluginAgentsApi.snapshot} observed, and how much of the
+ * terminal host it observed it in.
+ *
+ * - `complete`: every part of the terminal host answered and every run in it
+ *   could be read. `agents` holds every agent run in the project, Trash aside,
+ *   at the moment it was read, and an empty list means none was running.
+ * - `partial`: the read is missing something — part of the terminal host did
+ *   not answer, a record could not be read, or an agent was running whose
+ *   project the host had not recorded yet. `agents` holds the runs that could
+ *   be placed, and may be missing others, so an empty list proves nothing.
+ * - `unavailable`: no read could be taken — the terminal host is not running
+ *   or not ready, or the plugin is unloaded. `agents` is always empty.
+ */
+type PluginProjectAgentsSnapshot = {
+    readonly coverage: "complete" | "partial";
+    readonly agents: readonly PluginProjectAgentRun[];
+} | {
+    readonly coverage: "unavailable";
+    readonly agents: readonly [];
+};
+/**
  * The kind of surface that has focus, as
  * {@link PluginActivationApi.onDidChangeFocusedPanel} reports it. A built-in
  * panel kind passes through as-is; every plugin-contributed panel, this
@@ -4189,6 +4300,30 @@ interface PluginFocusedPanel {
     readonly agent: boolean;
     /** The focused panel's worktree, when it belongs to one. */
     readonly worktreeId: string | null;
+}
+/**
+ * When the host saw the delivered {@link PluginFocusedPanel} begin, passed as
+ * the second argument of {@link PluginActivationApi.onDidChangeFocusedPanel}'s
+ * callback, so a consumer that runs later can still place the change relative
+ * to an input it timestamped itself.
+ */
+interface PluginFocusedPanelObservation {
+    /**
+     * This is the subscription's first delivery. Usually the focus it found
+     * (`observedAt: null`), but a change seen between subscribing and that
+     * first delivery is delivered in its place with its time.
+     */
+    readonly initial: boolean;
+    /**
+     * When this machine's main process saw focus change to the delivered value,
+     * in whole milliseconds since the Unix epoch on its wall clock (the clock
+     * `Date.now()` reads in a worker on the same machine). For a view on a
+     * remote Shell it is when this machine committed the change, not when the
+     * person there acted. `null` when the
+     * host did not see the value begin: always so for an initial delivery that
+     * found focus already there, which says nothing about when focus arrived.
+     */
+    readonly observedAt: number | null;
 }
 /**
  * Where a project is, as {@link PluginActivationApi.onDidChangeProjectPresence}
@@ -4290,6 +4425,36 @@ interface PluginAgentsApi {
      *   `agent:read`, or is a project plugin.
      */
     listAll(): Promise<PluginAllAgentsSnapshot>;
+    /**
+     * The agent runs in a project plugin's own project, with how much of the
+     * terminal host the read covered, so an empty project can be told apart
+     * from one the host could not see. Answered by the host's main process from
+     * the terminal host's own records, read afresh on every call: a project
+     * whose view is not loaded is listed too, every run is returned with no cap,
+     * and a run the host has registered since one call is in the next. Exited and
+     * demoted agents, shells, the Daintree Assistant and agents in Trash (whose
+     * process runs on until the Trash empties) are left out. Rows come in no
+     * particular order. Gated on `agent:read`, and only for project plugins: an installed
+     * or built-in plugin reads every project with {@link listAll}.
+     *
+     * Rows come from terminal records, not the grid's panes, so they need not
+     * match {@link list} row for row: a run can be listed before detection has
+     * named its agent, and a pane the grid shows can be gone from the host. Even
+     * a `complete` answer is only what was running when it was read. It reserves
+     * nothing and authorizes nothing, so read again before acting on it.
+     *
+     * Resolves `{ coverage: "unavailable", agents: [] }` once the plugin is
+     * unloaded.
+     *
+     * Optional in the type so hand-written {@link PluginAgentsApi} fakes keep
+     * compiling; Daintree's host, the worker host and `createMockHost` always
+     * provide it. A plugin that must run on a host older than the one that
+     * added it checks for it before calling.
+     *
+     * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
+     *   `agent:read`, or is not a project plugin.
+     */
+    snapshot?(): Promise<PluginProjectAgentsSnapshot>;
     /**
      * Stop the turn an agent this plugin launched is running, keeping its pane
      * and conversation. Sends the agent's cancel keystrokes, not text. An idle
@@ -6028,6 +6193,37 @@ interface PluginActivationApi {
      */
     onDidChangeTerminalLifecycle(callback: (event: PluginTerminalLifecycleEvent) => void): Promise<() => void>;
     /**
+     * Hear who sends input to the terminals the plugin can see: a person, an
+     * assistant, a plugin or Daintree itself. The callback receives one frozen
+     * {@link PluginTerminalInputEvent} per write, in the order each terminal took
+     * them, with nothing coalesced. It never carries the text. Gated on
+     * `terminal:input-provenance`. A project plugin hears only its own project's
+     * terminals. Resolves to a disposer; calling it more than once is a no-op.
+     * Disposed automatically when the plugin is unloaded.
+     *
+     * A message is usually two events from one sender, its body as `paste` and
+     * then the Enter as `submit`. Counting `submit` events, less those marked
+     * {@link PluginTerminalInputEvent.dialogBeforeWrite}, estimates the messages
+     * sent: an Enter on a dialog the host didn't read as one still counts. Text a
+     * plugin or an assistant left in a terminal for a person to send is its own
+     * `paste`, and the person's Enter is a `submit` from `person`.
+     *
+     * Live only. Nothing is replayed on subscribe, and input is missed, never
+     * misattributed, in the instant before the subscription reaches the terminal
+     * host and while that host restarts. Replies a terminal gives a program by
+     * itself, focus changes and mouse reports are not input.
+     *
+     * Subscribing is revoke-guarded — call it during `activate()`. The callback
+     * itself fires for the plugin's whole lifetime.
+     *
+     * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare the
+     *   `terminal:input-provenance` capability, or if called after activation
+     *   resolves or times out (the host is revoked). In a worker only the revoke
+     *   check throws: a missing capability resolves to a disposer whose callback
+     *   never fires, and the refusal is logged in main.
+     */
+    onDidReceiveTerminalInput(callback: (event: PluginTerminalInputEvent) => void): Promise<() => void>;
+    /**
      * Subscribe to changes in the app-wide agent list that
      * {@link PluginAgentsApi.listAll} returns: a run added or removed, or one's
      * observed state, title or worktree changing, in any open project or scratch.
@@ -6062,12 +6258,19 @@ interface PluginActivationApi {
      * more than once is a no-op. Disposed automatically when the plugin is
      * unloaded.
      *
+     * The second argument, a frozen {@link PluginFocusedPanelObservation}, says
+     * when the host saw the delivered value begin, so a listener that runs late
+     * (a worker draining a queue) can still order it against an input it
+     * timestamped with `Date.now()`. Equal times, a `null` time, or a clock that
+     * moved in between leave the order unknown. To place every change rather
+     * than where a burst settled, subscribe with `debounceMs: 0`.
+     *
      * Subscribing is revoke-guarded — call it during `activate()`.
      *
      * @throws {Error} `PERMISSION_REQUIRED:` if the plugin did not declare
      *   `panel:focus-read`, or the host is revoked.
      */
-    onDidChangeFocusedPanel(callback: (focus: PluginFocusedPanel) => void, options?: PluginHostSubscriptionOptions): Promise<() => void>;
+    onDidChangeFocusedPanel(callback: (focus: PluginFocusedPanel, observation: PluginFocusedPanelObservation) => void, options?: PluginHostSubscriptionOptions): Promise<() => void>;
     /**
      * Subscribe to where projects are (#13813): `"foreground"` while a window
      * shows the project, `"background"` while it is open behind another one, and
@@ -7577,6 +7780,14 @@ interface MockHostState {
      */
     simulateTerminalLifecycleChange(event: PluginTerminalLifecycleEvent): void;
     /**
+     * Push one write's sender to every `onDidReceiveTerminalInput` subscriber,
+     * frozen and re-projected through the production allowlist: a source it
+     * doesn't recognise arrives as `unknown`, and `dialogBeforeWrite` reaches only a
+     * plugin that declares `agent:read`. A project plugin's mock drops input
+     * to any other workspace's terminals, and input with no `workspaceId`.
+     */
+    simulateTerminalInput(event: PluginTerminalInputEvent): void;
+    /**
      * Push a panel lifecycle transition to every `onDidChangePanelLifecycle`
      * subscriber. Use it to prove a plugin releases durable resources on
      * `"removed"` and survives `"hidden"` — the distinction the single
@@ -7686,13 +7897,25 @@ interface MockHostState {
      */
     simulateAllAgentsChange(snapshot: PluginAllAgentsSnapshot): void;
     /**
+     * Replace what a project plugin's `agents.snapshot()` reports. Each run's
+     * `launchedByThisPlugin` is the mock's own, as for `agents.list()`, and an
+     * `unavailable` answer lists nothing whatever runs it is given. Independent
+     * of the panes {@link simulateAgentsChange} sets, as production's two reads
+     * are.
+     */
+    simulateProjectAgentsChange(snapshot: {
+        coverage: PluginProjectAgentsSnapshot["coverage"];
+        agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+    }): void;
+    /**
      * Move focus and push it, reduced to the allowlist and frozen like
      * production, to every `onDidChangeFocusedPanel` subscriber. A value equal to
      * the one a subscriber last received is not repeated, as in production. The
      * deprecated `"portal"` reads as `kind: null`, so it arrives as no panel, or
-     * not at all after one.
+     * not at all after one. Subscribers receive `observedAt` (default
+     * `Date.now()`) as the change's observation time.
      */
-    simulateFocusedPanelChange(focus: PluginFocusedPanel): void;
+    simulateFocusedPanelChange(focus: PluginFocusedPanel, observedAt?: number): void;
     /**
      * Move a project and push it, frozen, to every `onDidChangeProjectPresence`
      * subscriber that sees it — a project plugin only its own project. `"closed"`
@@ -7879,6 +8102,15 @@ interface CreateMockHostOptions {
      * on a run is kept only when the manifest declares `terminal:read`.
      */
     allAgents?: PluginAllAgentsSnapshot;
+    /**
+     * What a project plugin's `agents.snapshot()` reports. Defaults to a
+     * complete read of an empty project (`{ coverage: "complete", agents: [] }`).
+     * Each run's `launchedByThisPlugin` is the mock's own, as for `agents`.
+     */
+    projectAgents?: {
+        coverage: PluginProjectAgentsSnapshot["coverage"];
+        agents: Omit<PluginProjectAgentRun, "launchedByThisPlugin">[];
+    };
     /**
      * What `remoteHosts.list()` reports for an installed plugin that declares
      * `host:dispatch` (#16767). Defaults to none.

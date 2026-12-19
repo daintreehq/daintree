@@ -6,7 +6,8 @@ import {
 import { readField } from "./pluginWorktreeCardStatus.js";
 
 export type PluginWorktreeDeleteNotesResult =
-  { ok: true; notes: PluginWorktreeDeleteNote[] } | { ok: false; error: string };
+  | { ok: true; notes: PluginWorktreeDeleteNote[] }
+  | { ok: false; error: string };
 
 const ALLOWED_KEYS = new Set(["severity", "text"]);
 

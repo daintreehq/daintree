@@ -1093,9 +1093,8 @@ describe("Remote Hosts end to end over a real socket, started by the real boot",
           floodMiBps: (floodDelivered * floodChunk.length) / 1024 / 1024 / (loadedMs / 1000),
           floodFramesSent,
         };
-        const line = `[remote-harness] keystroke RTT ms ${JSON.stringify(
-          report,
-          (_k, v: unknown) => (typeof v === "number" ? Math.round(v * 100) / 100 : v)
+        const line = `[remote-harness] keystroke RTT ms ${JSON.stringify(report, (_k, v: unknown) =>
+          typeof v === "number" ? Math.round(v * 100) / 100 : v
         )}`;
         console.info(line);
         // vitest.config drops console output; the integrator reads this line from the run.

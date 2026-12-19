@@ -46,7 +46,9 @@ export type FixtureEvent =
   | { t: "resize"; cols: number; rows: number; offset: number };
 
 type FixtureCommandBody =
-  { op: "write"; data: string; marker: boolean } | { op: "echo"; on: boolean } | { op: "quit" };
+  | { op: "write"; data: string; marker: boolean }
+  | { op: "echo"; on: boolean }
+  | { op: "quit" };
 type FixtureCommand = FixtureCommandBody & { seq: number };
 
 interface RevealFixtureConfig {
@@ -947,7 +949,8 @@ export function frozenViewProjectIds(app: ElectronApplication): Promise<string[]
   return app.evaluate(
     () =>
       ((globalThis as Record<string, unknown>).__daintreeFrozenViewProjectIds as
-        string[] | undefined) ?? []
+        | string[]
+        | undefined) ?? []
   );
 }
 
@@ -968,7 +971,8 @@ export async function switchToProject(
         app.evaluate(() => {
           const pvm = (
             (globalThis as Record<string, unknown>).__daintreeGetPvm as
-              (() => { getActiveProjectId?: () => string | null } | null) | undefined
+              | (() => { getActiveProjectId?: () => string | null } | null)
+              | undefined
           )?.();
           return pvm?.getActiveProjectId?.() ?? null;
         }),

@@ -37,7 +37,7 @@ describe("diff panel cursor (#16897)", () => {
       const next = update(state);
       if (next !== state) state = { ...state, ...next };
     };
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the slice only reads and writes panelsById/panelIds
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the slice only reads and writes panelsById/panelIds
     actions = createDiffPanelActions(set as never);
   });
 

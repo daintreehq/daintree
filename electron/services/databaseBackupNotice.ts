@@ -31,25 +31,51 @@ export function formatBackupTime(writtenAt: number): string {
   });
 }
 
-function corruptionMessage(backup: BackupFileState): string {
-  const intact = "Your repositories and worktrees on disk aren't affected.";
-  if (backup.kind === "missing") {
-    return `Daintree found damage in its database and has stopped backing it up. There's no earlier backup to recover from, so relaunching will try to set the damaged database aside and start a fresh one. ${intact}`;
-  }
-  const saved = backup.kind === "saved" ? ` (saved ${formatBackupTime(backup.writtenAt)})` : "";
-  return `Daintree found damage in its database and has stopped backing it up, to keep the last backup${saved} intact. Relaunching will try to recover from that backup. A successful restore won't include changes made since it was saved, and if the backup can't be used, the database starts fresh. ${intact}`;
+interface NoticeCopy {
+  /** The toast: what happened to the data and what to do about it. */
+  message: string;
+  /** The Notification Center row: the whole explanation, kept after the toast goes. */
+  inboxMessage: string;
 }
 
-function verificationMessage(backup: BackupFileState): string {
+function corruptionCopy(backup: BackupFileState): NoticeCopy {
+  const intact = "Your repositories and worktrees on disk aren't affected.";
+  if (backup.kind === "missing") {
+    return {
+      message:
+        "There's no earlier backup. Relaunch to try setting the damaged database aside and starting fresh.",
+      inboxMessage: `Daintree found damage in its database and has stopped backing it up. There's no earlier backup to recover from, so relaunching will try to set the damaged database aside and start a fresh one. ${intact}`,
+    };
+  }
+  const saved = backup.kind === "saved" ? ` (saved ${formatBackupTime(backup.writtenAt)})` : "";
+  return {
+    message: "Changes since the last backup may be lost. Relaunch to try recovering from it.",
+    inboxMessage: `Daintree found damage in its database and has stopped backing it up, to keep the last backup${saved} intact. Relaunching will try to recover from that backup. A successful restore won't include changes made since it was saved, and if the backup can't be used, the database starts fresh. ${intact}`,
+  };
+}
+
+function verificationCopy(backup: BackupFileState): NoticeCopy {
+  const failing = "New backups kept failing their integrity check";
   const stopped =
     "New database backups kept failing their integrity check, so Daintree has stopped making them.";
   switch (backup.kind) {
-    case "saved":
-      return `${stopped} The existing backup, saved ${formatBackupTime(backup.writtenAt)}, is kept as it is; changes made since then aren't backed up.`;
+    case "saved": {
+      const when = formatBackupTime(backup.writtenAt);
+      return {
+        message: `${failing}. Changes made since ${when} aren't backed up.`,
+        inboxMessage: `${stopped} The existing backup, saved ${when}, is kept as it is; changes made since then aren't backed up.`,
+      };
+    }
     case "unreadable":
-      return `${stopped} The existing backup is kept as it is; changes made since it was saved aren't backed up.`;
+      return {
+        message: `${failing}. Changes made since the last backup aren't backed up.`,
+        inboxMessage: `${stopped} The existing backup is kept as it is; changes made since it was saved aren't backed up.`,
+      };
     case "missing":
-      return `${stopped} No earlier backup exists, so nothing is backed up.`;
+      return {
+        message: `${failing}, and there's no earlier one, so nothing is backed up.`,
+        inboxMessage: `${stopped} No earlier backup exists, so nothing is backed up.`,
+      };
   }
 }
 
@@ -62,7 +88,7 @@ export function buildDatabaseBackupNotice(notice: BackupSuspensionNotice): MainP
     return {
       type: "warning",
       title: "Database damage detected",
-      message: corruptionMessage(notice.backup),
+      ...corruptionCopy(notice.backup),
       duration: 0,
       rateLimitKey: CORRUPTION_KEY,
       urgent: true,
@@ -71,7 +97,7 @@ export function buildDatabaseBackupNotice(notice: BackupSuspensionNotice): MainP
   return {
     type: "warning",
     title: "Database backups stopped",
-    message: verificationMessage(notice.backup),
+    ...verificationCopy(notice.backup),
     duration: 0,
     rateLimitKey: VERIFICATION_KEY,
   };

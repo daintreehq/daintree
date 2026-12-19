@@ -309,7 +309,7 @@ describe("TerminalInstanceService attach reveal", () => {
     vi.advanceTimersByTime(16);
     await settledPromise;
 
-    expect(service.resizeController.fit).toHaveBeenCalledWith("t1");
+    expect(service.resizeController.fit).toHaveBeenCalledWith("t1", { automatic: true });
     expect(settled).toBe(true);
   });
 
@@ -341,7 +341,7 @@ describe("TerminalInstanceService attach reveal", () => {
 
         // The second frame, well inside the deadline: the settle step releases it.
         await vi.advanceTimersByTimeAsync(16);
-        expect(fit).toHaveBeenCalledWith("t1");
+        expect(fit).toHaveBeenCalledWith("t1", { automatic: true });
         expect(outcome.state).toBe("settled");
       } finally {
         fit.mockRestore();
@@ -408,7 +408,7 @@ describe("TerminalInstanceService attach reveal", () => {
       service.attach("t1", container);
 
       // applyResize called synchronously (no timer advancement needed)
-      expect(applyResizeSpy).toHaveBeenCalledWith("t1", 120, 40);
+      expect(applyResizeSpy).toHaveBeenCalledWith("t1", 120, 40, { automatic: true });
       expect((managed as Record<string, unknown>).targetCols).toBeUndefined();
       expect((managed as Record<string, unknown>).targetRows).toBeUndefined();
     });
@@ -564,7 +564,7 @@ describe("TerminalInstanceService attach reveal", () => {
       // Run both rAFs: outer reveal + inner resize/fit.
       vi.advanceTimersByTime(32);
 
-      expect(applyResizeSpy).toHaveBeenCalledWith("t1", 100, 30);
+      expect(applyResizeSpy).toHaveBeenCalledWith("t1", 100, 30, { automatic: true });
     });
 
     it("skips early resize for warm terminals without target dimensions", () => {
@@ -589,7 +589,7 @@ describe("TerminalInstanceService attach reveal", () => {
 
       // But fit should be called in the inner rAF
       vi.advanceTimersByTime(32);
-      expect(service.resizeController.fit).toHaveBeenCalledWith("t1");
+      expect(service.resizeController.fit).toHaveBeenCalledWith("t1", { automatic: true });
     });
   });
 

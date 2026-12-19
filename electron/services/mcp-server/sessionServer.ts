@@ -1,6 +1,7 @@
 import {
   GLOBAL_ASSISTANT_TOOL_IDS,
   globalAssistantListsTool,
+  sessionListsGlobalOnlyTool,
 } from "../../../shared/config/globalAssistant.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { app } from "electron";
@@ -66,6 +67,7 @@ import {
 } from "../../../shared/types/terminalWaitUntilIdle.js";
 import { isMcpHostRoutingEnabled } from "./driveTarget.js";
 import {
+  DispatchNotSentError,
   McpRouteBindingError,
   NoFrontendAttachedError,
   RelayDrivenElsewhereError,
@@ -105,7 +107,7 @@ import {
   runLaunchInNewWorktree,
 } from "./launchInNewWorktree.js";
 import { parseLastMessageReadArgs } from "./lastMessageArgs.js";
-import { withClosedPanelProcesses } from "./closedPanelProcesses.js";
+import { withClosedPanelProcesses, withWaitableProcesses } from "./closedPanelProcesses.js";
 import {
   closedPaneOf,
   readClosedPaneWorktrees,
@@ -138,8 +140,10 @@ import {
 import type { WorktreeGitObservation } from "./worktreeRetirementGit.js";
 import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRetirement.js";
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
-import type { OwnedResourceRecord } from "./resourceOwnership.js";
-import { admitKeptWorktree } from "./assistantPaneCreations.js";
+import { assistantPrincipalOf, type OwnedResourceRecord } from "./resourceOwnership.js";
+import { admitKeptWorktree, keptCreationHolderOf } from "./assistantPaneCreations.js";
+import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../shared/config/mcpLimits.js";
+import { creationHolderOf, withCreationHolders } from "./creationHolder.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
 import { isCreationOf } from "./workerCreationHistory.js";
 import {
@@ -164,16 +168,19 @@ import {
   NotifyReplyLinesSchema,
 } from "../../../shared/types/terminalNotify.js";
 import { REPLY_WAIT_DEFAULT_SECONDS, WaitSecondsSchema } from "../../../shared/types/replyWait.js";
+import { KEPT_PREFERENCE_MAX_CHARS } from "../../../shared/types/assistantKeptPreferences.js";
 import type { ReplyWait } from "./replyWaiter.js";
 import {
   AGENT_READ_QUOTA_TOOL,
   ASSISTANT_CONTROL_TOOL_IDS,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   ASSISTANT_LIST_TOOL,
   ASSISTANT_FORGET_TOOL,
   ASSISTANT_RESUME_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_TARGET_REFUSALS,
   AssistantForgetArgsSchema,
+  AssistantKeepPreferenceArgsSchema,
   AssistantResumeArgsSchema,
   AssistantStartArgsSchema,
   RunGenerationArgSchema,
@@ -194,7 +201,7 @@ import {
   type AssistantCaller,
   type AssistantTarget,
 } from "../assistants/AssistantTerminalControl.js";
-import type { GlobalCloseTarget, WorkerSteerTarget } from "../assistants/GlobalWorkerSteer.js";
+import type { WorkerSteerTarget } from "../assistants/GlobalWorkerSteer.js";
 import type { OwnedWhenBusy } from "../assistants/OwnedWorkerSend.js";
 import type { WorktreeLocalWork } from "../../../shared/types/worktreeLocalWork.js";
 import {
@@ -203,8 +210,11 @@ import {
   globalCloseBatchQuestion,
   globalCloseExpired,
   globalCloseQuestion,
+  heldCloseTargetOf,
   readGlobalCloseWorktrees,
   type GlobalCloseItem,
+  type GlobalCloseTarget,
+  type GlobalHeldCloseTarget,
   sameGlobalCloseTarget,
   settleGlobalCloseAnswer,
 } from "./globalClose.js";
@@ -220,7 +230,10 @@ import {
   createManifestResolver,
   lookupManifestEntry,
   registerListToolsHandler,
+  resolveCalledToolName,
+  selectListedEntries,
 } from "./sessionToolDiscovery.js";
+import { ToolNameAliases } from "./toolNameAliases.js";
 import { registerResourceHandlers } from "./sessionResources.js";
 import { registerPromptHandlers } from "./sessionPrompts.js";
 import { SESSION_GONE_MESSAGE, bindingGoneCode, sessionGoneError } from "./sessionRouteErrors.js";
@@ -269,6 +282,7 @@ import {
   noteClosedTerminals,
   readOwnedResourceId,
   recordOwnershipFromDispatch,
+  TERMINAL_LIST_TOOL,
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
 import { lookupCallDedup, registerCallDedup } from "./sessionCallDedup.js";
@@ -336,6 +350,7 @@ export const VIEWLESS_MAIN_PROCESS_TOOLS: ReadonlySet<string> = new Set([
   ASSISTANT_LIST_TOOL,
   ASSISTANT_START_TOOL,
   ASSISTANT_RESUME_TOOL,
+  ASSISTANT_KEEP_PREFERENCE_TOOL,
   AGENT_READ_QUOTA_TOOL,
   // Reopens a session from the journal main holds (#16341), with or without a
   // view: recovering after a restart can't wait for a window to open.
@@ -458,25 +473,48 @@ function globalTargetRefusal(
 
 /**
  * What a send between the two global sessions refuses (#18280): anything but
- * the message itself. A notice or a reply wait would quote the other's
- * screen, the person's own conversation, and a handback has no status read
- * on a global session's surface to collect it with.
+ * the message itself, held for the other's next prompt when it is mid-turn
+ * (#18509). A notice or a reply wait would quote the other's screen, the
+ * person's own conversation, and a handback has no status read on a global
+ * session's surface to collect it with.
  */
 function globalPeerSendRefusal(
   args: Record<string, unknown>
 ): { code: string; message: string } | null {
-  if (
-    args.notify !== true &&
-    args.waitForReply !== true &&
-    args.handback !== true &&
-    args.whenBusy === undefined
-  ) {
+  if (args.notify !== true && args.waitForReply !== true && args.handback !== true) {
     return null;
   }
   return {
     code: ASSISTANT_TARGET_REFUSALS.globalSendOnly,
     message:
-      "A send to another global session takes no `notify`, `waitForReply`, `handback` or `whenBusy`: it answers with a send of its own. Nothing was sent.",
+      "A send to another global session takes no `notify`, `waitForReply` or `handback`: it answers with a send of its own. Nothing was sent.",
+  };
+}
+
+/**
+ * A global session's status read (#18509): what became of a send it held for
+ * another global session, by that send's `queuedSendToken` and nothing else,
+ * so it never names a terminal or quotes a screen. The refusal, or the token.
+ */
+function globalPeerStatusArgs(
+  args: unknown
+): { ok: true; token: string } | { ok: false; message: string } {
+  const record =
+    typeof args === "object" && args !== null && !Array.isArray(args)
+      ? (args as Record<string, unknown>)
+      : {};
+  const token = record.queuedSendToken;
+  if (
+    typeof token === "string" &&
+    token.length > 0 &&
+    Object.keys(record).every((key) => key === "queuedSendToken")
+  ) {
+    return { ok: true, token };
+  }
+  return {
+    ok: false,
+    message:
+      "A global session reads only what became of a message it held for another global session: pass that send's `queuedSendToken` and nothing else. Nothing was read.",
   };
 }
 
@@ -930,6 +968,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     workspaceBinding,
     terminalNotify,
     signalReceiverOf,
+    assistantLanes,
     workerSteerQueue,
     hostControl,
     assistantControl,
@@ -984,7 +1023,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
   );
 
   const resolveManifest = createManifestResolver(deps);
-  registerListToolsHandler(server, session, deps, resolveManifest);
+  // One table for the session's life, so a name it handed out keeps naming
+  // the same tool (#18461).
+  const toolNames = deps.toolNameStyle === "underscore" ? new ToolNameAliases() : null;
+  registerListToolsHandler(server, session, deps, resolveManifest, toolNames);
 
   // Named so a batch tool can run each item through this same gate.
   const handleCallTool = async (
@@ -1153,33 +1195,44 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           typeof record.generation === "number" && Number.isInteger(record.generation)
             ? record.generation
             : undefined;
-        // Only the owned send takes `whenBusy` (#16620), as it does for a worker.
+        // Only the owned send takes `whenBusy` (#16620), as it does for a
+        // worker, save the send between global sessions, which has no other (#18509).
+        const peer = target.scope === "global-peer";
         const ttlSeconds =
-          actionId === "terminal.sendCommandOwned" ? readQueueTtlSeconds(record) : undefined;
+          actionId === "terminal.sendCommandOwned" || peer
+            ? readQueueTtlSeconds(record)
+            : undefined;
         return control.submit(caller, target, {
           command,
           generation,
           handback: record.handback === true,
-          ...(ttlSeconds !== undefined && record.whenBusy === "queue"
+          ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
             ? {
-                whenBusy: {
-                  queue: { ttlSeconds },
-                  // The notice armed for this call follows the held send.
-                  takeNotice: () => {
-                    const notice = pendingNotify;
-                    pendingNotify = undefined;
-                    return notice;
-                  },
-                  onWritten: () => {
-                    const pane = tier === "external" ? null : ownPane();
-                    if (pane !== null) terminalNotify?.supersede(pane, target.terminalId);
-                  },
-                  // A held send answers to the session that queued it through
-                  // its principal, whose end drops it, not this MCP session.
-                  authorize: () => assistantWriteRefusal(driveProjectId),
-                },
+                // No notice: it would quote the peer's screen. A peer changes
+                // no project, so no drive rule holds it; the control still
+                // drops it once either session is gone.
+                whenBusy: { queue: { ttlSeconds }, authorize: () => null },
               }
-            : {}),
+            : ttlSeconds !== undefined && record.whenBusy === "queue"
+              ? {
+                  whenBusy: {
+                    queue: { ttlSeconds },
+                    // The notice armed for this call follows the held send.
+                    takeNotice: () => {
+                      const notice = pendingNotify;
+                      pendingNotify = undefined;
+                      return notice;
+                    },
+                    onWritten: () => {
+                      const pane = tier === "external" ? null : ownPane();
+                      if (pane !== null) terminalNotify?.supersede(pane, target.terminalId);
+                    },
+                    // A held send answers to the session that queued it through
+                    // its principal, whose end drops it, not this MCP session.
+                    authorize: () => assistantWriteRefusal(driveProjectId),
+                  },
+                }
+              : {}),
         });
       }
       if (ASSISTANT_KEYS_TOOLS.has(actionId)) {
@@ -1342,25 +1395,76 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // completes after the transport dropped still lands with the principal the
     // call was authorized under, where the pane's next session finds it.
     const ownershipOwner = sessionStore.resourceOwnership.ownerOf(sessionId);
-    // A status read naming a prompt held for a worker (#16187), and who hears
-    // each worker unasked (#18343): only main holds either, so main adds them
-    // to whatever answers the rest.
+    // A status read naming a prompt held for a worker (#16187), who hears
+    // each worker unasked (#18343), and, for an Assistant's listing or status
+    // read, whose Assistant conversation holds each pane's creation record
+    // (#18407): only main holds any of these, so main adds them to whatever
+    // answers the rest. Only this machine's Assistants and a global one are
+    // told whose records are whose, so the global Assistant can route a close
+    // to the lane that can make it; an api-key client, a pane's agent and
+    // another machine's project Assistant read what they always did (#12980),
+    // and pay no reply bytes for it.
     const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
+    const listRead = actionId === TERMINAL_LIST_TOOL;
     const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
-    const withQueuedSend = (result: unknown): unknown => {
-      if (!statusRead || typeof result !== "object" || result === null || Array.isArray(result)) {
-        return result;
+    const callerAssistant = assistantPrincipalOf(ownershipOwner);
+    const namesCreationHolders =
+      (statusRead || listRead) &&
+      callerAssistant !== null &&
+      (callerAssistant.kind === "help" ||
+        deps.relay?.local === true ||
+        deps.relay?.global === true);
+    // The holder of a pane in `workspaceId`, when known: the ledger's, unless
+    // its record is of another project's pane under the same id, else a record
+    // an earlier run kept that the project's hydrate would still give back,
+    // which it never does over a pane handed to another (#12490).
+    const holderOf = (workspaceId: string | undefined) => (terminalId: string) => {
+      const ownership = sessionStore.resourceOwnership;
+      const live = ownership.creatorOf("terminal", terminalId);
+      if (live !== undefined) {
+        const where = ownership.recordOf("terminal", terminalId)?.workspaceId;
+        const elsewhere = workspaceId !== undefined && where !== undefined && where !== workspaceId;
+        return creationHolderOf(elsewhere ? undefined : live, assistantLanes);
       }
+      if (sessionStore.terminalAdoption.holderOf(terminalId) !== undefined) {
+        return creationHolderOf(undefined, assistantLanes);
+      }
+      const kept = keptCreationHolderOf(
+        terminalId,
+        workspaceId,
+        (conversationId) => assistantLanes?.resumableAtBoot(conversationId) ?? false
+      );
+      return creationHolderOf(kept, assistantLanes);
+    };
+    // Holders are left off an answer they would push past the reply cap: the
+    // tails are all a refit can cut, and a reply over it loses its structured half.
+    const withinReplyCap = (answer: Record<string, unknown>): boolean =>
+      Buffer.byteLength(JSON.stringify(answer), "utf8") <= MCP_RESPONSE_TEXT_MAX_BYTES;
+    const finishTerminalRead = (result: unknown, workspaceId?: string): unknown => {
+      if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
       const answer = result as Record<string, unknown>;
-      const read = withSignalReceivers(answer, signalReceiverOf);
-      const told =
-        queuedSendToken === undefined
-          ? read
-          : {
-              ...read,
-              queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
-            };
-      return told === answer ? answer : refitStatusAnswer(told);
+      if (listRead) {
+        if (!namesCreationHolders) return answer;
+        const named = withCreationHolders(answer, "id", holderOf(workspaceId));
+        return named === answer || withinReplyCap(named) ? named : answer;
+      }
+      if (!statusRead) return result;
+      const heard = withSignalReceivers(answer, signalReceiverOf);
+      const tell = (read: Record<string, unknown>): Record<string, unknown> => {
+        const told =
+          queuedSendToken === undefined
+            ? read
+            : {
+                ...read,
+                queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
+              };
+        return told === answer ? answer : refitStatusAnswer(told);
+      };
+      if (!namesCreationHolders) return tell(heard);
+      const named = withCreationHolders(heard, "terminalId", holderOf(workspaceId));
+      if (named === heard) return tell(heard);
+      const fitted = tell(named);
+      return withinReplyCap(fitted) ? fitted : tell(heard);
     };
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a
@@ -1401,6 +1505,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             confirmationPolicy,
             searchLimit,
             listPaging,
+            globalSession: isGlobalSession(),
           }
         )
       : null;
@@ -1476,6 +1581,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     let globalCloseDeadline: number | undefined;
     // The run a global close was admitted on, for its ledger settlement.
     let globalCloseGeneration: number | undefined;
+    // The held pane a global close was admitted on instead (#18406): it goes
+    // out as the owned close carrying that hold, which its view or saved
+    // layout checks again in the same step as the close.
+    let globalCloseHeld: GlobalHeldCloseTarget | undefined;
     // What the question said of that run's worktree, returned with the close (#18151).
     let globalCloseWorktree: WorktreeLocalWork | undefined;
     // The record the gate accepted. A release drops only this record, so a
@@ -1516,23 +1625,25 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             },
             raised: true,
           })
-        : dispatchOwnedResource(
-            {
-              sessionId,
-              actionId,
-              args,
-              sessionStore,
-              ownershipOwner,
-              adoptedRecordFor,
-              admittedAdoption,
-              admittedCreation: ownedResourceRecord,
-              dispatchToRenderer,
-              dispatchConfirmed,
-              revealOwnedRun: deps.revealOwnedRun,
-            },
-            entry,
-            resourceId
-          );
+        : globalCloseHeld !== undefined
+          ? dispatchHeldClose(resourceId, globalCloseHeld)
+          : dispatchOwnedResource(
+              {
+                sessionId,
+                actionId,
+                args,
+                sessionStore,
+                ownershipOwner,
+                adoptedRecordFor,
+                admittedAdoption,
+                admittedCreation: ownedResourceRecord,
+                dispatchToRenderer,
+                dispatchConfirmed,
+                revealOwnedRun: deps.revealOwnedRun,
+              },
+              entry,
+              resourceId
+            );
 
     // A Claude Code update an assistant asked to apply (#17908). The pane is
     // read before anyone is asked, so nothing is put to the person for one
@@ -1784,28 +1895,38 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       return { envelope: { result: { ok: true, result } }, raised: true };
     };
 
+    /** The ids `terminal.waitForExit` takes for this run: none, save the narrow cases. */
     const settleGlobalCloseLedger = (
       envelope: DispatchEnvelope,
       dispatchedGeneration: number | undefined
-    ): void => {
+    ): ReadonlySet<string> => {
+      const none: ReadonlySet<string> = new Set();
       const terminalId = ownedResourceId;
       const generation = globalCloseGeneration;
-      if (terminalId === undefined || generation === undefined || !envelope.result.ok) return;
+      if (terminalId === undefined || generation === undefined || !envelope.result.ok) return none;
       // The run under the id when the close went out, as the owned close reads it.
-      if (dispatchedGeneration !== generation) return;
-      if (!closedIdsInclude(envelope.result.result, terminalId)) return;
+      if (dispatchedGeneration !== generation) return none;
+      if (!closedIdsInclude(envelope.result.result, terminalId)) return none;
       const record = ownedRecordFor("terminal", terminalId);
-      if (record === undefined) return;
       if (
+        record === undefined ||
         !isCreationOf(
           sessionStore.workerCreations.get(terminalId, generation),
           ownershipOwner,
           record
         )
-      )
-        return;
+      ) {
+        // This caller's own earlier close of this very run, restored since,
+        // left a receipt the wait still takes; one for another run doesn't count.
+        const held = sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId);
+        return held?.launchGeneration === generation ? new Set([terminalId]) : none;
+      }
       sessionStore.resourceOwnership.release(ownershipOwner, "terminal", terminalId, record);
-      noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, () => generation);
+      return noteClosedTerminals(
+        { sessionId, sessionStore, ownershipOwner },
+        envelope,
+        () => generation
+      );
     };
     const askedAt = Date.now();
     const recordDispatchOwnership = (envelope: DispatchEnvelope): void =>
@@ -1982,7 +2103,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
     let outcome: CallOutcome | undefined;
     let confirmationDecision:
-      import("../../../shared/types/ipc/mcpServer.js").McpConfirmationDecision | undefined;
+      | import("../../../shared/types/ipc/mcpServer.js").McpConfirmationDecision
+      | undefined;
     // What pre-authorizes this dispatch's `danger: "confirm"` modal, if
     // anything. A native automation grant is an explicit user approval of the
     // tool's scope, so it authorizes the dispatch without surfacing a per-call
@@ -2091,12 +2213,68 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       refuseCall({ code: refusal.code as ActionError["code"], message: refusal.message });
     // Every way a global close can miss, refused exactly as the ledger
     // refuses an id it doesn't hold.
-    const refuseGlobalClose = (terminalId: string): CallToolResultLike => {
+    const globalCloseMiss = (terminalId: string): ActionError => {
       const message = notOwnedMessage("terminal", terminalId);
-      return refuseCall({
+      return {
         code: RESOURCE_NOT_OWNED_CODE,
         message: sessionScopedOwner ? `${message} ${SESSION_OWNERSHIP_NOTE}` : message,
+      };
+    };
+    const refuseGlobalClose = (terminalId: string): CallToolResultLike =>
+      refuseCall(globalCloseMiss(terminalId));
+    // A held pane the global Assistant may close (#18406): one its project's
+    // listing reports held, read through the route its close will take, with
+    // nothing running under its id on this host before that read or after it.
+    const readHeldCloseTarget = async (
+      projectId: string,
+      terminalId: string
+    ): Promise<GlobalHeldCloseTarget | null> => {
+      const steer = deps.globalSteer!;
+      if (!steer.noProcess(terminalId)) return null;
+      let listed: DispatchEnvelope;
+      try {
+        // Every location: a held pane may sit in the background.
+        listed = await dispatchAction("terminal.list", { terminalId, location: "all" }, false);
+      } catch {
+        return null;
+      }
+      if (!listed.result.ok) return null;
+      const held = heldCloseTargetOf(listed.result.result, terminalId);
+      if (held === null || !steer.noProcess(terminalId)) return null;
+      return sessionStore.sessionWorkspaceMap.get(sessionId) === projectId ? held : null;
+    };
+    // What a global close of `terminalId` is about: the live run the steer
+    // reads, or failing that a held pane.
+    const readGlobalCloseTarget = async (
+      projectId: string,
+      terminalId: string
+    ): Promise<GlobalCloseTarget | null> =>
+      (await deps.globalSteer!.closeTarget(projectId, terminalId)) ??
+      (await readHeldCloseTarget(projectId, terminalId));
+    // A held pane's close, sent once its answer still holds (#18406). Its view
+    // or saved layout closes it only while it is still held as the question
+    // said; one that closed nothing found it changed, which is the uniform miss.
+    const dispatchHeldClose = async (
+      terminalId: string,
+      held: GlobalHeldCloseTarget
+    ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
+      if (!deps.globalSteer!.noProcess(terminalId)) {
+        return {
+          envelope: { result: { ok: false, error: globalCloseMiss(terminalId) } },
+          raised: true,
+        };
+      }
+      const envelope = await dispatchToRenderer(GLOBAL_CLOSE_TOOL, {
+        terminalId,
+        held: { reason: held.heldReason, restoredAt: held.restoredAt },
       });
+      if (envelope.result.ok && !closedIdsInclude(envelope.result.result, terminalId)) {
+        return {
+          envelope: { ...envelope, result: { ok: false, error: globalCloseMiss(terminalId) } },
+          raised: true,
+        };
+      }
+      return { envelope, raised: true };
     };
     // The global Assistant's close of a finished agent it didn't launch
     // (#16750), up to the dispatch: undefined once it may go ahead, else the
@@ -2106,14 +2284,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       asked: GlobalCloseItem | null | undefined
     ): Promise<CallToolResultLike | undefined> => {
       if (asked === null) return refuseGlobalClose(terminalId);
-      const steer = deps.globalSteer!;
       const projectId = sessionStore.sessionWorkspaceMap.get(sessionId);
       if (projectId === undefined) return refuseGlobalClose(terminalId);
       // The drive rule is the project's, asked before anything is read of
       // the id, so it answers alike for every id.
       const standing = assistantWriteRefusal(projectId);
       if (standing) return refuseWrite(standing);
-      const first = asked?.target ?? (await steer.closeTarget(projectId, terminalId));
+      const first = asked?.target ?? (await readGlobalCloseTarget(projectId, terminalId));
       // What its worktree holds that exists only on this machine (#18151),
       // read once for the question: a batch item carries its batch's read.
       const worktree: WorktreeLocalWork | undefined =
@@ -2164,7 +2341,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       else dispatchAuthorization = "skip-preference";
       // Read again right before the close: the person may have typed, or
       // the agent moved on or been replaced, while the question was out.
-      const now = await steer.closeTarget(projectId, terminalId);
+      const now = await readGlobalCloseTarget(projectId, terminalId);
       if (sessionStore.getTier(sessionId) === null) {
         return refuseCall({
           code: SESSION_GONE as ActionError["code"],
@@ -2181,7 +2358,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       // An answer covers the close only so long, whatever waited before it.
       if (Date.now() > answered.deadline) return refuseCall(globalCloseExpired(`'${terminalId}'`));
       globalCloseDeadline = answered.deadline;
-      globalCloseGeneration = first.generation;
+      globalCloseGeneration = first.kind === "live" ? first.generation : undefined;
+      globalCloseHeld = first.kind === "held" ? first : undefined;
       globalCloseWorktree = worktree;
       return undefined;
     };
@@ -2191,6 +2369,24 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // hook that fires before any other awaiter sees the resolved result.
     const dispatchPromise: Promise<CallToolResultLike> = (async () => {
       try {
+        // A global session's status read is a held peer send's outcome by its
+        // token alone (#18509), answered before any terminal is named or read.
+        if (isGlobalSession() && actionId === TERMINAL_GET_STATUS_TOOL) {
+          emitToolCallStarted(false, false);
+          const read = globalPeerStatusArgs(args);
+          if (!read.ok) {
+            const error = { code: "VALIDATION_ERROR" as const, message: read.message };
+            outcome = { kind: "result", value: { ok: false, error } };
+            return buildToolError(error);
+          }
+          const result = {
+            queuedSend: workerSteerQueue?.status(ownershipOwner, read.token) ?? null,
+          };
+          outcome = { kind: "result", value: { ok: true, result } };
+          return buildToolCallResult(result, {
+            structuredContent: result as unknown as Record<string, unknown>,
+          });
+        }
         // An assistant named by agent messaging (#13496), resolved for the
         // assistant this call came from: in its own project, never itself. No
         // other caller may name one at all, so its refusal reads the same as
@@ -2294,13 +2490,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         ) {
           emitToolCallStarted(false, false);
           try {
-            const result = withQueuedSend(
+            const result = finishTerminalRead(
               await handleTerminalGetStatusViewless(
                 args,
                 assistantCaller.projectId,
                 new Set(assistantIds),
                 globalAssistantIds.size > 0 ? globalAssistantIds : undefined
-              )
+              ),
+              assistantCaller.projectId
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -2482,9 +2679,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // (#16750). Read on this host where the agent runs, put to the person
         // at the calling Shell, who answers or whose Daintree confirmations
         // answer for them, then read again right before the close, so the
-        // answer only ever closes the run it was about. Every miss is the
-        // ledger's own refusal, word for word. Nothing reaches a renderer
-        // until all of that has passed.
+        // answer only ever closes the run it was about. A held pane (#18406)
+        // is read off its project's listing instead, and only the person
+        // answers for it. Every miss is the ledger's own refusal, word for
+        // word. Nothing but that listing read reaches a renderer until all of
+        // that has passed.
         if (globalCloseTerminalId !== undefined) {
           const refusal = await admitGlobalClose(globalCloseTerminalId, batchItem?.globalClose);
           if (refusal !== undefined) return refusal;
@@ -2902,7 +3101,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             }
             const eligible: Array<{ terminalId: string; target: GlobalCloseTarget }> = [];
             for (const terminalId of candidates) {
-              const target = await deps.globalSteer!.closeTarget(globalBatchProject, terminalId);
+              const target = await readGlobalCloseTarget(globalBatchProject, terminalId);
               if (target === null) globalCloseItems.set(terminalId, null);
               else eligible.push({ terminalId, target });
             }
@@ -3391,8 +3590,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (viewlessStatusWorkspaceId !== undefined) {
           emitToolCallStarted(false, false);
           try {
-            const result = withQueuedSend(
-              await handleTerminalGetStatusViewless(args, viewlessStatusWorkspaceId)
+            const result = finishTerminalRead(
+              await handleTerminalGetStatusViewless(args, viewlessStatusWorkspaceId),
+              viewlessStatusWorkspaceId
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -3662,6 +3862,24 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 dispatchAuthorization = "skip-preference";
               }
               result = await assistantControl.forget(assistantCaller, parsed.data, kept);
+            } else if (actionId === ASSISTANT_KEEP_PREFERENCE_TOOL) {
+              const parsed = AssistantKeepPreferenceArgsSchema.safeParse(args ?? {});
+              if (!parsed.success) {
+                return refuseAssistant(
+                  "VALIDATION_ERROR",
+                  `A preference is 1 to ${KEPT_PREFERENCE_MAX_CHARS} characters of text. Nothing was kept.`
+                );
+              }
+              // Kept where this machine's own assistant reads it: another
+              // machine's assistant keeps its preferences on its own machine.
+              if (assistantCaller.kind !== "local") {
+                return refuseAssistant(
+                  "RESTRICTED",
+                  "Only this machine's own Assistants keep preferences here. Nothing was kept."
+                );
+              }
+              const { keepAssistantPreference } = await import("./assistantKeepPreference.js");
+              result = await keepAssistantPreference(assistantCaller.projectId, parsed.data.text);
             } else {
               const readQuota = deps.readCodexQuota;
               if (readQuota === undefined) {
@@ -3740,7 +3958,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? resolved.filter((entry) =>
                   globalAssistantListsTool(entry.id, assistantCaller !== null)
                 )
-              : resolved;
+              : resolved.filter((entry) => sessionListsGlobalOnlyTool(entry.id, false));
+            toolNames?.assign(
+              selectListedEntries(resolved, tier, session, deps).map((entry) => entry.id)
+            );
             // Build against the tier captured at dispatch start — the one the
             // permission gate above actually authorized this call at — rather
             // than re-reading after the await. Authorization has one lifetime
@@ -3765,7 +3986,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 rendererOwnedOrigin,
                 hostCall: hostCallOffered(),
                 assistantCaller: assistantCaller !== null,
-              }
+              },
+              // The report names tools as this session's listing does (#18461).
+              toolNames ? (id) => toolNames.aliasOf(id) : undefined
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -4298,7 +4521,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             pagedWorkspace = pagedWorkspace ?? envelope.dispatchedWorkspace;
             if (!envelope.result.ok) return envelope;
             const payload = envelope.result.result as
-              { actions?: unknown; hasMore?: unknown; limit?: unknown } | null | undefined;
+              | { actions?: unknown; hasMore?: unknown; limit?: unknown }
+              | null
+              | undefined;
             if (!payload || !Array.isArray(payload.actions)) break;
             collected.push(...payload.actions);
             // Not stopped by an empty page: a Shell answering for this host
@@ -4583,6 +4808,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (err instanceof RelayDrivenElsewhereError) {
             return { error: { code: err.code, message: err.message }, confirmationPending: false };
           }
+          // Never sent, so nothing ran: retrying with more time is safe (#18468).
+          if (err instanceof DispatchNotSentError) {
+            return {
+              error: { code: err.code, message: err.message, retriable: true },
+              confirmationPending: false,
+            };
+          }
           if (err instanceof McpRouteBindingError) {
             return {
               error: {
@@ -4775,13 +5007,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // while its question was out by this caller's own launch of the
           // very run it closed: that run was the caller's after all.
           if (!globalCloseAdmitted) recordDispatchOwnership(envelope);
-          else settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!));
           // What it closed, so it can wait for those processes to exit after
           // `terminal.closeOwned` released them (#15728).
-          if (CLOSE_TOOLS.has(actionId) && !globalCloseAdmitted) {
-            noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
-              closeGenerations.get(id)
-            );
+          const notedForWait = globalCloseAdmitted
+            ? settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!))
+            : CLOSE_TOOLS.has(actionId)
+              ? noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
+                  closeGenerations.get(id)
+                )
+              : undefined;
+          // Each process says whether that wait will take it (#18471).
+          if (notedForWait !== undefined) {
+            outcome = {
+              kind: "result",
+              value: withWaitableProcesses(outcome.value, notedForWait),
+            };
           }
           settleRestartHold?.(envelope.result.ok);
           settleRestartHold = undefined;
@@ -4942,10 +5182,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
         if (outcome.value.ok) {
           // Sliding-TTL refresh: a successful dispatch through a grant
-          // extends its window AND resets the session idle timer. Without
-          // resetting the idle timer, a 15-min grant could be silently
-          // truncated by a 30-min idle reaper that started before the
-          // grant was issued (#8442). The `grantIssuedAt` token guards
+          // extends its window AND marks the session used. Without that, a
+          // 15-min grant could be silently truncated by a 30-min idle reaper
+          // that started before the grant was issued (#8442), or, on a bearer
+          // with no reaper (#18517), by the cap retiring the least recent. The `grantIssuedAt` token guards
           // against a revoke-and-reissue race (#2243): if the entry was
           // replaced mid-dispatch, `refresh` is a silent no-op.
           if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
@@ -4967,7 +5207,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               dispatchedWorkspace
             );
           }
-          const answered = withQueuedSend(outcome.value.result);
+          const answered = finishTerminalRead(
+            outcome.value.result,
+            dispatchedWorkspace?.workspaceId
+          );
           if (answered !== outcome.value.result) {
             outcome = { kind: "result", value: { ok: true, result: answered } };
           }
@@ -5070,7 +5313,27 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
     return (await answerPromise) as CallToolResult;
   };
-  server.setRequestHandler(CallToolRequestSchema, handleCallTool);
+  // Only a client's own call is translated (#18461); a batch's items and a
+  // composite tool's steps are dispatched by canonical id from inside.
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    if (toolNames === null) return handleCallTool(request, extra);
+    const name = await resolveCalledToolName(
+      request.params.name,
+      toolNames,
+      session,
+      deps,
+      resolveManifest
+    );
+    // A lookup can wait on a manifest read; a caller that gave up meanwhile
+    // gets nothing done on its behalf.
+    if (extra.signal.aborted) {
+      return buildToolError({
+        code: EXECUTION_ERROR_CODE,
+        message: `The call to '${request.params.name}' was cancelled before it ran, so nothing was done.`,
+      });
+    }
+    return handleCallTool({ ...request, params: { ...request.params, name } }, extra);
+  });
 
   registerResourceHandlers(server, session, deps);
   registerPromptHandlers(server, session, deps);

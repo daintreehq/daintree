@@ -167,6 +167,34 @@ describe("fleet.retryFailures — recipe variables after a failed write (#17513)
     });
   });
 
+  it("tells the sending composer's history what each retried target took, its own edit included (#18419)", async () => {
+    useFleetTargetOverridesStore.getState().setPayloadOverride("literal", "Check {{branch_name}}");
+    failWritesTo("literal");
+    const sent = vi.fn<(authored: string, sentAt: number) => void>();
+    // The broadcast and each target read the clock separately, so a free clock
+    // can put them a millisecond apart; pinning it makes the send's time exact.
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      tryFleetBroadcastFromEditor("origin", "Review {{branch_name}}", vi.fn(), undefined, [], sent);
+      await flush();
+      expect(sent.mock.calls).toEqual([
+        ["Review {{branch_name}}", 1_000_000],
+        ["Review {{branch_name}}", 1_000_000],
+      ]);
+
+      writesNowSucceed();
+      sent.mockClear();
+      now = 1_005_000;
+      await retryFailures();
+
+      // Noted as of the send it retries, so it can't rise above anything sent since.
+      expect(sent.mock.calls).toEqual([["Check {{branch_name}}", 1_000_000]]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("fills in each failed target's own branch when two on different ones fail", async () => {
     failWritesTo("origin", "beta");
     tryFleetBroadcastFromEditor("literal", "Review {{branch_name}}", vi.fn());

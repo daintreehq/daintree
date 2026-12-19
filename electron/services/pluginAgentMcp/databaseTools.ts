@@ -121,7 +121,8 @@ export type DatabaseToolRequest =
     };
 
 export type DatabaseToolResponse =
-  { ok: true; value: unknown } | { ok: false; error: { code: string | null; message: string } };
+  | { ok: true; value: unknown }
+  | { ok: false; error: { code: string | null; message: string } };
 
 export interface DatabaseSchemaObject {
   type: string;

@@ -108,7 +108,8 @@ export type PluginServiceFailureReason =
 
 /** A service call's outcome. Expected failures resolve; they never reject. */
 export type PluginServiceResult<T = unknown> =
-  { ok: true; value: T } | { ok: false; reason: PluginServiceFailureReason; message: string };
+  | { ok: true; value: T }
+  | { ok: false; reason: PluginServiceFailureReason; message: string };
 
 /** The provider a service resolves to. */
 export interface PluginServiceProviderInfo {

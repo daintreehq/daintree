@@ -42,6 +42,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { formatSource } from "./lib/format-source.mjs";
 import {
   scanCompilerDiagnostics,
   getHintCount,
@@ -51,13 +52,6 @@ import {
 } from "./lib/compiler-scan.mjs";
 import { createProgressReporter } from "./lib/scan-progress.mjs";
 import { formatBudgetSummary, writeSummary } from "./budget-summary-lib.mjs";
-
-// Resolved lazily so the gate's read path never pays for Prettier.
-async function formatJson(text) {
-  const prettier = await import("prettier");
-  const options = (await prettier.resolveConfig(BASELINE_FILE)) ?? {};
-  return prettier.format(text, { ...options, filepath: BASELINE_FILE });
-}
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(__filename), "..");
@@ -228,11 +222,11 @@ async function writeBaseline(scan) {
     coverage: coverageOf(scan),
     files,
   };
-  // Written through Prettier rather than raw `JSON.stringify`, which always
+  // Written through the formatter rather than raw `JSON.stringify`, which always
   // expands short arrays and so produced a file that `npm run check`'s
   // format gate immediately rejected — an update that fails the repo's own
   // checks is an update nobody runs.
-  writeFileSync(BASELINE_FILE, await formatJson(JSON.stringify(baseline, null, 2)));
+  writeFileSync(BASELINE_FILE, formatSource(BASELINE_FILE, JSON.stringify(baseline, null, 2)));
 
   const totals = COUNT_KEYS.reduce((t, k) => {
     t[k] = Object.values(files).reduce((sum, e) => sum + e[k], 0);

@@ -6,7 +6,7 @@ name: Warm caches
 # scratch and save its own copy. This saves the entries ci.yml restores, on
 # `develop`, whenever their inputs change there, and once a day for the inputs
 # that come from outside the repository (the Node 22 patch release in the
-# install key, the runner image's fonts) and to keep the Prettier cache current.
+# install key, the runner image's fonts).
 on:
   push:
     branches: [develop]
@@ -83,16 +83,3 @@ jobs:
 
       - name: Fetch Canopy reader model
         run: npm run fetch:canopy-model
-
-      - name: Restore Prettier cache
-        uses: actions/cache@v5
-        with:
-          path: node_modules/.cache/prettier
-          key: prettier-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            prettier-${{ runner.os }}-
-
-      # Only fills the cache: an unformatted file on `develop` is the
-      # stabilization run's to fix, and failing here would skip saving it.
-      - name: Fill Prettier cache
-        run: npm run format:check -- --cache --cache-strategy content || true

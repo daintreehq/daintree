@@ -389,7 +389,8 @@ describe("ProjectViewManager — efficiency freeze", () => {
     const flushIdSentTo = (wc: ReturnType<typeof createMockWebContents>) =>
       (
         wc.send.mock.calls.filter(([channel]) => channel === CHANNELS.APP_VIEW_CACHED).at(-1) as
-          [string, { flushId?: string }?] | undefined
+          | [string, { flushId?: string }?]
+          | undefined
       )?.[1]?.flushId;
     const frozeInitial = () =>
       vi.mocked(freezeWebContents).mock.calls.some(([wc]) => (wc as unknown) === initialWc);
@@ -686,8 +687,8 @@ describe("ProjectViewManager — efficiency freeze", () => {
         "/path/a"
       );
       await manager.switchToHostProject("studio-02", "proj-r", "/srv/r");
-      remoteWc = manager.getAllViews().find((v) => v.projectId.startsWith("studio-02"))!.view
-        .webContents;
+      remoteWc = manager.getAllViews().find((v) => v.projectId.startsWith("studio-02"))!
+        .view.webContents;
     });
 
     it("isn't batch-frozen while its host reports an active agent", async () => {
@@ -1365,8 +1366,8 @@ describe("ProjectViewManager — MCP session bindings stay thawed (#11790)", () 
       "/path/a"
     );
     await manager.switchToHostProject("studio-02", "proj-r", "/srv/r");
-    const remoteWc = manager.getAllViews().find((v) => v.projectId.startsWith("studio-02"))!.view
-      .webContents;
+    const remoteWc = manager.getAllViews().find((v) => v.projectId.startsWith("studio-02"))!
+      .view.webContents;
     await manager.switchTo("proj-b", "/path/b");
     boundRemoteViews.add(remoteWc.id);
     const frozeRemote = () =>

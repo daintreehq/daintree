@@ -12,11 +12,14 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useCanopyDoubleShift } from "@/hooks/app/useCanopyDoubleShift";
 import { useCanopySnapshotSync } from "@/hooks/app/useCanopySnapshotSync";
+import { usePluginAgents } from "@/hooks/usePluginAgents";
+import { usePluginIcons } from "@/hooks/usePluginIcons";
 import { useAppThemeConfig } from "@/hooks/useAppThemeConfig";
 import { useTerminalConfig } from "@/hooks/useTerminalConfig";
 import { keybindingService } from "@/services/KeybindingService";
 import { initKeybindingOverridesSync } from "@/services/keybindingOverridesSync";
 import { initTerminalConfigSync } from "@/services/terminalConfigSync";
+import { startCanopyTrashReviewListener } from "@/store/canopyTrashReviewStore";
 import { setupFleetSnapshotListeners } from "@/store/fleetSnapshotStore";
 import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { usePluginHostedViewsStore } from "@/store/pluginHostedViewsStore";
@@ -46,6 +49,10 @@ export function CanopyWindowRoot() {
   useCanopySnapshotSync();
   // Double-Shift goes back to a project window from here, as Canopy's key does.
   useCanopyDoubleShift(returnToLastProjectWindow);
+  // A plugin agent's run draws its own mark only with the agent's registry
+  // entry and the plugin's SVG both here, hosted view or not (#18433).
+  usePluginAgents();
+  usePluginIcons();
   const offersPluginViews = usePluginHostedViewsStore(
     (state) => state.views?.some((view) => view.location === "canopy") ?? false
   );
@@ -56,6 +63,8 @@ export function CanopyWindowRoot() {
       setupFleetSnapshotListeners(),
       installHostProjectsLoader(),
       startCanopyWindowKeys(),
+      // The global Assistant's Trash reviews are shown here, in the inbox (#18494).
+      startCanopyTrashReviewListener(),
     ];
     // Project and scratch names label the rows; both stores follow their own pushes.
     safeFireAndForget(useProjectStore.getState().loadProjects(), {

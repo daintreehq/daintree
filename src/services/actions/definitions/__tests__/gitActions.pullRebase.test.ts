@@ -37,7 +37,7 @@ interface Toast {
 
 function setupActions() {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- git actions read no callbacks
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- git actions read no callbacks
   registerGitActions(actions, {} as unknown as ActionCallbacks);
   const git: GitStub = {
     pullRebase: vi.fn().mockResolvedValue(undefined),
@@ -53,7 +53,7 @@ function setupActions() {
       configurable: true,
       writable: true,
     });
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- union parameter is `never`
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- union parameter is `never`
     return def.run(args, (ctx ?? {}) as never) as Promise<unknown>;
   };
 

@@ -41,7 +41,8 @@ export function branchNameForHandoff(title: string | undefined): string {
 }
 
 export type HandoffLaunchTarget =
-  { kind: "existing-worktree"; worktreeId?: string } | { kind: "new-worktree"; branchName: string };
+  | { kind: "existing-worktree"; worktreeId?: string }
+  | { kind: "new-worktree"; branchName: string };
 
 /** One field of an action's untyped result, read without asserting its shape. */
 function field(result: unknown, key: string): unknown {

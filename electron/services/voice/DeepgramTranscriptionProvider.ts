@@ -993,7 +993,8 @@ export class DeepgramTranscriptionProvider implements TranscriptionProvider {
     switch (type) {
       case "Results": {
         const channel = payload.channel as
-          { alternatives?: Array<{ transcript?: unknown; words?: unknown }> } | undefined;
+          | { alternatives?: Array<{ transcript?: unknown; words?: unknown }> }
+          | undefined;
         const alternative = channel?.alternatives?.[0];
         const transcript = alternative?.transcript;
         // A malformed result must neither show text nor retire the live span.

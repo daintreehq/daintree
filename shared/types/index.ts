@@ -178,6 +178,7 @@ export type {
   AppMetricsSummary,
   AgentAvailabilityState,
   CliAvailability,
+  CliAvailabilitySnapshot,
   AgentCliDetail,
   AgentCliDetails,
   AgentCliProbeSource,
@@ -224,6 +225,8 @@ export type {
   // This machine's toolbar agent pins (#14702)
   AgentToolbarPins,
   AgentToolbarPinsSnapshot,
+  // This host's inference endpoints (#18446)
+  InferenceEndpointsSnapshot,
   // Project presence types
   ProjectPresenceState,
   ProjectPresenceEntry,
@@ -325,6 +328,7 @@ export type {
   VoiceRecordingMode,
   HelpAssistantSettings,
   HelpAssistantAuditRetention,
+  HelpAssistantCoordinatorUsageLimit,
   HelpAssistantIdleHibernateMinutes,
   HelpAssistantDaintreeConfirmations,
   HelpSessionLiveStatus,

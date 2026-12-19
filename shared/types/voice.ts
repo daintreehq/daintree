@@ -74,7 +74,12 @@ export interface VoiceSentTerm {
  * `failed`: the last download or check failed, `error` says why.
  */
 export type LocalSpeechModelState =
-  "unsupported" | "absent" | "downloading" | "checking" | "ready" | "failed";
+  | "unsupported"
+  | "absent"
+  | "downloading"
+  | "checking"
+  | "ready"
+  | "failed";
 
 export interface LocalSpeechModelStatus {
   state: LocalSpeechModelState;
@@ -140,7 +145,12 @@ export type VoiceSessionKind = "dictation" | "rewrite" | "canopy-reply";
 
 /** The states a live session shows its control panel in (#14920). */
 export type VoiceSessionPhase =
-  "arming" | "connecting" | "recording" | "paused" | "reconnecting" | "finishing";
+  | "arming"
+  | "connecting"
+  | "recording"
+  | "paused"
+  | "reconnecting"
+  | "finishing";
 
 /** The target pane's icon, as the owner derived it from the pane's identity. */
 export interface VoiceTargetChrome {
@@ -271,7 +281,9 @@ export interface VoiceLiveSessionUpdate {
  * reports why in `error`, for the user; it is never logged.
  */
 export type VoiceStartOutcome =
-  { status: "started" } | { status: "superseded" } | { status: "failed"; error: string };
+  | { status: "started" }
+  | { status: "superseded" }
+  | { status: "failed"; error: string };
 
 /**
  * How a `voice-input:rewrite` call came out. Only `replace` carries text.

@@ -8,7 +8,10 @@ import {
   liveAssistantTerminalControl,
 } from "../AssistantTerminalControl.js";
 import { MAX_ASSISTANT_SLOTS } from "../../../../shared/config/assistantSlots.js";
-import { ASSISTANT_TARGET_REFUSALS } from "../../../../shared/types/assistantControl.js";
+import {
+  ASSISTANT_TARGET_REFUSALS,
+  AssistantListResultSchema,
+} from "../../../../shared/types/assistantControl.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_SLOT,
@@ -234,6 +237,24 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(relayed).not.toHaveProperty("self");
       expect(relayed.assistants.map((entry) => entry.slot)).toEqual([0, 1]);
       expect(await control.list({ ...LOCAL, helpSessionId: "gone" })).not.toHaveProperty("self");
+    });
+
+    it("reports a usage-limit sighting on an entry and on self, and leaves it out when none is held (#18511)", async () => {
+      addLane(0, "t-hub", {
+        sessionId: "hub-session",
+        record: atPrompt({ agentState: "idle", usageLimitObservedAt: 4_000 }),
+      });
+      // Held whatever the state: a pane keeps it until its agent works again.
+      addLane(1, "t-one", {
+        record: atPrompt({ agentState: "working", usageLimitObservedAt: 5_000 }),
+      });
+      addLane(2, "t-two");
+
+      const listed = await control.list(LOCAL);
+      expect(listed.self).toEqual({ slot: 0, agentId: "codex", usageLimitObservedAt: 4_000 });
+      expect(listed.assistants[0]).toMatchObject({ slot: 1, usageLimitObservedAt: 5_000 });
+      expect(listed.assistants[1]).not.toHaveProperty("usageLimitObservedAt");
+      expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
     });
 
     it("lists a stopped lane's kept conversation apart, and never as vacant (#16763)", async () => {
@@ -1364,6 +1385,25 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
       expect(mocks.launch).toHaveBeenCalledTimes(1);
     });
+
+    it("names the slot a failed start may have left kept, and how to free it (#18497)", async () => {
+      for (const keptSlot of [4, 0]) {
+        mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed", keptSlot });
+        const refusal = await control.start(LOCAL, {}).catch((err: Error) => err);
+        expect(refusal).toMatchObject({ code: "ASSISTANT_START_REFUSED" });
+        const { message } = refusal as Error;
+        expect(message).toContain(`slot ${keptSlot}`);
+        expect(message).toContain(`'assistant.forget' {"slot":${keptSlot}}`);
+        expect(message).toContain("assistant.list");
+        // What ran is unknown: nothing is claimed either way.
+        expect(message).not.toMatch(/nothing is running|Nothing was started/i);
+      }
+
+      mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed" });
+      await expect(control.start(LOCAL, { slot: 4 })).rejects.toMatchObject({
+        message: expect.not.stringMatching(/assistant\.forget/),
+      });
+    });
   });
 
   describe("resume (#16763)", () => {
@@ -1600,6 +1640,20 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect((await control.list(RELAY)).global).toBeNull();
     });
 
+    it("reports the global's usage-limit sighting on its pointer (#18511)", async () => {
+      addGlobal({
+        generation: 7,
+        record: atPrompt({ agentState: "exited", usageLimitObservedAt: 6_000 }),
+      });
+
+      expect((await control.list(LOCAL)).global).toEqual({
+        terminalId: "t-global",
+        generation: 7,
+        agentState: "exited",
+        usageLimitObservedAt: 6_000,
+      });
+    });
+
     it("lists the first session whichever started first, and reaches only it (#18142, #18280)", async () => {
       addLane(1, "t-global-2", {
         projectId: GLOBAL_ASSISTANT_ID,
@@ -1775,6 +1829,34 @@ describe("AssistantTerminalControl (#13496)", () => {
           [2, "coordinator"],
         ]);
         expect(afterHandover.global?.terminalId).toBe("t-global-2");
+      });
+
+      it("reports each session's usage-limit sighting: self, peers and `global` (#18511)", async () => {
+        byTerminal("t-global-0")!.record = atPrompt({
+          agentState: "working",
+          usageLimitObservedAt: 7_000,
+        });
+        byTerminal("t-global-1")!.record = atPrompt({
+          agentState: "idle",
+          usageLimitObservedAt: 8_000,
+        });
+
+        const listed = await control.list(callerAt(1));
+        expect(listed.self).toMatchObject({ slot: 1, usageLimitObservedAt: 8_000 });
+        expect(listed.assistants.map((peer) => [peer.slot, peer.usageLimitObservedAt])).toEqual([
+          [0, 7_000],
+          [2, undefined],
+        ]);
+        expect(listed.global).toMatchObject({
+          terminalId: "t-global-0",
+          usageLimitObservedAt: 7_000,
+        });
+        const fromCoordinator = await control.list(callerAt(0));
+        expect(fromCoordinator.global).toMatchObject({
+          terminalId: "t-global-1",
+          usageLimitObservedAt: 8_000,
+        });
+        expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
       });
 
       it("gives a conversation no `global` while the coordinator isn't running, only the others", async () => {
@@ -2001,7 +2083,10 @@ describe("AssistantTerminalControl (#13496)", () => {
         );
       });
 
-      it("refuses a handback or a held send, sending nothing", async () => {
+      it("refuses a handback, held or not, sending and holding nothing", async () => {
+        const hold = vi.fn();
+        control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+        byTerminal("t-global-2")!.record = atPrompt({ agentState: "working" });
         const target = control.require(GLOBAL_CALLER, "t-global-2");
         const refused = { code: "ASSISTANT_GLOBAL_SEND_ONLY" };
         await expect(
@@ -2011,11 +2096,104 @@ describe("AssistantTerminalControl (#13496)", () => {
           control.submit(GLOBAL_CALLER, target, {
             command: "x",
             generation: 4,
-            handback: false,
+            handback: true,
             whenBusy: { queue: { ttlSeconds: 60 }, authorize: () => null },
           })
         ).rejects.toMatchObject(refused);
         expect(mocks.submit).not.toHaveBeenCalled();
+        expect(hold).not.toHaveBeenCalled();
+      });
+
+      describe("a plain send held for a peer mid-turn (#18509)", () => {
+        type HoldRequest = Parameters<WorkerSteerQueue["hold"]>[0];
+        let hold: Mock<(request: HoldRequest) => ReturnType<WorkerSteerQueue["hold"]>>;
+        const whenBusy = { queue: { ttlSeconds: 600 }, authorize: () => null };
+
+        beforeEach(() => {
+          hold = vi.fn(() => ({ queuedSendToken: "held-peer", expiresAt: 9_000 }));
+          control = new AssistantTerminalControl({
+            ...deps,
+            globalCoordinatorSlot: () => coordinator,
+            queue: () => ({ hold }),
+          });
+          byTerminal("t-global")!.record = atPrompt({
+            agentState: "working",
+            lastForeignPromptInputAt: 500,
+          });
+        });
+        const sendUp = () =>
+          control.submit(CONVERSATION, control.require(CONVERSATION, "t-global"), {
+            command: "The person wants the GPU run on studio-02.",
+            generation: 7,
+            handback: false,
+            whenBusy,
+          });
+
+        it("holds it for the coordinator's next prompt, stamped as an immediate send is", async () => {
+          const receipt = await sendUp();
+          expect(mocks.submit).not.toHaveBeenCalled();
+          expect(receipt).toMatchObject({
+            sent: false,
+            queued: true,
+            terminalId: "t-global",
+            queuedSendToken: "held-peer",
+          });
+          const request = hold.mock.calls[0]![0];
+          expect(request).toMatchObject({
+            terminalId: "t-global",
+            generation: 7,
+            ttlSeconds: 600,
+            promptAsWritten: "The person wants the GPU run on studio-02.",
+            // What someone else typed before it was held, so later input drops it.
+            run: { lastForeignPromptInputAt: 500 },
+          });
+          expect(request.handbackCode).toBeUndefined();
+          expect(request.text).toMatch(
+            /^From the global Daintree Assistant's conversation session \(slot 1\) on studio-01\./
+          );
+          expect(request.text.endsWith("\n\nThe person wants the GPU run on studio-02.")).toBe(
+            true
+          );
+        });
+
+        it("drops it once the sender's own session ends", async () => {
+          await sendUp();
+          const { authorize } = hold.mock.calls[0]![0];
+          expect(authorize()).toBeNull();
+          lanes.splice(
+            lanes.findIndex((lane) => lane.running.terminalId === "t-global-2"),
+            1
+          );
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once the peer's session is replaced", async () => {
+          await sendUp();
+          const { authorize } = hold.mock.calls[0]![0];
+          lanes.find((lane) => lane.running.terminalId === "t-global")!.running.sessionId =
+            "global-session-replaced";
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+        });
+
+        it("drops it once a handover swaps the side its stamp names", async () => {
+          await sendUp();
+          const { authorize, text } = hold.mock.calls[0]![0];
+          expect(text).toMatch(/conversation session \(slot 1\)/);
+          // Same sessions, same runs: only which one coordinates moved.
+          coordinator = 1;
+          expect(authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
+          coordinator = GLOBAL_ASSISTANT_SLOT;
+          expect(authorize()).toBeNull();
+        });
+
+        it("still refuses one whose peer has a draft typed since it settled", async () => {
+          byTerminal("t-global")!.record = atPrompt({
+            agentState: "working",
+            lastForeignInputAt: 5_000,
+          });
+          await expect(sendUp()).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
+          expect(hold).not.toHaveBeenCalled();
+        });
       });
 
       it("refuses keys, an interrupt, a close or a reply read, doing nothing", async () => {

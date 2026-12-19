@@ -162,7 +162,8 @@ describe("setDevPreviewCommand", () => {
     usePanelStore.getState().setDevPreviewCommand("browser-1", "npm run dev");
 
     const stored = usePanelStore.getState().panelsById["browser-1"] as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     expect(stored?.devCommand).toBeUndefined();
     expect(saveMock).not.toHaveBeenCalled();
   });

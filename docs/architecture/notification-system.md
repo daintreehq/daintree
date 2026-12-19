@@ -51,6 +51,10 @@ The durable surface. Every non-`transient` `notify()` writes a `NotificationHist
 
 The default `notify()` placement and the _most-restricted_ surface despite being the default of convenience. Gated by focus + priority (see [Priority routing matrix](#priority-routing-matrix)). `useNotificationStore` caps the visible stack at `MAX_VISIBLE_TOASTS` (3) and prefers evicting the oldest non-error toast so an error survives a flurry of successes (`src/store/notificationStore.ts`, issue #5861). Evicted toasts are re-marked unseen in the inbox so they aren't lost.
 
+#### Toast copy
+
+The toast body is one or two short sentences that, with the title and the toast's action, say what happened, what it means for the user and what to do next. The body never restates the title. Everything else goes to the Notification Center row through `inboxMessage`: the full explanation, absolute paths, commit subjects, raw error messages, stack traces and per-item breakdowns. The row is the durable record and is readable after the toast is dismissed, so a toast can point at it ("The error is in the Notification Center") instead of carrying the detail. Main-process toasts carry the same split on `MainProcessToastPayload.inboxMessage` (`shared/types/ipc/maps.ts`), which `useMainProcessToastListener` threads into `notify()`. One event raises one toast; a run of related events groups or coalesces rather than stacking several (Carbon keeps toasts to about two lines and moves the rest behind an action; Apple's HIG advises against several notifications for one event). There is no character cap: a truncated body can cut off the recovery step, so keep the copy short at the call site. Examples: `buildDatabaseBackupNotice` (`electron/services/databaseBackupNotice.ts`), the Decisions storage warning (`storageOutageToast`, `electron/services/decisions/index.ts`) and the manual update failure in `AutoUpdaterService`.
+
 ## `notify()` — the single renderer entry point
 
 `src/lib/notify.ts` is the only public API for creating any notification. Every call (1) writes a persistent history entry and (2) routes display output by priority + focus.

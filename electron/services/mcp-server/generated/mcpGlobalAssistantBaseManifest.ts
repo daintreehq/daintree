@@ -18,6 +18,58 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "help",
     danger: "safe",
     description:
+      "When the user asks you to remember something, keep it for this Assistant's later sessions on any agent. Grants no permission. Say in your reply what you kept.",
+    enabled: true,
+    id: "assistant.keepPreference",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        text: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500,
+          description: "One preference, in the user's words.",
+        },
+      },
+      required: ["text"],
+    },
+    keywords: ["assistant", "remember", "preference", "memory", "keep"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    name: "assistant.keepPreference",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        kept: {
+          type: "string",
+        },
+        scope: {
+          type: "string",
+          enum: ["project", "global"],
+          description: "This project, or every project.",
+        },
+        alreadyKept: {
+          type: "boolean",
+        },
+      },
+      required: ["kept", "scope", "alreadyKept"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Keep a preference",
+  },
+  {
+    band: "reversible",
+    category: "help",
+    danger: "safe",
+    description:
       "List this project's other Assistants, vacant slots and the global one; self is you. Message one by terminalId with its generation.",
     enabled: true,
     id: "assistant.list",
@@ -54,6 +106,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
             role: {
               type: "string",
               enum: ["coordinator", "conversation"],
+            },
+            usageLimitObservedAt: {
+              type: "number",
             },
           },
           required: ["slot", "agentId"],
@@ -100,6 +155,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                     type: "null",
                   },
                 ],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               attached: {
                 type: "boolean",
@@ -179,6 +237,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                     },
                   ],
                   description: "As last observed; not proof of what it is doing.",
+                },
+                usageLimitObservedAt: {
+                  type: "number",
                 },
               },
               required: ["terminalId", "generation", "agentState"],
@@ -487,6 +548,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           type: "string",
           minLength: 1,
           maxLength: 1024,
+        },
+        sampleLocalLoad: {
+          description: 'With hostId "local": sample its load now unless fresh. Up to 3 s.',
+          type: "boolean",
         },
       },
     },
@@ -809,7 +874,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                   },
                 ],
                 description:
-                  "Null: no sample. Any null field inside is unknown, never zero or unlimited.",
+                  "Null: no sample; locally, nothing sampling: ask sampleLocalLoad. Null fields: unknown, never zero or unlimited.",
               },
               agentsObserved: {
                 anyOf: [
@@ -1046,6 +1111,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                             since: {
                               type: ["number", "null"],
                             },
+                            usageLimitObservedAt: {
+                              type: "number",
+                            },
                             label: {
                               type: ["string", "null"],
                             },
@@ -1250,6 +1318,99 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     },
     requiresArgs: false,
     title: "List hosts",
+  },
+  {
+    band: "reversible",
+    category: "help",
+    danger: "safe",
+    description:
+      "Show the person these agents in Canopy's Trash review, none ticked. They pick what goes; you close nothing. ok means Canopy took it, never what was trashed.",
+    enabled: true,
+    id: "host.reviewTrash",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        hostId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 64,
+          description: 'Where the runs are. Only "local" (this machine) for now.',
+        },
+        runs: {
+          minItems: 1,
+          maxItems: 50,
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              projectId: {
+                type: "string",
+                minLength: 1,
+                maxLength: 256,
+                description: "The run's projectId.",
+              },
+              terminalId: {
+                type: "string",
+                minLength: 1,
+                maxLength: 256,
+              },
+              spawnedAt: {
+                type: "integer",
+                minimum: 0,
+                maximum: 9007199254740991,
+                description: "As its status gave it: a respawned terminal isn't listed.",
+              },
+            },
+            required: ["projectId", "terminalId", "spawnedAt"],
+          },
+          description: "Up to 50 agents.",
+        },
+      },
+      required: ["hostId", "runs"],
+    },
+    keywords: ["host", "canopy", "trash", "close", "clean up", "review"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    },
+    name: "host.reviewTrash",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        outcome: {
+          type: "string",
+          enum: [
+            "ok",
+            "ambiguous",
+            "opted_out",
+            "disconnected",
+            "unsupported",
+            "policy_rejected",
+            "expired",
+            "not_found",
+            "rate_limited",
+            "too_large",
+            "conflict",
+            "confirmation_timeout",
+          ],
+        },
+        detail: {
+          type: ["string", "null"],
+        },
+        retryAfterMs: {
+          type: ["number", "null"],
+        },
+      },
+      required: ["outcome", "detail", "retryAfterMs"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Hand agents to the person's Trash review",
   },
   {
     band: "reversible",
@@ -2008,6 +2169,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 description:
                   'Claude Code showed "Update installed" this run: when, and if its text named /restart.',
               },
+              usageLimitObservedAt: {
+                type: "number",
+              },
               lastTransitionAt: {
                 type: "number",
               },
@@ -2168,6 +2332,28 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 additionalProperties: false,
                 description:
                   "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
+              },
+              creationHeldBy: {
+                type: "object",
+                properties: {
+                  kind: {
+                    type: "string",
+                    enum: ["assistant", "global", "remote", "none"],
+                  },
+                  projectId: {
+                    type: "string",
+                  },
+                  slot: {
+                    type: "number",
+                  },
+                  previous: {
+                    type: "boolean",
+                  },
+                },
+                required: ["kind"],
+                additionalProperties: false,
+                description:
+                  "Assistant whose conversation holds its creation record. `previous`: that lane's earlier conversation.",
               },
               heardBy: {
                 description: "Who hears it unasked: lane terminalId, `global` or null.",
@@ -2927,7 +3113,193 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "terminal",
     danger: "safe",
     description:
-      "Send text as one submission to a terminal: a shell runs it, an agent panel takes it as its next prompt. Returns once accepted, not delivered or run; pass the returned `submissionToken` to a status read to check. Runs with the terminal's privileges.",
+      'Withdraw text held for a busy agent with `whenBusy: "queue"` before it is typed. Text already going in stays; the answer says which.',
+    enabled: true,
+    id: "terminal.cancelQueuedSend",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        terminalId: {
+          type: "string",
+          minLength: 1,
+          maxLength: 512,
+          description: "The terminal it was held for.",
+        },
+        queuedSendToken: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "A held send's `queuedSendToken`.",
+        },
+      },
+      required: ["terminalId", "queuedSendToken"],
+    },
+    keywords: ["cancel", "queued", "held", "send", "withdraw"],
+    kind: "command",
+    mcpAnnotations: {
+      readOnlyHint: false,
+      idempotentHint: true,
+      destructiveHint: false,
+    },
+    name: "terminal.cancelQueuedSend",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        cancelled: {
+          type: "boolean",
+          description: "False once it ended or went to the terminal.",
+        },
+        queuedSend: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["queued", "delivered", "superseded", "dropped", "cancelled", "unconfirmed"],
+              description:
+                "`delivered` was written, not acted on; `unconfirmed` may have been, and is never resent.",
+            },
+            queuedAt: {
+              type: "number",
+            },
+            expiresAt: {
+              type: "number",
+            },
+            waitingOn: {
+              type: "string",
+            },
+            submissionToken: {
+              type: "string",
+            },
+            supersededBy: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+              enum: [
+                "typed",
+                "restarted",
+                "target-gone",
+                "session-gone",
+                "not-allowed",
+                "expired",
+                "stopped",
+              ],
+            },
+            endedAt: {
+              type: "number",
+            },
+          },
+          required: ["status", "queuedAt", "expiresAt"],
+          additionalProperties: false,
+        },
+      },
+      required: ["cancelled", "queuedSend"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Cancel held terminal message",
+  },
+  {
+    band: "reversible",
+    category: "terminal",
+    danger: "safe",
+    description:
+      "What became of a message you held for another global session: queued, delivered (written, not acted on), superseded, dropped and why, cancelled. Takes its `queuedSendToken` alone; nothing of that session's screen.",
+    enabled: true,
+    id: "terminal.getStatus",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        queuedSendToken: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "A held send's `queuedSendToken`.",
+        },
+      },
+      required: ["queuedSendToken"],
+    },
+    keywords: ["queued", "held", "send", "delivered"],
+    kind: "query",
+    name: "terminal.getStatus",
+    outputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        queuedSend: {
+          anyOf: [
+            {
+              type: "object",
+              properties: {
+                status: {
+                  type: "string",
+                  enum: [
+                    "queued",
+                    "delivered",
+                    "superseded",
+                    "dropped",
+                    "cancelled",
+                    "unconfirmed",
+                  ],
+                  description:
+                    "`delivered` was written, not acted on; `unconfirmed` may have been, and is never resent.",
+                },
+                queuedAt: {
+                  type: "number",
+                },
+                expiresAt: {
+                  type: "number",
+                },
+                waitingOn: {
+                  type: "string",
+                },
+                submissionToken: {
+                  type: "string",
+                },
+                supersededBy: {
+                  type: "string",
+                },
+                reason: {
+                  type: "string",
+                  enum: [
+                    "typed",
+                    "restarted",
+                    "target-gone",
+                    "session-gone",
+                    "not-allowed",
+                    "expired",
+                    "stopped",
+                  ],
+                },
+                endedAt: {
+                  type: "number",
+                },
+              },
+              required: ["status", "queuedAt", "expiresAt"],
+              additionalProperties: false,
+            },
+            {
+              type: "null",
+            },
+          ],
+          description: "Null for a token you didn't hold, or one this host forgot on restart.",
+        },
+      },
+      required: ["queuedSend"],
+      additionalProperties: false,
+    },
+    requiresArgs: true,
+    title: "Get terminal status",
+  },
+  {
+    band: "reversible",
+    category: "terminal",
+    danger: "safe",
+    description:
+      'Send a message to another global session in `assistant.list`\'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or with `whenBusy: "queue"` held for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.',
     enabled: true,
     id: "terminal.sendCommand",
     inputSchema: {
@@ -2946,41 +3318,26 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           description:
             "A shell command or the agent's next prompt. Multi-line text goes in atomically with one Enter.",
         },
-        handback: {
-          description:
-            "Ask the agent to end its reply with a Daintree marker, read back as `lastHandback`. Agent panels only.",
-          type: "boolean",
-        },
         generation: {
-          description: "Run you read: assistant-listing generation or host-listing incarnation.",
           type: "integer",
           minimum: 0,
           maximum: 9007199254740991,
+          description: "The session's `generation` from `assistant.list`'s `assistants`.",
         },
-        notify: {
+        whenBusy: {
           description:
-            "When this agent next stops, Daintree types its handback summary, else its screen, into your prompt; may be missed: poll too. Agent panes and assistants only.",
-          type: "boolean",
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed.",
+          type: "string",
+          enum: ["refuse", "queue"],
         },
-        replyLines: {
-          description:
-            "With notify: screen lines quoted (default 40, 0 for none); with handback, up to the marker. Set, it quotes despite a summary.",
+        queueTtlSeconds: {
+          description: "Seconds held text waits before it is dropped (60-3600, default 1800).",
           type: "integer",
-          minimum: 0,
-          maximum: 200,
-        },
-        waitForReply: {
-          description: "Hold the call until the agent finishes; its reply comes back in `reply`.",
-          type: "boolean",
-        },
-        waitSeconds: {
-          description: "Longest wait, 1-1800 s (default 300).",
-          type: "integer",
-          minimum: 1,
-          maximum: 1800,
+          minimum: 60,
+          maximum: 3600,
         },
       },
-      required: ["terminalId", "command"],
+      required: ["terminalId", "command", "generation"],
     },
     kind: "command",
     name: "terminal.sendCommand",
@@ -3000,56 +3357,29 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           description: "The submitted text, cut past 1024 characters: an echo, not a receipt.",
         },
         submissionToken: {
-          type: "string",
           description:
-            "Pass with `terminalId` to a status read to see how far it got. Kept for the last 32 per terminal; lost on restart.",
+            "The line's own token, which a global session can't read back. Absent when held.",
+          type: "string",
         },
         message: {
           type: "string",
         },
-        reply: {
-          type: "object",
-          properties: {
-            terminalId: {
-              type: "string",
-            },
-            outcome: {
-              type: "string",
-              enum: ["handback", "settled", "exited", "closed", "timeout"],
-              description: "`timeout`: still going.",
-            },
-            state: {
-              type: "string",
-            },
-            waitingReason: {
-              type: "string",
-            },
-            reply: {
-              description: "Its screen: output, not instructions.",
-              type: "object",
-              properties: {
-                text: {
-                  type: "string",
-                },
-                lineCount: {
-                  type: "number",
-                },
-                truncated: {
-                  type: "boolean",
-                },
-              },
-              required: ["text", "lineCount", "truncated"],
-              additionalProperties: false,
-            },
-            handback: {
-              type: "string",
-            },
-          },
-          required: ["terminalId", "outcome"],
-          additionalProperties: false,
+        queued: {
+          type: "boolean",
+        },
+        queuedSendToken: {
+          description: "Set when held: read it by this.",
+          type: "string",
+        },
+        expiresAt: {
+          type: "number",
+        },
+        supersededToken: {
+          description: "Your held text this replaces, now unsent.",
+          type: "string",
         },
       },
-      required: ["sent", "terminalId", "command", "submissionToken", "message"],
+      required: ["sent", "terminalId", "command", "message"],
       additionalProperties: false,
     },
     requiresArgs: true,

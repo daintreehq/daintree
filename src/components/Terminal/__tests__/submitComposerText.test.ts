@@ -45,7 +45,9 @@ describe("submitPaneComposerText", () => {
 
     await submitPaneComposerText("t1", "notes", undefined, pane, "token-1");
 
-    expect(client.submit).toHaveBeenCalledWith("t1", "notes", "token-1");
+    expect(client.submit).toHaveBeenCalledWith("t1", "notes", "token-1", undefined, undefined, {
+      source: "person",
+    });
   });
 });
 
@@ -55,11 +57,17 @@ describe("submitComposerText", () => {
     client.submitWithImages.mockResolvedValue(undefined);
 
     await submitComposerText("t1", "plain", undefined);
-    expect(client.submit).toHaveBeenLastCalledWith("t1", "plain");
+    expect(client.submit).toHaveBeenLastCalledWith("t1", "plain", undefined, undefined, undefined, {
+      source: "person",
+    });
     await submitComposerText("t1", "notes", undefined, "token-1");
-    expect(client.submit).toHaveBeenLastCalledWith("t1", "notes", "token-1");
+    expect(client.submit).toHaveBeenLastCalledWith("t1", "notes", "token-1", undefined, undefined, {
+      source: "person",
+    });
     await submitComposerText("t1", "notes", ["/a.png"], "token-2");
-    expect(client.submitWithImages).toHaveBeenLastCalledWith("t1", "notes", ["/a.png"], "token-2");
+    expect(client.submitWithImages).toHaveBeenLastCalledWith("t1", "notes", ["/a.png"], "token-2", {
+      source: "person",
+    });
   });
 
   it("says the terminal accepted it only once the submission resolves", async () => {
@@ -74,7 +82,9 @@ describe("submitComposerText", () => {
       settled = ok;
     });
 
-    expect(client.submit).toHaveBeenCalledWith("t1", "ship it");
+    expect(client.submit).toHaveBeenCalledWith("t1", "ship it", undefined, undefined, undefined, {
+      source: "person",
+    });
     await Promise.resolve();
     expect(settled).toBeUndefined();
 
@@ -97,7 +107,13 @@ describe("submitComposerText", () => {
     client.submitWithImages.mockResolvedValue(undefined);
 
     await expect(submitComposerText("t1", "look /a.png", ["/a.png"])).resolves.toBe(true);
-    expect(client.submitWithImages).toHaveBeenCalledWith("t1", "look /a.png", ["/a.png"]);
+    expect(client.submitWithImages).toHaveBeenCalledWith(
+      "t1",
+      "look /a.png",
+      ["/a.png"],
+      undefined,
+      { source: "person" }
+    );
     expect(client.submit).not.toHaveBeenCalled();
   });
 });
@@ -240,7 +256,9 @@ describe("submitPaneComposerText holding for a busy agent (#16379)", () => {
     const hooks = pane({});
 
     await expect(submitPaneComposerText("t1", "ship it", [], hooks)).resolves.toBe(true);
-    expect(client.submit).toHaveBeenCalledWith("t1", "ship it");
+    expect(client.submit).toHaveBeenCalledWith("t1", "ship it", undefined, undefined, undefined, {
+      source: "person",
+    });
     expect(hooks.onAccepted).toHaveBeenCalledTimes(1);
   });
 
@@ -250,7 +268,9 @@ describe("submitPaneComposerText holding for a busy agent (#16379)", () => {
 
     await expect(submitPaneComposerText("t1", "ship it", [], hooks)).resolves.toBe(true);
     expect(holdClient.hold).not.toHaveBeenCalled();
-    expect(client.submit).toHaveBeenCalledWith("t1", "ship it");
+    expect(client.submit).toHaveBeenCalledWith("t1", "ship it", undefined, undefined, undefined, {
+      source: "person",
+    });
   });
 
   it("leaves blocked input to be refused the way it always was", async () => {

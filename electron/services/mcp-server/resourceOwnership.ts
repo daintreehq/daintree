@@ -38,8 +38,8 @@ import type { ActionDispatchResult } from "../../../shared/types/actions.js";
  *    `SessionStore.clearSessionBinding` and `drain`. A session authenticated
  *    by a per-pane bearer (#12487) or a help-session bearer (#12993) is bound
  *    at handshake to that bearer's principal, and its records are held by the
- *    principal instead: a reconnect, an idle reap or a server restart replaces
- *    the session but not the bearer, so the pane or help session keeps
+ *    principal instead: a reconnect or a server restart replaces the session
+ *    but not the bearer, so the pane or help session keeps
  *    authority over what it launched. The principal's
  *    records go when the bearer is revoked ({@link revokePrincipal}), never
  *    before. An Assistant's creations are the exception (#17919): main binds
@@ -548,32 +548,42 @@ export class ResourceOwnershipLedger {
   /**
    * Note terminals this owner just closed, from the close's own result. A
    * revoked principal notes nothing, as it records nothing. Bounded per owner
-   * and by age; the newest close of an id replaces an older one.
+   * and by age; the newest close of an id replaces an older one. Returns the
+   * ids this call wrote and the bound kept, which `terminal.waitForExit` takes.
    */
   noteClosed(
     owner: string,
     closed: ReadonlyArray<{ terminalId: string; launchGeneration: number | undefined }>,
     workspaceId?: string,
     now: number = Date.now()
-  ): void {
-    if (closed.length === 0) return;
-    if (isPrincipalOwner(owner) && !this.livePrincipals.has(owner)) return;
+  ): ReadonlySet<string> {
+    const noted = new Set<string>();
+    if (closed.length === 0) return noted;
+    if (isPrincipalOwner(owner) && !this.livePrincipals.has(owner)) return noted;
     let records = this.closedByOwner.get(owner);
     if (records === undefined) {
       records = new Map();
       this.closedByOwner.set(owner, records);
     }
+    const written = new Map<string, ClosedTerminalRecord>();
     for (const { terminalId, launchGeneration } of closed) {
       if (terminalId.length === 0) continue;
-      records.delete(terminalId);
-      records.set(terminalId, {
+      const record: ClosedTerminalRecord = {
         terminalId,
         launchGeneration,
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         closedAt: now,
-      });
+      };
+      records.delete(terminalId);
+      records.set(terminalId, record);
+      written.set(terminalId, record);
     }
     this.pruneClosed(owner, now);
+    const kept = this.closedByOwner.get(owner);
+    for (const [terminalId, record] of written) {
+      if (kept?.get(terminalId) === record) noted.add(terminalId);
+    }
+    return noted;
   }
 
   /** What this owner closed under `terminalId`, while the record lasts. */

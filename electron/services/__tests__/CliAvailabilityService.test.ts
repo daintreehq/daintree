@@ -16,6 +16,8 @@ import { execFile, execFileSync } from "child_process";
 import { refreshPath } from "../../setup/environment.js";
 import { broadcastToRenderer, hasBroadcastAudience } from "../../ipc/utils.js";
 import { CHANNELS } from "../../ipc/channels.js";
+import { acceptHostPush } from "../../remote/hybrid/eventsPush.js";
+import type { CliAvailabilitySnapshot } from "../../../shared/types/ipc/system.js";
 import { logBuffer } from "../LogBuffer.js";
 import { getLogLevelOverrides, setLogLevelOverrides } from "../../utils/logger.js";
 import { findAllOnPath } from "../../utils/findOnPath.js";
@@ -73,6 +75,19 @@ const copySlotHeld = vi.hoisted(() => ({ current: false }));
 vi.mock("child_process", () => ({
   execFileSync: vi.fn(),
   execFile: vi.fn(defaultExecFileImpl),
+}));
+
+// What each path prints for `--version`, by path; absent is no output at all.
+const versionReports = vi.hoisted(() => new Map<string, string | "hang">());
+const versionProbeImpl = vi.hoisted(() => async (path: string): Promise<string> => {
+  const report = versionReports.get(path);
+  if (report === "hang") return new Promise<string>(() => {});
+  return report ?? "";
+});
+
+vi.mock("../../utils/cliVersionProbe.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/cliVersionProbe.js")>()),
+  runCliVersionProbe: vi.fn(versionProbeImpl),
 }));
 
 vi.mock("../../utils/findOnPath.js", () => ({
@@ -716,13 +731,14 @@ describe("CliAvailabilityService", () => {
       expect(mockedExecFileSync).toHaveBeenCalledTimes(17);
     });
 
-    it("concurrent refresh calls each trigger a new check", async () => {
+    // #18466: one check, begun after both calls, answers both.
+    it("concurrent refresh calls share one check that starts after them", async () => {
       mockedExecFileSync.mockImplementation(() => Buffer.from(""));
 
       const [result1, result2] = await Promise.all([service.refresh(), service.refresh()]);
 
-      expect(result1).toEqual(result2);
-      expect(mockedExecFileSync).toHaveBeenCalledTimes(34);
+      expect(result1).toBe(result2);
+      expect(mockedExecFileSync).toHaveBeenCalledTimes(17);
     });
   });
 
@@ -1370,6 +1386,234 @@ describe("CliAvailabilityService", () => {
       expect(result.interpreter).not.toBe("missing");
       expect(service.getDetails()!.interpreter?.via).toBe("native");
       expect(service.getDetails()!.interpreter?.resolvedPath).toBe(installed);
+    });
+  });
+
+  // The legacy Python package installs the same `interpreter` command, often at
+  // the standalone installer's own path, and rejects the standalone launch flags.
+  describe("Open Interpreter's legacy Python CLI under the same command (#18467)", () => {
+    const nativeCopy = join(homedir(), ".local", "bin", "interpreter");
+    const legacyReport =
+      "UserWarning: pkg_resources is deprecated as an API.\nOpen Interpreter 0.4.3 Developer Preview\n";
+    const incompatible = () => getAgentConfig("interpreter")!.version!.incompatible!;
+
+    async function arrange(options: { onPath?: string[]; files?: string[] }): Promise<void> {
+      mockedExecFileSync.mockImplementation((_file, args) => {
+        if (cmdOf(args) === "interpreter" && options.onPath) {
+          return Buffer.from(`${options.onPath.join("\n")}\n`);
+        }
+        throw new Error("not found");
+      });
+      const { access } = await import("fs/promises");
+      vi.mocked(access).mockImplementation(async (path) => {
+        if (options.files?.includes(String(path))) return;
+        throw new Error("ENOENT");
+      });
+    }
+
+    beforeEach(async () => {
+      versionReports.clear();
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+      vi.mocked(runCliVersionProbe).mockImplementation(versionProbeImpl);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps the legacy shim at the standalone path from launching, and says why", async () => {
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+
+      const result = await service.checkAvailability();
+      const detail = service.getDetails()!.interpreter!;
+
+      expect(result.interpreter).toBe("installed");
+      expect(isAgentLaunchable(result.interpreter)).toBe(false);
+      expect(detail).toMatchObject({
+        state: "installed",
+        resolvedPath: nativeCopy,
+        via: "native",
+        incompatibleVersion: "0.4.3",
+        message: incompatible().message,
+      });
+    });
+
+    it.each([
+      ["a plain version line", "interpreter 0.0.71\n"],
+      ["the product name at a standalone version", "Open Interpreter 0.0.71\n"],
+    ])("launches the standalone binary reporting %s, signed out", async (_label, report) => {
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, report);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("unauthenticated");
+      expect(isAgentLaunchable(result.interpreter)).toBe(true);
+      expect(service.getDetails()!.interpreter?.incompatibleVersion).toBeUndefined();
+    });
+
+    it("leaves a signed-in standalone binary ready", async () => {
+      const credential = join(homedir(), ".openinterpreter", "auth.json");
+      await arrange({ files: [nativeCopy, credential] });
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+
+      await expect(service.checkAvailability()).resolves.toMatchObject({ interpreter: "ready" });
+    });
+
+    it.each([
+      ["no output", undefined],
+      ["its own banner", "oi-wrapper 2.4.0\n"],
+      ["a usage line", "usage: interpreter [options]\n"],
+      ["the name with no version", "Open Interpreter\n"],
+    ])("launches an unknown wrapper that prints %s", async (_label, report) => {
+      await arrange({ onPath: ["/opt/wrappers/interpreter"] });
+      if (report !== undefined) versionReports.set("/opt/wrappers/interpreter", report);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("unauthenticated");
+    });
+
+    it("launches when the copy never answers, once the version check gives up", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, "hang");
+
+      let settled = false;
+      const checked = service.checkAvailability().finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+
+      await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+      // The probe is told to stop rather than left to its own deadline.
+      expect(vi.mocked(runCliVersionProbe).mock.calls[0]![2].abandoned?.aborted).toBe(true);
+      // Within the batch budget, so the verdict is this check's and not a carried one.
+      expect(service.getDetails()!.interpreter?.message).toBeUndefined();
+    });
+
+    it("gives up in time for the batch to publish when the lookup used most of it", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      // A PATH lookup that takes 6.5s leaves 3.5s, and the identity check stops 250ms short of it.
+      mockedFindAllOnPath.mockImplementation(
+        (command: string) =>
+          new Promise<string[]>((resolve) =>
+            setTimeout(() => resolve(command === "interpreter" ? [nativeCopy] : []), 6_500)
+          )
+      );
+      versionReports.set(nativeCopy, "hang");
+
+      const checked = service.checkAvailability();
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(checked).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      expect(service.getDetails()!.interpreter?.message).toBeUndefined();
+    });
+
+    it("asks only the chosen executable, which launches though the legacy shim is on PATH", async () => {
+      const chosen = "/opt/oi/bin/interpreter";
+      await arrange({ onPath: [nativeCopy], files: [chosen] });
+      versionReports.set(nativeCopy, legacyReport);
+      versionReports.set(chosen, "interpreter 0.0.71\n");
+      service.setChosenCopy("interpreter", chosen);
+
+      const result = await service.checkAvailability();
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      expect(result.interpreter).toBe("unauthenticated");
+      expect(service.getDetails()!.interpreter).toMatchObject({
+        resolvedPath: chosen,
+        chosenPath: chosen,
+      });
+      expect(vi.mocked(runCliVersionProbe).mock.calls.map((call) => call[0])).toEqual([chosen]);
+    });
+
+    it("keeps a chosen legacy executable from launching, still naming the choice", async () => {
+      const chosen = "/opt/legacy/bin/interpreter";
+      await arrange({ files: [chosen] });
+      versionReports.set(chosen, legacyReport);
+      service.setChosenCopy("interpreter", chosen);
+
+      const result = await service.checkAvailability();
+
+      expect(result.interpreter).toBe("installed");
+      expect(service.getDetails()!.interpreter).toMatchObject({
+        chosenPath: chosen,
+        incompatibleVersion: "0.4.3",
+      });
+    });
+
+    it("lists the legacy copy and the others, so another can be chosen", async () => {
+      await arrange({ onPath: ["/usr/local/bin/interpreter"], files: [nativeCopy] });
+      versionReports.set("/usr/local/bin/interpreter", legacyReport);
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await service.checkAvailability();
+
+      await expect(
+        service.findCopies("interpreter", getAgentConfig("interpreter")!)
+      ).resolves.toEqual(["/usr/local/bin/interpreter", nativeCopy]);
+    });
+
+    it("asks an unchanged file again after ten minutes, keeping the earlier answer when the new one says nothing", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const fs = await import("fs/promises");
+      vi.mocked(fs.stat).mockImplementation((async () => ({
+        dev: 1,
+        ino: 2,
+        size: 3,
+        mtimeMs: 4,
+      })) as never);
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      vi.setSystemTime(Date.now() + 9 * 60_000);
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(1);
+
+      // A wrapper whose own file stays put: past the limit it is asked again, and a
+      // probe that prints nothing doesn't undo what the same file said before.
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      versionReports.delete(nativeCopy);
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(3);
+
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(4);
+    });
+
+    it("asks an unchanged file once, and again after something replaces it at the same path", async () => {
+      const fs = await import("fs/promises");
+      let mtimeMs = 1;
+      vi.mocked(fs.stat).mockImplementation((async () => ({
+        dev: 1,
+        ino: 2,
+        size: 3,
+        mtimeMs,
+      })) as never);
+      await arrange({ files: [nativeCopy] });
+      versionReports.set(nativeCopy, legacyReport);
+      const { runCliVersionProbe } = await import("../../utils/cliVersionProbe.js");
+
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "installed" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(runCliVersionProbe).mock.calls[0]!.slice(0, 2)).toEqual([
+        nativeCopy,
+        ["--version"],
+      ]);
+
+      mtimeMs = 2;
+      versionReports.set(nativeCopy, "interpreter 0.0.71\n");
+      await expect(service.refresh()).resolves.toMatchObject({ interpreter: "unauthenticated" });
+      expect(vi.mocked(runCliVersionProbe)).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -2650,6 +2894,14 @@ describe("CliAvailabilityService", () => {
       const titles = toastCalls.map((c) => (c[1] as { title: string }).title);
       expect(titles).toContain("Multiple Claude installations found");
       expect(titles).toContain("Multiple Gemini installations found");
+      // One pass's warnings share a group, so they show as one counted toast,
+      // and each still crosses to a remote view as its host's warning.
+      const groups = toastCalls.map((c) => (c[1] as { group?: { key: string } }).group);
+      expect(groups[0]?.key).toBeTruthy();
+      expect(groups[1]).toEqual(groups[0]);
+      for (const call of toastCalls) {
+        expect(acceptHostPush(CHANNELS.NOTIFICATION_SHOW_TOAST, [call[1]])).toBe(true);
+      }
     });
 
     it("truncates the 'Also found' list and notes how many additional copies remain", async () => {
@@ -3167,6 +3419,43 @@ describe("CliAvailabilityService", () => {
       );
       // Agents whose choice didn't change keep what was published.
       expect(settled!.gemini).toEqual(service.getDetails()!.gemini);
+    });
+
+    // A view reading the host after a choice must not hear the copy it replaced (#18466).
+    // A view already holding the check before the choice must take it too.
+    it("publishes the unconfirmed copy under a revision of its own while no check that saw the choice could", async () => {
+      await arrange({
+        onPath: ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"],
+        files: ["/usr/local/bin/claude"],
+      });
+      await service.checkAvailability();
+      const published = service.getSnapshot()!;
+      service.setChosenCopy("claude", "/usr/local/bin/claude");
+      vi.spyOn(service, "checkAvailability").mockResolvedValue({});
+      vi.mocked(broadcastToRenderer).mockClear();
+
+      const snapshot = await service.getSettledSnapshot();
+
+      expect(snapshot!.revision).toBe(published.revision + 1);
+      expect(snapshot!.details.claude).toMatchObject({
+        state: "missing",
+        chosenPath: "/usr/local/bin/claude",
+        unconfirmed: "timeout",
+      });
+      expect(vi.mocked(broadcastToRenderer)).toHaveBeenCalledWith(
+        CHANNELS.CLI_AVAILABILITY_CHANGED,
+        snapshot
+      );
+      // Asked again before anything changed, it is the same publication.
+      expect((await service.getSettledSnapshot())!.revision).toBe(snapshot!.revision);
+    });
+
+    it("hands views the published check itself once settled", async () => {
+      await arrange({ onPath: ["/opt/homebrew/bin/claude"] });
+      await service.checkAvailability();
+
+      expect(await service.getSettledSnapshot()).toEqual(service.getSnapshot());
+      expect((await service.getSettledSnapshot())!.details).toBe(service.getDetails());
     });
 
     it("settles at once when no choice is waiting on a check", async () => {
@@ -3908,7 +4197,9 @@ describe("CliAvailabilityService", () => {
       expect(service.getDetails()!.goose).toEqual({
         ...previousGoose,
         message: expect.any(String),
+        unconfirmed: "timeout",
       });
+      expect(service.getDetails()!.claude).not.toHaveProperty("unconfirmed");
       expect(result.goose).toBe(previousGoose?.state);
       expect(service.getDetails()!.claude?.resolvedPath).toBe("/opt/homebrew/bin/claude");
       expect(timedOutAgentIds()).toEqual([["goose"]]);
@@ -3942,7 +4233,7 @@ describe("CliAvailabilityService", () => {
       // A fresh re-check would rebuild the same blocked detail, so pin that
       // claude really was carried rather than re-probed.
       expect(timedOutAgentIds()).toEqual([["claude"]]);
-      expect(service.getDetails()!.claude).toEqual(blockedClaude);
+      expect(service.getDetails()!.claude).toEqual({ ...blockedClaude, unconfirmed: "timeout" });
     });
 
     it("never offers a timed-out check for reuse", async () => {
@@ -3975,6 +4266,294 @@ describe("CliAvailabilityService", () => {
         .filter((entry) => entry.level === "error")
         .map((entry) => (entry.context as { agentId?: unknown } | undefined)?.agentId);
       expect(failedAgentIds).toEqual(["goose"]);
+    });
+  });
+
+  // Every view keeps its own copy of the check (#18466).
+  describe("published checks", () => {
+    const mockedBroadcast = vi.mocked(broadcastToRenderer);
+    const published = () =>
+      mockedBroadcast.mock.calls
+        .filter((call) => call[0] === CHANNELS.CLI_AVAILABILITY_CHANGED)
+        .map((call) => call[1] as CliAvailabilitySnapshot);
+
+    const nothingOnPath = () =>
+      mockedExecFileSync.mockImplementation(() => {
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      });
+
+    it("tells every view when a check publishes a different result, and only then", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      expect(published()).toHaveLength(1);
+
+      await service.refresh();
+      expect(published()).toHaveLength(1);
+
+      mockedExecFileSync.mockImplementation((_file, args) => {
+        if (cmdOf(args) === "claude") return Buffer.from("/usr/local/bin/claude\n");
+        throw Object.assign(new Error("not found"), { code: "ENOENT" });
+      });
+      const result = await service.refresh();
+
+      expect(result.claude).not.toBe("missing");
+      expect(published()).toHaveLength(2);
+      expect(published()[1]).toEqual(service.getSnapshot());
+      expect(published()[1]!.availability).toEqual(result);
+      // The unchanged check between them still counts, so a view that asked for
+      // it can tell the push is newer.
+      expect(published().map((snapshot) => snapshot.revision)).toEqual([1, 3]);
+      expect(acceptHostPush(CHANNELS.CLI_AVAILABILITY_CHANGED, [published()[1]])).toBe(true);
+    });
+
+    it("versions each published check, on the host's clock", async () => {
+      nothingOnPath();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        expect(service.getSnapshot()).toBeNull();
+        vi.setSystemTime(10_000);
+        await service.checkAvailability();
+        const first = service.getSnapshot()!;
+        expect(first).toMatchObject({ checkedAt: 10_000, details: service.getDetails() });
+
+        vi.setSystemTime(20_000);
+        await service.refresh();
+        const second = service.getSnapshot()!;
+        expect(second.checkedAt).toBe(20_000);
+        expect(second.revision).toBe(first.revision + 1);
+        expect(second.hostRunId).toBe(first.hostRunId);
+
+        // A restarted host counts again, under a run of its own.
+        const restarted = new CliAvailabilityService();
+        await restarted.checkAvailability();
+        expect(restarted.getSnapshot()!.hostRunId).not.toBe(first.hostRunId);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Otherwise a listing reports a probe that threw as a CLI that isn't there.
+    it("marks an agent whose probe threw as unconfirmed", async () => {
+      nothingOnPath();
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command === "claude") throw new Error("lookup failed");
+        return pathFixtureLookup(command);
+      });
+
+      await service.checkAvailability();
+
+      expect(service.getDetails()!.claude).toMatchObject({
+        state: "missing",
+        unconfirmed: "error",
+      });
+      expect(service.getDetails()!.gemini).not.toHaveProperty("unconfirmed");
+    });
+
+    /** Holds claude's PATH lookup, which then finds nothing, until released. */
+    const holdClaude = () => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      mockedFindAllOnPath.mockClear();
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command !== "claude") return pathFixtureLookup(command);
+        await held;
+        return [];
+      });
+      const reached = () =>
+        vi.waitFor(() =>
+          expect(mockedFindAllOnPath.mock.calls.some(([command]) => command === "claude")).toBe(
+            true
+          )
+        );
+      return { release, reached };
+    };
+    const installClaude = () =>
+      mockedFindAllOnPath.mockImplementation(async (command) =>
+        command === "claude" ? ["/usr/local/bin/claude"] : pathFixtureLookup(command)
+      );
+
+    // A poller asking faster than a check finishes kept every check from publishing.
+    it("lets a running check publish before a refresh starts its own", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const first = service.refresh();
+      await running.reached();
+
+      installClaude();
+      const second = service.refresh();
+      running.release();
+
+      expect((await first).claude).toBe("missing");
+      const result = await second;
+      expect(result.claude).not.toBe("missing");
+      expect(service.getAvailability()).toEqual(result);
+      expect(published().at(-1)?.availability).toEqual(result);
+    });
+
+    it("reads PATH while the running check drains, so a recheck waits no longer for it", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      void service.checkAvailability();
+      await running.reached();
+      vi.mocked(refreshPath).mockClear();
+
+      const refreshing = service.refresh();
+      await vi.waitFor(() => expect(refreshPath).toHaveBeenCalledTimes(1));
+      running.release();
+
+      await refreshing;
+    });
+
+    // An install that adds a directory to PATH lands between the two calls.
+    it("reads PATH again for a call that joins once the queued refresh's read has finished", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const draining = service.checkAvailability();
+      await running.reached();
+      const first = service.refresh();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      vi.mocked(refreshPath).mockClear();
+      let releaseRead!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseRead = resolve;
+          })
+      );
+
+      const second = service.refresh();
+      // Joined while that read runs, a third call shares it.
+      const third = service.refresh();
+
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      expect(refreshPath).toHaveBeenCalledTimes(1);
+      const checks = vi.spyOn(service, "checkAvailability");
+      running.release();
+      await draining;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(checks).not.toHaveBeenCalled();
+
+      releaseRead();
+      await first;
+      expect(checks).toHaveBeenCalledTimes(1);
+    });
+
+    // A recheck must never take the check from before its call as its answer.
+    it("answers a refresh whose check a copy choice replaced with the choice's own", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const before = service.getAvailability()!;
+      const checks: Array<Promise<unknown>> = [];
+      const check = service.checkAvailability.bind(service);
+      vi.spyOn(service, "checkAvailability").mockImplementation(() => {
+        const started = check();
+        checks.push(started);
+        return started;
+      });
+      const running = holdClaude();
+      const refreshing = service.refresh();
+      await running.reached();
+      let settled = false;
+      void refreshing.then(() => {
+        settled = true;
+      });
+
+      installClaude();
+      let releasePath!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePath = resolve;
+          })
+      );
+      service.setChosenCopy("gemini", "/opt/gemini/bin/gemini");
+      const choiceRefresh = service.refresh();
+      running.release();
+      await checks[0];
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settled).toBe(false);
+
+      releasePath();
+      const result = await refreshing;
+
+      expect(before.claude).toBe("missing");
+      expect(result.claude).not.toBe("missing");
+      expect(result).toEqual(await choiceRefresh);
+    });
+
+    // Each check it follows may itself be replaced before it publishes.
+    it("follows each check a copy choice replaced until one publishes", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      let installed = false;
+      const gates: Array<() => void> = [];
+      mockedFindAllOnPath.mockImplementation(async (command) => {
+        if (command !== "claude") return pathFixtureLookup(command);
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return installed ? ["/usr/local/bin/claude"] : [];
+      });
+      const check = service.checkAvailability.bind(service);
+      let onAnswer: (() => void) | undefined;
+      vi.spyOn(service, "checkAvailability").mockImplementation(() => {
+        const started = check();
+        // Attached first, so it runs before the refresh that asked resumes.
+        if (onAnswer) void started.then(onAnswer);
+        onAnswer = undefined;
+        return started;
+      });
+      // A check no refresh queued, as a launch's read starts, begins the moment
+      // the replaced one answers.
+      onAnswer = () => void check();
+
+      const refreshing = service.refresh();
+      await vi.waitFor(() => expect(gates).toHaveLength(1));
+      installed = true;
+      service.setChosenCopy("gemini", "/opt/a/gemini");
+      gates[0]!();
+      await vi.waitFor(() => expect(gates).toHaveLength(2));
+
+      let releasePath!: () => void;
+      vi.mocked(refreshPath).mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releasePath = resolve;
+          })
+      );
+      service.setChosenCopy("gemini", "/opt/b/gemini");
+      const choiceRefresh = service.refresh();
+      gates[1]!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releasePath();
+      await vi.waitFor(() => expect(gates).toHaveLength(3));
+      gates[2]!();
+
+      const result = await refreshing;
+      expect(result.claude).not.toBe("missing");
+      expect(result).toEqual(await choiceRefresh);
+    });
+
+    // Otherwise the view that asked holds a result no other view ever hears.
+    it("answers a check a copy choice replaced with the check after the choice", async () => {
+      nothingOnPath();
+      await service.checkAvailability();
+      const running = holdClaude();
+      const before = service.checkAvailability();
+      await running.reached();
+
+      installClaude();
+      service.setChosenCopy("gemini", "/opt/gemini/bin/gemini");
+      const after = await service.refresh();
+      running.release();
+
+      expect(after.claude).not.toBe("missing");
+      expect(await before).toEqual(after);
+      expect(service.getAvailability()).toEqual(after);
     });
   });
 

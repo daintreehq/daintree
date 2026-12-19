@@ -122,7 +122,7 @@ describe("terminal.interrupt (#12338)", () => {
     seedPanels([makeAgent("a"), makeAgent("b")]);
     const result = await run("terminal.interrupt", { terminalId: "b" });
     expect(terminalClient.batchDoubleEscape).toHaveBeenCalledTimes(1);
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["b"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["b"], undefined);
     expect(result).toEqual({
       terminalId: "b",
       agentId: "claude",
@@ -146,7 +146,7 @@ describe("terminal.interrupt (#12338)", () => {
   it("reports an unverified agent in the status, and still sends", async () => {
     seedPanels([makeAgent("a", { detectedAgentId: "aider" })]);
     const result = (await run("terminal.interrupt", { terminalId: "a" })) as { status: string };
-    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"]);
+    expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"], undefined);
     expect(result.status).toBe("requested-unverified");
   });
 
@@ -253,7 +253,8 @@ describe("terminal.interruptOwned (#12338)", () => {
     for (const [, factory] of buildRegistry()) service.register(factory());
     const advertised = service.list().find((e) => e.id === "terminal.interruptOwned")
       ?.outputSchema as
-      { properties?: Record<string, { const?: unknown }>; required?: string[] } | undefined;
+      | { properties?: Record<string, { const?: unknown }>; required?: string[] }
+      | undefined;
     expect(advertised?.properties?.inputSinceSettle?.const).toBe("own-keys");
     expect(advertised?.required).not.toContain("inputSinceSettle");
   });
@@ -289,7 +290,7 @@ describe("terminal.interruptOwned (#12338)", () => {
       // Asserted in every case, not just the happy one: a write gated on
       // `agentState === "working"` would otherwise return success at a waiting
       // agent without sending it anything.
-      expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"]);
+      expect(terminalClient.batchDoubleEscape).toHaveBeenCalledWith(["a"], undefined);
       if (result.ok) {
         expect(result.result).toEqual({
           terminalId: "a",

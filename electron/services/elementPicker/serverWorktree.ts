@@ -16,7 +16,8 @@ import { isStrictlyInside } from "./containment.js";
  * listeners on the one port that disagree.
  */
 export type ServerWorktreeVerdict =
-  { status: "unknown" } | { status: "worktree"; worktreeId: string };
+  | { status: "unknown" }
+  | { status: "worktree"; worktreeId: string };
 
 export interface ServerWorktreeDeps {
   findListeners(port: number): Promise<PortListener[] | null>;

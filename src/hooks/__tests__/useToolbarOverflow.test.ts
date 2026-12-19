@@ -20,7 +20,13 @@ function makeWidths(ids: ToolbarButtonId[], width = 36): Map<string, number> {
 }
 
 describe("computeOverflow", () => {
-  const ids: ToolbarButtonId[] = ["terminal", "browser", "forge-stats", "settings", "copy-tree"];
+  const ids: ToolbarButtonId[] = [
+    "terminal",
+    "browser",
+    "forge-stats",
+    "settings",
+    "resume-sessions",
+  ];
 
   it("returns all visible at exact fit", () => {
     const widths = makeWidths(ids, 36); // 5 * 36 = 180
@@ -37,7 +43,7 @@ describe("computeOverflow", () => {
     // forge-stats is priority 1 (stays visible)
     const widths = makeWidths(ids, 36);
     const result = computeOverflow(179, widths, ids, TOOLBAR_BUTTON_PRIORITIES);
-    expect(result.overflowIds).toEqual(["copy-tree"]);
+    expect(result.overflowIds).toEqual(["resume-sessions"]);
     expect(result.visibleIds).toContain("terminal");
     expect(result.visibleIds).toContain("browser");
     expect(result.visibleIds).toContain("forge-stats");
@@ -46,20 +52,20 @@ describe("computeOverflow", () => {
 
   it("overflows items by priority regardless of position order", () => {
     // Put a high-priority item at the end and low-priority at the start
-    const ordered: ToolbarButtonId[] = ["copy-tree", "settings", "terminal"];
+    const ordered: ToolbarButtonId[] = ["resume-sessions", "settings", "terminal"];
     const widths = makeWidths(ordered, 50);
     // Total 150, container 90, target = 90. Need ≤90.
     // Sorted: settings(5,idx1) before copy-tree(5,idx0) by reverse index.
     // Remove settings: 100 > 90. Remove copy-tree: 50 ≤ 90. Both overflow.
     const result = computeOverflow(90, widths, ordered, TOOLBAR_BUTTON_PRIORITIES);
     // copy-tree (5) and settings (5) should overflow before terminal (3)
-    expect(result.overflowIds).toContain("copy-tree");
+    expect(result.overflowIds).toContain("resume-sessions");
     expect(result.overflowIds).toContain("settings");
     expect(result.visibleIds).toEqual(["terminal"]);
   });
 
   it("handles very narrow container — only highest priority survives", () => {
-    const ordered: ToolbarButtonId[] = ["claude", "terminal", "settings", "copy-tree"];
+    const ordered: ToolbarButtonId[] = ["claude", "terminal", "settings", "resume-sessions"];
     const priorities: Record<ToolbarButtonId, ToolbarButtonPriority> = {
       ...TOOLBAR_BUTTON_PRIORITIES,
     };
@@ -72,7 +78,7 @@ describe("computeOverflow", () => {
     expect(result.overflowIds.length).toBeGreaterThan(0);
     // terminal and below should definitely overflow
     expect(result.overflowIds).toContain("settings");
-    expect(result.overflowIds).toContain("copy-tree");
+    expect(result.overflowIds).toContain("resume-sessions");
     expect(result.overflowIds).toContain("terminal");
   });
 
@@ -110,7 +116,12 @@ describe("computeOverflow", () => {
 
   describe("pinnedIds — issue #8158", () => {
     it("non-pinned items still overflow normally when pinned IDs are present", () => {
-      const ordered: ToolbarButtonId[] = ["voice-recording", "terminal", "settings", "copy-tree"];
+      const ordered: ToolbarButtonId[] = [
+        "voice-recording",
+        "terminal",
+        "settings",
+        "resume-sessions",
+      ];
       const widths = makeWidths(ordered, 40);
       // Pinned 40 → availableWidth = 110-40 = 70. Removable = terminal, settings,
       // copy-tree → 120 > 70. target = 70.
@@ -124,7 +135,7 @@ describe("computeOverflow", () => {
         new Set<ToolbarButtonId>(["voice-recording"])
       );
       expect(result.visibleIds).toEqual(["voice-recording", "terminal"]);
-      expect(result.overflowIds).toEqual(["settings", "copy-tree"]);
+      expect(result.overflowIds).toEqual(["settings", "resume-sessions"]);
     });
 
     it("subtracts pinned width from the budget so removable items overflow when space is tight", () => {
@@ -145,11 +156,11 @@ describe("computeOverflow", () => {
     });
 
     it("all removable items overflow when pinned item alone exceeds the container", () => {
-      const ordered: ToolbarButtonId[] = ["voice-recording", "settings", "copy-tree"];
+      const ordered: ToolbarButtonId[] = ["voice-recording", "settings", "resume-sessions"];
       const widths = new Map<string, number>([
         ["voice-recording", 200],
         ["settings", 36],
-        ["copy-tree", 36],
+        ["resume-sessions", 36],
       ]);
       // Container 60, pinned 200 → availableWidth = -140. All removable must
       // overflow; voice-recording survives unconditionally (pinned).
@@ -161,7 +172,7 @@ describe("computeOverflow", () => {
         new Set<ToolbarButtonId>(["voice-recording"])
       );
       expect(result.visibleIds).toEqual(["voice-recording"]);
-      expect(result.overflowIds).toEqual(["settings", "copy-tree"]);
+      expect(result.overflowIds).toEqual(["settings", "resume-sessions"]);
     });
 
     it("pinned ID absent from orderedIds is a no-op", () => {
@@ -197,12 +208,18 @@ describe("computeOverflow", () => {
 });
 
 describe("computeGuardedOverflow", () => {
-  const ids: ToolbarButtonId[] = ["terminal", "browser", "forge-stats", "settings", "copy-tree"];
+  const ids: ToolbarButtonId[] = [
+    "terminal",
+    "browser",
+    "forge-stats",
+    "settings",
+    "resume-sessions",
+  ];
 
   it("delegates to computeOverflow on the first call (null previous)", () => {
     const widths = makeWidths(ids, 36);
     const result = computeGuardedOverflow(179, widths, ids, TOOLBAR_BUTTON_PRIORITIES, 0, null);
-    expect(result.overflowIds).toEqual(["copy-tree"]);
+    expect(result.overflowIds).toEqual(["resume-sessions"]);
   });
 
   it("delegates to computeOverflow when there is no current overflow (no items to restore)", () => {
@@ -217,14 +234,14 @@ describe("computeGuardedOverflow", () => {
       500,
       previous
     );
-    expect(result.overflowIds).toEqual(["copy-tree"]);
+    expect(result.overflowIds).toEqual(["resume-sessions"]);
   });
 
   it("recomputes immediately when shrinking, even if overflow is currently present", () => {
     const widths = makeWidths(ids, 36);
     const previous: OverflowResult = {
       visibleIds: ["terminal", "browser", "forge-stats", "settings"],
-      overflowIds: ["copy-tree"],
+      overflowIds: ["resume-sessions"],
     };
     // Shrinking from 179 to 140: copy-tree already overflows, now settings must too.
     const result = computeGuardedOverflow(
@@ -235,7 +252,7 @@ describe("computeGuardedOverflow", () => {
       179,
       previous
     );
-    expect(result.overflowIds).toContain("copy-tree");
+    expect(result.overflowIds).toContain("resume-sessions");
     expect(result.overflowIds).toContain("settings");
   });
 
@@ -243,7 +260,7 @@ describe("computeGuardedOverflow", () => {
     const widths = makeWidths(ids, 36);
     const previous: OverflowResult = {
       visibleIds: ["terminal", "browser", "forge-stats", "settings"],
-      overflowIds: ["copy-tree"],
+      overflowIds: ["resume-sessions"],
     };
     // Previous width 170, threshold = 170 + 36 + 16 = 222. At 222 we restore.
     const result = computeGuardedOverflow(
@@ -275,7 +292,7 @@ describe("computeGuardedOverflow", () => {
       prevWidth,
       prevResult
     );
-    expect(t1.overflowIds).toEqual(["copy-tree"]);
+    expect(t1.overflowIds).toEqual(["resume-sessions"]);
     prevWidth = 179;
     prevResult = t1;
 
@@ -289,15 +306,15 @@ describe("computeGuardedOverflow", () => {
       prevWidth,
       prevResult
     );
-    expect(t2.overflowIds).toEqual(["copy-tree"]);
+    expect(t2.overflowIds).toEqual(["resume-sessions"]);
 
     // Tick 3: back to 179 — still holds.
     const t3 = computeGuardedOverflow(179, widths, ids, TOOLBAR_BUTTON_PRIORITIES, prevWidth, t2);
-    expect(t3.overflowIds).toEqual(["copy-tree"]);
+    expect(t3.overflowIds).toEqual(["resume-sessions"]);
 
     // Tick 4: 181 — still inside the dead band (threshold = 179+36+16 = 231).
     const t4 = computeGuardedOverflow(181, widths, ids, TOOLBAR_BUTTON_PRIORITIES, prevWidth, t3);
-    expect(t4.overflowIds).toEqual(["copy-tree"]);
+    expect(t4.overflowIds).toEqual(["resume-sessions"]);
   });
 
   it("discards previous result when an overflowed item is no longer in orderedIds", () => {
@@ -307,7 +324,7 @@ describe("computeGuardedOverflow", () => {
     const widths = makeWidths(ids, 36);
     const previous: OverflowResult = {
       visibleIds: ["terminal", "browser", "forge-stats", "settings"],
-      overflowIds: ["copy-tree"],
+      overflowIds: ["resume-sessions"],
     };
     const idsWithoutCopyTree: ToolbarButtonId[] = [
       "terminal",
@@ -323,7 +340,7 @@ describe("computeGuardedOverflow", () => {
       170,
       previous
     );
-    expect(result.overflowIds).not.toContain("copy-tree");
+    expect(result.overflowIds).not.toContain("resume-sessions");
     expect(result.overflowIds).toEqual([]);
     expect(result.visibleIds).toEqual(idsWithoutCopyTree);
   });
@@ -335,7 +352,7 @@ describe("computeGuardedOverflow", () => {
     // containerWidth.
     const widths = makeWidths(ids, 36);
     const initial = computeGuardedOverflow(179, widths, ids, TOOLBAR_BUTTON_PRIORITIES, 0, null);
-    expect(initial.overflowIds).toEqual(["copy-tree"]);
+    expect(initial.overflowIds).toEqual(["resume-sessions"]);
     // Restore threshold from 179 = 179 + 36 + 16 = 231. Sequence 190→200→210→220→230 all hold.
     const anchorPrev = 179;
     let last: OverflowResult = initial;
@@ -363,11 +380,11 @@ describe("computeGuardedOverflow", () => {
       ["browser", 36],
       ["forge-stats", 36],
       ["settings", 36],
-      ["copy-tree", 60],
+      ["resume-sessions", 60],
     ]);
     const previous: OverflowResult = {
       visibleIds: ["terminal", "browser", "forge-stats"],
-      overflowIds: ["settings", "copy-tree"],
+      overflowIds: ["settings", "resume-sessions"],
     };
     // Previous width 140, smallest overflowed = 36, threshold = 140+36+16 = 192.
     // At 191 hold; at 192 release.
@@ -660,7 +677,7 @@ describe("computeGuardedOverflow — restoring a wide item after a backfill", ()
 });
 
 describe("withDemotedOverflow", () => {
-  const row: AnyToolbarButtonId[] = ["copy-tree", "forge-stats", "dev-server", "settings"];
+  const row: AnyToolbarButtonId[] = ["resume-sessions", "forge-stats", "dev-server", "settings"];
   const demoted = (...ids: AnyToolbarButtonId[]) => new Set<AnyToolbarButtonId>(ids);
 
   it("leaves the measured overflow alone when nothing is demoted", () => {
@@ -677,6 +694,6 @@ describe("withDemotedOverflow", () => {
   });
 
   it("never adds a demoted id that is not on this side of the row", () => {
-    expect(withDemotedOverflow(["copy-tree"], [], demoted("forge-stats"))).toEqual([]);
+    expect(withDemotedOverflow(["resume-sessions"], [], demoted("forge-stats"))).toEqual([]);
   });
 });

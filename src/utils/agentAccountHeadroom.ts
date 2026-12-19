@@ -16,7 +16,8 @@ import { windowLabel } from "./codexQuotaFormat";
  * preset it runs with names a folder of its own (#16407).
  */
 export type AccountHeadroomTarget =
-  { kind: "account"; accountId: string } | { kind: "default"; presetNamesFolder?: boolean };
+  | { kind: "account"; accountId: string }
+  | { kind: "default"; presetNamesFolder?: boolean };
 
 export interface AccountHeadroom {
   /** One line for a choice's row: the tightest known window and its reset. */

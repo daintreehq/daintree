@@ -109,7 +109,7 @@ function setPanels(
   }
   usePanelStore.setState({
     panelIds: entries.map((e) => e.id),
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     panelsById: panelsById as never,
     panelIdsByWorktreeId,
   });
@@ -636,7 +636,7 @@ describe("DeletedWorktreeGroup", () => {
     usePanelStore.setState((s) => ({
       panelsById: {
         ...s.panelsById,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
         t1: { ...s.panelsById.t1, detectedAgentId: "codex", agentState: "waiting" } as never,
       },
     }));

@@ -25,6 +25,9 @@ const panelsMock = vi.hoisted(() => ({
   ids: null as string[] | null,
 }));
 const worktreesMock = vi.hoisted(() => ({ current: new Map<string, Partial<WorktreeState>>() }));
+const followLaunchRedirectMock = vi.hoisted(() => vi.fn<(from: string, to: string) => void>());
+
+vi.mock("@/lib/worktreeLaunchRedirect", () => ({ followLaunchRedirect: followLaunchRedirectMock }));
 
 vi.mock("@/store/panelStore", () => ({
   usePanelStore: {
@@ -58,10 +61,10 @@ vi.mock("@/store/panelDialogStore", () => ({
 
 vi.mock("@/store/createWorktreeStore", () => ({
   getCurrentViewStore: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, isInitialized: true, isLoading: false }),
   }),
   getCurrentViewStoreOrNull: () => ({
-    getState: () => ({ worktrees: worktreesMock.current }),
+    getState: () => ({ worktrees: worktreesMock.current, isInitialized: true, isLoading: false }),
   }),
 }));
 
@@ -88,7 +91,7 @@ import {
 
 function getAction() {
   const actions: ActionRegistry = new Map();
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- partial callbacks: only onInject is reachable here
   const callbacks = { onInject: vi.fn() } as unknown as ActionCallbacks;
   registerWorktreeContextActions(actions, callbacks);
   const factory = actions.get("worktree.openFileBrowserPanel");
@@ -102,7 +105,7 @@ function seedWorktree(id: string, overrides: Partial<WorktreeState> = {}) {
 
 /** A file-browser panel record as the registry would hold it. */
 function browserPanel(id: string, fields: Partial<PanelInstance> = {}): PanelInstance {
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
   return { id, kind: "file-browser", title: id, location: "grid", ...fields } as PanelInstance;
 }
 
@@ -203,6 +206,79 @@ describe("worktree.openFileBrowserPanel", () => {
         } as ActionContext)
       ).rejects.toThrow(/Worktree not found/);
       expect(addPanelMock).not.toHaveBeenCalled();
+    });
+
+    it("opens a deleted selection's files in main and takes the user there (#18436)", async () => {
+      seedWorktree("wt-feature");
+      seedWorktree("wt-main", { isMainWorktree: true, branch: "main" });
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        projectPath: "/repo",
+        dispatchSource: "user",
+      } as ActionContext);
+
+      expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-main" });
+      expect(followLaunchRedirectMock).toHaveBeenCalledWith("wt-gone", "wt-main", {
+        addsPanel: true,
+      });
+      // Moved before the panel lands: the grid backgrounds a panel outside the
+      // active worktree.
+      expect(followLaunchRedirectMock.mock.invocationCallOrder[0]).toBeLessThan(
+        addPanelMock.mock.invocationCallOrder[0]!
+      );
+    });
+
+    it("redirects an agent's dispatch too, without moving the user", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      } as ActionContext);
+
+      // Unfocused: focusing a panel selects its worktree, moving the view.
+      expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-main", focusPolicy: "preserve" });
+      expect(followLaunchRedirectMock).not.toHaveBeenCalled();
+      expect(selectWorktreeMock).not.toHaveBeenCalled();
+    });
+
+    it("follows to a browser main already has, which adds no panel", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      panelsMock.byId = [browserPanel("fb-main", { worktreeId: "wt-main" })];
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "user",
+      } as ActionContext);
+
+      expect(addPanelMock).not.toHaveBeenCalled();
+      expect(followLaunchRedirectMock).toHaveBeenCalledWith("wt-gone", "wt-main", {
+        addsPanel: false,
+      });
+      expect(activateTerminalMock).toHaveBeenCalledWith("fb-main");
+    });
+
+    it("leaves a browser an agent's redirect finds unfocused", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      panelsMock.byId = [browserPanel("fb-main", { worktreeId: "wt-main" })];
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        dispatchSource: "agent",
+      } as ActionContext);
+
+      expect(addPanelMock).not.toHaveBeenCalled();
+      expect(activateTerminalMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps a live active worktree when only the focus is stale", async () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      seedWorktree("wt-1");
+      await getAction().run(undefined, {
+        focusedWorktreeId: "wt-gone",
+        activeWorktreeId: "wt-1",
+        dispatchSource: "user",
+      } as ActionContext);
+
+      expect(addPanelOptions()).toMatchObject({ worktreeId: "wt-1" });
+      expect(followLaunchRedirectMock).not.toHaveBeenCalled();
     });
   });
 
@@ -324,7 +400,7 @@ describe("worktree.openFileBrowserPanel", () => {
       // behind whatever tab the group was showing.
       seedWorktree("wt-1");
       panelsMock.byId = [browserPanel("fb-tabbed", { worktreeId: "wt-1" })];
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the id is read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the id is read
       getPanelGroupMock.mockReturnValue({ id: "group-1", activeTabId: "other" } as TabGroup);
 
       await getAction().run({ worktreeId: "wt-1" }, {} as ActionContext);
@@ -341,7 +417,7 @@ describe("worktree.openFileBrowserPanel", () => {
       // but whether a browser happened to be open already.
       seedWorktree("wt-1");
       panelsMock.byId = [browserPanel("fb-existing", { worktreeId: "wt-1" })];
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the id is read
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the id is read
       getPanelGroupMock.mockReturnValue({ id: "group-1", activeTabId: "other" } as TabGroup);
       // The real guard, held the way `useMcpBridge` holds it around every MCP
       // dispatch, rather than a mock of it that could drift.
@@ -397,7 +473,7 @@ describe("worktree.openFileBrowserPanel", () => {
     it("does not reuse a panel of another kind", async () => {
       seedWorktree("wt-1");
       panelsMock.byId = [
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test fixture: only the fields the dedup scan reads
         { id: "file-1", kind: "file", location: "grid", worktreeId: "wt-1" } as PanelInstance,
       ];
 
@@ -1060,6 +1136,13 @@ describe("worktree.openFileBrowserPanel", () => {
       // A stale id now makes `run` throw, so a readiness check that only tested
       // for a non-empty string would enable a row that cannot open anything.
       expect(isReady({ focusedWorktreeId: "wt-gone" } as ActionContext)).toBe(false);
+    });
+
+    it("is ready for a deleted target while a live worktree is left to open (#18436)", () => {
+      seedWorktree("wt-main", { isMainWorktree: true });
+      expect(isReady({ focusedWorktreeId: "wt-gone", projectPath: "/repo" } as ActionContext)).toBe(
+        true
+      );
     });
 
     it("rejects an empty worktreeId rather than treating it as absent", () => {

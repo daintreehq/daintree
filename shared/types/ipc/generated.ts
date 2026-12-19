@@ -146,6 +146,10 @@ export interface GeneratedIpcInvokeMap {
     args: [agentId: string, pinned: boolean];
     result: import("./agentToolbarPins.js").AgentToolbarPinsSnapshot;
   };
+  "agent-usage:clear-sidebar-reading": {
+    args: [payload: import("./agentUsage.js").ClearAgentUsageSidebarReadingPayload];
+    result: void;
+  };
   "agent-usage:get-tracking": {
     args: [];
     result: import("./agentUsage.js").AgentUsageTrackingSnapshot;
@@ -364,6 +368,10 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: import("./canopy.js").CanopyAssistantOpenRefusal | null;
   };
+  "canopy-window:take-trash-review": {
+    args: [];
+    result: import("./canopy.js").CanopyTrashReviewRequest | null;
+  };
   "canopy:answer": {
     args: [runId: string, target: import("./canopy.js").CanopyTarget, label: string];
     result: void;
@@ -428,13 +436,20 @@ export interface GeneratedIpcInvokeMap {
             };
             agentId: string | null;
             agentState:
-              "completed" | "waiting" | "idle" | "working" | "directing" | "exited" | null;
+              | "completed"
+              | "waiting"
+              | "idle"
+              | "working"
+              | "directing"
+              | "exited"
+              | null;
             waitingReason: "error" | "prompt" | "question" | "approval" | null;
             since: number | null;
             label: string | null;
             attached: boolean | null;
             handback: { observedAt: number; report?: "done" | "needs-you" | undefined } | null;
             approvalKind?: "trust" | undefined;
+            usageLimitObservedAt?: number | undefined;
             confirmations?:
               | {
                   waiting: { actionId: string; since: number; expiresAt: number }[];
@@ -587,7 +602,7 @@ export interface GeneratedIpcInvokeMap {
     result: void;
   };
   "canopy:terminal-input": {
-    args: [watchId: number, data: string];
+    args: [watchId: number, data: string, typed?: boolean | undefined];
     result: void;
   };
   "canopy:terminal-resize": {
@@ -662,6 +677,10 @@ export interface GeneratedIpcInvokeMap {
   "claude:read-usage": {
     args: [];
     result: import("./agentQuota.js").ClaudeUsageAccount[];
+  };
+  "cli-availability:snapshot": {
+    args: [mode: import("./system.js").CliAvailabilitySnapshotMode];
+    result: import("./system.js").CliAvailabilitySnapshot;
   };
   "cli:get-status": {
     args: [];
@@ -1474,7 +1493,14 @@ export interface GeneratedIpcInvokeMap {
         sessionId: string;
         elementId?: string | undefined;
         framework?:
-          "svelte" | "react" | "vue" | "angular" | "astro" | "preact" | "solid" | undefined;
+          | "svelte"
+          | "react"
+          | "vue"
+          | "angular"
+          | "astro"
+          | "preact"
+          | "solid"
+          | undefined;
         locator?:
           | {
               loc: { file: string; line: number; column: number };
@@ -2034,7 +2060,8 @@ export interface GeneratedIpcInvokeMap {
                 | "file-hint";
               state: "unavailable";
               read?:
-                { file: { workspaceId: string; path: string }; fileRevision: string } | undefined;
+                | { file: { workspaceId: string; path: string }; fileRevision: string }
+                | undefined;
             }
         )[];
       }[];
@@ -2599,6 +2626,14 @@ export interface GeneratedIpcInvokeMap {
     ];
     result: void;
   };
+  "help:edit-kept-preference": {
+    args: [
+      scope: import("../assistantKeptPreferences.js").KeptPreferenceScope,
+      projectId: string | null,
+      edit: import("../assistantKeptPreferences.js").KeptPreferenceEdit,
+    ];
+    result: import("../assistantKeptPreferences.js").KeptPreferenceEditResult;
+  };
   "help:forget-kept-conversation": {
     args: [
       projectId: string,
@@ -2687,7 +2722,11 @@ export interface GeneratedIpcInvokeMap {
     result: import("./help.js").GlobalAssistantView;
   };
   "help:global-assistant-set-coordinator": {
-    args: [slot: number];
+    args: [
+      slot: number,
+      from?: number | undefined,
+      runs?: { from: string; to: string } | undefined,
+    ];
     result: import("./help.js").GlobalAssistantView[];
   };
   "help:global-assistant-set-keep-running": {
@@ -2705,6 +2744,10 @@ export interface GeneratedIpcInvokeMap {
   "help:list-kept-conversations": {
     args: [projectId: string];
     result: import("./help.js").KeptConversationRow[];
+  };
+  "help:list-kept-preferences": {
+    args: [projectId: string | null];
+    result: import("../assistantKeptPreferences.js").KeptPreferencesListing;
   };
   "help:list-past-sessions": {
     args: [projectId: string, options?: { listing?: boolean | undefined } | undefined];
@@ -2742,6 +2785,7 @@ export interface GeneratedIpcInvokeMap {
         context?: import("../actions.js").ActionContext | undefined;
         slot?: number | undefined;
         vacantOnly?: boolean | undefined;
+        expectKept?: { agentId: string; agentSessionId: string } | undefined;
       },
     ];
     result: {
@@ -2774,7 +2818,7 @@ export interface GeneratedIpcInvokeMap {
     result: boolean;
   };
   "help:take-pending-hibernation": {
-    args: [projectId: string, rawSlot?: number | undefined];
+    args: [projectId: string, rawSlot?: number | undefined, rawForToken?: string | undefined];
     result: { agentId: string; agentSessionId: string; cwd: string; claimId: string } | null;
   };
   "help:unmark-terminal": {
@@ -2908,6 +2952,22 @@ export interface GeneratedIpcInvokeMap {
   "idle-terminal:update-config": {
     args: [config: Partial<import("./idleTerminals.js").IdleTerminalNotifyConfig>];
     result: import("./idleTerminals.js").IdleTerminalNotifyConfig;
+  };
+  "inference-endpoints:create": {
+    args: [payload: import("./inferenceEndpoints.js").CreateInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:list": {
+    args: [];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:remove": {
+    args: [payload: import("./inferenceEndpoints.js").RemoveInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
+  };
+  "inference-endpoints:update": {
+    args: [payload: import("./inferenceEndpoints.js").UpdateInferenceEndpointPayload];
+    result: import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
   };
   "keep-awake:get-state": {
     args: [];
@@ -4054,7 +4114,6 @@ export interface GeneratedIpcInvokeMap {
     args: [
       feature:
         | "forgeStats"
-        | "copyTree"
         | "resumeSessions"
         | "terminal"
         | "fileBrowser"
@@ -4414,7 +4473,11 @@ export interface GeneratedIpcInvokeMap {
             | {
                 kind: "unverifiable";
                 reason:
-                  "unreadable" | "file-too-large" | "byte-limit" | "deadline" | "special-file";
+                  | "unreadable"
+                  | "file-too-large"
+                  | "byte-limit"
+                  | "deadline"
+                  | "special-file";
               };
           path: string;
           pathBytes?: string | undefined;
@@ -5204,7 +5267,13 @@ export interface GeneratedIpcInvokeMap {
               scratchName?: string | undefined;
               scratchPath?: string | undefined;
               dispatchSource?:
-                "user" | "menu" | "agent" | "keybinding" | "context-menu" | "plugin" | undefined;
+                | "user"
+                | "menu"
+                | "agent"
+                | "keybinding"
+                | "context-menu"
+                | "plugin"
+                | undefined;
             }
           | undefined;
         requiredPluginTools?: string[] | undefined;
@@ -5221,6 +5290,7 @@ export interface GeneratedIpcInvokeMap {
       handbackCode?: string | undefined,
       imagePaths?: string[] | undefined,
       guard?: "no-choice-dialog" | undefined,
+      writer?: import("../terminalInputWriter.js").TerminalInputWriter | undefined,
     ];
     result: void;
   };

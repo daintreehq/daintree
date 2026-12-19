@@ -40,6 +40,7 @@ const HOST_CALL_DEADLINES = {
   sendToActiveAgent: INTERACTIVE,
   "agents.list": DEFAULT,
   "agents.listAll": DEFAULT,
+  "agents.snapshot": DEFAULT,
   // A consent prompt can stand in front of the first, like sendToActiveAgent.
   "agents.interrupt": INTERACTIVE,
   "agents.sendKeys": INTERACTIVE,

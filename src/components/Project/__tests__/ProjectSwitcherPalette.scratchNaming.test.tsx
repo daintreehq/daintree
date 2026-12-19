@@ -192,7 +192,10 @@ vi.mock("@/utils/timeAgo", () => ({
   formatTimeAgo: () => "1h ago",
 }));
 
-import type { SearchableScratch } from "@/hooks/useProjectSwitcherPalette";
+import type {
+  ProjectSwitcherProjectRow,
+  SearchableScratch,
+} from "@/hooks/useProjectSwitcherPalette";
 import { defaultScratchName } from "@shared/utils/scratchName";
 
 const { ProjectSwitcherPalette } = await import("../ProjectSwitcherPalette");
@@ -574,5 +577,281 @@ describe("scratch rename", () => {
 
     // Committing the stale value would resurrect "Original".
     expect(props.onRenameScratch).not.toHaveBeenCalled();
+  });
+});
+
+describe("opening the create field keeps the list where it was (#18420)", () => {
+  // The pointer-claim heuristic is module state: a pointermove in one case
+  // would otherwise carry into the next.
+  beforeEach(() => {
+    fireEvent.keyDown(window, { key: "Shift" });
+  });
+
+  function makeProject(index: number): ProjectSwitcherProjectRow {
+    return {
+      kind: "project",
+      id: `p${index}`,
+      name: `Project ${index}`,
+      path: `/tmp/p${index}`,
+      emoji: "🚀",
+      lastOpened: 0,
+      status: "closed",
+      isActive: false,
+      isBackground: false,
+      isMissing: false,
+      isPinned: false,
+      frecencyScore: 3.0,
+      processCount: 0,
+      activeAgentCount: 0,
+      waitingAgentCount: 0,
+      blockedAgentCount: 0,
+      completedAgentCount: 0,
+      unacknowledgedCompletedAgentCount: 0,
+      snoozedAgentCount: 0,
+      section: "other",
+      displayPath: `p${index}`,
+    };
+  }
+
+  // The hook's selection sits on the first project, at the top of a list long
+  // enough to scroll: revealing it is the jump.
+  function renderLongList() {
+    return renderPalette({
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      selectedIndex: 0,
+      scratchResults: [makeScratch()],
+    });
+  }
+
+  const scrollIntoView = () => vi.mocked(Element.prototype.scrollIntoView);
+
+  /** Everything revealed since the last reset, as ids, testids or tag names. */
+  function revealed(): string[] {
+    return scrollIntoView()
+      .mock.contexts.filter((context): context is Element => context instanceof Element)
+      .map((element) => element.id || element.getAttribute("data-testid") || element.tagName);
+  }
+
+  function expectOnlyTheCreateSlotRevealed() {
+    for (const target of revealed()) {
+      expect(["scratch-create-option", "scratch-create-input"]).toContain(target);
+    }
+  }
+
+  /** `reach` puts the cursor in place; `activate` opens the field. */
+  function openAndCancel(activate: () => void, reach: () => void = () => {}) {
+    renderLongList();
+    reach();
+    scrollIntoView().mockClear();
+
+    activate();
+    const input = screen.getByTestId("scratch-create-input");
+    expect(document.activeElement).toBe(input);
+    // The field is brought to its nearest edge, and nothing else is revealed.
+    expect(revealed()).toContain("scratch-create-input");
+    expectOnlyTheCreateSlotRevealed();
+
+    scrollIntoView().mockClear();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByTestId("scratch-create-button")).toBeTruthy();
+    // The cursor comes back to the row, which stands where the field did.
+    expect(revealed()).toContain("scratch-create-option");
+    expectOnlyTheCreateSlotRevealed();
+  }
+
+  it("by a click with no move before it", () => {
+    openAndCancel(() => fireEvent.click(screen.getByTestId("scratch-create-button")));
+  });
+
+  it("by hovering the row and then clicking it", () => {
+    openAndCancel(
+      () => fireEvent.click(screen.getByTestId("scratch-create-button")),
+      () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button"))
+    );
+  });
+
+  it("by the keyboard, from the last stop", () => {
+    openAndCancel(
+      () => fireEvent.keyDown(paletteInput(), { key: "Enter" }),
+      () => {
+        paletteInput().focus();
+        fireEvent.keyDown(paletteInput(), { key: "End" });
+        expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+      }
+    );
+  });
+
+  it.each([
+    [
+      "a hover",
+      () => fireEvent.pointerMove(screen.getByTestId("scratch-create-button")),
+      "scratch-create-option",
+    ],
+    ["no move", () => {}, "project-option-p0"],
+  ])("after %s, holds the cursor off the list while the field is open", (_, reach, before) => {
+    renderLongList();
+    reach();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe(before);
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    // Nothing stands in for the row while its field is open.
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("puts the cursor back on the create row when the create callback keeps the palette mounted", async () => {
+    const props = renderLongList();
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+    const focus = vi.spyOn(paletteInput(), "focus");
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Enter" });
+
+    expect(props.onCreateScratch).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+    expect(revealed()).toContain("scratch-create-option");
+    expectOnlyTheCreateSlotRevealed();
+
+    // Focus goes back to the search box without a scroll of its own.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it("keeps the automatic pick from taking the row's place while the field is open", () => {
+    // No projects: the automatic pick lands on the first scratch.
+    renderPalette({ scratchResults: [makeScratch()] });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-option-scratch-1");
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("folding the band while the field is open leaves the cursor on its header", () => {
+    renderLongList();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("band-option-scratch");
+  });
+
+  it("leaves focus where the user moved it when a fold closes the field", async () => {
+    renderLongList();
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    // The draft survives the blur; focus is on another control entirely.
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+
+      fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+      expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it("closes the field on a fold, so unfolding an empty band doesn't jump the list", async () => {
+    renderPalette({
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+    });
+    const foldedHeader = () => {
+      const header = document.getElementById("band-option-scratch");
+      if (!header) throw new Error("folded scratch header not rendered");
+      return header;
+    };
+    // An empty band starts folded beside projects.
+    fireEvent.click(foldedHeader());
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-band-toggle"));
+    // The field took focus with it; the palette's input gets it back.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(paletteInput());
+    scrollIntoView().mockClear();
+
+    fireEvent.click(foldedHeader());
+
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+    expect(revealed()).not.toContain("project-option-p0");
+  });
+
+  it("holds the list still when a blank query is typed while the field is open", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+
+    // A space doesn't rank, so the browse list and the open field both stay.
+    rerender(<ProjectSwitcherPalette {...props} query=" " />);
+
+    expect(screen.getByTestId("scratch-create-input")).toBeTruthy();
+    expect(revealed()).toEqual([]);
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+
+    // Cleared again and cancelled, the cursor comes back to the row.
+    rerender(<ProjectSwitcherPalette {...props} query="" />);
+    fireEvent.keyDown(screen.getByTestId("scratch-create-input"), { key: "Escape" });
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("scratch-create-option");
+  });
+
+  it("lets the cursor go once a query takes the list over", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+
+    rerender(<ProjectSwitcherPalette {...props} query="proj" />);
+    expect(screen.queryByTestId("scratch-create-input")).toBeNull();
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBe("project-option-p0");
+
+    // Back to browse, the claim from before the search doesn't pull the cursor
+    // down to the create row.
+    rerender(<ProjectSwitcherPalette {...props} query="" />);
+    expect(paletteInput().getAttribute("aria-activedescendant")).not.toBe("scratch-create-option");
+  });
+
+  it("swallows the palette shortcut's step while the field is open", () => {
+    const props = {
+      ...baseProps(),
+      results: Array.from({ length: 12 }, (_, index) => makeProject(index)),
+      scratchResults: [makeScratch()],
+      cycleRequest: 0,
+    };
+    const { rerender } = render(<ProjectSwitcherPalette {...props} />);
+    expandScratchSection();
+    fireEvent.pointerMove(screen.getByTestId("scratch-create-button"));
+    fireEvent.click(screen.getByTestId("scratch-create-button"));
+    scrollIntoView().mockClear();
+
+    rerender(<ProjectSwitcherPalette {...props} cycleRequest={1} />);
+
+    expect(revealed()).toEqual([]);
+    expect(paletteInput().getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("scratch-create-input"));
   });
 });

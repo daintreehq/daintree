@@ -7,13 +7,23 @@ import { clearWslGitEntry } from "../../store.js";
 import { gitServiceCache } from "../GitServiceCache.js";
 import { fileSearchCacheInvalidator } from "./fileSearchCacheInvalidation.js";
 import { projectSwitchStatusTiming } from "../ProjectSwitchStatusTiming.js";
-import { type ProcessEntry, type CopyTreeProgressCallback, sendToEntryWindows } from "./types.js";
-import type { WorkspaceHostEvent, WorktreeSnapshot } from "../../../shared/types/workspace-host.js";
+import {
+  type ProcessEntry,
+  type CopyTreeProgressCallback,
+  sendToEntryWindows,
+  sendToastToEntryWindows,
+} from "./types.js";
+import type {
+  WorkspaceHostEvent,
+  WorktreePruneRetainedEntry,
+  WorktreeSnapshot,
+} from "../../../shared/types/workspace-host.js";
 import {
   applyWorktreeTick,
   worktreeTickMatches,
 } from "../../../shared/utils/worktreeSnapshotTick.js";
 import { spanEnd, spanStart } from "../../utils/stallAttribution.js";
+import { buildPruneRetainedToast } from "./pruneRetainedToast.js";
 
 export type EmitFn = (event: string | symbol, ...args: unknown[]) => boolean;
 
@@ -21,6 +31,12 @@ export interface WorkspaceHostEventRouterDeps {
   emit: EmitFn;
   worktreePathToProject: Map<string, string>;
   copyTreeProgressCallbacks: Map<string, CopyTreeProgressCallback>;
+  /**
+   * The project's id as the registry has it now. A warm host keeps the id it
+   * was spawned with, which a remove and re-add of the same folder replaces;
+   * a path with no row gets a generated hash.
+   */
+  currentProjectId?: (projectPath: string) => string | null;
 }
 
 export class WorkspaceHostEventRouter {
@@ -51,7 +67,16 @@ export class WorkspaceHostEventRouter {
   private cloudTeardownFailureToastKeys = new Set<string>();
   /** Resource teardowns already announced, by worktree and start: a settled status repeats on every update. */
   private resourceTeardownSuccessKeys = new Set<string>();
+  private readonly currentProjectId?: (projectPath: string) => string | null;
   private pruneRetainedToastKeys = new Set<string>();
+  /**
+   * A project's latest kept entries no view was attached to hear, retried
+   * through {@link retryPruneRetained} when one attaches rather than left for the next
+   * sweep: a phantom whose pointer is gone drops out of `worktree list`, so no
+   * ordinary refresh may sweep again (#18440). Weak, so an evicted host's
+   * payload goes with it.
+   */
+  private pendingPruneRetained = new WeakMap<ProcessEntry, WorktreePruneRetainedEntry[]>();
 
   private pendingSysWorktreeUpdates = new Map<string, WorktreeSnapshot>();
   // Last full snapshot per worktree for each host run, so a `worktree-tick`
@@ -68,6 +93,7 @@ export class WorkspaceHostEventRouter {
     this.emit = deps.emit;
     this.worktreePathToProject = deps.worktreePathToProject;
     this.copyTreeProgressCallbacks = deps.copyTreeProgressCallbacks;
+    this.currentProjectId = deps.currentProjectId;
   }
 
   updateForgeCredentials(
@@ -487,24 +513,7 @@ export class WorkspaceHostEventRouter {
         // A toast rather than `notifyError`: the error path renders a generic
         // title and body and keeps the message for "Copy details", and this
         // one is only useful if the user reads where the commits are.
-        //
-        // The host re-reports on every sweep; a warning counts as shown only
-        // once a view of this project was attached to receive it, so one
-        // raised during a prewarm is shown on the next reconcile instead.
-        const key = `${entry.projectPath}\0${event.adminDir}\0${event.message}`;
-        if (this.pruneRetainedToastKeys.has(key) || entry.directPortViews.size === 0) break;
-        this.pruneRetainedToastKeys.add(key);
-        sendToEntryWindows(entry, CHANNELS.NOTIFICATION_SHOW_TOAST, {
-          type: "warning",
-          title: "Kept submodule commits from a deleted worktree",
-          message: event.message,
-          rateLimitKey: `worktree-prune-retained:${event.adminDir}`,
-          action: {
-            label: "Copy folder path",
-            ipcChannel: CHANNELS.CLIPBOARD_WRITE_TEXT,
-            data: path.join(event.adminDir, "modules"),
-          },
-        });
+        this.routePruneRetained(entry, this.mergeHeldPruneRetained(entry, event));
         break;
       }
 
@@ -577,13 +586,80 @@ export class WorkspaceHostEventRouter {
     }
   }
 
+  /**
+   * One toast per sweep, naming only the entries not yet shown (#18440). The
+   * host re-reports on every sweep; an entry counts as shown once a live view
+   * of this project took the toast. Until then the sweep is held for
+   * {@link retryPruneRetained} or the next sweep, whichever comes first.
+   */
+  private routePruneRetained(entry: ProcessEntry, kept: WorktreePruneRetainedEntry[]): void {
+    const keyOf = (item: WorktreePruneRetainedEntry) =>
+      `${entry.projectPath}\0${item.adminDir}\0${item.worktreePath ?? ""}\0${item.loss}`;
+    const fresh = kept.filter((item) => !this.pruneRetainedToastKeys.has(keyOf(item)));
+    if (fresh.length === 0) {
+      this.pendingPruneRetained.delete(entry);
+      return;
+    }
+    const delivered = sendToastToEntryWindows(
+      entry,
+      buildPruneRetainedToast(fresh),
+      this.entryProjectIds(entry)
+    );
+    if (delivered === 0) {
+      this.pendingPruneRetained.set(entry, kept);
+      return;
+    }
+    this.pendingPruneRetained.delete(entry);
+    for (const item of fresh) this.pruneRetainedToastKeys.add(keyOf(item));
+  }
+
+  /**
+   * The ids a view of this entry's project may carry: the one its host was
+   * spawned with, and the registry's now, which a remove and re-add of the
+   * same folder replaces. Either alone misses a case: the registry's lookup
+   * answers a removed project with a path hash no view carries.
+   */
+  private entryProjectIds(entry: ProcessEntry): string[] {
+    const current = this.currentProjectId?.(entry.projectPath);
+    return [entry.projectId, current].filter((id): id is string => Boolean(id));
+  }
+
+  /**
+   * This sweep's kept entries, plus any held one whose verdict it couldn't
+   * settle: a probe that timed out says nothing about whether the commits are
+   * still there. A held entry a complete sweep settled and didn't keep was
+   * cleaned up, so its warning goes.
+   */
+  private mergeHeldPruneRetained(
+    entry: ProcessEntry,
+    event: Extract<WorkspaceHostEvent, { type: "worktree-prune-retained" }>
+  ): WorktreePruneRetainedEntry[] {
+    const held = this.pendingPruneRetained.get(entry) ?? [];
+    const unsettled = new Set(event.unsettled ?? []);
+    const reported = new Set(event.entries.map((item) => item.adminDir));
+    const carried = held.filter(
+      (item) =>
+        !reported.has(item.adminDir) && (event.complete === false || unsettled.has(item.adminDir))
+    );
+    return [...event.entries, ...carried];
+  }
+
+  /** A view of this project attached, so a held warning can reach it now. */
+  retryPruneRetained(entry: ProcessEntry): void {
+    if (this.disposed) return;
+    const kept = this.pendingPruneRetained.get(entry);
+    if (kept) this.routePruneRetained(entry, kept);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pendingPruneRetained = new WeakMap();
     if (this.sysWorktreeUpdateTimer !== null) {
       clearTimeout(this.sysWorktreeUpdateTimer);
       this.sysWorktreeUpdateTimer = null;
     }
     this.pendingSysWorktreeUpdates.clear();
+    this.pruneRetainedToastKeys.clear();
   }
 }

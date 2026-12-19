@@ -156,7 +156,13 @@ function sameDraft(a: Draft, b: Draft): boolean {
 }
 
 type FieldKey =
-  "name" | "agentId" | "baseBranch" | "prompt" | "cron" | "runWhenClosed" | "checkCommand";
+  | "name"
+  | "agentId"
+  | "baseBranch"
+  | "prompt"
+  | "cron"
+  | "runWhenClosed"
+  | "checkCommand";
 
 /** Form order, so a failed save lands on the first problem a reader would reach. */
 const FIELD_ORDER: readonly FieldKey[] = [

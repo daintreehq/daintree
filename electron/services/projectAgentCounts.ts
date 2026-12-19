@@ -164,7 +164,12 @@ export interface CountableTerminal {
  * Every other reason is simply "not an agent", with nothing left to say.
  */
 export type RunExclusionReason =
-  "trashed" | "help" | "throwaway" | "dev-preview" | "no-pty" | "not-an-agent";
+  | "trashed"
+  | "help"
+  | "throwaway"
+  | "dev-preview"
+  | "no-pty"
+  | "not-an-agent";
 
 /**
  * The single definition of "this terminal is an agent run".

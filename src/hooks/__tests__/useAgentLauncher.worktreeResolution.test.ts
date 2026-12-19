@@ -151,14 +151,50 @@ describe("resolveLaunchTarget", () => {
   /**
    * A ghost row (#11232) is absent from the live map yet is a legitimate active
    * selection — `useActiveWorktreeSync` holds the selection on one while its
-   * terminals survive. Dropping the id would put the new panel in the
-   * `__none__` bucket: invisible chrome over a live PTY.
+   * terminals survive. A launch inherited from one goes to a live worktree
+   * (#18436); with none left, dropping the id would put the new panel in the
+   * `__none__` bucket (invisible chrome over a live PTY), so it is kept.
    */
   describe("deleted-worktree ghost rows", () => {
-    it("keeps an inherited ghost id so the panel joins the row's surviving terminals", () => {
+    it("sends an inherited ghost id's launch to the live fallback (#18436)", () => {
+      expect(
+        resolveLaunchTarget(
+          undefined,
+          "ghost",
+          map(["wt-1", "wt-main"]),
+          true,
+          new Set(["ghost"]),
+          () => "wt-main"
+        )
+      ).toEqual({
+        worktreeId: "wt-main",
+        worktree: { path: "/repo/wt-main" },
+        redirectedFrom: "ghost",
+      });
+    });
+
+    it("keeps the ghost id when nothing live is left to go to", () => {
+      expect(
+        resolveLaunchTarget(undefined, "ghost", map([]), true, new Set(["ghost"]), () => null)
+      ).toEqual({ worktreeId: "ghost", worktree: null });
+    });
+
+    it("keeps the ghost id when the fallback names a worktree the map doesn't hold", () => {
+      expect(
+        resolveLaunchTarget(undefined, "ghost", map(["wt-1"]), true, new Set(["ghost"]), () => "x")
+      ).toEqual({ worktreeId: "ghost", worktree: null });
+    });
+
+    it("keeps an inherited ghost id when no fallback is offered", () => {
       expect(
         resolveLaunchTarget(undefined, "ghost", map(["wt-1"]), true, new Set(["ghost"]))
       ).toEqual({ worktreeId: "ghost", worktree: null });
+    });
+
+    it("never redirects a live inherited id", () => {
+      expect(
+        resolveLaunchTarget(undefined, "wt-1", map(["wt-1"]), true, new Set(["ghost"]), () => "x")
+      ).toEqual({ worktreeId: "wt-1", worktree: { path: "/repo/wt-1" } });
     });
 
     it("accepts the store's Map of ghost rows, not just a Set", () => {
@@ -183,7 +219,7 @@ describe("resolveLaunchTarget", () => {
       // launch into, so the failure must surface rather than silently landing
       // somewhere else.
       expect(() =>
-        resolveLaunchTarget("ghost", null, map(["wt-1"]), true, new Set(["ghost"]))
+        resolveLaunchTarget("ghost", null, map(["wt-1"]), true, new Set(["ghost"]), () => "wt-1")
       ).toThrow("Worktree 'ghost' not found");
     });
   });

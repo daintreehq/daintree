@@ -44,7 +44,11 @@ function Harness({
   overflowed = false,
   onReconnect = () => {},
   onOpenChange,
+  providerId = PROVIDER_ID,
+  providerName = "GitHub",
 }: {
+  providerId?: string;
+  providerName?: string;
   errorKind: ForgeTokenErrorKind | null;
   validating?: boolean;
   overflowed?: boolean;
@@ -62,8 +66,8 @@ function Harness({
       <ForgeTokenCallout
         id="callout"
         anchorRef={anchorRef}
-        providerId={PROVIDER_ID}
-        providerName="GitHub"
+        providerId={providerId}
+        providerName={providerName}
         errorKind={errorKind}
         validating={validating}
         onReconnect={onReconnect}
@@ -109,11 +113,11 @@ describe("ForgeTokenCallout", () => {
     cleanup();
   });
 
-  it("points at the pill when a request failed on an expired token", async () => {
+  it("points at the pill when a request failed on a rejected token", async () => {
     render(<Harness errorKind="invalid" />);
     await flush();
 
-    expect(screen.getByText("GitHub token expired")).toBeTruthy();
+    expect(screen.getByText("GitHub token rejected")).toBeTruthy();
     expect(getCredentialStatus).toHaveBeenCalledWith(PROVIDER_ID);
   });
 
@@ -121,9 +125,24 @@ describe("ForgeTokenCallout", () => {
     window.__DAINTREE_HOST_ID__ = { id: "studio" };
     setHostPlatformInfo({ hostName: "studio-01" });
     try {
+      render(<Harness errorKind="invalid" providerId="acme.gitea.gitea" providerName="Gitea" />);
+      await flush();
+      expect(screen.getByText("Gitea token rejected on studio-01")).toBeTruthy();
+    } finally {
+      delete window.__DAINTREE_HOST_ID__;
+      _resetHostPlatformForTests();
+    }
+  });
+
+  // GitHub's token is this computer's in every window (#18513).
+  it("names no host for GitHub's token in a window attached to another machine", async () => {
+    window.__DAINTREE_HOST_ID__ = { id: "studio" };
+    setHostPlatformInfo({ hostName: "studio-01" });
+    try {
       render(<Harness errorKind="invalid" />);
       await flush();
-      expect(screen.getByText("GitHub token expired on studio-01")).toBeTruthy();
+      expect(screen.getByText("GitHub token rejected")).toBeTruthy();
+      expect(screen.queryByText(/studio-01/)).toBeNull();
     } finally {
       delete window.__DAINTREE_HOST_ID__;
       _resetHostPlatformForTests();
@@ -203,7 +222,7 @@ describe("ForgeTokenCallout", () => {
     rerender(<Harness errorKind="invalid" validating={false} />);
     await flush();
 
-    expect(screen.getByText("GitHub token expired")).toBeTruthy();
+    expect(screen.getByText("GitHub token rejected")).toBeTruthy();
   });
 
   it("does not blame a token saved mid-request for that request's failure", async () => {

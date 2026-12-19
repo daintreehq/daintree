@@ -190,7 +190,10 @@ import type {
 } from "./forge.js";
 
 export type ChecklistItemId =
-  "openedProject" | "launchedAgent" | "createdWorktree" | "ranSecondParallelAgent";
+  | "openedProject"
+  | "launchedAgent"
+  | "createdWorktree"
+  | "ranSecondParallelAgent";
 
 export interface ChecklistItems {
   openedProject: boolean;
@@ -276,7 +279,20 @@ export type HelpAssistantTier = "core" | "full";
 export interface MainProcessToastPayload {
   type: "success" | "error" | "info" | "warning";
   title?: string;
+  /** What the toast says: one or two short sentences (docs/architecture/notification-system.md, Toast copy). */
   message: string;
+  /**
+   * Threaded through to `notify({ inboxMessage })`: the Notification Center
+   * row's text when it should say more than the toast, such as the full
+   * explanation, a path or a raw error. Omit to keep the toast's own message.
+   */
+  inboxMessage?: string;
+  /**
+   * Threaded through to `notify({ historyId })`: the inbox row's id when main
+   * sends the same toast to several views of one project, so they file one row
+   * between them. Names the one event, never its kind.
+   */
+  historyId?: string;
   /**
    * Auto-dismiss delay in milliseconds, threaded through to `notify({ duration })`.
    * Omit to use the app's per-type default. Used by plugin-issued toasts that
@@ -330,6 +346,16 @@ export interface MainProcessToastPayload {
    */
   replaceKey?: string;
   /**
+   * Joins a burst: two or more toasts with the same `key` inside the coalesce
+   * window show as one live toast titled `title`, reading
+   * `pluralize(count, singular, plural)`, whose button opens the Notification
+   * Center. Each still files its own inbox row with its own action. Plain data
+   * because `notify({ coalesce })` takes callbacks, which can't cross IPC.
+   * Ignored alongside `replaceKey`, which retires the toast a count would join,
+   * and while the toolbar bell that opens the Notification Center is unpinned.
+   */
+  group?: { key: string; title: string; singular: string; plural: string };
+  /**
    * A switch to another host that failed, for the renderer's one host-switch
    * failure presenter: it picks the recovery from the code (Set up…, Update…,
    * Settings…, Retry), so a launch restore reads like every other entry point.
@@ -352,6 +378,12 @@ export interface MainProcessToastPayload {
    * settings show the host's copies (#16409).
    */
   agentCliCopies?: { agentId: string };
+  /**
+   * The coordinating global session stopped at a usage limit (#18510): the
+   * renderer turns it into a button handing coordination from `from` to `to`
+   * through an action, so it stays on the inbox row too.
+   */
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   /**
    * Threaded through to `notify({ context })`: what a plugin's toast or
    * notification is about and which plugin raised it (#13818). Main sets every
@@ -1610,6 +1642,8 @@ export interface IpcEventMap {
   "file-transfer:event": import("./fileTransfer.js").FileTransferEvent;
   "host-metrics:event": import("./hostMetrics.js").HostMetricsEvent;
   "canopy-host:event": import("./canopyHost.js").CanopyHostEvent;
+  /** The global Assistant handed runs to the Canopy window's Trash review (#18494): take it. */
+  "canopy-window:trash-review-offered": void;
   "port-forwards:event": import("./portForwards.js").PortForwardsEvent;
 
   // Worktree events
@@ -1874,6 +1908,8 @@ export interface IpcEventMap {
     confirmationCondition?: import("./mcpServer.js").McpConfirmationCondition;
     /** This machine's global Assistant made the call through `host.call` (#18153); set only by main. */
     callerOrigin?: "global-assistant";
+    /** The calling session's opaque name (#18528), for who terminal input is reported as; set only by main. */
+    inputPrincipal?: string;
   };
 
   /**
@@ -2367,10 +2403,14 @@ export interface IpcEventMap {
 
   // This machine's toolbar agent pins changed (#14702)
   "agent-toolbar-pins:changed": AgentToolbarPinsSnapshot;
+  // This host's inference endpoints changed (#18446)
+  "inference-endpoints:changed": import("./inferenceEndpoints.js").InferenceEndpointsSnapshot;
   "agent-usage:changed": AgentUsageSnapshot;
   "agent-usage:tracking-changed": AgentUsageTrackingSnapshot;
   /** Which copy of an agent's CLI launches changed on the machine the agents run on. */
   "agent-cli-copies:changed": { agentId: string };
+  /** A CLI check on the machine the agents run on published a different result (#18466). */
+  "cli-availability:changed": import("./system.js").CliAvailabilitySnapshot;
   "help:global-assistant-changed": import("./help.js").GlobalAssistantView;
   /** A stopped lane's kept conversation was forgotten on purpose (#18358): drop its mirror. */
   "help:kept-conversation-forgotten": {

@@ -231,7 +231,14 @@ const OVERFLOW_CHAIN_DEPTH = 60_000;
 const EXPECTED_BAIL_CLASSES = 8;
 
 type BailKey =
-  "plain" | "earlyBail" | "lateBail" | "map" | "set" | "circular" | "bigint" | "overDeep";
+  | "plain"
+  | "earlyBail"
+  | "lateBail"
+  | "map"
+  | "set"
+  | "circular"
+  | "bigint"
+  | "overDeep";
 
 interface BailCase {
   key: BailKey;

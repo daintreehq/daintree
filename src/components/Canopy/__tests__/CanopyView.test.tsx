@@ -48,7 +48,8 @@ interface ReplyRoute {
 // What the pane hands its terminal and reply, for a test to open the stream and send.
 const pane = vi.hoisted(() => ({
   stream: null as
-    ((state: { watchId: number; ended: boolean; secretPrompt: boolean }) => void) | null,
+    | ((state: { watchId: number; ended: boolean; secretPrompt: boolean }) => void)
+    | null,
   reply: null as {
     submitText: (text: string, imagePaths: readonly string[]) => Promise<boolean>;
     modEnterSend?: () => ReplyRoute;

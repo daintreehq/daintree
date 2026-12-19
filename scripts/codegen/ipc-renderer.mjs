@@ -21,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { formatSource } from "../lib/format-source.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(here, "..", "..");
@@ -201,25 +202,6 @@ function normalizeLineEndings(s) {
   return s.replace(/\r\n/g, "\n");
 }
 
-async function loadPrettier() {
-  try {
-    return await import("prettier");
-  } catch {
-    return null;
-  }
-}
-
-async function format(content) {
-  const prettier = await loadPrettier();
-  if (!prettier) return content;
-  const options = await prettier.resolveConfig(OUTPUT_PATH);
-  return prettier.format(content, {
-    ...options,
-    parser: "typescript",
-    filepath: OUTPUT_PATH,
-  });
-}
-
 async function main() {
   const checkMode = process.argv.includes("--check");
 
@@ -231,7 +213,7 @@ async function main() {
     process.exit(1);
   }
 
-  const formatted = normalizeLineEndings(await format(generated));
+  const formatted = normalizeLineEndings(formatSource(OUTPUT_PATH, generated));
 
   if (checkMode) {
     if (!existsSync(OUTPUT_PATH)) {

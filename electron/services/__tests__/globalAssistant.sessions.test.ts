@@ -118,8 +118,22 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
   },
 }));
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
+const ptyListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
+/** Screen checks of a reported limit stop, each answering that it still shows. */
+const screenChecks = vi.hoisted(() => ({ count: 0, shown: true }));
 vi.mock("../../window/serviceRefs.js", () => ({
-  getPtyClient: () => ({ on: () => {}, kill: () => {}, cancelPendingInput: () => {} }),
+  getPtyClient: () => ({
+    on: (event: string, listener: (...args: unknown[]) => void) =>
+      ptyListeners.set(event, listener),
+    off: () => {},
+    setCodexLimitContinue: () => {},
+    limitStopShownAsync: async () => {
+      screenChecks.count++;
+      return screenChecks.shown;
+    },
+    kill: () => {},
+    cancelPendingInput: () => {},
+  }),
 }));
 vi.mock("../../window/windowRef.js", () => ({ getWindowRegistry: () => null }));
 
@@ -142,6 +156,9 @@ beforeEach(async () => {
   help.keepSaves = true;
   help.discards = [];
   work.moved = [];
+  ptyListeners.clear();
+  screenChecks.count = 0;
+  screenChecks.shown = true;
   vi.resetModules();
   registry = await import("../globalAssistant.js");
 });
@@ -580,6 +597,206 @@ describe("global assistant sessions (#18142)", () => {
         await registry.joinNewGlobalAssistantLaunch(2, third.getState().generation);
         return [first, second, third] as const;
       }
+
+      describe("a coordinator stopped on a usage limit (#18510)", () => {
+        it("hands coordination and its work to the next running session, keeping the limited run open", async () => {
+          const [first, second] = await threeRunning();
+          const outgoing = first.getRunningSession()!.sessionId;
+
+          const to = await registry.handOverLimitedGlobalAssistantCoordination(
+            0,
+            outgoing,
+            () => true,
+            () => true
+          );
+
+          expect(to).toBe(1);
+          expect(coordinating()).toEqual([false, true, false]);
+          expect(work.moved).toEqual([{ from: outgoing, to: second.getRunningSession() }]);
+          expect(first.getState().phase).toBe("running");
+          expect(help.revoked).toEqual([]);
+          expect(help.discards).toEqual([]);
+        });
+
+        it("skips a successor stopped on its own limit", async () => {
+          const [first, second] = await threeRunning();
+          const limited = second.getRunningSession()!.terminalId;
+
+          const to = await registry.handOverLimitedGlobalAssistantCoordination(
+            0,
+            first.getRunningSession()!.sessionId,
+            () => true,
+            (run) => run.terminalId !== limited
+          );
+
+          expect(to).toBe(2);
+          expect(coordinating()).toEqual([false, false, true]);
+        });
+
+        it("moves nothing once the person has changed the coordinator, or the stop no longer holds", async () => {
+          const [first] = await threeRunning();
+          const sessionId = first.getRunningSession()!.sessionId;
+
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              sessionId,
+              () => false,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([true, false, false]);
+
+          await registry.handGlobalAssistantCoordination(2);
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              sessionId,
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([false, false, true]);
+          expect(help.pointer.filter((entry) => entry.startsWith("handover"))).toEqual([
+            "handover-0-2",
+          ]);
+        });
+
+        it("moves nothing for a run that has since been replaced, or when no other session runs", async () => {
+          const first = registry.getGlobalAssistantService(0);
+          await first.ensureSession();
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              first.getRunningSession()!.sessionId,
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+
+          await registry
+            .startNewGlobalAssistantSession("codex", usable)
+            .then((second) =>
+              registry.joinNewGlobalAssistantLaunch(1, second.getState().generation)
+            );
+          expect(
+            await registry.handOverLimitedGlobalAssistantCoordination(
+              0,
+              "an-earlier-run",
+              () => true,
+              () => true
+            )
+          ).toBeNull();
+          expect(coordinating()).toEqual([true, false, false]);
+        });
+      });
+
+      it("hands over from the session an offer names only while it still coordinates (#18510)", async () => {
+        await threeRunning();
+        await registry.handGlobalAssistantCoordination(2);
+
+        await expect(registry.handGlobalAssistantCoordination(1, 0)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 no longer coordinates, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([false, false, true]);
+
+        await registry.handGlobalAssistantCoordination(1, 2);
+        expect(coordinating()).toEqual([false, true, false]);
+      });
+
+      /** The watch running, with the first session's stop reported and every session watched long enough. */
+      async function offeredFromALimit(first: {
+        getRunningSession(): { terminalId: string } | null;
+      }) {
+        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
+        const reportStop = (terminalId: string) =>
+          ptyListeners.get("codex-limit-stopped")!({ terminalId, run: "r1", seq: 1 });
+        reportStop(first.getRunningSession()!.terminalId);
+        // Its screen read to show the stop, as an offer stands on.
+        await vi.waitFor(() => expect(screenChecks.count).toBeGreaterThan(0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const now = performance.now();
+        vi.spyOn(performance, "now").mockReturnValue(now + 60_000);
+        return reportStop;
+      }
+
+      it("hands over between the runs an offer names only, never to a run started since (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+        await offeredFromALimit(first);
+
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, { ...runs, to: "an-earlier-run" })
+        ).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage:
+            "Session 1 or Session 2 changed since this was offered, so nothing was handed over.",
+        });
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, { ...runs, from: "an-earlier-run" })
+        ).rejects.toMatchObject({ code: "VALIDATION" });
+        expect(coordinating()).toEqual([true, false, false]);
+
+        await registry.handGlobalAssistantCoordination(1, 0, runs);
+        expect(coordinating()).toEqual([false, true, false]);
+        vi.restoreAllMocks();
+      });
+
+      it("refuses an offer once its target stopped at a limit, or its source is past one (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+        const reportStop = await offeredFromALimit(first);
+        reportStop(second.getRunningSession()!.terminalId);
+
+        await expect(registry.handGlobalAssistantCoordination(1, 0, runs)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 2 can't take the work now, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
+        // The person's own choice in the panel still goes through.
+        await registry.handGlobalAssistantCoordination(1);
+        expect(coordinating()).toEqual([false, true, false]);
+        vi.restoreAllMocks();
+      });
+
+      it("refuses an offer once the source's screen no longer shows its stop (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        const runs = {
+          from: first.getRunningSession()!.sessionId,
+          to: second.getRunningSession()!.sessionId,
+        };
+        await offeredFromALimit(first);
+        // Gone from the screen with no work since, so no state change said so.
+        screenChecks.shown = false;
+        await expect(registry.handGlobalAssistantCoordination(1, 0, runs)).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 is past its usage limit, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
+        vi.restoreAllMocks();
+      });
+
+      it("refuses an offer once the session it was made for works again (#18510)", async () => {
+        const [first, second] = await threeRunning();
+        await vi.waitFor(() => expect(ptyListeners.has("codex-limit-stopped")).toBe(true));
+        await expect(
+          registry.handGlobalAssistantCoordination(1, 0, {
+            from: first.getRunningSession()!.sessionId,
+            to: second.getRunningSession()!.sessionId,
+          })
+        ).rejects.toMatchObject({
+          code: "VALIDATION",
+          userMessage: "Session 1 is past its usage limit, so nothing was handed over.",
+        });
+        expect(coordinating()).toEqual([true, false, false]);
+      });
 
       it("keeps the first coordinating as two more start, and hands it to any of them", async () => {
         const [, , third] = await threeRunning();

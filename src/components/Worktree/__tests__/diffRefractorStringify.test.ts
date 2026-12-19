@@ -127,7 +127,7 @@ describe("fast token stringify", () => {
       refractor.register(lang);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- Token is a Prism internal refractor does not surface on its own type
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Token is a Prism internal refractor does not surface on its own type
     const api = refractor as unknown as StringifyApi;
     const stockStringify = api.Token.stringify;
     const stock = CASES.map((c) => refractor.highlight(c.code, c.language).children);

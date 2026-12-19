@@ -41,7 +41,8 @@ interface ForgeProviderSelectorDropdownProps {
 }
 
 type PickerItem =
-  { kind: "general"; id: typeof GENERAL_ID } | (ForgeProviderOption & { kind: "provider" });
+  | { kind: "general"; id: typeof GENERAL_ID }
+  | (ForgeProviderOption & { kind: "provider" });
 
 const GENERAL_ID = "general";
 const GENERAL_ITEM: PickerItem = { kind: "general", id: GENERAL_ID };

@@ -59,7 +59,8 @@ export function codexStopContext(lines: readonly string[], bannerStart: number):
 }
 
 export type CodexLimitScreenVerdict =
-  { line: CodexLimitContinueLine } | { skip: CodexLimitContinueSkipReason };
+  | { line: CodexLimitContinueLine }
+  | { skip: CodexLimitContinueSkipReason };
 
 function plainRows(serialized: string): string[] {
   const switchAt = serialized.lastIndexOf(ALT_SCREEN_ENTER);

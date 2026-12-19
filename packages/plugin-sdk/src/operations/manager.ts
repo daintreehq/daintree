@@ -20,7 +20,12 @@ export interface OperationManagerHost {
 
 /** Plain JSON, the only thing the journal stores. */
 export type OperationJson =
-  null | boolean | number | string | OperationJson[] | { [key: string]: OperationJson };
+  | null
+  | boolean
+  | number
+  | string
+  | OperationJson[]
+  | { [key: string]: OperationJson };
 
 /**
  * Where an operation stands.

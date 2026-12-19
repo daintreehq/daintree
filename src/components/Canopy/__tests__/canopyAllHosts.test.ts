@@ -842,8 +842,8 @@ describe("createAllHostsRoute", () => {
     // The host that was being watched is released when the other is opened.
     expect(ownCalls.unwatchTerminal).toHaveBeenCalledTimes(1);
     expect(own.watchId).not.toBe(remote.watchId);
-    await terminalApi.terminalInput(remote.watchId!, "x");
-    expect(invoke).toHaveBeenCalledWith("remote", "canopy:terminal-input", 1, "x");
+    await terminalApi.terminalInput(remote.watchId!, "x", true);
+    expect(invoke).toHaveBeenCalledWith("remote", "canopy:terminal-input", 1, "x", true);
     // A stale id of the old stream reaches nobody.
     await terminalApi.terminalInput(own.watchId!, "y");
     expect(ownCalls.terminalInput).not.toHaveBeenCalled();

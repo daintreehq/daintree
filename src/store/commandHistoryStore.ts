@@ -10,6 +10,10 @@ import {
 import { registerPersistedStore } from "./persistence/persistedStoreRegistry";
 
 const MAX_HISTORY_SIZE = 100;
+const COMMAND_HISTORY_STORAGE_KEY = "daintree-command-history";
+
+/** The entries this view recorded, which a sibling's write can't take from it. */
+const recordedHere = new Set<string>();
 
 /**
  * The bucket the global assistant's prompts are kept in: it belongs to no
@@ -34,7 +38,9 @@ interface CommandHistoryState {
     projectId: string,
     prompt: string,
     agentId?: string | null,
-    fleetMeta?: { armedIds?: string[]; targetSpec?: PromptHistoryEntry["targetSpec"] }
+    fleetMeta?: { armedIds?: string[]; targetSpec?: PromptHistoryEntry["targetSpec"] },
+    /** When the prompt went out, for one noted after a later send already was. */
+    addedAt?: number
   ) => void;
   getProjectHistory: (projectId: string | undefined) => PromptHistoryEntry[];
   getGlobalHistory: () => PromptHistoryEntry[];
@@ -65,6 +71,16 @@ function supersedes(newer: PromptHistoryEntry, older: PromptHistoryEntry): boole
   return key === "" || key === armedKey(older);
 }
 
+/** Newest first, one entry per prompt as recording keeps them, within the cap. */
+function newestPerPrompt(entries: readonly PromptHistoryEntry[]): PromptHistoryEntry[] {
+  const kept: PromptHistoryEntry[] = [];
+  for (const entry of [...entries].sort((a, b) => b.addedAt - a.addedAt)) {
+    if (kept.some((newer) => supersedes(newer, entry))) continue;
+    kept.push(entry);
+  }
+  return kept.slice(0, MAX_HISTORY_SIZE);
+}
+
 /**
  * A bucket this writer recorded into, with the entries a sibling recorded into
  * it meanwhile: Canopy's window and the project's own view both keep a run's
@@ -80,12 +96,7 @@ function withSiblingEntries(
   const known = new Set([...(baseline ?? []), ...incoming].map((entry) => entry.id));
   const added = (onDisk ?? []).filter((entry) => !known.has(entry.id));
   if (added.length === 0) return [...incoming];
-  const merged: PromptHistoryEntry[] = [];
-  for (const entry of [...incoming, ...added].sort((a, b) => b.addedAt - a.addedAt)) {
-    if (merged.some((kept) => supersedes(kept, entry))) continue;
-    merged.push(entry);
-  }
-  return merged.slice(0, MAX_HISTORY_SIZE);
+  return newestPerPrompt([...incoming, ...added]);
 }
 
 /**
@@ -116,32 +127,28 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
     (set, get) => ({
       history: {},
 
-      recordPrompt: (projectId, prompt, agentId, fleetMeta) =>
+      recordPrompt: (projectId, prompt, agentId, fleetMeta, addedAt) =>
         set((state) => {
           const trimmed = prompt.trim();
           if (trimmed === "") return state;
 
-          const projectEntries = [...(state.history[hostScopedKey(projectId)] ?? [])];
-          // For fleet entries with armed IDs, only dedup against entries with
-          // the same armed set — different targets are different intents.
-          const armedKey = fleetMeta?.armedIds?.join(",") ?? "";
-          const filtered = projectEntries.filter((e) => {
-            if (e.prompt !== trimmed) return true;
-            if (armedKey) {
-              const existingKey = e.armedIds?.join(",") ?? "";
-              return existingKey !== armedKey;
-            }
-            return false;
-          });
           const entry: PromptHistoryEntry = {
             id: `cmdhist-${crypto.randomUUID()}`,
             prompt: trimmed,
             agentId: agentId ?? null,
-            addedAt: Date.now(),
+            addedAt: addedAt ?? Date.now(),
             armedIds: fleetMeta?.armedIds,
             targetSpec: fleetMeta?.targetSpec,
           };
-          const updated = [entry, ...filtered].slice(0, MAX_HISTORY_SIZE);
+          recordedHere.add(entry.id);
+          // By when each went out: a fleet agent slow to take a send is noted
+          // after a later one, which stays above it, and a repeat sent since
+          // keeps its place. A fleet entry only replaces one sent to the same
+          // armed set: different targets are different intents.
+          const updated = newestPerPrompt([
+            entry,
+            ...(state.history[hostScopedKey(projectId)] ?? []),
+          ]);
           return { history: { ...state.history, [hostScopedKey(projectId)]: updated } };
         }),
 
@@ -170,7 +177,7 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
         }),
     }),
     {
-      name: "daintree-command-history",
+      name: COMMAND_HISTORY_STORAGE_KEY,
       storage: createSafeJSONStorage<CommandHistoryPersistedState>({
         mergeOnWrite: mergeCommandHistoryPersistedWrite,
       }),
@@ -180,6 +187,47 @@ export const useCommandHistoryStore = create<CommandHistoryState>()(
     }
   )
 );
+
+/**
+ * Takes up what sibling views recorded: Canopy's window and every other
+ * project view keep prompts in the same storage, and a persist store hydrates
+ * once per view, so the palette here would otherwise keep showing the history
+ * it loaded. What storage lacks of this view's own prompts goes back in and is
+ * written again: a write that hit the quota, or a sibling's merged from a copy
+ * of storage that predates this view's, never had them. One a newer repeat or
+ * the cap dropped stays dropped.
+ */
+export function syncCommandHistoryFromStorage(): void {
+  const own = Object.entries(useCommandHistoryStore.getState().history).flatMap(([key, entries]) =>
+    entries.filter((entry) => recordedHere.has(entry.id)).map((entry) => ({ key, entry }))
+  );
+  recordedHere.clear();
+  for (const { entry } of own) recordedHere.add(entry.id);
+
+  // The storage is synchronous: the stored history is in place when this returns.
+  void useCommandHistoryStore.persist.rehydrate();
+
+  const stored = useCommandHistoryStore.getState().history;
+  let history = stored;
+  for (const key of new Set(own.map(({ key }) => key))) {
+    const bucket = stored[key] ?? [];
+    const ids = new Set(bucket.map((entry) => entry.id));
+    const missing = own.filter((o) => o.key === key && !ids.has(o.entry.id));
+    if (missing.length === 0) continue;
+    const restored = newestPerPrompt([...bucket, ...missing.map(({ entry }) => entry)]);
+    if (restored.every((entry) => ids.has(entry.id))) continue;
+    history = { ...history, [key]: restored };
+  }
+  if (history !== stored) useCommandHistoryStore.setState({ history });
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== COMMAND_HISTORY_STORAGE_KEY) return;
+    syncCommandHistoryFromStorage();
+  });
+  window.electron?.app?.onViewWarmActivated?.(() => syncCommandHistoryFromStorage());
+}
 
 registerPersistedStore({
   storeId: "commandHistoryStore",

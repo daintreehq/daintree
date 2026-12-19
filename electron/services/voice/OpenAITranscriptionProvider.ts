@@ -1400,7 +1400,8 @@ export class OpenAITranscriptionProvider implements TranscriptionProvider {
         // The `?intent=transcription` endpoint creates the item shell here on
         // commit; the transcript arrives with `conversation.item.done`.
         const item = payload.item as
-          { id?: string; content?: Array<{ type?: string; transcript?: string }> } | undefined;
+          | { id?: string; content?: Array<{ type?: string; transcript?: string }> }
+          | undefined;
         logDebug(`${P} ← conversation.item.added`, {
           itemId: item?.id,
           contentTypes: item?.content?.map((part) => part.type),
@@ -1414,7 +1415,8 @@ export class OpenAITranscriptionProvider implements TranscriptionProvider {
         // instead sends this with an empty transcript *before* the deltas and
         // `...transcription.completed`, so only a `done` carrying text counts.
         const item = payload.item as
-          { id?: string; content?: Array<{ type?: string; transcript?: string }> } | undefined;
+          | { id?: string; content?: Array<{ type?: string; transcript?: string }> }
+          | undefined;
         const audioPart = item?.content?.find((part) => part.type === "input_audio");
         const transcript = audioPart?.transcript ?? "";
         // Length only — dictated text is user content, kept out of logs.
@@ -1446,7 +1448,8 @@ export class OpenAITranscriptionProvider implements TranscriptionProvider {
 
       case "error": {
         const errorPayload = payload.error as
-          { message?: string; type?: string; code?: string; param?: string | null } | undefined;
+          | { message?: string; type?: string; code?: string; param?: string | null }
+          | undefined;
         const classified = classifyOpenAIError(errorPayload ?? {});
         // The message can quote a rejected keyword back — keep it out of the log.
         logError(`${P} ← server error event`, undefined, {

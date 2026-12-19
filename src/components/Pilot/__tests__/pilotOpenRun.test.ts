@@ -66,7 +66,7 @@ const PROJECT_ELSEWHERE = "b".repeat(64);
  * stay deliberately minimal rather than mocking surfaces that play no part in
  * the behaviour under test.
  */
-// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: openRun uses no callbacks
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: openRun uses no callbacks
 const NO_CALLBACKS = {} as ActionCallbacks;
 const NO_CTX = {} as ActionContext;
 
@@ -87,7 +87,7 @@ function seedCachedView(workspaceId: string): void {
 
 function seedScratches(ids: string[]): void {
   useScratchStore.setState(
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- test carrier: only ids and switchScratch are read
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test carrier: only ids and switchScratch are read
     {
       scratches: ids.map((id) => ({ id })),
       switchScratch,

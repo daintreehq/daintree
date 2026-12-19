@@ -1471,7 +1471,7 @@ describe("restorePanelsPhase — panels outliving their worktree (issue #11232)"
   // Only `id` is read when deciding whether a saved worktreeId still resolves,
   // so the rest of WorktreeState is left off rather than stubbed per test.
   const worktreeList = (...ids: string[]) =>
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     Promise.resolve(ids.map((id) => ({ id, path: `/repo/${id}` })) as never);
 
   it("keeps a saved panel on its deleted worktree and reports it for a row (#11911)", async () => {
@@ -1668,7 +1668,7 @@ describe("restorePanelsPhase — panels surviving a worktree move (issue #11388)
   // its `.git/worktrees/<name>` handle (gitDir) is preserved. The pre-pass reads
   // id + gitDir off the current list to correlate a stale worktreeId.
   const worktreeList = (...worktrees: Array<{ id: string; gitDir?: string }>) =>
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     Promise.resolve(worktrees.map((w) => ({ id: w.id, path: w.id, gitDir: w.gitDir })) as never);
 
   const GITDIR = "/repo/.git/worktrees/feature";

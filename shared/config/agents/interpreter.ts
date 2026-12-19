@@ -31,6 +31,16 @@ export const config: AgentConfig = {
     githubRepo: "openinterpreter/openinterpreter",
     releaseNotesUrl:
       "https://github.com/openinterpreter/openinterpreter/releases/tag/rust-v{version}",
+    // The legacy Python package installs the same `interpreter` command, often at
+    // the same ~/.local/bin path, and rejects the standalone CLI's arguments. It
+    // prints `Open Interpreter 0.4.x <release name>`; the standalone releases are
+    // 0.0.x (rust-v0.0.*).
+    incompatible: {
+      name: "Open Interpreter",
+      fromVersion: "0.1.0",
+      message:
+        "This copy is the legacy Python Open Interpreter, a different program from the current CLI. Choose another copy under Detected CLI, or install the current CLI.",
+    },
   },
   install: {
     docsUrl: "https://www.openinterpreter.com/docs/terminal/install",

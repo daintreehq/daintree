@@ -146,6 +146,28 @@ describe("agent settings travel by field", () => {
     });
   });
 
+  it("leaves a preset linked to this host's inference endpoint behind, and a default on it (#18446)", async () => {
+    agents().claude.presetId = "gateway";
+    (agents().claude.customPresets as unknown[]).push({
+      id: "gateway",
+      name: "Gateway",
+      inferenceEndpoint: { endpointId: "gw-1", family: "anthropic-messages" },
+    });
+    const { agentSettings } = await makeService().collect(["agentSettings"]);
+    const claude = (agentSettings as Record<string, Record<string, unknown>>).claude;
+    expect((claude.customPresets as Array<{ id: string }>).map((preset) => preset.id)).toEqual([
+      "fast",
+      "host-only",
+    ]);
+    expect(claude).not.toHaveProperty("presetId");
+
+    agents().claude.presetId = "fast";
+    const again = await makeService().collect(["agentSettings"]);
+    expect((again.agentSettings as Record<string, Record<string, unknown>>).claude.presetId).toBe(
+      "fast"
+    );
+  });
+
   it("merges env per name and presets per id, leaving what the copy didn't carry", async () => {
     const report = await makeService().apply({
       agentSettings: {

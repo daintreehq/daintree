@@ -23,7 +23,8 @@ export interface SystemOpenInEditorPayload {
  * means the editor was asked to open it.
  */
 export type SystemOpenInEditorFallback =
-  SystemOpenInEditorCopiedHostPath | SystemOpenInEditorNeedsTerminal;
+  | SystemOpenInEditorCopiedHostPath
+  | SystemOpenInEditorNeedsTerminal;
 
 /**
  * A window attached to a remote host: no editor here could open the host's
@@ -131,7 +132,10 @@ export interface SystemMemoryEpisodeHost {
 
 /** A system-memory notice surface shown at most once per episode (#18274). */
 export type SystemMemoryNoticeSurface =
-  "inbox-warning" | "inbox-critical" | "critical-toast" | "launch-bar";
+  | "inbox-warning"
+  | "inbox-critical"
+  | "critical-toast"
+  | "launch-bar";
 
 /**
  * A system-memory payload as Main hands it to one project view (#18274). Every
@@ -162,7 +166,11 @@ export interface SystemMemoryPressureDelivery extends SystemMemoryPressurePayloa
  *   `ready` so the UI can show a "Login required" nudge without gating launch.
  */
 export type AgentAvailabilityState =
-  "missing" | "installed" | "ready" | "blocked" | "unauthenticated";
+  | "missing"
+  | "installed"
+  | "ready"
+  | "blocked"
+  | "unauthenticated";
 
 /** CLI availability status for AI agents */
 export type CliAvailability = Record<AgentId, AgentAvailabilityState>;
@@ -227,10 +235,40 @@ export interface AgentCliDetail {
    *   show a nudge.
    */
   authConfirmed?: boolean;
+  /**
+   * The version a found copy reported when its `--version` output named the
+   * different program the registry's `version.incompatible` describes. Set only
+   * with `state: "installed"`, and with `message` saying what to do instead.
+   */
+  incompatibleVersion?: string;
+  /**
+   * The most recent check didn't observe this agent: it ran out of time before
+   * the agent answered (`timeout`), or its probe threw (`error`). `state` is
+   * then carried over from an earlier check, or `missing` when there was none.
+   */
+  unconfirmed?: "timeout" | "error";
 }
 
 /** Map of agent ID → detailed detection result. */
 export type AgentCliDetails = Partial<Record<AgentId, AgentCliDetail>>;
+
+/** A CLI check the machine the agents run on published. */
+export interface CliAvailabilitySnapshot {
+  availability: CliAvailability;
+  details: AgentCliDetails;
+  /** When the check published, on that machine's clock (epoch ms). */
+  checkedAt: number;
+  /**
+   * Counts the checks this run of the host has published, so a view keeps the
+   * newest whatever order a push and an answer reach it in.
+   */
+  revision: number;
+  /** Names this run of the host; `revision` counts from 1 again in the next. */
+  hostRunId: string;
+}
+
+/** `refresh` waits for a check that starts after the call; `read` takes the last. */
+export type CliAvailabilitySnapshotMode = "read" | "refresh";
 
 /** One copy of an agent's CLI found on the machine the agent runs on. */
 export interface AgentCliCopy {
@@ -309,7 +347,9 @@ export interface PrerequisiteSpec {
  * non-functional", which need different recovery flows.
  */
 export type PrerequisiteUnavailableReason =
-  "not-found" | "version-command-failed" | "macos-command-line-tools-missing";
+  | "not-found"
+  | "version-command-failed"
+  | "macos-command-line-tools-missing";
 
 /** Result of checking a single system prerequisite */
 export interface PrerequisiteCheckResult {

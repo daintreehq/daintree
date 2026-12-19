@@ -61,7 +61,7 @@ import type { CliAvailability } from "@shared/types";
 import { useLayoutState, useOverlayClaim, useOverlayOpen } from "@/hooks";
 import { useKeepMounted } from "@/hooks/useKeepMounted";
 import { useGlobalBannerHeightVar } from "@/hooks/useGlobalBannerHeightVar";
-import { useWorkspaceRoot } from "@/hooks/useWorkspaceRoot";
+import { useHasSidebar, useWorkspaceRoot } from "@/hooks/useWorkspaceRoot";
 import type { UseProjectSwitcherPaletteReturn } from "@/hooks";
 import {
   createAssistantRevealCoordinator,
@@ -282,10 +282,12 @@ export function AppLayout({
   // a folder opened without git each have their own root — so the gate is "is
   // there a workspace at all", not "is there a project". Gating on the project
   // left the toggle and Cmd+B flipping `aria-pressed` over a slot that could
-  // never appear in a scratch (#11499). Only the welcome screen, which has no
-  // workspace of any kind, still has no sidebar (#5023).
+  // never appear in a scratch (#11499). Two states have no sidebar: the welcome
+  // screen, which has no workspace of any kind (#5023), and a project whose
+  // clone hasn't produced a checkout yet (#18532).
   const hasWorkspace = useWorkspaceRoot() !== null;
-  const showSidebar = !layout.gestureSidebarHidden && hasWorkspace;
+  const hasSidebar = useHasSidebar();
+  const showSidebar = !layout.gestureSidebarHidden && hasSidebar;
   const showAssistant = !layout.gestureAssistantHidden && layout.helpPanelOpen;
   const effectiveAssistantWidth = showAssistant ? layout.helpPanelWidth : 0;
   // #10693 (off-canvas): the assistant wrapper is always full-width and slides
@@ -582,6 +584,15 @@ export function AppLayout({
     // only the worktree sidebar, and using it here would treat that single
     // toolbar action as a gesture exit (clearing the sidebar gesture instead
     // of entering the gesture and hiding the assistant).
+    //
+    // A sidebar hidden by choice hydrates as a gesture that hid only the sidebar.
+    // Before a clone lands there is nothing for an exit to bring back, and it
+    // would drop that choice for when the sidebar appears (#18532), so the record
+    // goes and the flag stays: the gesture is then the assistant's alone.
+    const held = useFocusStore.getState().gestureSnapshot;
+    if (hasWorkspace && !hasSidebar && held?.hidSidebar && !held.hidAssistant) {
+      useFocusStore.setState({ gestureSnapshot: null });
+    }
     const snapshot = useFocusStore.getState().gestureSnapshot;
     const gestureActive = snapshot !== null;
     if (gestureActive) {
@@ -607,7 +618,7 @@ export function AppLayout({
       if (workspaceId) {
         await persistProjectFocusMode(
           workspaceId,
-          false,
+          useFocusStore.getState().gestureSidebarHidden,
           undefined,
           "Failed to clear focus panel state"
         );
@@ -642,10 +653,12 @@ export function AppLayout({
       // toggleFocusMode is a no-op if neither sidebar was visible.
       const persistFocusMode = useFocusStore.getState().isFocusMode || showSidebar || showAssistant;
       if (!persistFocusMode) return;
+      // The record is the sidebar's, so a gesture that hid only the assistant
+      // must not save the sidebar as hidden.
       if (workspaceId) {
         await persistProjectFocusMode(
           workspaceId,
-          true,
+          useFocusStore.getState().gestureSidebarHidden,
           currentPanelState,
           "Failed to persist focus panel state"
         );
@@ -669,19 +682,19 @@ export function AppLayout({
   // Independent from the assistant: clicking this button hides/shows only the
   // worktree sidebar, leaving the Daintree Assistant untouched.
   const handleToggleSidebar = useCallback(() => {
-    // No workspace means no sidebar mounts at all (welcome screen), so there is
-    // nothing to hide or reveal. Flipping the gesture flag anyway is what let
+    // No sidebar mounts on the welcome screen or before a clone lands, so there
+    // is nothing to hide or reveal. Flipping the gesture flag anyway is what let
     // the toolbar button and Cmd+B move their own aria-pressed over a slot that
     // could never appear (#11499). Also guards the `nav.toggleSidebar` action,
     // which reaches this through the window event below.
-    if (!hasWorkspace) return;
+    if (!hasSidebar) return;
     suppressSidebarResizes();
     const focus = useFocusStore.getState();
     focus.setSidebarGestureHidden(!focus.gestureSidebarHidden, {
       sidebarWidth,
       diagnosticsOpen: layout.diagnosticsOpen,
     });
-  }, [hasWorkspace, sidebarWidth, layout.diagnosticsOpen]);
+  }, [hasSidebar, sidebarWidth, layout.diagnosticsOpen]);
 
   const handleToggleSidebarRef = useRef(handleToggleSidebar);
   useEffect(() => {
@@ -966,6 +979,7 @@ export function AppLayout({
           isFocusMode={layout.gestureSidebarHidden}
           onToggleFocusMode={handleToggleSidebar}
           hasWorkspace={hasWorkspace}
+          hasSidebar={hasSidebar}
           agentAvailability={agentAvailability}
           projectSwitcherPalette={projectSwitcherPalette}
         />
@@ -1045,7 +1059,7 @@ export function AppLayout({
             }}
           >
             <div className="absolute top-0 left-0 h-full" style={{ width: displayedSidebarWidth }}>
-              {hasWorkspace && (
+              {hasSidebar && (
                 <ErrorBoundary variant="section" componentName="Sidebar">
                   <Sidebar
                     width={displayedSidebarWidth}

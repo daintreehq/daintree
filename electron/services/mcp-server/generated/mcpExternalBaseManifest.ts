@@ -598,6 +598,17 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
       "List every registered agent (built-in, user-defined, plugin) from the authoritative registry, launchable or not. Use before launching, and read each entry's launchability rather than assuming it. Launchability appears once each CLI's live probe finishes; the result says while that is incomplete.",
     enabled: true,
     id: "agent.listAvailable",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        recheck: {
+          description:
+            "Wait up to 22s for a new CLI check, as after an install. If it fails, recheckError says why.",
+          type: "boolean",
+        },
+      },
+    },
     kind: "query",
     name: "agent.listAvailable",
     outputSchema: {
@@ -610,6 +621,13 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         availabilityComplete: {
           type: "boolean",
+        },
+        checkedAt: {
+          description: "Epoch ms of the CLI check reported",
+          type: ["number", "null"],
+        },
+        recheckError: {
+          type: "string",
         },
         agents: {
           type: "array",
@@ -648,7 +666,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           },
         },
       },
-      required: ["complete", "availabilityComplete", "agents"],
+      required: ["complete", "availabilityComplete", "checkedAt", "agents"],
       additionalProperties: false,
     },
     requiresArgs: false,
@@ -1454,7 +1472,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "terminal",
     danger: "safe",
     description:
-      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Panels opened by the user, another client or a plugin are refused, as are unknown ids. The result names what closed.",
+      "Close a panel this session created, usually to the trash, where it stays briefly recoverable. Others' panels and unknown ids are refused. The result names what closed; one it didn't launch isn't waitable.",
     enabled: true,
     id: "terminal.closeOwned",
     inputSchema: {
@@ -1469,6 +1487,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
       },
       required: ["terminalId"],
+      additionalProperties: {},
     },
     keywords: ["trash", "dismiss", "cleanup", "owned"],
     kind: "command",
@@ -1486,7 +1505,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
             "Panels closed. Empty means nothing closed (none to act on, already in the trash, or teardown failed): treat it as a failed close.",
         },
         processes: {
-          description: "Each closed panel's process after the close: closed is not stopped.",
+          description: "Each closed process: closed is not stopped.",
           type: "array",
           items: {
             type: "object",
@@ -1501,6 +1520,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               trashExpiresAt: {
                 description: "Unix ms the host starts stopping it unless restored; null: unknown.",
                 type: ["number", "null"],
+              },
+              waitable: {
+                type: "boolean",
               },
             },
             required: ["terminalId", "exited", "trashExpiresAt"],
@@ -1753,6 +1775,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 description:
                   'Claude Code showed "Update installed" this run: when, and if its text named /restart.',
               },
+              usageLimitObservedAt: {
+                type: "number",
+              },
               lastTransitionAt: {
                 type: "number",
               },
@@ -1913,6 +1938,28 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 additionalProperties: false,
                 description:
                   "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
+              },
+              creationHeldBy: {
+                type: "object",
+                properties: {
+                  kind: {
+                    type: "string",
+                    enum: ["assistant", "global", "remote", "none"],
+                  },
+                  projectId: {
+                    type: "string",
+                  },
+                  slot: {
+                    type: "number",
+                  },
+                  previous: {
+                    type: "boolean",
+                  },
+                },
+                required: ["kind"],
+                additionalProperties: false,
+                description:
+                  "Assistant whose conversation holds its creation record. `previous`: that lane's earlier conversation.",
               },
               submission: {
                 description:
@@ -2285,6 +2332,28 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                 additionalProperties: false,
                 description:
                   "Set when restore rebuilt the panel (`at`, epoch ms). lastSeen: agent state saved before then, not proof a run ended.",
+              },
+              creationHeldBy: {
+                type: "object",
+                properties: {
+                  kind: {
+                    type: "string",
+                    enum: ["assistant", "global", "remote", "none"],
+                  },
+                  projectId: {
+                    type: "string",
+                  },
+                  slot: {
+                    type: "number",
+                  },
+                  previous: {
+                    type: "boolean",
+                  },
+                },
+                required: ["kind"],
+                additionalProperties: false,
+                description:
+                  "Assistant whose conversation holds its creation record. `previous`: that lane's earlier conversation.",
               },
             },
             required: [
@@ -3131,6 +3200,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
           },
           required: ["message", "observedAt", "truncated"],
         },
+        usageLimitObservedAt: {
+          type: "number",
+        },
         exitCode: {
           type: ["number", "null"],
           description:
@@ -3266,6 +3338,9 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
                   },
                 },
                 required: ["message", "observedAt", "truncated"],
+              },
+              usageLimitObservedAt: {
+                type: "number",
               },
               exitCode: {
                 type: ["number", "null"],
@@ -3532,9 +3607,37 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
     category: "worktree",
     danger: "safe",
     description:
-      "List every worktree in the active project with its branch, status and linked issue or pull request, to discover worktree ids. Never fails; empty means the project has none.",
+      "List the active project's worktrees with branch, status and linked issue or PR, to find their ids. Paged: go on from `nextOffset` while set; on `restarted`, start over.",
     enabled: true,
     id: "worktree.list",
+    inputSchema: {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        branch: {
+          description: "Exact branch name; none back means no worktree has it.",
+          type: "string",
+          minLength: 1,
+        },
+        offset: {
+          description: "A page's `nextOffset`, sent with its `setFingerprint`.",
+          type: "integer",
+          minimum: 0,
+          maximum: 9007199254740991,
+        },
+        limit: {
+          description: "Most rows per page (max 500).",
+          type: "integer",
+          exclusiveMinimum: 0,
+          maximum: 500,
+        },
+        setFingerprint: {
+          description: "From the page `nextOffset` came from.",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     kind: "query",
     name: "worktree.list",
     requiresArgs: false,

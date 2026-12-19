@@ -9,7 +9,10 @@ import {
 } from "../../../shared/types/index.js";
 import { isResumeOnRestart, type ResumeOnRestart } from "../../../shared/types/agentSettings.js";
 import { sanitizeLoginName } from "../../../shared/utils/agentAccounts.js";
-import { keepStoredLimitResets } from "../../../shared/utils/agentPresets.js";
+import {
+  keepStoredEndpointLinks,
+  keepStoredLimitResets,
+} from "../../../shared/utils/agentPresets.js";
 import { AgentHelpService } from "../../services/AgentHelpService.js";
 import { UserAgentRegistryService } from "../../services/UserAgentRegistryService.js";
 import type { AgentHelpRequest, AgentHelpResult } from "../../../shared/types/ipc/agent.js";
@@ -101,16 +104,17 @@ export function registerAiHandlers(deps: HandlerDependencies): () => void {
     // MCP reaches, keeps each preset's stored switch: checked against the
     // stored presets in this same synchronous merge, so a switch the user
     // changed a moment ago can't be written back from an older read.
-    const written =
+    const storedPresets = (currentEntry as Record<string, unknown>).customPresets;
+    const lockedResets =
       payload.lockContinueAtLimitReset === true && Array.isArray(settings.customPresets)
-        ? {
-            ...settings,
-            customPresets: keepStoredLimitResets(
-              settings.customPresets,
-              (currentEntry as Record<string, unknown>).customPresets
-            ),
-          }
-        : settings;
+        ? keepStoredLimitResets(settings.customPresets, storedPresets)
+        : settings.customPresets;
+    // No writer here may link a preset to an inference endpoint, or move or
+    // drop a link (#18446): only the endpoint's own operations do, since a
+    // link is what hands a launch the endpoint's key.
+    const written = Array.isArray(lockedResets)
+      ? { ...settings, customPresets: keepStoredEndpointLinks(lockedResets, storedPresets) }
+      : settings;
     const merged = {
       ...currentEntry,
       ...written,

@@ -33,6 +33,7 @@ import type { SerializedTerminalSnapshot } from "./terminal.js";
 import type { TerminalSubmissionRecord } from "./terminalSubmission.js";
 import type { CodexLimitAnswer, CodexLimitQuery } from "./codexLimitReset.js";
 import type { TerminalHandback } from "./handback.js";
+import type { TerminalInputWriter, TerminalInputWritten } from "./terminalInputWriter.js";
 import type {
   ClosedProcessKillResult,
   ClosedProcessKillTarget,
@@ -53,7 +54,10 @@ export type { TerminalFlowStatus };
  * does NOT carry this discriminator; it only carries `success: boolean`.
  */
 export type AgentStateTransitionDropReason =
-  "no-op" | "hysteresis" | "stale-session" | "schema-invalid";
+  | "no-op"
+  | "hysteresis"
+  | "stale-session"
+  | "schema-invalid";
 
 /** Options for spawning a new PTY process (matches PtyManager interface) */
 export interface PtyHostSpawnOptions {
@@ -61,6 +65,14 @@ export interface PtyHostSpawnOptions {
   shell?: string;
   args?: string[];
   env?: Record<string, string>;
+  /**
+   * A plugin agent's manifest `env`, resolved in Main (#18449). The bottom of
+   * the launch's own env: merged over the inherited environment and under
+   * `env`, so every layer the user or Daintree set wins. Kept apart from `env`
+   * so it never feeds a launch carrier built from `env` (a Windows launch
+   * script, the MCP wiring) or the PTY pool's key and warm shells.
+   */
+  pluginLaunchEnv?: Record<string, string>;
   cols: number;
   rows: number;
   /**
@@ -256,7 +268,8 @@ export type PluginPtyHostRequest =
 
 /** Outcome of a `plugin-pty-spawn`. */
 export type PluginPtySpawnResult =
-  { success: true; pid: number | null } | { success: false; error: string };
+  | { success: true; pid: number | null }
+  | { success: false; error: string };
 
 /** Host → Main events for the raw plugin-PTY lane (#11300). */
 export type PluginPtyHostEvent =
@@ -301,7 +314,15 @@ export type PtyHostRequest =
    * `inputOwner` names the assistant these bytes were written for (#16094);
    * only main's own channel carries it, so a renderer's keys are never owned.
    */
-  | { type: "write"; id: string; data: string; traceId?: string; inputOwner?: string }
+  | {
+      type: "write";
+      id: string;
+      data: string;
+      traceId?: string;
+      inputOwner?: string;
+      /** Who sent it (#18528); absent, nobody is named. Never read for steering. */
+      writer?: TerminalInputWriter;
+    }
   | {
       type: "broadcast-write";
       ids: string[];
@@ -311,6 +332,7 @@ export type PtyHostRequest =
        * be reported for it to clear. Without it the host reports failures only.
        */
       reportSuccess?: boolean;
+      writer?: TerminalInputWriter;
     }
   | {
       type: "submit";
@@ -340,8 +362,9 @@ export type PtyHostRequest =
        * guarded line is nobody's prompt.
        */
       promptOwner?: string;
+      writer?: TerminalInputWriter;
     }
-  | { type: "stage"; id: string; text: string }
+  | { type: "stage"; id: string; text: string; writer?: TerminalInputWriter }
   /** Take back a guarded submission before its Enter (#12491). Ordinary ones are unaffected. */
   | { type: "withdraw-submission"; id: string; submissionToken: string }
   /** Drop input queued for the PTY but not yet written; input stays open. */
@@ -364,7 +387,17 @@ export type PtyHostRequest =
       requestId: string;
       stop: import("./codexLimitContinuation.js").CodexLimitStopRef;
     }
-  | { type: "batch-double-escape"; ids: string[]; inputOwner?: string }
+  | {
+      type: "batch-double-escape";
+      ids: string[];
+      inputOwner?: string;
+      writer?: TerminalInputWriter;
+    }
+  /**
+   * Whether anyone observes who writes input (#18528). Off, and never sent,
+   * while no plugin asks: the host then reports nothing.
+   */
+  | { type: "set-input-observed"; observed: boolean }
   | { type: "kill"; id: string; reason?: string; escalationDelayMs?: number }
   | { type: "trash"; id: string }
   | { type: "restore"; id: string }
@@ -501,6 +534,13 @@ export type PtyHostRequest =
     }
   | { type: "replay-history"; id: string; maxLines: number; requestId: string }
   | { type: "reset-terminal-modes"; id: string; requestId: string }
+  /** Whether the pane still shows the limit stop it reported, read off a fresh screen (#18510). Types nothing. */
+  | {
+      type: "check-limit-stop";
+      id: string;
+      requestId: string;
+      stop: import("./codexLimitContinuation.js").CodexLimitStopRef;
+    }
   | {
       type: "get-serialized-state";
       id: string;
@@ -867,6 +907,10 @@ export type PtyHostEvent =
       launchGeneration?: number;
       firstPrompt: TerminalFirstPrompt;
     }
+  // One write the pty took (#18528), reported only while input is observed.
+  // Metadata alone: never the bytes, nor how many. `projectId` is the project of
+  // the run that took it, since the id may be another project's by the time it lands.
+  | { type: "input-written"; id: string; projectId: string | null; input: TerminalInputWritten }
   | { type: "spawn-result"; id: string; result: SpawnResult }
   | { type: "resize-result"; id: string; result: TerminalResizeResult }
   | { type: "kill-by-project-result"; requestId: string; killed: number }
@@ -1114,6 +1158,8 @@ export type PtyHostEvent =
     }
   | { type: "replay-history-result"; requestId: string; replayed: number }
   | { type: "reset-terminal-modes-result"; requestId: string; reset: boolean }
+  /** Null: the screen couldn't be read just now. */
+  | { type: "check-limit-stop-result"; requestId: string; shown: boolean | null }
   | {
       type: "continue-codex-limit-result";
       requestId: string;
@@ -1417,7 +1463,12 @@ export interface OwnedTypedInput {
  */
 export type PtyHostTerminalStatusFields = Pick<
   PtyHostTerminalInfo,
-  "id" | "projectId" | "lastOutputChangeAt" | "lastTypedInputAt" | "submission"
+  | "id"
+  | "projectId"
+  | "lastOutputChangeAt"
+  | "lastTypedInputAt"
+  | "usageLimitObservedAt"
+  | "submission"
 >;
 
 /** Terminal info sent from Host → Main for getTerminal queries */
@@ -1452,6 +1503,11 @@ export interface PtyHostTerminalInfo {
   /** Which selector an `approval` wait shows, when the screen named it (#18170). */
   approvalKind?: ApprovalKind;
   lastStateChange?: number;
+  /**
+   * When the pane last showed an agent's usage-limit banner, held until its
+   * agent works again (#16136). Printed text, not an account fact (#18511).
+   */
+  usageLimitObservedAt?: number;
   /** Its agent run hasn't been observed waiting at its prompt or a question yet (#18014). */
   promptUnseen?: true;
   /** Working, with a menu over its turn that would take a typed line (#18167). */
@@ -1666,7 +1722,11 @@ export interface SpawnError {
 
 /** Crash type classification based on exit codes */
 export type CrashType =
-  "OUT_OF_MEMORY" | "ASSERTION_FAILURE" | "SIGNAL_TERMINATED" | "UNKNOWN_CRASH" | "CLEAN_EXIT";
+  | "OUT_OF_MEMORY"
+  | "ASSERTION_FAILURE"
+  | "SIGNAL_TERMINATED"
+  | "UNKNOWN_CRASH"
+  | "CLEAN_EXIT";
 
 /**
  * `reason` on a `data-loss` status when the only views that missed the bytes
@@ -1874,7 +1934,12 @@ export interface HostMemoryPauseSnapshot {
  * very split this echo exists to catch.
  */
 export type TerminalResizeOutcome =
-  "applied" | "unchanged" | "deferred" | "failed" | "rejected" | "exited";
+  | "applied"
+  | "unchanged"
+  | "deferred"
+  | "failed"
+  | "rejected"
+  | "exited";
 
 /**
  * What the pty-host did with a resize request, and the geometry node-pty holds
@@ -2003,7 +2068,14 @@ export interface TerminalReliabilityMetricPayload {
  * These bypass the Main process for low-latency terminal input.
  */
 export type RendererToPtyHostMessage =
-  | { type: "write"; id: string; data: string; traceId?: string }
+  | {
+      type: "write";
+      id: string;
+      data: string;
+      traceId?: string;
+      /** Who sent it (#18528); absent when nothing named the sender. */
+      writer?: TerminalInputWriter;
+    }
   | { type: "resize"; id: string; cols: number; rows: number }
   | {
       type: "ack";

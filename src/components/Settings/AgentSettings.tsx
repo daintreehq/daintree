@@ -30,6 +30,7 @@ import { AgentUsageTrackingSection } from "./AgentUsageTrackingSection";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import { SettingsSelect } from "./SettingsSelect";
 import { AddPresetDialog } from "./AddPresetDialog";
+import { InferenceEndpointsSection } from "./InferenceEndpointsSection";
 import { AgentScopeEditor, resolveSkipPermissions, type EditPick } from "./AgentScopeEditor";
 import { SettingsLoadErrorBanner } from "./SettingsLoadErrorBanner";
 import { actionService } from "@/services/ActionService";
@@ -484,6 +485,8 @@ export function AgentSettings({
         />
       )}
 
+      {isGeneralActive && <InferenceEndpointsSection />}
+
       {isGeneralActive && (
         <SettingsSection
           id="agents-general"
@@ -575,10 +578,12 @@ export function AgentSettings({
 
           {/* Also while detection loads: the duplicate-install toast opens this section
               by id, and only gets one chance to land on it. A chosen copy that can't
-              launch keeps it too, since the way back is choosing here. */}
+              launch keeps it too, since the way back is choosing here, and so does a
+              copy that is a different program under the same command. */}
           {(isCliLoading ||
             isAgentLaunchable(cliAvailability[activeAgent.id]) ||
-            cliDetails[activeAgent.id]?.chosenPath !== undefined) && (
+            cliDetails[activeAgent.id]?.chosenPath !== undefined ||
+            cliDetails[activeAgent.id]?.incompatibleVersion !== undefined) && (
             // Keyed so one agent's copies never show under another while it loads.
             <AgentCliCopiesSection
               key={activeAgent.id}
