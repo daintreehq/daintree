@@ -1,5 +1,122 @@
 # Changelog
 
+## [0.55.0] - 2026-12-19
+
+A self-hosted model gateway added once gets a linked preset in each of up to nine agent CLIs, and a new URL or key reaches all of them at their next launch. An update can wait for working agents to finish, GitHub in Remote Host projects uses the account on your own computer, Assistants keep preferences across sessions, coordination can move when its session hits a usage limit, Codex Assistants start again on current Codex CLI releases, and Antigravity ones get Daintree's tools back.
+
+### Breaking Changes
+
+- GitHub in a Remote Host's project no longer falls back to a token saved only on the host while you work in it from another computer: it reads "GitHub token not configured" until you add one on the computer you work from, under Settings › Code forge › GitHub, and comments and merges are then made as that account. GitLab, Jira and other providers still sign in on each host (#18526)
+- Copy context leaves the main toolbar for the file browser's File tree options menu, with Copy full context (Copy folder context once the tree is re-rooted in a folder), your recent copies and Context settings; it copies the tree you're looking at rather than the active worktree. The shortcut, command palette entry, worktree menus and MCP tool are unchanged. A plugin manifest that sets `copyTree` under its application's `presentation` still loads but the key does nothing, so remove it (#18522)
+- `worktree.list` answers in pages of up to 48 KiB, main worktree first and then by id, so a plugin or MCP client that took one call as the whole list must go on with `nextOffset` and `setFingerprint` while `nextOffset` is set, and start over on `restarted`. MCP clients got truncated JSON marked as an error in projects with many worktrees; an exact `branch` filter and `limit` are new (#18484)
+- Plugins can no longer dispatch `voiceInput.stopAndSend`, since only a person can send a dictated prompt: stop dictation with `voiceInput.toggle` and leave the text for the person to send (#18531)
+- A plugin manifest whose agent `command`, `args` or resume arguments name a setting it doesn't declare now fails to load, where only that agent's launches failed: declare the setting under `contributes.settings` or correct the name (#18457)
+- The tour's mock window loses its `copy-context` anchor whatever `@daintreehq/tour` version a plugin pins: point tour steps that use it at another anchor, since reading `ANCHOR["copy-context"].x` now throws (#18530)
+
+### Features
+
+**Terminals and agents**
+
+- Settings › CLI agents › General › Inference endpoints takes a self-hosted gateway once and adds a linked preset to each installed agent you tick that can use it (Claude Code, Codex, OpenCode, Copilot, Qwen Code, Goose, Aider, Gemini and Antigravity). Changing its URL, model or key reaches every linked preset at its next launch, the key is encrypted through the OS keychain and never written into a preset, and a launch the endpoint can't serve is refused instead of falling back to the agent's own provider. Codex needs a gateway that serves the OpenAI Responses API, and Antigravity takes the URL but not the model (#18458)
+- Antigravity's quota shows in the sidebar's Usage section and its Account quota settings beside Claude Code's and Codex's, one row per model group, read every five minutes without using a turn or tokens while an Antigravity pane runs and Track agent usage is on (#18416)
+- Right-clicking a row in the sidebar's Usage section offers Clear reading (Clear all Antigravity readings on Antigravity's), which drops a reading you know is wrong, such as after switching accounts, until a newer one is seen; a reading that leaves the sidebar before its reset says when in its tooltip (#18431, #18432)
+- Close all N sits beside Resume all N on agent panes a restart left held, closing every held pane in the view after one confirm; `Cmd+Z` (`Ctrl+Z` on Windows and Linux) brings them back in one step (#18413)
+
+**Assistant**
+
+- A standing preference told to an Assistant ("UI work goes to Antigravity") reaches its later sessions whichever agent runs them: a project Assistant keeps it for its project, the global Assistant for every project, outside the repository and every agent's own config. Settings › Daintree Assistant › Kept preferences lists them to edit or remove; they never grant a permission, and a session already running keeps the list it started with (#18417)
+- When the coordinating global session (Claude Code or Codex) stops on a usage limit, Daintree warns and offers Hand to Session N, or moves coordination and its workers to the next running session by itself with Settings › Daintree Assistant › Global sessions › "When the coordinator hits a usage limit" set to Hand over; coordination is never handed back automatically (#18525)
+- Reopening a stopped project Assistant names the paused conversation, with its title, agent and when it was last active, and offers Resume conversation or Start new conversation, where it said only "Your last assistant session is paused" (#18405)
+- The global Assistant can close agent panes a restart left held with no process behind them, which were refused `RESOURCE_NOT_OWNED`; it always asks you first, saying why each pane is held and what was last seen in it. `creationHeldBy` in `terminal.list` and `terminal.getStatus` tells Assistants which Assistant holds each pane (#18412, #18411)
+- A message from one global session to another that is mid-turn can be held for its next prompt with `whenBusy: "queue"` on `terminal.sendCommand` (1 to 60 minutes) instead of being refused `ASSISTANT_BUSY`; the sender can check it with `terminal.getStatus` or withdraw it with `terminal.cancelQueuedSend` (#18519)
+- Right-clicking in the Daintree Assistant's terminal opens a menu with Copy, Copy clean text, Paste, Redraw, Clear conversation and Copy terminal ID, plus Reset terminal modes on a project Assistant, so a garbled screen can be fixed without restarting the conversation (#18455)
+
+**Remote Hosts**
+
+- One GitHub token on the computer you work from, GitHub Enterprise Server included, covers the projects you work on across every connected Remote Host and is never sent to them; a host's own sign-in is used only for projects no connected computer is working in. Both machines must run this version (#18526)
+
+**Canopy**
+
+- Canopy's docked global Assistant follows whichever session is coordinating instead of always showing session 1, with tabs to switch when more than one is open; a session you pick stays until it closes (#18482)
+- When the global Assistant is refused closing finished agents on this machine, such as Pi workers it didn't launch, it can hand them to you with `host.reviewTrash`: Canopy's Trash review opens on just those agents with none ticked, each with Go to terminal, and one that is working, asking something or holding typed text can't be ticked (#18496)
+
+**Worktrees and files**
+
+- The main worktree's card carries its project's name and emoji instead of its folder name while it's on `main`, `master`, `develop` or `dev`, and Move to worktree, the agent button's worktree menu and the worktree overview name it the same way (#18535)
+
+**Settings**
+
+- Searching settings for github or gitlab (or jira, once its plugin is turned on) leads with that provider's Code forge tab, and its sections, such as the personal access token and GitHub Enterprise Server, are results of their own (#18501)
+
+**MCP Server**
+
+- `assistant.list`, `terminal.getStatus`, `terminal.waitUntilIdle`, `terminal.waitUntilIdleBatch` and `host.list` with `includeAgents` report `usageLimitObservedAt` when an agent or global session was seen stopping on a usage limit, where it read as an ordinary `waiting` or `working` agent (#18524)
+- Every close result marks each closed process `waitable`, so a caller knows which ids `terminal.waitForExit` takes instead of having a whole batch refused over a pane it didn't launch (#18492)
+- `host.list` takes `sampleLocalLoad` with `hostId: "local"` for a one-off CPU and memory reading of this machine, where `load` was null with no saved hosts; not on Windows (#18490)
+
+**Plugins**
+
+- Plugins can tell who sent each terminal its input: with the new `terminal:input-provenance` capability, `host.onDidReceiveTerminalInput` reports each submit, paste or keystroke as from a person, an Assistant, a plugin, Daintree or unknown, never the text, and with `agent:read` marks an Enter that landed on an approval dialog. `onDidChangeFocusedPanel` listeners get `{ initial, observedAt }` as a second argument, to place a focus change before or after an input (#18531, #18541, #18539)
+- Plugin agents can pass settings to their CLI as environment variables with `contributes.agents[].env`, so a secret no longer has to ride a command line that anything listing processes can read (#18457)
+- A plugin that contributes Pi as an agent can hand it Daintree's MCP servers at launch with the `pi-mcp-extension` `launchMcp` format, leaving `~/.pi/agent` untouched, and have its blank editor read as `empty` instead of `unknown` with `inputLine: { "reader": "pi-editor" }` (#18456, #18491)
+- Project plugins can call `host.agents.snapshot()`, which lists the project's agents with a `coverage` of `complete`, `partial` or `unavailable`, so an empty project can be told from one Daintree couldn't fully see (#18488)
+- A plugin agent can declare that a launch mode takes no first prompt (`{ "supported": false }` in `initialPromptForm`), and a launch or recipe step that gives it one is refused before a terminal opens (#18540)
+
+**Memory and stability**
+
+- Restarting to update while agents are working offers Update When Agents Finish, which leaves them running and installs the update once no agent is working or waiting for permission and no other machine is attached; the menu reads Update Waiting for Agents… meanwhile, and clicking it lets you restart now or cancel. Not offered for deb, rpm and pacman installs, whose update needs an administrator password (#18428)
+
+**Other**
+
+- The project switcher puts the current project's group first and opens with the project you used last selected, so `Cmd+Alt+P` (`Ctrl+Alt+P` on Windows and Linux) then Enter goes back to it. Needs attention lists only projects whose agents are asking for something, no longer ones with unread finished agents, and opening New scratch workspace… no longer scrolls a long list to an unrelated project (#18439, #18424)
+
+### Bug Fixes
+
+**Assistant**
+
+- Codex project and global Assistants start on Codex CLI 0.175 and later, where they exited at launch with `unknown configuration field mcp_servers.*.transport` (#18477)
+- Antigravity project and global Assistants get Daintree's tools again: Antigravity CLI 1.5.30 drops every tool whose name contains a dot, so they started with none. Those sessions see the names with `_` in place of `.`; every other client keeps the dotted ids (#18481)
+- An Assistant that checks in only every half hour or so no longer gets `404 Session not found` for a whole turn: its connection to Daintree's MCP server has no idle timeout, while API-key clients keep the 30-minute one (#18529)
+
+**Terminals and agents**
+
+- Agent terminals no longer come back garbled, mostly near the bottom, after switching worktree or project: each switch resized the pane in the middle of its agent's output (#18495, #18498)
+- Redraw fixes a garbled terminal instead of repainting the same garble: it rebuilds the screen from Daintree's own copy, asks full-screen agents on macOS and Linux to draw their frame again, and flashes the pane to show it ran; rows already in scrollback stay as they are (#18459)
+- A Claude Code pane showing "Waiting for API response · will retry in 28m" reads as working instead of waiting at its prompt, a Claude Code permission request with an expiry countdown reads as waiting for approval instead of working until the clock runs out, and a Codex pane no longer keeps refusing messages as waiting for approval after a selector such as the Approaching rate limits prompt closes (#18523, #18527, #18503)
+- Kiro CLI 3.x starts and resumes with Skip all on or a model set in a preset or recipe, where it rejected those options (#18479)
+- Opening an OpenCode pane on OpenCode 2, which Daintree can't launch interactively yet, says so with the version found and how to go back to 1.x, instead of printing help and exiting; `opencode run` launches are unaffected (#18489)
+- Starting Open Interpreter when the `interpreter` command found is the old Python one no longer runs it with flags it rejects: the pane and the agent's Settings page name the version found and the install command. Recipes and restarted or resumed panes aren't checked (#18486)
+- Prompt history records messages sent to a fleet from the composer, with the text each agent got, and picks up prompts sent from other windows such as Canopy without a reload (#18427)
+
+**MCP Server**
+
+- After an agent CLI is installed, every open project reports it, where one could go on saying it was missing. `agent.listAvailable` says when it was checked (`checkedAt`), takes `recheck: true` for a fresh check, and marks an agent it couldn't check `unconfirmed` instead of giving a verdict (#18493)
+- A wait for an agent's reply no longer ends with `...` as its summary when the agent, such as Pi, prints an ellipsis-only `DAINTREE-DONE` marker while still working (#18518)
+- `host.status` reads a selection of workers without the project's Assistant in it, which failed as `policy_rejected`; a project that can't answer in time now reports `expired` (#18480)
+
+**Worktrees and files**
+
+- With a deleted worktree still selected, new terminals, agents, browsers, dev previews and Browse files open in the main worktree (or the first live one), and the row says so beforehand; panels used to start in the project root and vanish when the deleted row was cleaned up, and Browse files failed with "No folder resolved for this workspace" (#18438)
+- A project that is still cloning, or whose clone failed or was stopped, shows only the clone view, without a sidebar beside it saying "Couldn't load worktrees" and a Retry that couldn't work (#18534)
+
+**Code forge**
+
+- A github.com token that stops working is noticed on the first request GitHub rejects instead of at the next start, window focus or wake: Settings › Code forge › GitHub says "GitHub rejected the token" where it kept a check and "Token saved", and the Notification Center gets one row instead of one per open project (#18506, #18507)
+
+**Plugins**
+
+- Agent and MCP server launchers bundled in a `.dntr` are executable after install on macOS and Linux, where the agent was found but blocked with `EACCES`; plugins already installed need a reinstall or update (#18478)
+- `agent.launch` refuses two combinations that misfired on plugin agents before anything starts: flags that would land after a prompt form's `--` and be read as part of the prompt, and `--continue` beside the session id Daintree assigns a new Pi pane, which made Pi exit (#18483, #18520)
+- Agents added by plugins show their own icon in the Canopy window instead of a generic terminal glyph, and windows on a Remote Host's project no longer lose that project's plugin icons and toolbar buttons when the host refreshes them (#18434, #18435)
+
+**Memory and stability**
+
+- Long warnings no longer crowd the screen: deleting several worktrees that still hold submodule commits raises one warning with a button that copies every recovery folder, several agent CLIs installed twice raise one counted notice, and database backup, Decisions storage and failed update check warnings are a sentence or two, with the full text in the Notification Center (#18443, #18444, #18445)
+
+**Other**
+
+- The Decisions inbox shows a link's address beside its words, as plain text with look-alike domains spelled out, so a question such as "Review this run" says which run (#18487)
+
 ## [0.54.0] - 2026-12-09
 
 Projects no window shows stop feeding terminal output to their cached views in every resource profile, cutting those views' CPU from 6-11% of a core to 0.2%, and switching back paints every pane in 5 ms instead of 138 ms. Three global Assistant sessions can run at once, more of what agents stop on reaches the Assistant above them unasked, Host mode gets one toolbar button that can disconnect a machine, the host menu reconnects down hosts in one go, the global Assistant takes dictation, and Antigravity works properly as an agent and as an Assistant.
