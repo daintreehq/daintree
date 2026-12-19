@@ -338,6 +338,15 @@ test.describe.serial("Panels: Forge stats pill lifecycle", () => {
       // Empty list so the rate-limit empty-state (not a data row) is the surface.
       await stubListIssues(ctx!.app, []);
 
+      // An earlier test's rows can still be cached, and a list fetched in the last
+      // 10s is reopened without a refetch unless the count has moved off it. Open
+      // only once the 0 has landed, or those rows stay up and the list never empties.
+      await expect(window.locator(SEL.github.statPillIssues)).toHaveAttribute(
+        "aria-label",
+        /^0 open issues/,
+        { timeout: T_MEDIUM }
+      );
+
       // Let the dropdown complete its initial (empty) fetch first. `fetchData`
       // skips entirely while a block is active and never flips `loading` off, so
       // blocking before the first fetch would strand the skeleton. Open, let it
