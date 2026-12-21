@@ -1590,7 +1590,7 @@ Named multi-terminal launch layouts a plugin ships. A contributed recipe is regi
 | `panelId` | for `plugin-panel` | One of **this plugin's own** `contributes.panels` ids (`recipe_panel_unknown` otherwise). |
 | `panelArgs` | no | For `plugin-panel`: handed to the view as `initialArgs`, or as `openRequest` to a panel the step reuses. At most 8 KB of JSON; refused for a PTY-backed panel (`recipe_panel_args_pty`). |
 | `args` | no | Extra CLI flags for an agent terminal, as one string. At most 4096 characters. |
-| `env` | no | Environment variables for the spawned terminal. |
+| `env` | no | Environment variables for the spawned terminal. On a `terminal` or agent step, a value can name one of your settings with `${settings:settingId}` — see [Passing a setting to a recipe's terminal](#passing-a-setting-to-a-recipes-terminal) below. |
 | `exitBehavior` | no | `keep` \| `trash` \| `remove`. |
 
 **No capability required.** Recipes are declarative content, like [Skills](#skills--shipped) — a capability in an unsandboxed runtime would be a label rather than a gate. Disclosure happens where it can actually inform a decision instead: the sideload install confirmation lists every contributed recipe by name, which is why terminals are declared inline rather than pointing at a shipped JSON file (the installer reads the manifest without extracting the archive).
@@ -1601,7 +1601,7 @@ Named multi-terminal launch layouts a plugin ships. A contributed recipe is regi
 
 **Referencing your own agent.** A recipe terminal may name an agent id from the same plugin's `contributes.agents`. Ownership is resolved against the live registry, not the manifest: if another plugin already claimed that agent id, the terminal is dropped rather than silently launching someone else's agent.
 
-**Opening your panel beside an agent.** A `plugin-panel` step opens one of your panels the way `panel.openPluginPanel` does: reusing an open one, in the recipe's worktree, or in the dock for a `scope: "project"` panel. Fields that belong to another kind of step are refused on it rather than ignored (`recipe_panel_step_fields`). Panel steps, plugin variables, system prompts and `requiresAgentTools` only work in your own recipe, so **Save to repo** and **Duplicate** refuse a recipe that uses them rather than copying a recipe that quietly does less.
+**Opening your panel beside an agent.** A `plugin-panel` step opens one of your panels the way `panel.openPluginPanel` does: reusing an open one, in the recipe's worktree, or in the dock for a `scope: "project"` panel. Fields that belong to another kind of step are refused on it rather than ignored (`recipe_panel_step_fields`). Panel steps, plugin variables, system prompts, `requiresAgentTools` and `env` values that name your settings only work in your own recipe, so **Save to repo** and **Duplicate** refuse a recipe that uses them rather than copying a recipe that quietly does less.
 
 ```json
 {
@@ -1619,6 +1619,35 @@ Named multi-terminal launch layouts a plugin ships. A contributed recipe is regi
   ]
 }
 ```
+
+<a id="passing-a-setting-to-a-recipes-terminal"></a>**Passing a setting to a recipe's terminal.** An `env` value on a `terminal` or agent step can carry `${settings:settingId}`, so a recipe can start any agent, a built-in one included, on a key the person saved in your plugin's settings:
+
+```json
+{
+  "contributes": {
+    "recipes": [
+      {
+        "id": "acme-claude",
+        "name": "Claude on Acme",
+        "terminals": [
+          {
+            "type": "claude",
+            "env": {
+              "ANTHROPIC_BASE_URL": "https://api.acme.example/anthropic",
+              "ANTHROPIC_AUTH_TOKEN": "${settings:apiKey}"
+            }
+          }
+        ]
+      }
+    ],
+    "settings": [{ "id": "apiKey", "type": "secret", "label": "API key" }]
+  }
+}
+```
+
+The reference is what Daintree keeps in the recipe, the panel and its saved layout. The value is read from your plugin's **user-scope** setting each time the terminal is launched or restarted, and reaches only that terminal's environment. An unset setting refuses the launch, as it does in an agent's `env`, and the same limits on a resolved value apply. The setting must be one the manifest declares (`settings_token_unknown`, `settings_token_malformed`), the name can't be one an agent's `env` refuses (`recipe_setting_env_name`), and a `dev-preview` step can't carry a reference (`recipe_setting_env_dev_preview`). The step's whole `env` is saved with the panel, so beside a reference every name must be unique ignoring case and not `PATH` or a library path, and every value at most 4096 characters without `;`, `|`, `$(` or a backtick (`recipe_setting_env_unsaved`). An escaped `\${settings:…}` is literal text.
+
+Restarting, duplicating or restoring the panel resolves the reference again, against the recipe as it is then. If an update changed that step's `env`, or the plugin is off, the launch is refused and the person runs the recipe again. Switching the panel to another preset or account leaves the recipe's `env` behind, and so does resuming the conversation from session history. In a recipe that isn't a plugin's, `${settings:…}` is only text: nothing resolves it.
 
 **Running your own recipe.** Your plugin can offer to run one of its own recipes with values for its variables through [`host.runRecipe`](./host-api.md#runrecipe--offer-to-run-one-of-your-recipes) — "Open in agent" from your own panel, for example. Nothing starts until the user confirms a dialog showing every step resolved, final prompt and system prompt included. A recipe whose agent steps set `args` or `env` can't be run this way, since a plugin never chooses how an agent runs. A launch the user starts from the recipe list leaves a variable with no value empty, as a host variable with no value is.
 

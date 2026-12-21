@@ -5,6 +5,7 @@ import {
 } from "../config/agentRegistry.js";
 import { hasShellMetachar } from "./shellEscape.js";
 import { isAccountId } from "./agentAccountId.js";
+import { isSafeAgentEnvEntry } from "./agentEnvEntry.js";
 import { isPresetHexColor } from "./presetColor.js";
 import { isInferenceEndpointLink } from "../config/inferenceEndpoints.js";
 import {
@@ -38,15 +39,8 @@ export function sanitizeAgentEnv(
     return undefined;
   }
   for (const [key, rawValue] of entries) {
-    if (typeof rawValue !== "string") continue;
-    const value = rawValue;
-    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
-    if (value.includes("$(") || value.includes("`") || value.includes(";") || value.includes("|"))
-      continue;
-    if (value.length > 10000) continue;
-    if (["PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"].includes(key.toUpperCase()))
-      continue;
-    sanitized[key] = value;
+    if (typeof rawValue !== "string" || !isSafeAgentEnvEntry(key, rawValue)) continue;
+    sanitized[key] = rawValue;
   }
   return Object.keys(sanitized).length > 0 ? sanitized : undefined;
 }

@@ -77,6 +77,7 @@ import type { AgentCliDetail } from "@shared/types/ipc";
 import type { TerminalSpawnSource, AddPanelFocusPolicy } from "@shared/types/panel";
 import { isInRepoRecipeId, safeRecipeFilename } from "@shared/utils/recipeFilename";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
+import { envHasSettingReference } from "@shared/utils/pluginSettingReference";
 import {
   hydrateInRepoRecipeUsage,
   mergeRecipes,
@@ -664,7 +665,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     // prompt (#13797); a copy carrying one would launch less than it shows.
     if (recipeTerminalsUsePluginOnlyFeatures(terminals)) {
       throw new Error(
-        "This recipe opens a plugin's panels or sets a system prompt, which only work in the plugin's own recipe."
+        "This recipe opens a plugin's panels, sets a system prompt or names a plugin's settings, which only work in the plugin's own recipe."
       );
     }
 
@@ -1461,6 +1462,15 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     const ptySpawnCount = spawnIndices.filter(
       (index) => recipe.terminals[index]?.type !== "dev-preview"
     ).length;
+    // Where main resolves a plugin step's references to its plugin's settings
+    // (#18546). Only a recipe out of the plugin registry names one: in any
+    // other, a reference is text its file wrote.
+    const settingsRecipe = ({ env }: RecipeTerminal) =>
+      isPluginRecipe(recipe) && env !== undefined && envHasSettingReference(env)
+        ? {
+            settingsRecipe: { recipeId: recipe.id, envNames: Object.keys(env) },
+          }
+        : {};
     const requestedSpawnBatch = options?.spawnBatch;
     const launchCliDetails = new Map<string, Promise<AgentCliDetail | undefined>>();
     // Read once per run, by prompted steps for agents this view hasn't
@@ -1709,6 +1719,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               agentPresetColor: preset?.color,
               ...(assignedSessionId && { agentSessionId: assignedSessionId }),
               env: finalEnv,
+              ...settingsRecipe(terminal),
               exitBehavior: terminal.exitBehavior,
               ...(firstPrompt && { launchPrompt: firstPrompt }),
               ...(handbackCode !== undefined &&
@@ -1735,6 +1746,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             command: terminal.command?.trim() || "",
             worktreeId: worktreeId,
             env: terminal.env,
+            ...settingsRecipe(terminal),
             exitBehavior: terminal.exitBehavior,
             spawnedBy,
             focusPolicy,

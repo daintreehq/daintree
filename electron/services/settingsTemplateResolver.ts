@@ -1,3 +1,5 @@
+import { SETTING_REFERENCE_RE } from "../../shared/utils/pluginSettingReference.js";
+
 /**
  * Minimal settings read surface consumed by the template resolver. This is a
  * structural subset of the full `host.settings` `SettingsApi` (shared/types/
@@ -22,14 +24,6 @@ export class SettingTemplateError extends Error {
   }
 }
 
-// The id grammar mirrors what a declared setting `id` can actually contain:
-// the manifest schema (electron/schemas/plugin.ts) accepts any non-empty string,
-// and the author CLI matches `[^}]+` (packages/daintree-plugin validate). Matching
-// the same run of non-`}` characters here keeps the three in lockstep — a valid id
-// like `linear-api-token` shows in the UI AND substitutes, instead of silently
-// passing through unresolved. `${settings:}` still fails to match (empty id).
-const SETTINGS_TEMPLATE_RE = /(?<!\\)\$\{settings:([^}]+)\}/g;
-
 /**
  * Lower-level `${settings:<id>}` substitution: each unique id is resolved once
  * via `resolve`, then a single global pass replaces every occurrence. The
@@ -46,7 +40,7 @@ export async function substituteSettingsTemplates(
   text: string,
   resolve: (settingId: string) => Promise<string>
 ): Promise<string> {
-  const matches = [...text.matchAll(SETTINGS_TEMPLATE_RE)];
+  const matches = [...text.matchAll(SETTING_REFERENCE_RE)];
   if (matches.length === 0) return text;
 
   const uniqueIds = [...new Set(matches.map((match) => match[1]))];
@@ -60,7 +54,7 @@ export async function substituteSettingsTemplates(
   // Every matched id was resolved above, so `get` always hits — the `?? ""`
   // fallback is unreachable defense for an id the regex matched but the map
   // somehow missed.
-  return text.replace(SETTINGS_TEMPLATE_RE, (_match, id) => resolved.get(id) ?? "");
+  return text.replace(SETTING_REFERENCE_RE, (_match, id) => resolved.get(id) ?? "");
 }
 
 /**

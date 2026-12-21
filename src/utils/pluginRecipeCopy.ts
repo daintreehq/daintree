@@ -1,15 +1,20 @@
 import { pluginManifestIdFromInstanceKey } from "@shared/types/plugin";
 import { isPluginRecipe, type RecipeTerminal, type TerminalRecipe } from "@shared/types/project";
+import { envHasSettingReference } from "@shared/utils/pluginSettingReference";
 
 /**
  * Whether these steps use a step or field that only works inside a plugin's
- * own recipe (#13797): a panel step, or a system prompt.
+ * own recipe (#13797): a panel step, a system prompt, or an env that names the
+ * plugin's settings (#18546), which nothing resolves in anyone else's recipe.
  */
 export function recipeTerminalsUsePluginOnlyFeatures(
   terminals: readonly RecipeTerminal[]
 ): boolean {
   return terminals.some(
-    (terminal) => terminal.type === "plugin-panel" || terminal.systemPrompt !== undefined
+    (terminal) =>
+      terminal.type === "plugin-panel" ||
+      terminal.systemPrompt !== undefined ||
+      envHasSettingReference(terminal.env)
   );
 }
 
@@ -32,7 +37,7 @@ export function pluginOnlyCopyRefusal(recipe: TerminalRecipe): string {
   const owner = isPluginRecipe(recipe)
     ? `the ${pluginManifestIdFromInstanceKey(recipe.origin.pluginId)} plugin`
     : "a plugin";
-  return `"${recipe.name}" opens ${owner}'s panels, uses its variables or needs its agent tools, which only work in the plugin's own recipe, so it can't be copied.`;
+  return `"${recipe.name}" opens ${owner}'s panels, uses its variables or settings, or needs its agent tools, which only work in the plugin's own recipe, so it can't be copied.`;
 }
 
 /**
@@ -47,7 +52,9 @@ export function importedRecipeUsesPluginOnlyFeatures(raw: unknown): boolean {
   return terminals.some(
     (terminal) =>
       isRecord(terminal) &&
-      (terminal.type === "plugin-panel" || terminal.systemPrompt !== undefined)
+      (terminal.type === "plugin-panel" ||
+        terminal.systemPrompt !== undefined ||
+        (isRecord(terminal.env) && envHasSettingReference(terminal.env)))
   );
 }
 

@@ -112,6 +112,7 @@ import {
   type AgentRuntimeSettingsResolution,
 } from "@/utils/agentRuntimeSettings";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
+import { carriedRecipeEnv } from "@shared/utils/pluginSettingReference";
 import {
   conversationStoreFor,
   readConversationStore,
@@ -1251,6 +1252,7 @@ export const createRestartActions = (
       });
 
       const restartTitle = titleAtSpawn(get, id, currentTerminal);
+      const recipeEnv = isDemotedAgent ? undefined : carriedRecipeEnv(currentTerminal);
       await terminalClient.spawn({
         id,
         projectId: capturedWorkspaceId,
@@ -1269,11 +1271,13 @@ export const createRestartActions = (
         restore: false,
         // A forced resume reopens a conversation filed under the profile the
         // pane launched with — a redirected CODEX_HOME — so its captured launch
-        // layer rides on top, exactly as a restore replays it (#10922).
+        // layer rides on top, exactly as a restore replays it (#10922). So does
+        // a plugin recipe's env that names its settings (#18546).
         env:
-          forcedResume && currentTerminal.env
+          (forcedResume || recipeEnv) && currentTerminal.env
             ? { ...restartEnv, ...currentTerminal.env }
             : restartEnv,
+        settingsRecipe: recipeEnv?.settingsRecipe,
         agentLaunchFlags: isAgent ? nextAgentLaunchFlags : undefined,
         agentModelId: isAgent ? currentTerminal.agentModelId : undefined,
         // The pane is still the scheduled run's after a restart (#15977).
@@ -2093,6 +2097,7 @@ async function respawnAgentOnPreset(
     conversationCwd: terminal.conversationCwd,
     conversationStore: terminal.conversationStore,
     env: terminal.env,
+    settingsRecipe: terminal.settingsRecipe,
     agentAccountId: terminal.agentAccountId,
   };
   // Set only when a switch retitled the pane, so a failure can put back the
@@ -2398,6 +2403,9 @@ async function respawnAgentOnPreset(
         // env (#10922). Left as it was, a relaunch would bring the pane back
         // on the preset it just moved off, or the account.
         env: sanitizeAgentEnv(launchEnv),
+        // That env is the preset's own now, so a reference in it is the
+        // plugin recipe's no longer (#18546).
+        settingsRecipe: undefined,
         agentAccountId: nextAccountId,
         agentLaunchFlags: nextLaunchFlags,
         agentModelId: terminal.agentModelId,

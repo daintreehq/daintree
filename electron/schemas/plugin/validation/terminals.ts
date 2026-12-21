@@ -6,6 +6,13 @@ import {
   checkTerminalLinkPathPrefix,
   checkTerminalLinkPattern,
 } from "../../../../shared/utils/pluginTerminalLinks.js";
+import { hasSettingReference } from "../../../../shared/utils/pluginSettingReference.js";
+import { isSafeAgentEnvEntry } from "../../../../shared/utils/agentEnvEntry.js";
+import {
+  AGENT_ENV_NAME_PATTERN,
+  isReservedAgentEnvName,
+  MAX_AGENT_ENV_VALUE_LENGTH,
+} from "../agents.js";
 import type { ManifestValidationContext } from "./context.js";
 import { PANEL_MENU_ACTION_ID } from "../actions.js";
 import type { ParsedPluginManifest } from "../manifestShape.js";
@@ -155,6 +162,51 @@ export function validateRecipes(manifest: ParsedPluginManifest, ctx: z.Refinemen
           message: `Recipe "${recipe.id}" step ${stepIndex + 1} sets systemPrompt on a "${step.type}" step — only an agent step has a system prompt.`,
           params: { errorCode: "recipe_system_prompt_not_agent" },
         });
+      }
+      const stepEnv = Object.entries(step.env ?? {});
+      const namesSetting = stepEnv.some(([, value]) => hasSettingReference(value));
+      const foldedNames = new Set<string>();
+      for (const [name, value] of stepEnv) {
+        // A panel step's env is refused above.
+        if (isPanel || !namesSetting) continue;
+        if (step.type === "dev-preview") {
+          if (!hasSettingReference(value)) continue;
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "env", name],
+            message: `Recipe "${recipe.id}" step ${stepIndex + 1} sets ${name} from a setting on a dev-preview step — only a terminal or agent step's env can carry \${settings:…}.`,
+            params: { errorCode: "recipe_setting_env_dev_preview" },
+          });
+          continue;
+        }
+        if (
+          hasSettingReference(value) &&
+          (!AGENT_ENV_NAME_PATTERN.test(name) || isReservedAgentEnvName(name))
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "env", name],
+            message: `Recipe "${recipe.id}" step ${stepIndex + 1} can't set ${name} from a setting — the name must be letters, digits and '_', not starting with a digit, and not one a plugin agent's env can't use.`,
+            params: { errorCode: "recipe_setting_env_name" },
+          });
+          continue;
+        }
+        // The whole step has to come back unchanged for its settings to resolve
+        // again, and a saved panel drops what `sanitizeAgentEnv` would.
+        const folded = name.toUpperCase();
+        if (
+          foldedNames.has(folded) ||
+          value.length > MAX_AGENT_ENV_VALUE_LENGTH ||
+          !isSafeAgentEnvEntry(name, value)
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, "env", name],
+            message: `Recipe "${recipe.id}" step ${stepIndex + 1} can't set ${name} beside a \${settings:…} value — each name must be unique ignoring case and not PATH or a library path, and each value at most ${MAX_AGENT_ENV_VALUE_LENGTH} characters without ";", "|", "$(" or a backtick.`,
+            params: { errorCode: "recipe_setting_env_unsaved" },
+          });
+        }
+        foldedNames.add(folded);
       }
       for (const field of ["initialPrompt", "systemPrompt"] as const) {
         const text = step[field];

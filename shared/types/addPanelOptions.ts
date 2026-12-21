@@ -22,6 +22,7 @@ import type { AgentState, AgentId, ApprovalKind, WaitingReason } from "./agent.j
 import type { UpdateInstalledObservation } from "./ipc/agent.js";
 import type {
   ConversationStore,
+  SettingsRecipeRef,
   TerminalSpawnSource,
   AddPanelFocusPolicy,
   ScheduledRunRef,
@@ -208,6 +209,12 @@ export interface AddPanelOptionsBase {
    * the pane so a retry is held to the same requirement. Runtime only.
    */
   requiredPluginTools?: string[];
+  /**
+   * The plugin recipe step this pane's `env` came from, set only when that env names
+   * the plugin's settings with `${settings:…}` (#18546). Main resolves them
+   * against that recipe at every spawn, so `env` holds only the references.
+   */
+  settingsRecipe?: SettingsRecipeRef;
   /** Model ID selected at launch time for per-panel model selection */
   agentModelId?: string;
   /** Sticky "runtime agent ever detected" flag, rehydrated from backend during reconnect. */

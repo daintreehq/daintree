@@ -78,6 +78,9 @@ const PTY_FIELD_CLASSIFICATION = {
   // Captured launch env replayed on restore so a session keeps its provider
   // environment (#10922); sanitized on the serialize/restore boundary.
   env: true,
+  // The recipe `env`'s setting references resolve against (#18546), written
+  // only beside them.
+  settingsRecipe: true,
   isUsingFallback: true,
   fallbackChainIndex: true,
   agentState: true,
@@ -485,7 +488,14 @@ const terminalFixture: PtySerializeInput = {
   agentPresetColor: "#3366ff",
   agentAccountId: "company",
   originalPresetId: "primary-provider",
-  env: { ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic" },
+  env: {
+    ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
+    ANTHROPIC_AUTH_TOKEN: "${settings:apiKey}",
+  },
+  settingsRecipe: {
+    recipeId: "acme.plugin.provider",
+    envNames: ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"],
+  },
   isUsingFallback: true,
   fallbackChainIndex: 1,
   agentState: "idle",

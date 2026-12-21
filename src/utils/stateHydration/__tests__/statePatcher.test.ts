@@ -2956,6 +2956,34 @@ describe("buildArgsForRespawn — persisted launch env (#10922)", () => {
     expect(result.env).not.toHaveProperty("B");
   });
 
+  it.each([
+    ["beside the references it resolves", "${settings:apiKey}", { envNames: ["ACME_KEY"] }, true],
+    ["not beside an env without one", "literal", { envNames: ["ACME_KEY"] }, false],
+    ["not when the saved value is damaged", "${settings:apiKey}", { envNames: "ACME_KEY" }, false],
+  ])("restores a pane's settings recipe %s (#18546)", (_name, value, saved, kept) => {
+    getMergedPresetMock.mockReturnValue(undefined);
+    const settingsRecipe = { recipeId: "acme.provider", ...saved };
+    const result = buildArgsForRespawn(
+      {
+        id: "t1",
+        kind: "terminal",
+        agentId: "claude",
+        cwd: "/p",
+        location: "grid",
+        agentSessionId: "sess-1",
+        env: { ACME_KEY: value },
+        settingsRecipe,
+      },
+      "agent",
+      "/p",
+      { agents: { claude: {} } },
+      false,
+      undefined
+    );
+    expect(result.env).toEqual({ ACME_KEY: value });
+    expect(result.settingsRecipe).toEqual(kept ? settingsRecipe : undefined);
+  });
+
   it("replays the saved env even when the originating preset is now stale", () => {
     // The exact recipe/deleted-preset failure mode from the issue: no preset
     // resolves, so live re-resolution is empty, but the launch env survives.

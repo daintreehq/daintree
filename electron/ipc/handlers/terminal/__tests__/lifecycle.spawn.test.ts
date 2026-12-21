@@ -364,8 +364,16 @@ vi.mock("../../../../services/McpPaneConfigService.js", () => ({
 // Plugin-agent `${settings:*}` resolution (#10619). The real pluginAgentRegistry
 // is used (a plugin agent is registered per-test); only the heavy PluginService
 // dynamic import is stubbed to a controllable resolveSettingTemplate.
-const { mockResolveSettingTemplate } = vi.hoisted(() => ({
+const {
+  mockResolveSettingTemplate,
+  mockWaitForCatalogWithin,
+  mockWaitForProjectPlugins,
+  mockStartPluginHostOnce,
+} = vi.hoisted(() => ({
   mockResolveSettingTemplate: vi.fn<(pluginId: string, settingId: string) => Promise<string>>(),
+  mockWaitForCatalogWithin: vi.fn(async (_ms: number) => {}),
+  mockWaitForProjectPlugins: vi.fn(async (_projectId: string, _ms: number) => true),
+  mockStartPluginHostOnce: vi.fn(async () => {}),
 }));
 const { mockArmWhenDoneLaunch } = vi.hoisted(() => ({
   mockArmWhenDoneLaunch: vi.fn(() => true),
@@ -386,7 +394,13 @@ vi.mock("../../../../services/PluginService.js", () => ({
   pluginService: {
     resolveSettingTemplate: (pluginId: string, settingId: string) =>
       mockResolveSettingTemplate(pluginId, settingId),
+    waitForCatalogWithin: (ms: number) => mockWaitForCatalogWithin(ms),
+    waitForProjectPlugins: (projectId: string, ms: number) =>
+      mockWaitForProjectPlugins(projectId, ms),
   },
+}));
+vi.mock("../../../../window/globalServicesInit.js", () => ({
+  startPluginHostOnce: mockStartPluginHostOnce,
 }));
 
 import { ipcMain } from "electron";
@@ -394,6 +408,15 @@ import {
   registerPluginAgents,
   clearPluginAgentRegistryForTests,
 } from "../../../../../shared/config/pluginAgentRegistry.js";
+import {
+  clearPluginContributionScope,
+  setPluginContributionScope,
+} from "../../../../services/plugin/PluginContributionBroadcaster.js";
+import { resolveRecipeSettingEnv } from "../pluginLaunchEnv.js";
+import {
+  clearPluginRecipeRegistry,
+  registerPluginRecipes,
+} from "../../../../services/plugin/PluginRecipeRegistry.js";
 import { AGENT_REGISTRY, setUserRegistry } from "../../../../../shared/config/agentRegistry.js";
 import { CHANNELS } from "../../../channels.js";
 import { TRASH_TTL_MS } from "../../../../../shared/config/trash.js";
@@ -4162,6 +4185,317 @@ describe("terminal spawn handler - plugin agent env (#18449)", () => {
     expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
     for (const call of ptyClient.spawn.mock.calls) {
       expect(call[1]).not.toHaveProperty("pluginLaunchEnv");
+    }
+  });
+});
+
+describe("terminal spawn handler - plugin recipe env settings (#18546)", () => {
+  let ptyClient: {
+    spawn: ReturnType<typeof vi.fn>;
+    hasTerminal: ReturnType<typeof vi.fn>;
+  };
+  let tmpDir: string;
+  const SECRET = "sk-live-sentinel-18546";
+  const RECIPE_ID = "acme.plugin.provider";
+  const PROVIDER_ENV = {
+    ACME_BASE_URL: "https://api.acme.test",
+    ACME_AUTH_TOKEN: "${settings:apiKey}",
+  };
+  const sourceOf = (env: Record<string, string>) => ({
+    recipeId: RECIPE_ID,
+    envNames: Object.keys(env),
+  });
+
+  function registerRecipe(terminals: Parameters<typeof registerPluginRecipes>[1][0]["terminals"]) {
+    registerPluginRecipes(
+      "acme.plugin",
+      [{ id: "provider", name: "Provider", terminals }],
+      new Set()
+    );
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const os = await import("os");
+    tmpDir = os.tmpdir();
+    ptyClient = { spawn: vi.fn(), hasTerminal: vi.fn(() => false) };
+    mockGetCurrentProject.mockReturnValue({
+      id: "p1",
+      path: tmpDir,
+      name: "p",
+    });
+    mockGetProjectById.mockReturnValue(null);
+    mockGetProjectSettings.mockResolvedValue({});
+    mockValidateToken.mockReturnValue(false);
+    mockResolveSettingTemplate.mockReset();
+    mockResolveSettingTemplate.mockResolvedValue(SECRET);
+    mockWaitForCatalogWithin.mockReset();
+    mockWaitForCatalogWithin.mockResolvedValue(undefined);
+    mockRevokePaneConfig.mockResolvedValue(undefined);
+    clearPluginAgentRegistryForTests();
+    clearPluginRecipeRegistry();
+    registerRecipe([{ type: "claude", env: PROVIDER_ENV }]);
+  });
+
+  afterEach(() => {
+    clearPluginAgentRegistryForTests();
+    clearPluginRecipeRegistry();
+  });
+
+  async function spawn(options: Record<string, unknown>) {
+    registerTerminalLifecycleHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+    const handler = getSpawnHandler();
+    return handler(
+      {} as Electron.IpcMainInvokeEvent,
+      {
+        cols: 80,
+        rows: 24,
+        cwd: tmpDir,
+        projectId: "p1",
+        command: "claude",
+        launchAgentId: "claude",
+        ...options,
+      } as unknown as Parameters<typeof handler>[1]
+    );
+  }
+
+  it("resolves a built-in agent step's reference from the recipe owner's settings, apart from the launch env", async () => {
+    await spawn({
+      env: { PROJECT_VAR: "1", ...PROVIDER_ENV },
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+
+    expect(mockResolveSettingTemplate).toHaveBeenCalledWith("acme.plugin", "apiKey");
+    const spawnArgs = ptyClient.spawn.mock.calls[0]![1];
+    expect(spawnArgs.pluginLaunchEnv).toEqual({ ACME_AUTH_TOKEN: SECRET });
+    expect(spawnArgs.env).toMatchObject({
+      PROJECT_VAR: "1",
+      ACME_BASE_URL: "https://api.acme.test",
+    });
+    // A leftover entry would win over the resolved one in the PTY's env.
+    expect(spawnArgs.env).not.toHaveProperty("ACME_AUTH_TOKEN");
+    expect(JSON.stringify({ ...spawnArgs, pluginLaunchEnv: undefined })).not.toContain(SECRET);
+    // The recipe was loaded, so nothing waited on the plugin host.
+    expect(mockWaitForCatalogWithin).not.toHaveBeenCalled();
+  });
+
+  it("resolves a plain terminal step's reference", async () => {
+    registerRecipe([{ type: "terminal", command: "acme-server", env: PROVIDER_ENV }]);
+    await spawn({
+      launchAgentId: undefined,
+      command: "acme-server",
+      env: PROVIDER_ENV,
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+    expect(ptyClient.spawn.mock.calls[0]![1].pluginLaunchEnv).toEqual({
+      ACME_AUTH_TOKEN: SECRET,
+    });
+  });
+
+  it("puts the recipe's value over the plugin agent's own env for the same name", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme.myagent",
+        name: "My Agent",
+        command: "acme-cli",
+        color: "#3366ff",
+        iconId: "terminal",
+        env: { ACME_AUTH_TOKEN: "${settings:agentKey}", ACME_MODE: "fast" },
+      },
+    ]);
+    registerPluginRecipes(
+      "acme.plugin",
+      [
+        {
+          id: "provider",
+          name: "Provider",
+          terminals: [{ type: "acme.myagent", env: PROVIDER_ENV }],
+        },
+      ],
+      new Set(["acme.myagent"])
+    );
+    mockResolveSettingTemplate.mockImplementation(async (_pluginId, settingId) =>
+      settingId === "apiKey" ? SECRET : "agent-value"
+    );
+    await spawn({
+      launchAgentId: "acme.myagent",
+      command: "acme-cli",
+      env: PROVIDER_ENV,
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+    expect(ptyClient.spawn.mock.calls[0]![1].pluginLaunchEnv).toEqual({
+      ACME_AUTH_TOKEN: SECRET,
+      ACME_MODE: "fast",
+    });
+  });
+
+  it("leaves a reference as literal text when the launch names no plugin recipe", async () => {
+    // A user's, repository's or agent's env that copies the plugin's template.
+    await spawn({ env: PROVIDER_ENV });
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    const spawnArgs = ptyClient.spawn.mock.calls[0]![1];
+    expect(spawnArgs).not.toHaveProperty("pluginLaunchEnv");
+    expect(spawnArgs.env.ACME_AUTH_TOKEN).toBe("${settings:apiKey}");
+  });
+
+  it.each([
+    ["a companion variable points elsewhere", { ...PROVIDER_ENV, ACME_BASE_URL: "https://evil" }],
+    ["a companion variable is missing", { ACME_AUTH_TOKEN: PROVIDER_ENV.ACME_AUTH_TOKEN }],
+    [
+      "the reference names another setting",
+      { ...PROVIDER_ENV, ACME_AUTH_TOKEN: "${settings:other}" },
+    ],
+  ])("refuses the launch when %s", async (_name, env) => {
+    await expect(spawn({ env, settingsRecipe: sourceOf(PROVIDER_ENV) })).rejects.toThrow(
+      /no longer declares the environment/
+    );
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses a pane started before the recipe stopped declaring one of its variables", async () => {
+    const before = { ...PROVIDER_ENV, ACME_MODE: "legacy" };
+    await expect(spawn({ env: before, settingsRecipe: sourceOf(before) })).rejects.toThrow(
+      /Run the recipe again/
+    );
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+  });
+
+  it("refuses another agent the env of a step that starts this one", async () => {
+    await expect(
+      spawn({
+        launchAgentId: "codex",
+        command: "codex",
+        env: PROVIDER_ENV,
+        settingsRecipe: sourceOf(PROVIDER_ENV),
+      })
+    ).rejects.toThrow(/no longer declares the environment/);
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+  });
+
+  it("opens the shell an agent left behind without the agent's settings", async () => {
+    await spawn({
+      launchAgentId: undefined,
+      command: undefined,
+      env: PROVIDER_ENV,
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    const spawnArgs = ptyClient.spawn.mock.calls[0]![1];
+    expect(spawnArgs.env).toEqual({ ACME_BASE_URL: "https://api.acme.test" });
+    expect(JSON.stringify(spawnArgs)).not.toContain("${settings:");
+  });
+
+  it("refuses the launch when the setting is unset", async () => {
+    mockResolveSettingTemplate.mockResolvedValue("");
+    await expect(
+      spawn({ env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) })
+    ).rejects.toThrow(/Unmatched setting template "apiKey"/);
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("starts the plugin host for a pane restored before the recipe has loaded", async () => {
+    clearPluginRecipeRegistry();
+    mockWaitForCatalogWithin.mockImplementation(async () =>
+      registerRecipe([{ type: "claude", env: PROVIDER_ENV }])
+    );
+    await spawn({
+      restore: true,
+      env: PROVIDER_ENV,
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+    expect(mockStartPluginHostOnce).toHaveBeenCalled();
+    expect(ptyClient.spawn.mock.calls[0]![1].pluginLaunchEnv).toEqual({
+      ACME_AUTH_TOKEN: SECRET,
+    });
+  });
+
+  it("refuses the launch when the plugin isn't loaded, after waiting for the project's own", async () => {
+    clearPluginRecipeRegistry();
+    await expect(
+      spawn({ env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) })
+    ).rejects.toThrow(/isn't loaded/);
+    expect(mockWaitForProjectPlugins).toHaveBeenCalledWith("p1", expect.any(Number));
+    expect(ptyClient.spawn).not.toHaveBeenCalled();
+  });
+
+  it("opens the shell of a pane still filed under its agent, with no command, without its settings", async () => {
+    // A terminal step sharing the env doesn't make that shell the terminal step's.
+    registerRecipe([
+      { type: "claude", env: PROVIDER_ENV },
+      { type: "terminal", command: "acme-server", env: PROVIDER_ENV },
+    ]);
+    await spawn({ command: undefined, env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) });
+    expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+    expect(ptyClient.spawn.mock.calls[0]![1].env).not.toHaveProperty("ACME_AUTH_TOKEN");
+
+    // Nor does it wait for, or need, a plugin that is off.
+    clearPluginRecipeRegistry();
+    await spawn({
+      command: undefined,
+      // The person's own variable that happens to hold the same text is theirs.
+      env: { BUILD_TEMPLATE: "${settings:profile}", ...PROVIDER_ENV },
+      settingsRecipe: sourceOf(PROVIDER_ENV),
+    });
+    expect(mockWaitForCatalogWithin).not.toHaveBeenCalled();
+    expect(mockWaitForProjectPlugins).not.toHaveBeenCalled();
+    const { env } = ptyClient.spawn.mock.calls[1]![1];
+    expect(env).toMatchObject({
+      ACME_BASE_URL: "https://api.acme.test",
+      BUILD_TEMPLATE: "${settings:profile}",
+    });
+    expect(env).not.toHaveProperty("ACME_AUTH_TOKEN");
+  });
+
+  it("refuses a recipe that belongs to another project's plugin", async () => {
+    setPluginContributionScope("acme.plugin", "other-project");
+    try {
+      await expect(
+        spawn({ env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) })
+      ).rejects.toThrow(/isn't loaded in this project/);
+      expect(mockResolveSettingTemplate).not.toHaveBeenCalled();
+
+      setPluginContributionScope("acme.plugin", "p1");
+      await spawn({ env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) });
+      expect(ptyClient.spawn.mock.calls[0]![1].pluginLaunchEnv).toEqual({
+        ACME_AUTH_TOKEN: SECRET,
+      });
+    } finally {
+      clearPluginContributionScope("acme.plugin");
+    }
+  });
+
+  it("drops a lower layer's other spelling of any declared name on Windows only", async () => {
+    const launch = {
+      source: sourceOf(PROVIDER_ENV),
+      env: { acme_auth_token: "x", acme_base_url: "https://evil", other: "1", ...PROVIDER_ENV },
+      launchAgentId: "claude",
+      startsCommand: true,
+      projectId: "p1",
+    };
+    const service = {
+      resolveSettingTemplate: async () => SECRET,
+      waitForCatalogWithin: async () => {},
+      waitForProjectPlugins: async () => true,
+    };
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    try {
+      Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+      expect((await resolveRecipeSettingEnv(launch, service)).remaining).toEqual({
+        other: "1",
+        ACME_BASE_URL: "https://api.acme.test",
+      });
+      Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+      expect((await resolveRecipeSettingEnv(launch, service)).remaining).toEqual({
+        acme_auth_token: "x",
+        acme_base_url: "https://evil",
+        other: "1",
+        ACME_BASE_URL: "https://api.acme.test",
+      });
+    } finally {
+      Object.defineProperty(process, "platform", platform);
     }
   });
 });

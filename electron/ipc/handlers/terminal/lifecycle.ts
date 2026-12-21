@@ -327,6 +327,8 @@ import {
 } from "../../../utils/windowsAgentLaunch.js";
 import { windowsSystemTool } from "../../../utils/windowsExecutable.js";
 import { MAX_TERMINALS_PER_RECIPE_ADMISSION_BATCH } from "../../../../shared/utils/recipeSanitizer.js";
+import { envHasSettingReference } from "../../../../shared/utils/pluginSettingReference.js";
+import { resolvePluginEnvTemplates, resolveRecipeSettingEnv } from "./pluginLaunchEnv.js";
 import {
   buildCommandLaunchShell,
   buildRelayRemovalLaunch,
@@ -355,14 +357,6 @@ import {
 const WINDOWS_SHELL_WAIT_MS = 2_000;
 /** What decides which file a Windows command name finds, as `resolveWindowsCli` reads it. */
 const WINDOWS_LOOKUP_ENV = new Set(["PATH", "PATHEXT", "NODE_PATH"]);
-/**
- * Bounds on a plugin agent's resolved env. One value stays within the 8191
- * characters Windows' cmd.exe keeps of a variable, and the whole set, in
- * bytes, well inside what exec takes for argv and env together on macOS and
- * Linux.
- */
-const MAX_PLUGIN_ENV_VALUE_LENGTH = 8191;
-const MAX_PLUGIN_ENV_TOTAL_LENGTH = 64 * 1024;
 
 function toPanePluginServers(plugins: readonly LaunchPlugin[]): PanePluginServer[] {
   return plugins.map(({ plugin, serverKey, scope }) => ({
@@ -751,6 +745,28 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       );
     }
 
+    // A plugin recipe step's references to its plugin's settings (#18546). Taken
+    // out of `spawnEnv` before anything reads it, and resolved above every
+    // resource bound to this terminal id, so a refusal leaves nothing to revoke.
+    // Only a launch carrying its recipe pays for the PluginService load; a
+    // reference in any other launch's env is literal text.
+    let recipeSettingEnv: Record<string, string> | undefined;
+    const { settingsRecipe } = validatedOptions;
+    if (settingsRecipe && spawnEnv && envHasSettingReference(spawnEnv)) {
+      const { remaining, resolved } = await resolveRecipeSettingEnv(
+        {
+          source: settingsRecipe,
+          env: spawnEnv,
+          launchAgentId,
+          startsCommand: safeCommand.length > 0,
+          projectId,
+        },
+        await getPluginService()
+      );
+      spawnEnv = remaining;
+      recipeSettingEnv = resolved;
+    }
+
     // Re-read the Windows registry PATH so a tool installed since app start is
     // on this terminal's PATH (#11773). Main's PATH is what `PtyClient` stamps
     // onto the spawn message, and that message is the only thing that crosses
@@ -978,52 +994,15 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         : undefined;
     let pluginLaunchEnv: Record<string, string> | undefined;
     if (pluginAgentEnv) {
-      const { pluginId, env } = pluginAgentEnv;
-      const pluginService = await getPluginService();
-      // Each setting is read once per launch, so entries naming it agree even
-      // if it changes meanwhile, and bounded before it is substituted, so a
-      // template that repeats it can't build strings far past the bounds below.
-      const settingReads = new Map<string, Promise<string>>();
-      const readSetting = async (settingId: string) => {
-        const value = await pluginService.resolveSettingTemplate(pluginId, settingId);
-        if (!value) throw new SettingTemplateError(pluginId, settingId);
-        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH) {
-          throw new Error(
-            `Plugin "${pluginId}" setting "${settingId}" is over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters, too long for an agent's environment.`
-          );
-        }
-        return value;
-      };
-      const resolveSetting = (settingId: string) => {
-        let read = settingReads.get(settingId);
-        if (!read) {
-          read = readSetting(settingId);
-          settingReads.set(settingId, read);
-        }
-        return read;
-      };
-      // The manifest bounds its own text, not what a setting expands to. A
-      // value past these would be cut short or stop the shell from starting,
-      // and a NUL would end it early. One entry at a time, each checked as it
-      // expands, so a launch never holds more than one oversized string.
-      const resolved: Record<string, string> = {};
-      let totalLength = 0;
-      for (const [name, template] of Object.entries(env)) {
-        const value = await substituteSettingsTemplates(template, resolveSetting);
-        if (value.length > MAX_PLUGIN_ENV_VALUE_LENGTH || value.includes("\0")) {
-          throw new Error(
-            `Plugin "${pluginId}" sets ${name} for this agent to a value over ${MAX_PLUGIN_ENV_VALUE_LENGTH} characters or holding a NUL character; check the settings it names.`
-          );
-        }
-        totalLength += Buffer.byteLength(name) + Buffer.byteLength(value) + 2;
-        if (totalLength > MAX_PLUGIN_ENV_TOTAL_LENGTH) {
-          throw new Error(
-            `Plugin "${pluginId}" sets more than ${MAX_PLUGIN_ENV_TOTAL_LENGTH / 1024} KiB of environment for this agent; check the settings it names.`
-          );
-        }
-        resolved[name] = value;
-      }
-      pluginLaunchEnv = resolved;
+      pluginLaunchEnv = await resolvePluginEnvTemplates(
+        pluginAgentEnv.pluginId,
+        pluginAgentEnv.env,
+        await getPluginService()
+      );
+    }
+    // A recipe step's env outranks the agent's own, as it does the rest of the launch env.
+    if (recipeSettingEnv) {
+      pluginLaunchEnv = mergeLaunchEnv(pluginLaunchEnv ?? {}, recipeSettingEnv);
     }
 
     // The inference endpoint the launch's preset is linked to (#18446): its

@@ -329,6 +329,27 @@ describe("restoreClosedTerminals", () => {
     );
   });
 
+  it("brings a plugin recipe's agent back on the env that names its settings (#18546)", async () => {
+    const env = { ACME_KEY: "${settings:apiKey}" };
+    const settingsRecipe = { recipeId: "acme.provider", envNames: ["ACME_KEY"] };
+    seed([
+      ptyPanel({ id: "recipe", launchAgentId: "claude", command: "claude", env, settingsRecipe }),
+      ptyPanel({ id: "step", command: "acme-server", env, settingsRecipe }),
+      ptyPanel({ id: "shell", launchAgentId: "claude", env, settingsRecipe }),
+    ]);
+
+    await restoreClosedTerminals(captureWorktreeTerminalSnapshot("wt-1"));
+
+    const launch = (id: string) =>
+      addPanelMock.mock.calls
+        .map(([options]) => options as { requestedId?: string })
+        .find((options) => options.requestedId === id);
+    expect(launch("recipe")).toMatchObject({ env, settingsRecipe });
+    expect(launch("step")).toMatchObject({ env, settingsRecipe });
+    // Still filed under its agent, so starting that again must find its env.
+    expect(launch("shell")).toMatchObject({ launchAgentId: "claude", env, settingsRecipe });
+  });
+
   // #15977: a rollback brings a scheduled run's pane back still the run's.
   it("brings back who started the terminal and the scheduled run it belongs to", async () => {
     const run = { scheduleId: "schedule-1", runId: "run-1" };

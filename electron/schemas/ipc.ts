@@ -472,6 +472,14 @@ export const TerminalSpawnOptionsSchema = z.object({
   // its plugin tools (#14096).
   requiredPluginTools: z.array(z.string().min(1).max(512)).max(32).optional(),
   allowMissingPluginTools: z.boolean().optional(),
+  // Listed or zod strips it, and an agent gets a plugin recipe's `${settings:…}`
+  // as literal text where its credential should be (#18546).
+  settingsRecipe: z
+    .object({
+      recipeId: z.string().min(1).max(512),
+      envNames: z.array(z.string()),
+    })
+    .optional(),
 });
 
 export const TerminalResizePayloadSchema = z.object({

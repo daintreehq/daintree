@@ -2,6 +2,7 @@ import type { AgentId, AgentState } from "./agent.js";
 import type { BrowserHistory } from "./browser.js";
 import type {
   ConversationStore,
+  SettingsRecipeRef,
   PanelKind,
   PanelLocation,
   PanelTitleMode,
@@ -400,6 +401,8 @@ export interface PanelSnapshot {
    * resolve (#10922). Sanitized via `sanitizeAgentEnv` on write and read.
    */
   env?: Record<string, string>;
+  /** The plugin recipe step whose setting references `env` holds (#18546), only beside them. */
+  settingsRecipe?: SettingsRecipeRef;
   /** Model ID selected at launch time for per-panel model selection */
   agentModelId?: string;
   /**

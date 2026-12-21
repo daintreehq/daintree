@@ -1,4 +1,5 @@
 import { sanitizeAgentEnv } from "./agentPresets.js";
+import { envHasSettingReference } from "./pluginSettingReference.js";
 import { readSpawnProvenance } from "./scheduledRunProvenance.js";
 import { conversationStoreFor } from "./conversationStore.js";
 import { stripAssignedSessionIdArgs } from "../types/agentSettings.js";
@@ -29,6 +30,7 @@ export type PtySnapshotSource = Pick<
   | "agentLaunchFlags"
   | "callerLaunchFlags"
   | "env"
+  | "settingsRecipe"
   | "agentModelId"
   | "spawnedBy"
   | "scheduledRun"
@@ -93,6 +95,8 @@ export function serializePtyPanel(t: PtySnapshotSource): Partial<PanelSnapshot> 
     ...(t.agentLaunchFlags?.length &&
       t.callerLaunchFlags?.length && { callerLaunchFlags: t.callerLaunchFlags }),
     ...(env && { env }),
+    // Only beside the references it resolves (#18546).
+    ...(t.settingsRecipe && envHasSettingReference(env) && { settingsRecipe: t.settingsRecipe }),
     ...(t.agentModelId && { agentModelId: t.agentModelId }),
     // Written as a pair or not at all (#15977).
     ...readSpawnProvenance(t.spawnedBy, t.scheduledRun),

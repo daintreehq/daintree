@@ -80,6 +80,7 @@ vi.mock("../../../store/slices/panelRegistry/persistence", async () => {
 });
 
 const { usePanelStore } = await import("@/store/panelStore");
+const { useRecipeStore } = await import("@/store/recipeStore");
 const { FindCodexSessionAction } = await import("../FindCodexSessionAction");
 const { _resetSelectorCacheForTests } = await import("@/store/slices/panelRegistry/selectors");
 
@@ -276,6 +277,50 @@ describe("FindCodexSessionAction", () => {
       agentModelId: "o3",
     });
   });
+
+  it.each([
+    ["with its own step", "codex", [], true],
+    ["with a Codex step on the same env", "claude", ["claude", "codex"], true],
+    ["without another agent's step", "claude", ["claude"], false],
+    ["without a Codex step on another env", "claude", ["claude", "codex-other"], false],
+  ])(
+    "reopens a plugin recipe pane's session %s (#18546)",
+    async (_n, launchAgentId, steps, kept) => {
+      findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
+      const env = { ACME_URL: "https://api.acme.test", ACME_KEY: "${settings:apiKey}" };
+      const settingsRecipe = { recipeId: "acme.provider", envNames: Object.keys(env) };
+      const runtimeIdentity = {
+        kind: "agent",
+        id: "codex",
+        iconId: "codex",
+        agentId: "codex",
+      } as const;
+      useRecipeStore.setState({
+        pluginRecipes: [
+          {
+            id: "acme.provider",
+            name: "Provider",
+            createdAt: 0,
+            terminals: steps.map((type) =>
+              type === "codex-other"
+                ? { type: "codex", env: { ...env, ACME_URL: "https://other.test" } }
+                : { type, env }
+            ),
+          },
+        ],
+      });
+      seed(panel("t-1", { launchAgentId, runtimeIdentity, env, settingsRecipe }));
+
+      render(<FindCodexSessionAction panelId="t-1" />);
+      fireEvent.click(screen.getByRole("button", { name: "Find session" }));
+      fireEvent.click(await screen.findByText("pick me"));
+
+      await waitFor(() => expect(addPanel).toHaveBeenCalledOnce());
+      const options = addPanel.mock.calls[0]?.[0];
+      expect(options?.env).toEqual(env);
+      expect(options?.settingsRecipe).toEqual(kept ? settingsRecipe : undefined);
+    }
+  );
 
   it("carries the fallback-chain state, so a fallback preset isn't presented as the original", async () => {
     findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));

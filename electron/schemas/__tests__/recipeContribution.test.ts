@@ -205,3 +205,110 @@ describe("plugin panels, variables and agent tools in recipes (#13797)", () => {
     );
   });
 });
+
+describe("setting references in recipe env (#18546)", () => {
+  const settings = [{ id: "apiKey", type: "secret", label: "API key" }];
+  const issuesFor = (step: Record<string, unknown>) => {
+    const result = parseManifest({
+      settings,
+      recipes: [recipe(1, { terminals: [step] })],
+    });
+    if (result.success) return [];
+    return result.error.issues.map((issue) => ({
+      code: (issue as { params?: { errorCode?: string } }).params?.errorCode,
+      path: issue.path.join("."),
+    }));
+  };
+
+  it("accepts a declared setting in an agent step's and a terminal step's env", () => {
+    for (const type of ["claude", "terminal"]) {
+      expect(
+        issuesFor({
+          type,
+          env: {
+            ACME_BASE_URL: "https://api.acme.test",
+            ACME_KEY: "Bearer ${settings:apiKey}",
+          },
+        })
+      ).toEqual([]);
+    }
+  });
+
+  it("refuses an undeclared and a malformed reference where it stands", () => {
+    expect(
+      issuesFor({
+        type: "claude",
+        env: { A: "${settings:nope}", B: "${settings:foo/bar}" },
+      })
+    ).toEqual([
+      {
+        code: "settings_token_unknown",
+        path: "contributes.recipes.0.terminals.0.env.A",
+      },
+      {
+        code: "settings_token_malformed",
+        path: "contributes.recipes.0.terminals.0.env.B",
+      },
+    ]);
+  });
+
+  it("refuses a reference on a dev-preview step, whose env never reaches the launch", () => {
+    expect(
+      issuesFor({
+        type: "dev-preview",
+        devCommand: "x",
+        env: { A: "${settings:apiKey}" },
+      })
+    ).toEqual([
+      {
+        code: "recipe_setting_env_dev_preview",
+        path: "contributes.recipes.0.terminals.0.env.A",
+      },
+    ]);
+  });
+
+  it.each(["PATH", "Claude_Config_Dir", "DAINTREE_MCP_TOKEN", "1BAD", "WITH SPACE"])(
+    "refuses to set %s from a setting, while a literal stays allowed",
+    (name) => {
+      expect(issuesFor({ type: "claude", env: { [name]: "${settings:apiKey}" } })).toEqual([
+        {
+          code: "recipe_setting_env_name",
+          path: `contributes.recipes.0.terminals.0.env.${name}`,
+        },
+      ]);
+      expect(issuesFor({ type: "claude", env: { [name]: "literal" } })).toEqual([]);
+    }
+  );
+
+  it.each([
+    ["PATH", "/opt/acme/bin"],
+    ["ACME_OPTIONS", "a;b"],
+    ["ACME_OPTIONS", "x".repeat(4097)],
+    ["acme_key", "another spelling"],
+  ])("refuses %s=%.12s beside a reference, which a saved panel would lose", (name, value) => {
+    expect(
+      issuesFor({ type: "claude", env: { ACME_KEY: "${settings:apiKey}", [name]: value } })
+    ).toEqual([
+      {
+        code: "recipe_setting_env_unsaved",
+        path: `contributes.recipes.0.terminals.0.env.${name}`,
+      },
+    ]);
+    expect(issuesFor({ type: "claude", env: { [name]: value } })).toEqual([]);
+  });
+
+  it("refuses a reference template past the length a launch expands", () => {
+    expect(
+      issuesFor({ type: "claude", env: { ACME_KEY: "${settings:apiKey}".repeat(300) } })
+    ).toEqual([
+      {
+        code: "recipe_setting_env_unsaved",
+        path: "contributes.recipes.0.terminals.0.env.ACME_KEY",
+      },
+    ]);
+  });
+
+  it("leaves an escaped reference as text", () => {
+    expect(issuesFor({ type: "claude", env: { PATH_HINT: "\\${settings:nope}" } })).toEqual([]);
+  });
+});
