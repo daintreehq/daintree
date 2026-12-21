@@ -227,7 +227,7 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
           command,
           color: "#3366ff",
           iconId: "terminal",
-          presets: [{ id: "fast", name: "Fast", env: { MODEL: model } }],
+          presets: [{ id: "fast", name: "Fast", env: { MODEL: model }, args: ["--model", model] }],
         },
       ]);
     register("acme-old", "old");
@@ -250,7 +250,7 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
       });
       expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
         env: { MODEL: "new" },
-        command: expect.stringContaining("acme-new"),
+        command: expect.stringMatching(/acme-new.*--model new/),
       });
     } finally {
       clearPluginAgentRegistryForTests();

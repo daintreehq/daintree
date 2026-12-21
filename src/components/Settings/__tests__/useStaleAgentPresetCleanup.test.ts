@@ -94,11 +94,20 @@ describe("useStaleAgentPresetCleanup (#15025)", () => {
     render("acme-agent");
     expect(updateAgent).not.toHaveBeenCalled();
 
-    // Loaded again without the preset, the pick really is gone.
-    registerPluginAgents("acme.plugin", [
-      { id: "acme-agent", name: "Acme", command: "acme", color: "#3366ff", iconId: "terminal" },
-    ]);
+    const agent = {
+      id: "acme-agent",
+      name: "Acme",
+      command: "acme",
+      color: "#3366ff",
+      iconId: "terminal",
+    };
     try {
+      registerPluginAgents("acme.plugin", [{ ...agent, presets: [{ id: "fast", name: "Fast" }] }]);
+      render("acme-agent");
+      expect(updateAgent).not.toHaveBeenCalled();
+
+      // Loaded again without the preset, the pick really is gone.
+      registerPluginAgents("acme.plugin", [agent]);
       render("acme-agent");
       await vi.waitFor(() => expect(onSettingsChange).toHaveBeenCalledOnce());
       expect(updateAgent).toHaveBeenCalledExactlyOnceWith("acme-agent", { presetId: undefined });

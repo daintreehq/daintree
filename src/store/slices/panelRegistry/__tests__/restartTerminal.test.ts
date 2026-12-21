@@ -1,6 +1,10 @@
 import { beforeAll, describe, it, expect, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { isPtyPanel, type PtyPanelData } from "@shared/types/panel";
 import { getAgentDisplayTitle } from "@shared/config/agentRegistry";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 
 const mockSpawn = vi.fn().mockResolvedValue({ id: "test-1" });
 const mockKill = vi.fn().mockResolvedValue(undefined);
@@ -1904,14 +1908,53 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
       env: { ACME_MODE: "fast" },
     };
     usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    const { agentSettingsClient } = await import("@/clients");
+    vi.mocked(agentSettingsClient.get).mockResolvedValue({
+      agents: { "unloaded-agent": { globalEnv: { ACME_MODE: "agent", KEEP: "1" } } },
+    } as never);
 
     await usePanelStore.getState().restartTerminal("test-1");
 
     expect(mockSpawn.mock.calls[0]![0]).toMatchObject({
       agentPresetId: "fast",
-      env: { ACME_MODE: "fast" },
+      env: { ACME_MODE: "fast", KEEP: "1" },
       agentLaunchFlags: ["--provider", "fast"],
     });
+  });
+
+  it("captures the environment a restart ran a shipped preset with (#18545)", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme-agent",
+        name: "Acme",
+        command: "acme",
+        color: "#3366ff",
+        iconId: "terminal",
+        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "updated" } }],
+      },
+    ]);
+    getMergedPresetMock.mockReturnValue({
+      id: "fast",
+      name: "Fast",
+      env: { ACME_MODE: "updated" },
+    });
+    const active = {
+      ...agentPanelBase,
+      launchAgentId: "acme-agent",
+      agentState: "working" as const,
+      agentPresetId: "fast",
+      env: { ACME_MODE: "launched" },
+    };
+    usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    try {
+      await usePanelStore.getState().restartTerminal("test-1");
+      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ ACME_MODE: "updated" });
+      expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({
+        env: { ACME_MODE: "updated" },
+      });
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
   });
 
   it("carries it across a preset fallback hop", async () => {

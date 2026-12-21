@@ -5499,7 +5499,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         agents: { mini: { presetId: "fast" } },
       });
       getAgentsMock.mockResolvedValue({
-        mini: { ...agent("mini"), ...shipped },
+        mini: { ...agent("mini"), command: "mini-cli", args: ["--provider", "acme"], ...shipped },
       });
       const launched = async () => {
         addTerminalMock.mockClear();
@@ -5511,6 +5511,8 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       expect(unmirrored).toMatchObject({
         agentPresetId: "fast",
         env: { ACME_MODE: "fast" },
+        // Built from the agent's whole declaration, not only its preset.
+        command: expect.stringMatching(/^mini-cli .*--provider acme/),
       });
 
       getAgentsMock.mockClear();

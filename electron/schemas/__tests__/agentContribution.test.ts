@@ -1394,6 +1394,11 @@ describe("an agent contribution's presets (#18545)", () => {
     ["a description past 200 characters", { description: "x".repeat(201) }],
     ["an id past 100 characters", { id: "x".repeat(101) }],
     ["21 args", { args: Array(21).fill("a") }],
+    ["an arg past 256 characters", { args: ["x".repeat(257)] }],
+    [
+      "more than 64 KiB of env once encoded",
+      { env: Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`A${i}`, "€".repeat(4096)])) },
+    ],
     [
       "more than 64 KiB of env",
       {
@@ -1446,7 +1451,9 @@ describe("an agent contribution's presets (#18545)", () => {
     expect(paths({ presets: [{ ...FAST, args: ["--approval", "never"] }] })).toEqual([at]);
     expect(paths({ args: ["--approval"], presets: [{ ...FAST, args: ["never"] }] })).toEqual([at]);
     expect(
-      paths({ presets: [FAST, { ...FAST, id: "second", args: ["--approval", "never"] }] })
+      paths({
+        presets: [FAST, { ...FAST, id: "second", args: ["--model", "x", "--approval", "never"] }],
+      })
     ).toEqual(["contributes.agents.0.presets.1.args"]);
     expect(paths({ presets: [{ ...FAST, args: ["--approval", "ask"] }] })).toEqual([]);
   });

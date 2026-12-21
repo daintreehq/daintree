@@ -14,7 +14,7 @@ import {
   stripAssignedSessionIdArgs,
   stripConversationSelectorArgs,
 } from "@shared/types";
-import { getAgentConfig, isRegisteredAgent } from "@/config/agents";
+import { getAgentConfig, isRegisteredAgent, sanitizeAgentEnv } from "@/config/agents";
 import { agentSettingsClient, systemClient } from "@/clients";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
@@ -218,7 +218,9 @@ async function resolveCommandForPanel(panel: PanelInstance): Promise<ResolvedCom
     commandNamesSession(panel.command, panel.agentSessionId);
   return {
     command: isPtyPanel(panel) && !holdsSourceSession ? panel.command : undefined,
-    env: undefined,
+    // The source's command is replayed, preset arguments and all, so its
+    // environment goes with it (#18545).
+    env: isPtyPanel(panel) && panel.agentPresetId ? sanitizeAgentEnv(panel.env) : undefined,
     agentLaunchFlags: isPtyPanel(panel) ? panel.agentLaunchFlags : undefined,
     callerLaunchFlags: isPtyPanel(panel) ? panel.callerLaunchFlags : undefined,
     preset: undefined,

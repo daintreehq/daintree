@@ -287,7 +287,12 @@ describe("pluginCapability consent bridge — routing (#11708)", () => {
       });
       await expect(settled).resolves.toBeUndefined();
       expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([
-        expect.objectContaining({ presetId: "zai", presetName: "Z.ai", scopeKey: "global" }),
+        expect.objectContaining({
+          presetId: "zai",
+          presetName: "Z.ai",
+          source,
+          scopeKey: "global",
+        }),
       ]);
       await handleRevokePresetGrant({
         pluginId: "acme.x",

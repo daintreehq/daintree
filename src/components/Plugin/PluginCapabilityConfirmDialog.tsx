@@ -313,7 +313,12 @@ function DetailList({ heading, rows }: { heading: string; rows: DetailRow[] }) {
         {rows.map((row) => (
           <div key={row.label} className="grid grid-cols-[9rem_1fr] gap-2 text-xs">
             <dt className="text-text-secondary">{row.label}</dt>
-            <dd className={cn("min-w-0 break-words text-text-primary", row.mono && "font-mono")}>
+            <dd
+              className={cn(
+                "min-w-0 break-words text-text-primary",
+                row.mono && "whitespace-pre-wrap font-mono"
+              )}
+            >
               {row.value}
             </dd>
           </div>

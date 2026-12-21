@@ -57,7 +57,7 @@ beforeEach(() => {
 
 describe("useScheduleLaunchOptions", () => {
   it("follows a plugin's presets as it loads and unloads, credited to it (#18545)", () => {
-    const { result } = renderHook(() => useScheduleLaunchOptions("acme-agent", null));
+    const { result } = renderHook(() => useScheduleLaunchOptions("acme-agent", "other"));
     expect(result.current.presets).toEqual([]);
     act(() =>
       registerPluginAgents(
@@ -78,6 +78,8 @@ describe("useScheduleLaunchOptions", () => {
     );
     expect(result.current.presets.map((p) => p.id)).toEqual(["other"]);
     expect(result.current.shipped?.label).toBe("From Acme");
+    expect(result.current.presetStatus).toBe("found");
+    expect(result.current.preset?.name).toBe("Other");
     act(() => unregisterPluginAgents("acme.plugin"));
     expect(result.current.presets).toEqual([]);
   });

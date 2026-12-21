@@ -804,20 +804,23 @@ describe("AgentButton preset UX", () => {
       try {
         mockMergedPresetsFn = () => [{ id: "fast", name: "Fast" }];
         mockSettings = settingsWith({});
-        // One the merge drops, sharing the id: the shipped preset still shows once.
-        mockProjectPresetsByAgent = { "acme-agent": [{ id: "fast", name: "" }] };
-        const { queryAllByTestId } = render(
-          <AgentButton
-            type={"acme-agent" as BuiltInAgentId}
-            availability={"ready" as unknown as CliAvailability[string]}
-          />
-        );
-        expect(queryAllByTestId("preset-menu-label").map((el) => el.textContent)).toEqual([
-          "From Acme",
-        ]);
-        expect(
-          queryAllByTestId("preset-item").filter((el) => el.textContent?.includes("Fast"))
-        ).toHaveLength(1);
+        // Alone, then beside a stored project preset the merge drops, sharing its id.
+        for (const project of [[], [{ id: "fast", name: "" }]]) {
+          mockProjectPresetsByAgent = { "acme-agent": project };
+          const { queryAllByTestId, unmount } = render(
+            <AgentButton
+              type={"acme-agent" as BuiltInAgentId}
+              availability={"ready" as unknown as CliAvailability[string]}
+            />
+          );
+          expect(queryAllByTestId("preset-menu-label").map((el) => el.textContent)).toEqual([
+            "From Acme",
+          ]);
+          expect(
+            queryAllByTestId("preset-item").filter((el) => el.textContent?.includes("Fast"))
+          ).toHaveLength(1);
+          unmount();
+        }
       } finally {
         mockProjectPresetsByAgent = {};
         clearPluginAgentRegistryForTests();

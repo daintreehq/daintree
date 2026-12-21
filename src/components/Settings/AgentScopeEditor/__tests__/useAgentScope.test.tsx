@@ -375,6 +375,7 @@ describe("useAgentScope — presets a plugin ships (#18545)", () => {
 
     act(() => load(["fast"]));
     expect(result.current.scopeKind).toBe("shipped");
+    expect(result.current.isEditableScope).toBe(false);
     expect(result.current.shippedPresets?.pluginName).toBe("Acme");
 
     act(() => load(["fast", "deep"]));

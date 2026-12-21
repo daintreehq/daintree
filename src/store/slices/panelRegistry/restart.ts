@@ -54,7 +54,11 @@ import {
   sanitizeAgentEnv,
   type AgentPreset,
 } from "@/config/agents";
-import { getAgentDisplayTitle, type AgentModelConfig } from "@shared/config/agentRegistry";
+import {
+  getAgentDisplayTitle,
+  getEffectiveAgentConfig,
+  type AgentModelConfig,
+} from "@shared/config/agentRegistry";
 import { loadModelTitleCatalog } from "@shared/utils/agentModelTitle";
 import { agentCapabilitiesClient } from "@/clients/agentCapabilitiesClient";
 import { agentPresetTitle } from "@shared/utils/agentLaunchPlan";
@@ -746,6 +750,12 @@ export const createRestartActions = (
     const runtimeEnv = presetUnavailable
       ? { ...runtimeForEnv.settings.env, ...sanitizeAgentEnv(currentTerminal.env) }
       : runtimeForEnv?.settings.env;
+    // What this restart runs on is what a later one replays if the plugin is
+    // gone by then, and an update may have changed the preset since the launch.
+    const refreshesCapturedEnv =
+      !!effectiveAgentId &&
+      !!runtimeForEnv?.settings.preset &&
+      getEffectiveAgentConfig(effectiveAgentId)?.presetsPluginName !== undefined;
     if (runtimeForEnv?.settings.presetWasStale && effectiveAgentId) {
       nextAgentLaunchFlags = buildAgentLaunchFlagsForRuntimeSettings(
         runtimeForEnv.settings.effectiveEntry,
@@ -1168,6 +1178,10 @@ export const createRestartActions = (
           // Clear the stored agent command on demotion so a subsequent
           // restart falls through to the default shell.
           command: isDemotedAgent ? undefined : durableCommand,
+          ...(isAgent &&
+            refreshesCapturedEnv && {
+              env: sanitizeAgentEnv(keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal)),
+            }),
           agentLaunchFlags: isAgent ? nextAgentLaunchFlags : t.agentLaunchFlags,
           agentModelId: isAgent ? currentTerminal.agentModelId : t.agentModelId,
           // Only the ownership the split trusted: a tail it rejected must not

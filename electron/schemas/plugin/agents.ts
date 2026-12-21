@@ -847,7 +847,11 @@ export const AgentPresetContributionSchema = z
     )
       .refine(
         (env) =>
-          Buffer.byteLength(Object.entries(env).flat().join(""), "utf8") <= PRESET_ENV_MAX_BYTES,
+          Object.entries(env).reduce(
+            (total, [name, value]) =>
+              total + Buffer.byteLength(name) + Buffer.byteLength(value) + 2,
+            0
+          ) <= PRESET_ENV_MAX_BYTES,
         { message: "A preset's env can't hold more than 64 KiB in all" }
       )
       .optional(),

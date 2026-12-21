@@ -122,6 +122,12 @@ describe("PresetSelector", () => {
     ]);
     fireEvent.click(getByTestId("preset-option-shipped-fast"));
     expect(onChange).toHaveBeenCalledWith("fast");
+
+    const listbox = container.querySelector('[role="listbox"]')!;
+    for (const key of ["Home", "ArrowDown", "ArrowDown", "Enter"]) {
+      fireEvent.keyDown(listbox, { key });
+    }
+    expect(onChange).toHaveBeenLastCalledWith("deep");
   });
 
   it("selecting a custom preset invokes onChange with its id", () => {
