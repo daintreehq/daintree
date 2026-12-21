@@ -5,6 +5,7 @@ import { runValidate } from "./commands/validate.js";
 import { runPackage } from "./commands/package.js";
 import { runInstall } from "./commands/install.js";
 import { runUninstall } from "./commands/uninstall.js";
+import { runAgentSettingsGet, runAgentSettingsPatch } from "./commands/agentSettings.js";
 import { runDev } from "./commands/dev.js";
 import { runDoctor } from "./commands/doctor.js";
 import { formatLintReport, runLint } from "./commands/lint.js";
@@ -191,6 +192,35 @@ program
   .action(async (opts: { skipBuild?: boolean; metrics?: boolean }) => {
     try {
       await runDev({ skipBuild: opts.skipBuild, metrics: opts.metrics });
+    } catch (err) {
+      fail((err as Error).message);
+    }
+  });
+
+const agentSettings = program
+  .command("agent-settings")
+  .description("Read or change an agent's user presets and env vars in the running Daintree");
+
+agentSettings
+  .command("get")
+  .argument("<agentId>", "agent id, such as claude, codex or one a plugin contributes")
+  .description("Print the agent's user presets and env var names as JSON; values are never shown")
+  .action(async (agentId: string) => {
+    try {
+      console.log(JSON.stringify(await runAgentSettingsGet(agentId), null, 2));
+    } catch (err) {
+      fail((err as Error).message);
+    }
+  });
+
+agentSettings
+  .command("patch")
+  .argument("<agentId>", "agent id, such as claude, codex or one a plugin contributes")
+  .description("Add or update user presets by id, and set or remove env vars, without a restart")
+  .requiredOption("--file <path>", "JSON patch with customPresets, globalEnv or both; - for stdin")
+  .action(async (agentId: string, opts: { file: string }) => {
+    try {
+      console.log(JSON.stringify(await runAgentSettingsPatch(agentId, opts), null, 2));
     } catch (err) {
       fail((err as Error).message);
     }

@@ -11,11 +11,22 @@ import {
   writeCliControlFile,
   removeCliControlFile,
 } from "../../shared/utils/cliSocketPath.js";
+import {
+  AgentSettingsGetParamsSchema,
+  AgentSettingsPatchParamsSchema,
+  applyAgentSettingsPatch,
+  assertKnownAgent,
+  describeAgentEntry,
+  type AgentSettingsGetParams,
+  type AgentSettingsPatchParams,
+} from "./plugin/cliAgentSettings.js";
+import type { CliAgentSettings } from "../../shared/types/pluginCli.js";
 import type { PluginInstallExpectation, PluginInstallOptions } from "../../shared/types/plugin.js";
 
 /**
  * Local control socket that lets the `daintree-plugin` CLI drive a running
- * Daintree instance for `install` / `uninstall` (F32). The CLI connects over a
+ * Daintree instance for `install` / `uninstall` (F32), the dev loop, and a
+ * bounded slice of agent settings (#18547). The CLI connects over a
  * Unix domain socket (`~/.daintree/cli.sock`) or a Windows named pipe
  * (`\\.\pipe\daintree-cli-<random>`) and exchanges newline-delimited JSON frames:
  *
@@ -115,6 +126,10 @@ export interface PluginCliServerHandlers {
    * for an offline check to read.
    */
   projectStatus: (params: { projectRoot: string }) => Promise<unknown>;
+  /** One agent's user presets and launch env vars, by name and never by value (#18547). */
+  agentSettingsGet: (params: AgentSettingsGetParams) => Promise<CliAgentSettings>;
+  /** Change only those, live in every view, and answer with what the agent has now. */
+  agentSettingsPatch: (params: AgentSettingsPatchParams) => Promise<CliAgentSettings>;
 }
 
 /**
@@ -169,6 +184,13 @@ export interface PluginCliServer {
 // `daintree-plugin` CLI client resolve the control socket from a single source
 // of truth rather than two byte-for-byte copies that drift.
 export { getCliSocketPath };
+
+/** A refusal an author can read; Zod's message names fields and types, never values. */
+function parseParams<T>(schema: z.ZodType<T>, params: unknown): T {
+  const parsed = schema.safeParse(params ?? {});
+  if (!parsed.success) throw new Error(`Invalid parameters:\n${z.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
 
 /** True for filesystem-backed sockets (everything but Windows named pipes). */
 function isFileSocket(socketPath: string): boolean {
@@ -245,6 +267,10 @@ export function createPluginCliServer(config: PluginCliServerConfig): PluginCliS
         const p = ProjectStatusParamsSchema.parse(params ?? {});
         return handlers.projectStatus(p);
       }
+      case "plugin.agentSettings.get":
+        return handlers.agentSettingsGet(parseParams(AgentSettingsGetParamsSchema, params));
+      case "plugin.agentSettings.patch":
+        return handlers.agentSettingsPatch(parseParams(AgentSettingsPatchParamsSchema, params));
       default:
         throw new Error(`Unknown method: ${method}`);
     }
@@ -463,6 +489,22 @@ export async function startPluginCliServer(): Promise<void> {
           // can tell an author why a surface they declared isn't showing.
           surfaceRefusals: getProjectSurfaceRefusals(project.id),
         };
+      },
+      agentSettingsGet: async ({ agentId }) => {
+        const { store } = await import("../store.js");
+        assertKnownAgent(agentId);
+        return describeAgentEntry(agentId, store.get("agentSettings")?.agents?.[agentId]);
+      },
+      agentSettingsPatch: async (patch) => {
+        const { writeAgentEntry } = await import("../ipc/handlers/ai.js");
+        const { agentId } = patch;
+        assertKnownAgent(agentId);
+        // The switch that arms panes is the person's alone (#17912), as it is
+        // for a write that comes over MCP.
+        const saved = writeAgentEntry(agentId, (entry) => applyAgentSettingsPatch(entry, patch), {
+          lockContinueAtLimitReset: true,
+        });
+        return describeAgentEntry(agentId, saved.agents[agentId]);
       },
     },
   });

@@ -17,11 +17,10 @@ import { sanitizeAgentAccounts } from "@shared/utils/agentAccounts";
 import {
   getMergedPresetIdentities,
   getMergedPresets,
-  sanitizeAgentEnv,
   sanitizePreset,
   type AgentPresetSource,
 } from "@shared/utils/agentPresets";
-import { isValidEnvKey } from "@shared/utils/envVars";
+import { presetValueProblems } from "@shared/utils/agentPresetValidation";
 import {
   AgentCreatePresetArgsSchema,
   AgentDeletePresetArgsSchema,
@@ -110,8 +109,6 @@ const PATCH_FIELDS = [
   "fallbackOnRateLimit",
   "accountId",
 ] as const satisfies readonly (keyof PresetPatch)[];
-
-const SHELL_METACHARS = "; | & > < $( ${ ` \\";
 
 const SOURCE_LABELS: Record<Exclude<AgentPresetSource, "custom">, string> = {
   project: "repository",
@@ -502,13 +499,9 @@ function fallbackPresetNames(
 }
 
 /**
- * Each value this write sets that the read-time sanitiser would drop or change.
- *
- * Only what the write touches is checked: a stored preset carrying a value the
- * sanitiser already drops keeps behaving as it does today, and an unrelated
- * edit to it isn't refused for something the caller never sent. Each value is
- * probed through the sanitiser itself, so these rules can't drift from it; the
- * messages say what is allowed, never the refused value, which may be a secret.
+ * Why this write can't be made: a value launches would drop or change
+ * ({@link presetValueProblems}), a fallback that isn't one of the agent's
+ * presets, or an account that isn't saved.
  */
 function presetProblems(
   preset: AgentPreset,
@@ -522,64 +515,10 @@ function presetProblems(
       "This preset's stored id can't be used at launch, so it can't be edited; remove it instead.",
     ];
   }
-  const problems: string[] = [];
-  const probe = (fields: Partial<AgentPreset>) =>
-    sanitizePreset({ id: preset.id, name: "probe", ...fields });
-
-  // A stored name launches already drop counts too: an edit that leaves it
-  // would be approved and then never offered.
-  const name = patch.name ?? preset.name;
-  const keptName = sanitizePreset({ id: preset.id, name })?.name;
-  if (keptName === undefined || keptName !== name) {
-    problems.push(
-      patch.name !== undefined
-        ? "name: 1–200 characters, no < or >, and no leading or trailing spaces."
-        : "name: the stored name can't be used at launch, so set a new one in the same call."
-    );
-  }
-  for (const [key, value] of Object.entries(patch.envSet ?? {})) {
-    if (!isValidEnvKey(key)) {
-      problems.push(
-        `env "${key}": a name starts with a letter or underscore, then uses only letters, digits and underscores.`
-      );
-      continue;
-    }
-    const kept = sanitizeAgentEnv(Object.fromEntries([[key, value]]));
-    if (!kept || !Object.hasOwn(kept, key) || kept[key] !== value) {
-      problems.push(
-        `env "${key}": PATH and library-loader variables can't be set, and a value can't contain "$(", a backtick, ";" or "|", or run past 10,000 characters.`
-      );
-    }
-  }
-  if (patch.args !== undefined) {
-    patch.args.forEach((arg, index) => {
-      if (probe({ args: [arg] })?.args?.[0] !== arg) {
-        problems.push(
-          `args[${index}]: an argument can't be empty, run past 10,000 characters, or contain control characters or shell metacharacters (${SHELL_METACHARS}).`
-        );
-      }
-    });
-  }
-  if (typeof patch.customFlags === "string" && patch.customFlags !== "") {
-    if (probe({ customFlags: patch.customFlags })?.customFlags !== patch.customFlags) {
-      problems.push(
-        `customFlags: no shell metacharacters (${SHELL_METACHARS}) and at most 10,000 characters.`
-      );
-    }
-  }
-  if (patch.color && probe({ color: patch.color })?.color !== patch.color) {
-    problems.push("color: a hex colour of 3, 4, 6 or 8 digits, such as #3b82f6.");
-  }
-  if (
-    patch.displayTitle &&
-    probe({ displayTitle: patch.displayTitle })?.displayTitle !== patch.displayTitle
-  ) {
-    problems.push(
-      'displayTitle: up to 100 characters, no < or >, no control characters, and no leading or trailing spaces; "" clears it.'
-    );
-  }
+  const problems = presetValueProblems(preset, patch);
   if (patch.fallbacks !== undefined && patch.fallbacks.length > 0) {
-    const kept = probe({ fallbacks: patch.fallbacks })?.fallbacks ?? [];
+    const kept =
+      sanitizePreset({ id: preset.id, name: "probe", fallbacks: patch.fallbacks })?.fallbacks ?? [];
     if (canonical(kept) !== canonical(patch.fallbacks)) {
       problems.push(
         `fallbacks: up to ${FALLBACK_CHAIN_MAX} distinct preset ids, not this preset's own.`

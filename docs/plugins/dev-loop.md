@@ -310,6 +310,43 @@ npx daintree-plugin uninstall acme.linear-planner [--delete-settings]
 
 Equivalent to **Uninstall plugin** in the plugin manager (Settings → Plugins → Plugin manager). Settings, connected accounts and stored data are **kept** by default so an API token or sign-in survives a reinstall; `--delete-settings` removes them, in every project on this machine. Databases and files the plugin created under `~/.daintree/plugin-data/`, and project-scope settings under a repository's `.daintree/`, are never touched either way. MCP consent pins and capability grants are always revoked, so a reinstall re-prompts rather than inheriting prior approvals.
 
+### `daintree-plugin agent-settings`
+
+> Needs a Daintree newer than 0.55.0 and a `daintree-plugin` newer than 0.2.4.
+
+```bash
+npx daintree-plugin agent-settings get <agentId>
+npx daintree-plugin agent-settings patch <agentId> --file <path>
+```
+
+Reads or changes two parts of an agent's settings in the running Daintree: the user's own presets, and the env vars every launch of the agent gets. Every open window shows a change straight away, with no restart. `<agentId>` is any agent Daintree knows, including one a plugin contributes, as long as that plugin is enabled.
+
+`patch` takes a JSON object, from a file or from stdin with `--file -`, which keeps a secret out of files and shell history:
+
+```json
+{
+  "customPresets": [
+    {
+      "id": "acme-gateway",
+      "name": "Acme gateway",
+      "env": {
+        "ANTHROPIC_BASE_URL": "https://gateway.acme.example",
+        "OLD_NAME": null
+      },
+      "color": "#3b82f6",
+      "displayTitle": "Acme"
+    }
+  ],
+  "globalEnv": { "ACME_REGION": "eu" }
+}
+```
+
+- **Presets are matched by `id`.** One with that id is updated, and any field left out is kept; otherwise it is added, which needs a `name`. Use an id of your own, so running the same patch again updates the same preset. Adding a preset never makes it the agent's default, and an id some default already names is refused.
+- **Env vars are merged by name**, in a preset and in `globalEnv` alike, matched exactly as `get` prints them. `null` removes one, and `null` also clears `color` or `displayTitle`.
+- **A patch lands whole or not at all.** A value Daintree would drop at launch (`PATH`, a value containing `$(`, a name with `<`) is refused with the reason, and so is any field not shown above. Arguments, flags, permission modes, fallbacks and accounts are changed in Settings, and a preset that has them keeps them.
+
+A patch can be up to 64 KB. Both commands print the agent's presets and env var names as JSON. Values are never printed.
+
 ### `daintree-plugin doctor <projectRoot>`
 
 ```bash
@@ -353,7 +390,7 @@ Every destination is checked before anything is written. An identical file is le
 
 ### How the CLI finds Daintree
 
-`install`, `uninstall`, `dev` and `doctor` talk to the running app over a local control socket. On startup Daintree writes `~/.daintree/cli-control.json` (owner-only) with the socket or pipe path and a per-launch token, and the CLI reads it and presents the token on every request. `DAINTREE_CLI_SOCKET` overrides the path; the token still comes from the control file. With no control file the CLI tries the default, `~/.daintree/cli.sock` (`\\.\pipe\daintree-cli` on Windows, where the real pipe name is randomised per launch and only the control file knows it).
+`install`, `uninstall`, `agent-settings`, `dev` and `doctor` talk to the running app over a local control socket. On startup Daintree writes `~/.daintree/cli-control.json` (owner-only) with the socket or pipe path and a per-launch token, and the CLI reads it and presents the token on every request. `DAINTREE_CLI_SOCKET` overrides the path; the token still comes from the control file. With no control file the CLI tries the default, `~/.daintree/cli.sock` (`\\.\pipe\daintree-cli` on Windows, where the real pipe name is randomised per launch and only the control file knows it).
 
 Each request times out after 30 seconds. When nothing is listening the error names the path it tried — `Daintree isn't running. Start Daintree and try again. (tried: <socket>)` — and a stale socket left by a crashed instance reads `Couldn't connect to Daintree (stale or unresponsive socket at <socket>)`. `doctor` treats an unreachable Daintree as information and checks everything else.
 

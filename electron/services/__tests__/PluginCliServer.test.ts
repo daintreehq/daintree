@@ -43,7 +43,22 @@ function noopHandlers(): PluginCliServerHandlers {
     devStart: vi.fn(async () => {}),
     devStop: vi.fn(async () => {}),
     devMetrics: vi.fn(async () => null),
-    projectStatus: vi.fn(async () => ({ known: false, projectId: null, trust: null, plugins: [] })),
+    projectStatus: vi.fn(async () => ({
+      known: false,
+      projectId: null,
+      trust: null,
+      plugins: [],
+    })),
+    agentSettingsGet: vi.fn(async ({ agentId }) => ({
+      agentId,
+      customPresets: [],
+      globalEnvNames: [],
+    })),
+    agentSettingsPatch: vi.fn(async ({ agentId }) => ({
+      agentId,
+      customPresets: [],
+      globalEnvNames: [],
+    })),
   };
 }
 
@@ -506,6 +521,7 @@ describe("createPluginCliServer", () => {
 
   it("surfaces a handler rejection as an error frame", async () => {
     server = makeServer({
+      ...noopHandlers(),
       install: vi.fn(async () => {
         throw new Error("disk on fire");
       }),
@@ -533,6 +549,7 @@ describe("createPluginCliServer", () => {
 
   it("handles concurrent requests on one connection, matching ids", async () => {
     server = makeServer({
+      ...noopHandlers(),
       install: vi.fn(async () => ({ status: "installed" })),
       installVerified: vi.fn(async () => ({ status: "installed" })),
       uninstall: vi.fn(async () => {}),

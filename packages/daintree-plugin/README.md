@@ -20,6 +20,8 @@ A plugin scaffolded with `daintree-plugin new` already lists this package as a d
 | `package` | Build with Vite and write a deterministic `<name>-<version>.dntr` archive; `--dry-run` lists what would ship |
 | `install <path-or-url>` | Install a `.dntr` into the running Daintree; `--sha256 <hex>` refuses any archive with another digest, and any plugin already installed |
 | `uninstall <pluginId>` | Remove an installed plugin; user-scope settings are kept unless `--delete-settings` |
+| `agent-settings get <agentId>` | Print an agent's user presets and env var names from the running Daintree as JSON; values are never shown |
+| `agent-settings patch <agentId> --file <path>` | Add or update user presets by id, and set or remove the agent's env vars, in the running Daintree with no restart; `--file -` reads the JSON patch from stdin |
 | `dev` | Hot-reload loop: link the plugin into the running Daintree and rebuild on every save. While it runs it prints what Daintree measured for the plugin — activation, view load and first frame, commits, invokes, pushes, long frames, worker memory — beside each budget, every time the numbers change; `--no-metrics` turns that off, `--skip-build` skips the first build |
 | `doctor <projectRoot>` | Check a project's `.daintree/plugins/` against the working tree and git index (built, ESM, tracked, not gitignored), runs `lint` on each plugin, and reports the running host's trust state; `--offline` skips the host query, `--no-lint` the lint |
 | `schema` | Print the JSON Schema for `plugin.json`, generated from the same Zod schema the host loads with |
