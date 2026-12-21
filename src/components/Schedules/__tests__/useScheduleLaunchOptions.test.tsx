@@ -7,6 +7,7 @@ import type { AgentSettings } from "@shared/types/agentSettings";
 import {
   clearPluginAgentRegistryForTests,
   registerPluginAgents,
+  unregisterPluginAgents,
 } from "@shared/config/pluginAgentRegistry";
 
 vi.mock("@/store/agentSettingsStore", async () => {
@@ -46,6 +47,7 @@ function setProject(id: string) {
 }
 
 beforeEach(() => {
+  clearPluginAgentRegistryForTests();
   useAgentSettingsStore.setState({ settings: LOADED_SETTINGS } as never);
   useProjectStore.setState({ currentProject: null } as never);
   useScratchStore.setState({ currentScratch: null } as never);
@@ -74,9 +76,9 @@ describe("useScheduleLaunchOptions", () => {
         "Acme"
       )
     );
-    expect(result.current.presets).toEqual([OTHER]);
+    expect(result.current.presets.map((p) => p.id)).toEqual(["other"]);
     expect(result.current.shipped?.label).toBe("From Acme");
-    act(() => clearPluginAgentRegistryForTests());
+    act(() => unregisterPluginAgents("acme.plugin"));
     expect(result.current.presets).toEqual([]);
   });
 

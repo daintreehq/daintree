@@ -5528,7 +5528,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         agents: {
           mini: {
             presetId: "mine",
-            worktreePresets: { "worktree-1": "fast" },
+            worktreePresets: { "wt-1": "fast" },
             customPresets: [{ id: "mine", name: "Mine", env: { ACME_MODE: "mine" } }],
           },
         },

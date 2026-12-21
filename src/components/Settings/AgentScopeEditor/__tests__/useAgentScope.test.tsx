@@ -6,6 +6,7 @@ import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import {
   clearPluginAgentRegistryForTests,
   registerPluginAgents,
+  unregisterPluginAgents,
 } from "@shared/config/pluginAgentRegistry";
 import { useAgentScope } from "../useAgentScope";
 
@@ -379,7 +380,7 @@ describe("useAgentScope — presets a plugin ships (#18545)", () => {
     act(() => load(["fast", "deep"]));
     expect(result.current.allPresets.map((preset) => preset.id)).toEqual(["fast", "deep"]);
 
-    act(() => clearPluginAgentRegistryForTests());
+    act(() => unregisterPluginAgents("acme.plugin"));
     expect(result.current.allPresets).toEqual([]);
     expect(result.current.shippedPresets).toBeUndefined();
   });
