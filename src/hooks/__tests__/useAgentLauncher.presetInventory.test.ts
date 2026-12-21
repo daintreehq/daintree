@@ -199,24 +199,20 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
         },
       },
     });
-    const onDecline = vi.fn();
     const { result } = renderHook(() => useAgentLauncher());
 
     let launch: Promise<unknown> = Promise.resolve();
     await act(async () => {
-      launch = result.current.launchAgent("acme-agent", {
-        force: true,
-        onDecline,
-      });
+      launch = result.current.launchAgent("acme-agent", { force: true });
       await Promise.resolve();
     });
     await act(async () => {
       clearPluginAgentRegistryForTests();
       useProjectPresetsStore.getState().setPresetsByAgent("proj-1", {});
-      await launch;
+      // As for an id that was never registered.
+      await expect(launch).rejects.toThrow("Unknown agent ID 'acme-agent'");
     });
 
-    expect(onDecline).toHaveBeenCalledOnce();
     expect(addPanel).not.toHaveBeenCalled();
     expect(updateWorktreePreset).not.toHaveBeenCalled();
     expect(updateAgent).not.toHaveBeenCalled();
