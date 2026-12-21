@@ -46,7 +46,9 @@ async function request(method: string, params: unknown): Promise<CliAgentSetting
     return (await sendCliRequest(method, params)) as CliAgentSettings;
   } catch (err) {
     if ((err as Error).message.includes(`Unknown method: ${method}`)) {
-      throw new Error("This Daintree is too old to change agent settings from here. Update it.");
+      throw new Error("This Daintree is too old for agent-settings. Update it and try again.", {
+        cause: err,
+      });
     }
     throw err;
   }
