@@ -113,8 +113,11 @@ export async function resolveRecipeSettingEnv(
   // that agent left behind. It gets none of the settings, so it needs no recipe
   // to check against, and opens with the plugin off too.
   if (launchAgentId !== undefined && !launch.startsCommand) {
+    const stepNames = new Set(launch.source.envNames);
     const remaining = Object.fromEntries(
-      Object.entries(env).filter(([, value]) => !hasSettingReference(value))
+      Object.entries(env).filter(
+        ([name, value]) => !stepNames.has(name) || !hasSettingReference(value)
+      )
     );
     return { remaining, resolved: {} };
   }

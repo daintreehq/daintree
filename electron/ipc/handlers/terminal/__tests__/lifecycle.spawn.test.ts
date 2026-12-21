@@ -4433,11 +4433,20 @@ describe("terminal spawn handler - plugin recipe env settings (#18546)", () => {
 
     // Nor does it wait for, or need, a plugin that is off.
     clearPluginRecipeRegistry();
-    await spawn({ command: undefined, env: PROVIDER_ENV, settingsRecipe: sourceOf(PROVIDER_ENV) });
-    expect(mockWaitForCatalogWithin).not.toHaveBeenCalled();
-    expect(ptyClient.spawn.mock.calls[1]![1].env).toEqual({
-      ACME_BASE_URL: "https://api.acme.test",
+    await spawn({
+      command: undefined,
+      // The person's own variable that happens to hold the same text is theirs.
+      env: { BUILD_TEMPLATE: "${settings:profile}", ...PROVIDER_ENV },
+      settingsRecipe: sourceOf(PROVIDER_ENV),
     });
+    expect(mockWaitForCatalogWithin).not.toHaveBeenCalled();
+    expect(mockWaitForProjectPlugins).not.toHaveBeenCalled();
+    const { env } = ptyClient.spawn.mock.calls[1]![1];
+    expect(env).toMatchObject({
+      ACME_BASE_URL: "https://api.acme.test",
+      BUILD_TEMPLATE: "${settings:profile}",
+    });
+    expect(env).not.toHaveProperty("ACME_AUTH_TOKEN");
   });
 
   it("refuses a recipe that belongs to another project's plugin", async () => {
