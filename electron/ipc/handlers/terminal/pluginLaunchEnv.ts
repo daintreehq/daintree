@@ -4,13 +4,9 @@ import {
   substituteSettingsTemplates,
 } from "../../../services/settingsTemplateResolver.js";
 import type { SettingsRecipeRef } from "../../../../shared/types/panel.js";
+import { isAgentRecipeType, isPluginRecipe } from "../../../../shared/types/project.js";
 import {
-  isAgentRecipeType,
-  isPluginRecipe,
-  type RecipeTerminal,
-} from "../../../../shared/types/project.js";
-import {
-  envHasSettingReference,
+  findSourceEnv,
   hasSettingReference,
 } from "../../../../shared/utils/pluginSettingReference.js";
 
@@ -87,31 +83,6 @@ export async function resolvePluginEnvTemplates(
     resolved[name] = value;
   }
   return resolved;
-}
-
-/**
- * The env of the registered step a launch env came from: one of `startsLaunch`
- * that declares the names the pane was started with, no more and no fewer, each
- * still set as declared. Matching the whole step keeps a credential from
- * travelling apart from the variables it was declared with, such as the
- * endpoint it belongs to.
- */
-function findSourceEnv(
-  steps: readonly RecipeTerminal[],
-  envNames: ReadonlySet<string>,
-  env: Readonly<Record<string, string>>,
-  startsLaunch: (step: RecipeTerminal) => boolean
-): Record<string, string> | undefined {
-  return steps.find((step) => {
-    if (!step.env || !startsLaunch(step) || !envHasSettingReference(step.env)) return false;
-    const declared = Object.entries(step.env);
-    return (
-      declared.length === envNames.size &&
-      declared.every(
-        ([name, value]) => envNames.has(name) && Object.hasOwn(env, name) && env[name] === value
-      )
-    );
-  })?.env;
 }
 
 /**

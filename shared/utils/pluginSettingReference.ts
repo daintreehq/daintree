@@ -1,4 +1,5 @@
 import type { PtyPanelData, SettingsRecipeRef } from "../types/panel.js";
+import type { RecipeTerminal } from "../types/project.js";
 
 /**
  * A `${settings:<id>}` reference to one of a plugin's settings (#18546), in the
@@ -51,4 +52,29 @@ export function carriedRecipeEnv(
   return settingsRecipe !== undefined && env !== undefined && envHasSettingReference(env)
     ? { env, settingsRecipe }
     : undefined;
+}
+
+/**
+ * The env of the registered step a launch env came from: one of `startsLaunch`
+ * that declares the names the pane was started with, no more and no fewer, each
+ * still set as declared. Matching the whole step keeps a credential from
+ * travelling apart from the variables it was declared with, such as the
+ * endpoint it belongs to.
+ */
+export function findSourceEnv(
+  steps: readonly RecipeTerminal[],
+  envNames: ReadonlySet<string>,
+  env: Readonly<Record<string, string>>,
+  startsLaunch: (step: RecipeTerminal) => boolean
+): Record<string, string> | undefined {
+  return steps.find((step) => {
+    if (!step.env || !startsLaunch(step) || !envHasSettingReference(step.env)) return false;
+    const declared = Object.entries(step.env);
+    return (
+      declared.length === envNames.size &&
+      declared.every(
+        ([name, value]) => envNames.has(name) && Object.hasOwn(env, name) && env[name] === value
+      )
+    );
+  })?.env;
 }

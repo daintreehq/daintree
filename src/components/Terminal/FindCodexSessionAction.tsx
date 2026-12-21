@@ -11,7 +11,9 @@ import { SpinningIcon } from "@/components/ui/SpinningIcon";
 import { useDohertyGate } from "@/hooks/useDeferredLoading";
 import { cn } from "@/lib/utils";
 import { usePanelStore } from "@/store/panelStore";
-import { isPtyPanel } from "@shared/types/panel";
+import { useRecipeStore } from "@/store/recipeStore";
+import { isPtyPanel, type SettingsRecipeRef } from "@shared/types/panel";
+import { findSourceEnv } from "@shared/utils/pluginSettingReference";
 import { buildResumeCommand } from "@shared/types";
 import { reconcileResumeLaunchFlags } from "@/services/agentResume";
 import { logWarn, logError } from "@/utils/logger";
@@ -49,6 +51,30 @@ function findSessionsErrorMessage(reason: AgentSubagentUnavailableReason): strin
     default:
       return "Couldn't check for Codex sessions";
   }
+}
+
+/**
+ * Whether the plugin recipe behind a pane's env can start Codex on it too
+ * (#18546). A pane another agent's step opened can run Codex later in its
+ * shell, and main refuses a launch no step of the recipe declares.
+ */
+function recipeStartsCodexOn(
+  source: SettingsRecipeRef | undefined,
+  env: Record<string, string> | undefined
+): boolean {
+  if (!source || !env) return false;
+  const recipe = useRecipeStore
+    .getState()
+    .pluginRecipes.find((candidate) => candidate.id === source.recipeId);
+  return (
+    recipe !== undefined &&
+    findSourceEnv(
+      recipe.terminals,
+      new Set(source.envNames),
+      env,
+      (step) => step.type === "codex"
+    ) !== undefined
+  );
 }
 
 const SKELETON_PREVIEW_WIDTHS = ["w-4/5", "w-3/5", "w-2/3"] as const;
@@ -319,6 +345,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
     worktreeId,
     env,
     settingsRecipe,
+    launchAgentId,
     agentLaunchFlags,
     agentModelId,
     agentPresetId,
@@ -351,9 +378,8 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         // CODEX_HOME — resuming under main's default profile wouldn't find them.
         worktreeId: pty?.worktreeId,
         env,
-        // Another agent's recipe step can't start Codex, so a pane that ran
-        // Codex later in its shell doesn't pass that step on (#18546).
-        settingsRecipe: pty?.launchAgentId === "codex" ? pty.settingsRecipe : undefined,
+        settingsRecipe: pty?.settingsRecipe,
+        launchAgentId: pty?.launchAgentId,
         agentLaunchFlags: pty?.agentLaunchFlags,
         agentModelId: pty?.agentModelId,
         agentPresetId: pty?.agentPresetId,
@@ -465,7 +491,10 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         isUsingFallback,
         fallbackChainIndex,
         env,
-        settingsRecipe,
+        settingsRecipe:
+          launchAgentId === "codex" || recipeStartsCodexOn(settingsRecipe, env)
+            ? settingsRecipe
+            : undefined,
       });
     } catch (error) {
       logError("[FindCodexSessionAction] failed to open session", error);
