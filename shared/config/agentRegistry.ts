@@ -1445,6 +1445,12 @@ export interface AgentConfig {
    */
   presets?: AgentPreset[];
   /**
+   * The display name of the plugin `presets` came from (#18545), for the
+   * pickers to credit. Set by the plugin agent registry alone, so its presence
+   * is what tells a plugin's presets from ones Daintree ships.
+   */
+  presetsPluginName?: string;
+  /**
    * ID of the preset to use when none is explicitly selected.
    * If omitted, the first preset in the array is the default.
    */

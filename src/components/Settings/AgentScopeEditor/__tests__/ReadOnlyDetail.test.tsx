@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ReadOnlyDetail } from "../ReadOnlyDetail";
 import type { AgentPreset } from "@/config/agents";
@@ -66,5 +66,45 @@ describe("ReadOnlyDetail environment", () => {
     renderDetail({ ANTHROPIC_BASE_URL: "http://127.0.0.1:3456", MODEL: "claude-sonnet-5" });
     expect(screen.getByText("http://127.0.0.1:3456")).toBeTruthy();
     expect(screen.getByText("claude-sonnet-5")).toBeTruthy();
+  });
+});
+
+describe("ReadOnlyDetail for a preset the agent comes with (#18545)", () => {
+  afterEach(cleanup);
+
+  it("credits the plugin and shows the arguments a launch gets", () => {
+    render(
+      <ReadOnlyDetail
+        scopeKind="shipped"
+        pluginName="Acme"
+        selectedPreset={{
+          id: "deep",
+          name: "Deep",
+          description: "For hard problems",
+          args: ["--model", "acme large"],
+        }}
+        agentName="Acme Agent"
+        agentCustomFlags=""
+        effectiveLevel="cli-default"
+        onDuplicate={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/comes with the Acme plugin/)).toBeTruthy();
+    expect(screen.getByText("For hard problems")).toBeTruthy();
+    expect(screen.getByText('--model "acme large"')).toBeTruthy();
+  });
+
+  it("credits Daintree for one it ships", () => {
+    render(
+      <ReadOnlyDetail
+        scopeKind="shipped"
+        selectedPreset={{ id: "plan", name: "Plan" }}
+        agentName="Mistral"
+        agentCustomFlags=""
+        effectiveLevel="cli-default"
+        onDuplicate={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/comes with Daintree/)).toBeTruthy();
   });
 });

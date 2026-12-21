@@ -18,6 +18,7 @@ import {
 import { argsChooseOtherPermissionMode } from "@shared/types/agentSettings";
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { sanitizePreset } from "@shared/utils/agentPresets";
+import { useShippedPresets } from "@/hooks/useShippedPresets";
 
 /** The preset the rows edit when it isn't the launch preset; `null` follows the launch preset. Owned by the settings view so the Add dialog can open a new preset for editing. */
 export type EditPick = { agentId: string; id: string | undefined } | null;
@@ -61,9 +62,15 @@ export function useAgentScope({
 
   // ── derived values ──────────────────────────────────────────────────────
   const customPresets = activeEntry.customPresets;
+  const { registryPresets, shipped: shippedPresets } = useShippedPresets(
+    agentId,
+    customPresets,
+    ccrPresets,
+    projectPresets
+  );
   const allPresets = useMemo(
-    () => getMergedPresets(agentId, customPresets, ccrPresets, projectPresets),
-    [agentId, customPresets, ccrPresets, projectPresets]
+    () => getMergedPresets(agentId, customPresets, ccrPresets ?? registryPresets, projectPresets),
+    [agentId, customPresets, ccrPresets, registryPresets, projectPresets]
   );
   // Which preset the rows edit is local: nothing is saved by looking at a preset. It
   // follows the launch preset until the user picks another to edit, and falls back to
@@ -80,7 +87,8 @@ export function useAgentScope({
   const { scopeKind, selectedIsCustom, selectedIsProject, selectedIsCcr } = resolveScopeKind(
     selectedPreset,
     customPresets,
-    projectPresets
+    projectPresets,
+    shippedPresets?.presets
   );
 
   const scopeLabel = useMemo(() => {
@@ -390,6 +398,7 @@ export function useAgentScope({
     customPresets,
     ccrPresets,
     projectPresets,
+    shippedPresets,
     agentCfg,
     // handlers
     openAddDialog,

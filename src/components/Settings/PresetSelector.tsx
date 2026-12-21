@@ -5,11 +5,13 @@ import { cn } from "@/lib/utils";
 import { selectTriggerVariants } from "@/components/ui/select";
 import { PALETTE_ROW_CLASS } from "@/components/ui/paletteRowStyles";
 import type { AgentPreset } from "@/config/agents";
+import type { ShippedPresets } from "@/utils/shippedPresets";
 
 /**
  * Preset selector — replaces the native `<select>` + `<optgroup>` that can't
  * render color swatches inline. A Popover listbox with a colour dot per preset
- * and grouped sections ("CCR routes" / "Project shared" / "Custom").
+ * and grouped sections ("CCR routes" / "Project shared" / the ones the agent comes
+ * with, credited to their plugin / "Custom").
  *
  * No search input — preset lists are small (typically 2-6 items). If this
  * grows past ~15 the AgentSelectorDropdown filter pattern can be ported.
@@ -21,6 +23,8 @@ export interface PresetSelectorProps {
   ccrPresets: AgentPreset[];
   /** Per-team shared presets sourced from `.daintree/presets/`. Defaults to empty. */
   projectPresets?: AgentPreset[];
+  /** The presets the agent comes with (#18545), less those another source wins. */
+  shippedPresets?: ShippedPresets;
   customPresets: AgentPreset[];
   /** The selected id isn't in the lists because its presets haven't loaded, not because it's gone. */
   selectionLoading?: boolean;
@@ -38,7 +42,7 @@ type Item = {
   id: string;
   label: string;
   color: string;
-  source: "default" | "ccr" | "project" | "custom" | "loading";
+  source: "default" | "ccr" | "project" | "shipped" | "custom" | "loading";
 };
 
 const DEFAULT_LABEL = "Default settings";
@@ -53,6 +57,7 @@ export function PresetSelector({
   allPresets: _allPresets,
   ccrPresets,
   projectPresets = [],
+  shippedPresets,
   customPresets,
   selectionLoading = false,
   launchPresetId,
@@ -101,6 +106,15 @@ export function PresetSelector({
         source: "ccr",
       };
     }
+    const shipped = shippedPresets?.presets.find((f) => f.id === selectedPresetId);
+    if (shipped) {
+      return {
+        id: shipped.id,
+        label: shipped.displayTitle ?? shipped.name,
+        color: shipped.color ?? agentColor,
+        source: "shipped",
+      };
+    }
     // Not loaded yet: still the saved choice, so Default isn't shown as picked.
     if (selectionLoading) {
       return { id: selectedPresetId, label: LOADING_LABEL, color: agentColor, source: "loading" };
@@ -108,7 +122,15 @@ export function PresetSelector({
     // Stale selection — fall back to default presentation but don't clear
     // state here (the parent clears stale IDs on launch).
     return { id: "", label: DEFAULT_LABEL, color: agentColor, source: "default" };
-  }, [selectedPresetId, ccrPresets, projectPresets, customPresets, selectionLoading, agentColor]);
+  }, [
+    selectedPresetId,
+    ccrPresets,
+    projectPresets,
+    shippedPresets,
+    customPresets,
+    selectionLoading,
+    agentColor,
+  ]);
 
   // Flat option order, in the order the groups render, for arrow-key movement.
   const options: Item[] = [
@@ -124,6 +146,12 @@ export function PresetSelector({
       label: f.displayTitle ?? f.name,
       color: f.color ?? agentColor,
       source: "project",
+    })),
+    ...(shippedPresets?.presets ?? []).map((f): Item => ({
+      id: f.id,
+      label: f.displayTitle ?? f.name,
+      color: f.color ?? agentColor,
+      source: "shipped",
     })),
     ...customPresets.map((f): Item => ({
       id: f.id,
@@ -200,7 +228,8 @@ export function PresetSelector({
 
   const ccrStart = 1;
   const projectStart = ccrStart + ccrPresets.length;
-  const customStart = projectStart + projectPresets.length;
+  const shippedStart = projectStart + projectPresets.length;
+  const customStart = shippedStart + (shippedPresets?.presets.length ?? 0);
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -275,9 +304,19 @@ export function PresetSelector({
             <div role="group" aria-label="Project shared">
               <Divider label="Project shared" />
               {options
-                .slice(projectStart, customStart)
+                .slice(projectStart, shippedStart)
                 .map((item, i) =>
                   renderOption(item, projectStart + i, `preset-option-project-${item.id}`)
+                )}
+            </div>
+          )}
+          {shippedPresets && (
+            <div role="group" aria-label={shippedPresets.label}>
+              <Divider label={shippedPresets.label} testid="preset-group-shipped" />
+              {options
+                .slice(shippedStart, customStart)
+                .map((item, i) =>
+                  renderOption(item, shippedStart + i, `preset-option-shipped-${item.id}`)
                 )}
             </div>
           )}
@@ -295,11 +334,11 @@ export function PresetSelector({
   );
 }
 
-function Divider({ label }: { label: string }) {
+function Divider({ label, testid }: { label: string; testid?: string }) {
   return (
     <div
-      className="px-2 pt-2 pb-1 text-xs font-medium text-text-secondary"
-      data-testid={`preset-group-${label.toLowerCase().replace(/\s+/g, "-")}`}
+      className="truncate px-2 pt-2 pb-1 text-xs font-medium text-text-secondary"
+      data-testid={testid ?? `preset-group-${label.toLowerCase().replace(/\s+/g, "-")}`}
       aria-hidden="true"
     >
       {label}

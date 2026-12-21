@@ -13,6 +13,7 @@ import type { BuiltInPluginCapability } from "@shared/types/plugin";
 import { cn } from "@/lib/utils";
 import { SECTION_LABEL_CLASS } from "@/components/ui/sectionLabel";
 import { useHostConnection } from "@/hooks/useHostConnection";
+import { formatPresetArgs } from "@/utils/presetArgs";
 import type { PluginPresetLaunchSummary } from "@shared/utils/agentPresetLaunchConsent";
 
 const CONFIRM_COOLDOWN_MS = 1_200;
@@ -244,6 +245,8 @@ export function presetSourceLabel(source: PluginPresetLaunchSummary["source"]): 
       return "Claude Code Router config";
     case "registry":
       return "Built into Daintree";
+    case "plugin":
+      return "The plugin that adds this agent";
   }
 }
 
@@ -280,7 +283,7 @@ function configurationRows(
     { label: "Permission prompts", value: presetBypassLabel(preset, agentName) },
     {
       label: "Arguments",
-      value: preset.args.length > 0 ? preset.args.join(" ") : "None",
+      value: preset.args.length > 0 ? formatPresetArgs(preset.args) : "None",
       mono: preset.args.length > 0,
     },
   ];
@@ -310,7 +313,12 @@ function DetailList({ heading, rows }: { heading: string; rows: DetailRow[] }) {
         {rows.map((row) => (
           <div key={row.label} className="grid grid-cols-[9rem_1fr] gap-2 text-xs">
             <dt className="text-text-secondary">{row.label}</dt>
-            <dd className={cn("min-w-0 break-words text-text-primary", row.mono && "font-mono")}>
+            <dd
+              className={cn(
+                "min-w-0 break-words text-text-primary",
+                row.mono && "whitespace-pre-wrap font-mono"
+              )}
+            >
               {row.value}
             </dd>
           </div>

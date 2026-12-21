@@ -11,6 +11,7 @@ import {
   getPluginManifestSchema,
   resolveAgentExecutableNames,
 } from "../plugin.js";
+import { sanitizePreset } from "../../../shared/utils/agentPresets.js";
 import { AGENT_CLI_NAMES } from "../../services/ProcessDetector/registries.js";
 import {
   PROCESS_TOOL_ICON_BY_COMMAND,
@@ -1321,5 +1322,151 @@ describe("an agent contribution's env (#18449)", () => {
       Object.fromEntries(Array.from({ length: count }, (_, index) => [`ACME_${index}`, "x"]));
     expect(parse(many(32)).success).toBe(true);
     expect(parse(many(33)).success).toBe(false);
+  });
+});
+
+describe("an agent contribution's presets (#18545)", () => {
+  const FAST = { id: "fast", name: "Fast" };
+  const DEEP = {
+    id: "deep",
+    name: "Deep thinking",
+    description: "The large model, for hard problems",
+    env: {
+      ACME_REASONING: "high",
+      ACME_URL: "https://acme.example/v1?a=1&b=2",
+    },
+    args: ["--model", "acme-large", "--note", "two words"],
+    fallbacks: ["fast"],
+    color: "#22c55e",
+  };
+  const parse = (preset: Record<string, unknown>) =>
+    AgentContributionSchema.safeParse({
+      ...VALID_AGENT,
+      presets: [{ ...FAST, ...preset }],
+    });
+  const issues = (agent: Record<string, unknown>) =>
+    getPluginManifestSchema("user")
+      .safeParse(
+        manifestWith({
+          capabilities: ["agent:register"],
+          contributes: { agents: [{ ...VALID_AGENT, ...agent }] },
+        })
+      )
+      .error?.issues.map((issue) => [
+        issue.path.join("."),
+        (issue as { params?: { errorCode?: string } }).params?.errorCode,
+      ]) ?? [];
+
+  it("takes one or many, which a launch then reads unchanged", () => {
+    const presets = AgentContributionSchema.parse({
+      ...VALID_AGENT,
+      presets: [FAST, DEEP],
+    }).presets;
+    expect(presets).toEqual([FAST, DEEP]);
+    expect(presets?.map((preset) => sanitizePreset(preset))).toEqual([FAST, DEEP]);
+    expect(issues({ presets: [FAST, DEEP] })).toEqual([]);
+  });
+
+  it.each([
+    ["a permission mode", { dangerousMode: "on" }],
+    ["the legacy permission switch", { dangerousEnabled: true }],
+    ["free-text flags", { customFlags: "--yolo" }],
+    ["an account", { accountId: "work" }],
+    ["a usage-limit opt-in", { fallbackOnRateLimit: true }],
+    ["a settings template in env", { env: { ACME_KEY: "${settings:key}" } }],
+    ["a command substitution in env", { env: { ACME_KEY: "$(whoami)" } }],
+    ["a reserved env name", { env: { PATH: "/tmp" } }],
+    ["a settings template in args", { args: ["${settings:key}"] }],
+    ["a shell metacharacter in args", { args: ["a;b"] }],
+    ["a line break in args", { args: ["a\nb"] }],
+    ["an empty arg", { args: [""] }],
+    ["a Claude Code Router id", { id: "ccr-fast" }],
+    ["an unsafe id", { id: "../fast" }],
+    ["a blank name", { name: "  " }],
+    ["markup in a name", { name: "<b>Fast</b>" }],
+    ["a text-reordering character", { name: "Fast\u202e" }],
+    ["a line break in a description", { description: "one\ntwo" }],
+    ["a named colour", { color: "red" }],
+    ["a tab in args", { args: ["a\tb"] }],
+    ["an invisible name", { name: "\u2063" }],
+    ["a name with a space at its end", { name: "Fast " }],
+    ["a name past 100 characters", { name: "x".repeat(101) }],
+    ["a description past 200 characters", { description: "x".repeat(201) }],
+    ["an id past 100 characters", { id: "x".repeat(101) }],
+    ["21 args", { args: Array(21).fill("a") }],
+    ["an arg past 256 characters", { args: ["a", "x".repeat(257)] }],
+    [
+      "more than 64 KiB of env once encoded",
+      { env: Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`A${i}`, "€".repeat(4096)])) },
+    ],
+    [
+      "more than 64 KiB of env",
+      {
+        env: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`A${i}`, "x".repeat(4096)])),
+      },
+    ],
+  ])("refuses %s", (_what, preset) => {
+    expect(parse(preset).success).toBe(false);
+  });
+
+  it("takes each field at its limit, and no more than 32 presets", () => {
+    const full = {
+      id: "x".repeat(100),
+      name: "x".repeat(100),
+      description: "x".repeat(200),
+      args: Array(20).fill("x".repeat(256)),
+    };
+    expect(parse(full).success).toBe(true);
+    expect(sanitizePreset({ ...FAST, ...full })).toEqual({ ...FAST, ...full });
+    // Each entry counts its name, its value and the two bytes between them.
+    const env = (last: number) =>
+      Object.fromEntries(
+        Array.from({ length: 16 }, (_, i) => [
+          String.fromCharCode(65 + i),
+          "x".repeat(i === 15 ? last : 4093),
+        ])
+      );
+    expect([4093, 4094].map((last) => parse({ env: env(last) }).success)).toEqual([true, false]);
+    const many = (count: number) =>
+      AgentContributionSchema.safeParse({
+        ...VALID_AGENT,
+        presets: Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}` })),
+      }).success;
+    expect([many(32), many(33)]).toEqual([true, false]);
+  });
+
+  it("refuses a second preset of the same id", () => {
+    expect(issues({ presets: [FAST, { ...FAST, name: "Other" }] })).toEqual([
+      ["contributes.agents.0.presets.1.id", "agent_preset_id_duplicate"],
+    ]);
+  });
+
+  it.each([
+    ["itself", ["deep"], 0],
+    ["a preset the agent doesn't ship", ["missing"], 0],
+    ["the same preset twice", ["fast", "fast"], 1],
+  ])("refuses a fallback naming %s", (_what, fallbacks, at) => {
+    expect(issues({ presets: [FAST, { ...DEEP, fallbacks }] })).toEqual([
+      [`contributes.agents.0.presets.1.fallbacks.${at}`, "agent_preset_fallback_invalid"],
+    ]);
+  });
+
+  it("keeps the permission bypass out of a preset's args, alone or finishing the agent's own", () => {
+    const permissionBypassArgs = ["--approval", "never"];
+    const at = "contributes.agents.0.presets.0.args";
+    const paths = (agent: Record<string, unknown>) =>
+      issues({ permissionBypassArgs, ...agent }).map(([path]) => path);
+
+    expect(paths({ presets: [{ ...FAST, args: ["--approval", "never"] }] })).toEqual([at]);
+    expect(paths({ args: ["--approval"], presets: [{ ...FAST, args: ["never"] }] })).toEqual([at]);
+    expect(
+      paths({
+        presets: [FAST, { ...FAST, id: "second", args: ["--model", "x", "--approval", "never"] }],
+      })
+    ).toEqual(["contributes.agents.0.presets.1.args"]);
+    expect(paths({ presets: [{ ...FAST, args: ["--approval", "ask"] }] })).toEqual([]);
+    expect(
+      paths({ permissionBypassArgs: ["--yolo"], presets: [{ ...FAST, args: ["--yolo"] }] })
+    ).toEqual([at]);
   });
 });

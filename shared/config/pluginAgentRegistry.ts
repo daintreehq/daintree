@@ -1,7 +1,7 @@
-import type { AgentConfig } from "./agentRegistry.js";
+import type { AgentConfig, AgentPreset } from "./agentRegistry.js";
 import { buildLaunchMcpInjection } from "./launchMcp.js";
 import { buildInputLineReader } from "./inputLineReaders.js";
-import type { PluginAgentContribution } from "../types/plugin.js";
+import type { PluginAgentContribution, PluginAgentPresetContribution } from "../types/plugin.js";
 
 /**
  * Process-global registry of plugin-contributed agents (#9560).
@@ -105,8 +105,25 @@ function resolvePluginAgentCommand(command: string, pluginDir?: string): string 
   return base + sep + command.slice(2).split("/").join(sep);
 }
 
+/**
+ * Mapped field by field, so nothing a preset may only hold when the person
+ * wrote it (a permission mode, an account, a usage-limit opt-in) has a way in.
+ */
+function contributionToAgentPreset(preset: PluginAgentPresetContribution): AgentPreset {
+  return {
+    id: preset.id,
+    name: preset.name,
+    ...(preset.description ? { description: preset.description } : {}),
+    ...(preset.env ? { env: { ...preset.env } } : {}),
+    ...(preset.args?.length ? { args: [...preset.args] } : {}),
+    ...(preset.fallbacks?.length ? { fallbacks: [...preset.fallbacks] } : {}),
+    ...(preset.color ? { color: preset.color } : {}),
+  };
+}
+
 function contributionToAgentConfig(
   contribution: PluginAgentContribution,
+  pluginName: string,
   pluginDir?: string
 ): AgentConfig {
   // Surface the launch-relevant fields plus the optional output-pattern
@@ -146,6 +163,13 @@ function contributionToAgentConfig(
       ? { permissionBypassArgs: [...contribution.permissionBypassArgs] }
       : {}),
     ...(executableNames.length > 0 ? { executableNames } : {}),
+    // No `defaultPresetId`: a contributed preset applies only once picked.
+    ...(contribution.presets?.length
+      ? {
+          presets: contribution.presets.map(contributionToAgentPreset),
+          presetsPluginName: pluginName,
+        }
+      : {}),
   };
 }
 
@@ -246,12 +270,14 @@ function rebuildSnapshot(): void {
  * same `pluginId` (idempotent reload). Pass an empty array to clear the
  * plugin's entries. `pluginDir` is the plugin's install dir; when provided, a
  * `./`-prefixed command is resolved to an absolute path against it (see
- * {@link resolvePluginAgentCommand}). Main-process only.
+ * {@link resolvePluginAgentCommand}). `pluginName` is the name the person knows
+ * the plugin by, credited beside any presets it ships. Main-process only.
  */
 export function registerPluginAgents(
   pluginId: string,
   contributions: PluginAgentContribution[],
-  pluginDir?: string
+  pluginDir?: string,
+  pluginName: string = pluginId
 ): void {
   if (typeof pluginId !== "string" || pluginId.length === 0) return;
   launchEnvByPlugin.delete(pluginId);
@@ -265,7 +291,10 @@ export function registerPluginAgents(
     const claimant = firstAgentClaimant.get(contribution.id);
     if (claimant === undefined) firstAgentClaimant.set(contribution.id, pluginId);
     else if (claimant !== pluginId) envContestedAgentIds.add(contribution.id);
-    agents.set(contribution.id, Object.freeze(contributionToAgentConfig(contribution, pluginDir)));
+    agents.set(
+      contribution.id,
+      Object.freeze(contributionToAgentConfig(contribution, pluginName, pluginDir))
+    );
     if (contribution.env && Object.keys(contribution.env).length > 0) {
       launchEnvs.set(contribution.id, Object.freeze({ ...contribution.env }));
     }

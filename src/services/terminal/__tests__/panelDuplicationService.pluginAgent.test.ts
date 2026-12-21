@@ -92,6 +92,44 @@ describe("duplicating a plugin agent's pane (#16470)", () => {
     expect(first.agentSessionId).not.toBe(second.agentSessionId);
   });
 
+  it("copies a pane on a preset its plugin ships, loaded or not (#18545)", async () => {
+    const env = { PI_MODE: "fast" };
+    const updated = { PI_MODE: "updated" };
+    const fast = { id: "fast", name: "Fast", env: updated, args: ["--model", "small"] };
+    registerPluginAgents("digitalfrontier.agents", [{ ...PI, presets: [fast] }]);
+    const source = piPane({
+      agentPresetId: "fast",
+      agentSessionId: undefined,
+      command: "pi --no-banner --model small",
+      env,
+    });
+    // Rebuilt from the preset as it is now, or replayed as the source ran.
+    expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject({
+      agentPresetId: "fast",
+      env: updated,
+      command: expect.stringMatching(/^pi --no-banner .*--model 'small'$/),
+    });
+
+    clearPluginAgentRegistryForTests();
+    expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject({
+      agentPresetId: "fast",
+      env,
+      command: "pi --no-banner --model small",
+    });
+  });
+
+  it("names no preset the copy lacks when the plugin unloads during the read (#18545)", async () => {
+    getSettings.mockImplementation(async () => {
+      clearPluginAgentRegistryForTests();
+      return { agents: {} };
+    });
+    const options = await buildPanelDuplicateOptions(
+      piPane({ agentPresetId: "fast", agentLaunchFlags: ["--model", "small"] }),
+      "grid"
+    );
+    expect(options.agentPresetId).toBeUndefined();
+  });
+
   it("drops the source's id when settings can't be read to rebuild the command", async () => {
     getSettings.mockRejectedValue(new Error("settings unavailable"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

@@ -759,7 +759,7 @@ export function registerAgentActions(actions: ActionRegistry, callbacks: ActionC
         z.object({
           id: z.string(),
           name: z.string(),
-          source: z.enum(["custom", "project", "ccr", "registry"]),
+          source: z.enum(["custom", "project", "ccr", "registry", "plugin"]),
           description: z.string().optional(),
         })
       ),

@@ -99,6 +99,7 @@ export {
   AgentDetectionConfigSchema,
   AgentResumeConfigSchema,
   AgentPackagesContributionSchema,
+  AgentPresetContributionSchema,
   AgentContributionSchema,
   resolveAgentExecutableNames,
 } from "./plugin/agents.js";

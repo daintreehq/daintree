@@ -114,6 +114,7 @@ const SOURCE_LABELS: Record<Exclude<AgentPresetSource, "custom">, string> = {
   project: "repository",
   ccr: "CCR",
   registry: "built-in",
+  plugin: "plugin",
 };
 
 /**

@@ -31,9 +31,9 @@ export interface FallbackChainPresets {
  * it: the merge would drop a step that hasn't loaded yet and move a later one
  * into its slot. Only a pane still on the step before counts, since an edited
  * chain no longer describes where the pane is. The root must be the person's
- * own: a project's chain never qualifies. Nor does a project preset as the
- * step, or one not yet known: a team file can put other flags under an id the
- * person chose.
+ * own: a project's chain never qualifies. Nor does a project's or a plugin's
+ * preset as the step, or one not yet known: a team file or a plugin update can
+ * put other flags under an id the person chose.
  */
 export function ownFallbackChainRoot(
   agentId: string,
@@ -56,7 +56,7 @@ export function ownFallbackChainRoot(
   );
   if (sources.get(root) !== "custom") return null;
   const step = sources.get(presetId);
-  if (step === undefined || step === "project") return null;
+  if (step === undefined || step === "project" || step === "plugin") return null;
 
   const chain =
     (presets.inventoryReady === true

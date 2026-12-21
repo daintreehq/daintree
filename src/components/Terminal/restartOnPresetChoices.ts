@@ -3,6 +3,7 @@ import { getMergedPresets, type AgentPreset } from "@/config/agents";
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
+import { useShippedPresets } from "@/hooks/useShippedPresets";
 import { useCodexQuota } from "@/hooks/useCodexQuota";
 import { windowLabel } from "@/utils/codexQuotaFormat";
 import type { CodexQuotaProfile } from "@shared/types/ipc/agentQuota";
@@ -11,7 +12,7 @@ export interface RestartPresetChoice {
   id: string;
   name: string;
   color?: string;
-  /** Codex headroom for the preset's home, when there's a reading for it. */
+  /** Codex headroom for the preset's home, or the plugin that ships the preset. */
   hint?: string;
 }
 
@@ -72,15 +73,25 @@ export function useRestartPresetChoices(
   const projectPresets = useProjectPresetsStore((s) =>
     agentId ? s.presetsByAgent[agentId] : undefined
   );
+  const { registryPresets, shipped } = useShippedPresets(
+    agentId ?? "",
+    customPresets,
+    ccrPresets,
+    projectPresets
+  );
   const others = useMemo(
     () =>
       agentId
-        ? getMergedPresets(agentId, customPresets, ccrPresets, projectPresets).filter(
-            (preset) => preset.id !== currentPresetId
-          )
+        ? getMergedPresets(
+            agentId,
+            customPresets,
+            ccrPresets ?? registryPresets,
+            projectPresets
+          ).filter((preset) => preset.id !== currentPresetId)
         : [],
-    [agentId, currentPresetId, customPresets, ccrPresets, projectPresets]
+    [agentId, currentPresetId, customPresets, ccrPresets, registryPresets, projectPresets]
   );
+  const credit = shipped?.pluginName === undefined ? undefined : shipped;
   // Only a global preset can carry a quota hint (`codexProfileForPreset`).
   const globalPresetIds = useMemo(
     () =>
@@ -103,8 +114,10 @@ export function useRestartPresetChoices(
         color: preset.color,
         hint: profiles
           ? formatCodexHeadroom(codexProfileForPreset(preset, globalPresetIds, profiles))
-          : undefined,
+          : credit?.presets.some((own) => own.id === preset.id)
+            ? credit.label
+            : undefined,
       })),
-    [others, globalPresetIds, profiles]
+    [others, globalPresetIds, profiles, credit]
   );
 }

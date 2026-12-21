@@ -2344,6 +2344,7 @@ Teaches Daintree about a launchable agent CLI it doesn't ship in-tree, so the CL
 | `permissionBypassArgs` | no | The arguments the CLI takes to skip its permission prompts, e.g. `["--yolo"]` or `["--approval", "never"]`: 1–20 options, each optionally followed by one value, every token 1–256 characters with no whitespace, NUL, `{sessionId}` or `${…}` template. Declaring them turns nothing on: they are added only to a launch whose resolved **Skip permission prompts** setting is on, which follows the same order as for a built-in agent (a preset's on/off, then the agent's own on/off, then the global switch), and they make the agent eligible for the global switch, which skips any agent that declares none. Restore, restart and resume strip a declared flag from a pane's saved launch when the setting is now off, including a flag from an earlier version of the declaration. None of these options (with its value) may also appear in `args`, `resume.args`, `resume.assignSessionIdArgs`, `resume.resumeLatestArgs` or an `initialPromptForm` mode's `args`, where it would skip prompts on every launch; that check catches the obvious mistake, not a determined plugin, which can always pass a flag some other way. The install dialog, the update review and the plugin's Permissions tab name each agent that declares them. |
 | `executableNames` | no | The bare executable names that identify the agent when someone runs it in a plain terminal instead of launching it from Daintree (#16469): typing `pi` into a shell turns the pane into the Pi agent, with its name, icon and `detection` states, once the process is confidently running, and the pane goes back to a plain terminal when the agent exits. Omitted, a bare lowercase `command` claims its own name; `[]` claims none; a `./` command claims nothing implicitly. At most 16 names, each a lowercase executable name of 1–64 characters (letters, digits, `.`, `-`, `_`) with no extension. A name the command parser treats as a launcher is refused — a shell, `env`, `sudo`, `mise`, `direnv`, a runtime or package manager such as `node`, `npx` or `uvx`, or `exec`, `dlx` or `x` — as is a name a built-in agent or tool already has, so `npx pi` and `mise exec -- pi` still resolve to `pi`. Only the process's own name counts, never text on screen. When two enabled plugins claim the same name, neither gets it; unloading or disabling the plugin returns a pane it promoted to a plain terminal. |
 | `env` | no | Environment variables the agent's terminal starts with: at most 32, each name a POSIX identifier (letters, digits and `_`, not starting with a digit; at most 128 characters) unique ignoring case, each value at most 4096 characters with no `\r`, `\n` or NUL. Values are literal text or carry `${settings:settingId}` templates, resolved the same way as in `args` — see below. This is the bottom layer of the launch's environment: the agent's own environment variables in Settings, a preset, the launch itself and Daintree's MCP wiring all win over it for the same name. A setting or resolved value over 8191 characters or holding a NUL character, or more than 64 KiB of `env` in all (UTF-8), refuses the launch. Names that would change what runs, or that Daintree writes or reads back for the launch, are rejected: `PATH`, `PATHEXT`, `HOME`, `USERPROFILE`, `NODE_OPTIONS`, `NODE_PATH`, `ZDOTDIR`, `BASH_ENV`, `ENV`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH`, `LD_*`, `DYLD_*`, `DAINTREE_*`, and the variables the `launchMcp` formats use. An agent id that two plugins have declared, at the same time or one after the other, gets neither plugin's `env` until Daintree restarts. |
+| `presets` | no | Launch presets the agent comes with, at most 32, offered in the same pickers as the person's own and credited to your plugin. See **Shipping presets** below. |
 
 A plugin agent is launchable and selectable as a named entry in the effective registry. It launches as a named terminal. Without a `detection` block it runs as a plain named terminal whose working/waiting state Daintree doesn't track; declare `detection` (below) to wire it into the agent-state UI like a built-in agent. Without a `launchMcp` block a plugin agent is never handed Daintree's own MCP servers or any plugin's agent MCP credentials at launch; declare one (below) to receive them the way a built-in agent with the same mechanism does.
 
@@ -2371,6 +2372,39 @@ A plugin agent is launchable and selectable as a named entry in the effective re
 ```
 
 Use this when your CLI reads its credential from an environment variable. Daintree can't tell a pasted key from any other literal, so keep secrets in a `secret` setting rather than in the manifest, which ships with the plugin.
+
+**Shipping presets** (#18545). `presets` gives the agent named launch configurations, such as one per model or provider, so nobody has to rebuild them by hand:
+
+```json
+"presets": [
+  {
+    "id": "fast",
+    "name": "Fast",
+    "description": "The small model, for quick edits",
+    "args": ["--model", "acme-small"],
+    "color": "#22c55e"
+  },
+  {
+    "id": "deep",
+    "name": "Deep",
+    "env": { "ACME_REASONING": "high" },
+    "args": ["--model", "acme-large"],
+    "fallbacks": ["fast"]
+  }
+]
+```
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `id` | yes | Letters, digits, `.`, `-` and `_`, 1–100 characters, unique within the agent and not starting with `ccr-`. Keep it stable: a saved pick names it. |
+| `name` | yes | 1–100 characters. No `<`, `>`, line break, control or invisible character, and no space at either end. |
+| `description` | no | At most 200 characters, under the same rules as `name`. Shown in Settings. |
+| `env` | no | Environment variables set over the agent's own `env`, under the same limits and reserved names, and at most 64 KiB in all. Values are plain text: a `${…}` template, `$(`, a backtick, `;` or `\|` is rejected. |
+| `args` | no | Arguments added after the agent's own `args`: at most 20, each 1–256 characters with no control character, `$(`, `${` or any of ``; \| & > < ` \``. Settings templates aren't supported here. |
+| `fallbacks` | no | Ids of this agent's other presets, in the order to try when this one's provider fails, at most 8. |
+| `color` | no | Hex color of the preset's mark. The agent's own color when omitted. |
+
+A preset does nothing until someone picks it: an agent with presets and no pick launches exactly as it would without them. The person's own preset, or one the project shares, wins over yours when the ids match. In Settings yours are read-only, and unloading the plugin takes them away with the agent while keeping the saved pick for when it returns. A manifest can declare presets only for an agent it registers itself, and can't set what belongs to the person: skipping permission prompts, an account, or switching on a usage limit. `permissionBypassArgs` options are refused in a preset's `args` as they are in the agent's own. A preset's values are shown in Settings, so keep a secret in the agent's `env` as a `${settings:…}` template.
 
 **Finding an install off `PATH`.** A bare `command` is looked up on `PATH`, which often misses an install that a person's shell finds but Daintree's inherited environment doesn't. `nativePaths` and `packages` add the locations a built-in agent falls back to, and a hit is the file the agent launches from:
 

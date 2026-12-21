@@ -3,6 +3,11 @@ import { describe, it, expect, afterEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { DEFAULT_AGENT_SETTINGS, type AgentSettingsEntry } from "@shared/types";
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { useAgentScope } from "../useAgentScope";
 
 function makeProps(
@@ -341,5 +346,58 @@ describe("useAgentScope — editing a preset is separate from the launch preset 
       result.current.handleLaunchPresetChange("user-b");
     });
     expect(writes).toEqual([{ presetId: "user-b" }]);
+  });
+});
+
+describe("useAgentScope — presets a plugin ships (#18545)", () => {
+  const load = (names: string[]) =>
+    registerPluginAgents(
+      "acme.plugin",
+      [
+        {
+          id: "acme-agent",
+          name: "Acme",
+          command: "acme",
+          color: "#3366ff",
+          iconId: "terminal",
+          presets: names.map((id) => ({ id, name: id, args: names, env: { IDS: names.join() } })),
+        },
+      ],
+      undefined,
+      "Acme"
+    );
+  afterEach(() => clearPluginAgentRegistryForTests());
+
+  it("reads one as its own read-only scope, and follows the plugin's update", () => {
+    const props = makeProps("acme-agent", { presetId: "fast" });
+    const { result } = renderHook(() => useAgentScope(props));
+    expect(result.current.allPresets).toEqual([]);
+
+    act(() => load(["fast"]));
+    expect(result.current.scopeKind).toBe("shipped");
+    expect(result.current.isEditableScope).toBe(false);
+    expect(result.current.shippedPresets?.pluginName).toBe("Acme");
+
+    act(() => load(["fast", "deep"]));
+    expect(result.current.allPresets.map((preset) => preset.id)).toEqual(["fast", "deep"]);
+    expect(result.current.selectedPreset).toMatchObject({
+      args: ["fast", "deep"],
+      env: { IDS: "fast,deep" },
+    });
+
+    act(() => unregisterPluginAgents("acme.plugin"));
+    expect(result.current.allPresets).toEqual([]);
+    expect(result.current.shippedPresets).toBeUndefined();
+  });
+
+  it("reads the person's preset of the same id as theirs", () => {
+    load(["fast"]);
+    const props = makeProps("acme-agent", {
+      presetId: "fast",
+      customPresets: [{ id: "fast", name: "Mine" }],
+    });
+    const { result } = renderHook(() => useAgentScope(props));
+    expect(result.current.scopeKind).toBe("custom");
+    expect(result.current.shippedPresets).toBeUndefined();
   });
 });

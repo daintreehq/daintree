@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { AgentPreset } from "@shared/config/agentRegistry";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { ownFallbackChainRoot, type FallbackChainPresets } from "../fallbackChainStep";
 
 const preset = (id: string, fallbacks?: string[]): AgentPreset => ({
@@ -97,6 +101,43 @@ describe("ownFallbackChainRoot (#17917)", () => {
         mixed
       )
     ).toBe("a");
+  });
+
+  it("asks for a preset a plugin ships, as the root or as the step (#18545)", () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme-agent",
+        name: "Acme",
+        command: "acme",
+        color: "#3366ff",
+        iconId: "terminal",
+        presets: [preset("deep", ["b"]), preset("fast")],
+      },
+    ]);
+    try {
+      const mine = { customPresets: [preset("a", ["fast", "b"]), preset("b")] };
+      expect(ownFallbackChainRoot("acme-agent", { agentPresetId: "a" }, "fast", mine)).toBeNull();
+      expect(
+        ownFallbackChainRoot("acme-agent", { agentPresetId: "deep" }, "b", {
+          ...mine,
+          inventoryReady: true,
+        })
+      ).toBeNull();
+      expect(
+        ownFallbackChainRoot(
+          "acme-agent",
+          {
+            agentPresetId: "fast",
+            originalPresetId: "a",
+            fallbackChainIndex: 1,
+          },
+          "b",
+          mine
+        )
+      ).toBe("a");
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
   });
 
   it("never moves a later step into a slot a step still loading holds", () => {

@@ -3562,7 +3562,7 @@ function buildElectronApi(): ElectronAPI {
           approvedPresetLaunch?: {
             agentId: string;
             presetId: string;
-            source: "custom" | "project" | "ccr" | "registry";
+            source: "custom" | "project" | "ccr" | "registry" | "plugin";
             content: string;
             fallbacks: Array<[string, string]>;
           };

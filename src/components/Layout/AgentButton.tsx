@@ -100,6 +100,7 @@ import { useAgentToolbarPinsStore } from "@/store/agentToolbarPinsStore";
 
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
+import { useShippedPresets } from "@/hooks/useShippedPresets";
 import { usePanelStore } from "@/store/panelStore";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
 import { useWorktreeStore } from "@/hooks/useWorktreeStore";
@@ -438,6 +439,14 @@ export function AgentButton({
     sanitizeAgentAccounts(agentSettings?.agents?.[type]?.accounts).length > 0;
   const accountHeadroom = useAgentAccountHeadroom(type, dropdownOpen && hasSavedAccounts);
 
+  const customPresets = agentSettings?.agents?.[type]?.customPresets;
+  const { registryPresets, shipped: shippedPresets } = useShippedPresets(
+    type,
+    customPresets,
+    ccrPresets,
+    projectPresets
+  );
+
   const config = getAgentConfig(type);
   if (!config) return null;
   // The agent's own mark, as the launcher's agent rows draw it.
@@ -451,7 +460,12 @@ export function AgentButton({
   const attentionState = activeSession?.attentionState ?? null;
 
   const entry = agentSettings?.agents?.[type] ?? {};
-  const presets = getMergedPresets(type, entry.customPresets, ccrPresets, projectPresets);
+  const presets = getMergedPresets(
+    type,
+    customPresets,
+    ccrPresets ?? registryPresets,
+    projectPresets
+  );
   // Show the split/chevron UI when there is at least one named preset; the
   // dropdown always renders the implicit "Default" entry alongside it, so one
   // named preset already gives the user two real launch choices.
@@ -499,20 +513,27 @@ export function AgentButton({
   // Group by source. Project presets are identified by membership so that a
   // project preset whose id happens to start with "ccr-" still lands in
   // "Project shared" rather than being stolen by the CCR group. Everything
-  // that isn't CCR-prefixed or project-member falls through to the "Custom"
-  // bucket — this preserves the historical rendering for user-authored
-  // presets regardless of whether they're also in `entry.customPresets`.
+  // that isn't CCR-prefixed, project-member or shipped with the agent (#18545)
+  // falls through to the "Custom" bucket — this preserves the historical
+  // rendering for user-authored presets regardless of whether they're also in
+  // `entry.customPresets`.
   const projectPresetIds = new Set((projectPresets ?? []).map((f) => f.id));
-  const projectPresetGroup = presets.filter((f) => projectPresetIds.has(f.id));
+  const shippedPresetIds = new Set(shippedPresets?.presets.map((f) => f.id));
+  // A stored project preset the merge drops can share a shipped one's id.
+  const projectPresetGroup = presets.filter(
+    (f) => projectPresetIds.has(f.id) && !shippedPresetIds.has(f.id)
+  );
+  const shippedPresetGroup = presets.filter((f) => shippedPresetIds.has(f.id));
   const ccrPresetGroup = presets.filter(
-    (f) => !projectPresetIds.has(f.id) && f.id.startsWith("ccr-")
+    (f) => !projectPresetIds.has(f.id) && !shippedPresetIds.has(f.id) && f.id.startsWith("ccr-")
   );
   const customPresetGroup = presets.filter(
-    (f) => !projectPresetIds.has(f.id) && !f.id.startsWith("ccr-")
+    (f) => !projectPresetIds.has(f.id) && !shippedPresetIds.has(f.id) && !f.id.startsWith("ccr-")
   );
   const presetGroupCount =
     (ccrPresetGroup.length > 0 ? 1 : 0) +
     (projectPresetGroup.length > 0 ? 1 : 0) +
+    (shippedPresetGroup.length > 0 ? 1 : 0) +
     (customPresetGroup.length > 0 ? 1 : 0);
   const hasMultiplePresetGroups = presetGroupCount > 1;
 
@@ -1080,6 +1101,21 @@ export function AgentButton({
                       <DropdownMenuLabel>Project shared</DropdownMenuLabel>
                     )}
                     {projectPresetGroup.map((preset) => renderPresetRow(preset))}
+                  </>
+                )}
+                {shippedPresets && shippedPresetGroup.length > 0 && (
+                  <>
+                    {/* A plugin's are credited even when they're the only group:
+                        nothing else in the menu says who wrote them. */}
+                    {(hasMultiplePresetGroups || shippedPresets.pluginName !== undefined) && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuLabel className="truncate">
+                          {shippedPresets.label}
+                        </DropdownMenuLabel>
+                      </>
+                    )}
+                    {shippedPresetGroup.map((preset) => renderPresetRow(preset))}
                   </>
                 )}
                 {customPresetGroup.length > 0 && (

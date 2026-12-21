@@ -759,6 +759,34 @@ describe("preset rows", () => {
     expect(choices.find((c) => c.presetId === "ccr-team")?.label).toBe("CCR: Team");
   });
 
+  it("credits a plugin's presets by name, even as the only group (#18545)", () => {
+    const extra = { id: "extra", name: "Extra" };
+    const shipped = { presets: [presets[1]!, extra], label: "From Acme", pluginName: "Acme" };
+    const labels = (choices: ReturnType<typeof buildPresetChoices>) => {
+      const agent: DockLaunchAgent = {
+        id: "claude",
+        name: "Claude",
+        availability: "ready",
+        presetChoices: choices,
+      };
+      return insertExpandedPresetRows(
+        build({ agents: [agent] }).browseRows,
+        "agent:claude"
+      ).flatMap((row) => (row.kind === "preset" ? [row.groupLabel] : []));
+    };
+    const all = buildPresetChoices(presets, new Set(), undefined, shipped);
+    expect(all.map((c) => c.group)).toEqual(["default", "ccr", "shipped", "custom"]);
+    expect(labels(all)).toEqual([undefined, "CCR routes", "From Acme", "Custom"]);
+    expect(labels(buildPresetChoices([presets[1]!, extra], new Set(), undefined, shipped))).toEqual(
+      [undefined, "From Acme", undefined]
+    );
+    // A lone group of the person's own still goes without a heading.
+    expect(labels(buildPresetChoices([presets[2]!], new Set(), undefined))).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("keys preset rows to the parent ROW they expand from", () => {
     const agent: DockLaunchAgent = {
       id: "claude",

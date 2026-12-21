@@ -5416,6 +5416,25 @@ interface PluginManifestScopes {
     socket?: PluginLocalSocketScope;
 }
 /**
+ * One launch preset a plugin ships for an agent it registers (#18545). The
+ * lowest layer of that agent's presets: the person's own and the project's win
+ * on the same id, and none applies until the person picks it. Plain text only,
+ * and no permission mode, account or usage-limit choice, which are theirs.
+ */
+interface PluginAgentPresetContribution {
+    id: string;
+    name: string;
+    description?: string;
+    /** Launch environment, over the agent's own `env`. No `${settings:…}` templates. */
+    env?: Record<string, string>;
+    /** Arguments added after the agent's own `args`, each one argument as written. */
+    args?: string[];
+    /** Other presets of this agent, by id, to try in order when its provider fails. */
+    fallbacks?: string[];
+    /** The hex color its mark is drawn in. */
+    color?: string;
+}
+/**
  * A plugin-contributed agent entry (#9560). Lets a plugin teach Daintree about
  * a launchable agent CLI it doesn't ship, so the CLI shows up as a named,
  * selectable agent rather than a generic shell. Requires the `agent:register`
@@ -5528,6 +5547,8 @@ interface PluginAgentContribution {
      * riding its command line.
      */
     env?: Record<string, string>;
+    /** Launch presets the agent comes with (#18545), offered beside the person's own. */
+    presets?: PluginAgentPresetContribution[];
 }
 /**
  * A plugin-contributed terminal process detection (#11613). Maps one command

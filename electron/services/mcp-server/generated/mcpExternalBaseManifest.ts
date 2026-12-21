@@ -758,7 +758,7 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
               },
               source: {
                 type: "string",
-                enum: ["custom", "project", "ccr", "registry"],
+                enum: ["custom", "project", "ccr", "registry", "plugin"],
               },
               description: {
                 type: "string",

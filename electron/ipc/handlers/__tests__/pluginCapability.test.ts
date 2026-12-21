@@ -247,65 +247,74 @@ describe("pluginCapability consent bridge — routing (#11708)", () => {
     dispose();
   });
 
-  it("pushes a preset prompt with the whole summary, and a grant on approval (#16324)", async () => {
-    const dispose = registerPluginCapabilityHandlers();
-    const summary = {
-      agentId: "claude",
-      agentName: "Claude",
-      presetId: "zai",
-      presetName: "Z.ai",
-      source: "custom" as const,
-      args: ["--model", "glm"],
-      dangerousMode: "on" as const,
-      permissionLevel: "skip" as const,
-      envNames: ["TOKEN"],
-      fallbacks: [],
-      fallbackOnRateLimit: false,
-    };
-    const settled = getPluginCapabilityConsentService().ensurePresetLaunchAllowed(
-      "acme.x",
-      "Acme",
-      summary,
-      "f1",
-      ["agent:launch-preset"],
-      "global"
-    );
-    const pushed = harness!.appWebContents.send.mock.calls[0][1] as {
-      payload: { requestId: string; capability: string; preset?: unknown };
-    };
-    expect(pushed.payload.capability).toBe("agent:launch-preset");
-    expect(pushed.payload.preset).toEqual(summary);
+  it.each(["custom", "plugin"] as const)(
+    "pushes a %s preset's prompt with the whole summary, and a grant on approval (#16324)",
+    async (source) => {
+      const dispose = registerPluginCapabilityHandlers();
+      const summary = {
+        agentId: "claude",
+        agentName: "Claude",
+        presetId: "zai",
+        presetName: "Z.ai",
+        source,
+        args: ["--model", "glm"],
+        dangerousMode: "on" as const,
+        permissionLevel: "skip" as const,
+        envNames: ["TOKEN"],
+        fallbacks: [],
+        fallbackOnRateLimit: false,
+      };
+      const settled = getPluginCapabilityConsentService().ensurePresetLaunchAllowed(
+        "acme.x",
+        "Acme",
+        summary,
+        "f1",
+        ["agent:launch-preset"],
+        "global"
+      );
+      const pushed = harness!.appWebContents.send.mock.calls[0][1] as {
+        payload: { requestId: string; capability: string; preset?: unknown };
+      };
+      expect(pushed.payload.capability).toBe("agent:launch-preset");
+      expect(pushed.payload.preset).toEqual(summary);
 
-    await handleAcknowledgeConsent(ctx(harness!.appWebContents.id), {
-      requestId: pushed.payload.requestId,
-    });
-    await handleResolveConsent(ctx(harness!.appWebContents.id), {
-      requestId: pushed.payload.requestId,
-      decision: "approved-and-pin",
-    });
-    await expect(settled).resolves.toBeUndefined();
-    expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([
-      expect.objectContaining({ presetId: "zai", presetName: "Z.ai", scopeKey: "global" }),
-    ]);
-    await handleRevokePresetGrant({
-      pluginId: "acme.x",
-      agentId: "claude",
-      presetId: "zai",
-      source: "custom",
-      scopeKey: "global",
-    });
-    expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([]);
-    await expect(
-      handleRevokePresetGrant({
+      await handleAcknowledgeConsent(ctx(harness!.appWebContents.id), {
+        requestId: pushed.payload.requestId,
+      });
+      await handleResolveConsent(ctx(harness!.appWebContents.id), {
+        requestId: pushed.payload.requestId,
+        decision: "approved-and-pin",
+      });
+      await expect(settled).resolves.toBeUndefined();
+      expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([
+        expect.objectContaining({
+          agentId: "claude",
+          presetId: "zai",
+          presetName: "Z.ai",
+          source,
+          scopeKey: "global",
+        }),
+      ]);
+      await handleRevokePresetGrant({
         pluginId: "acme.x",
         agentId: "claude",
         presetId: "zai",
-        source: "elsewhere" as never,
+        source,
         scopeKey: "global",
-      })
-    ).rejects.toThrow();
-    dispose();
-  });
+      });
+      expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([]);
+      await expect(
+        handleRevokePresetGrant({
+          pluginId: "acme.x",
+          agentId: "claude",
+          presetId: "zai",
+          source: "elsewhere" as never,
+          scopeKey: "global",
+        })
+      ).rejects.toThrow();
+      dispose();
+    }
+  );
 
   it("pins the response to the app view, so the shell's id cannot answer", async () => {
     const dispose = registerPluginCapabilityHandlers();

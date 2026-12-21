@@ -93,6 +93,46 @@ describe("PresetSelector", () => {
     expect(queryByTestId("preset-group-custom")).toBeTruthy();
   });
 
+  it("credits a plugin's presets in a group of their own and picks the one clicked (#18545)", () => {
+    const shipped = [mkPreset("fast", "Fast"), mkPreset("deep", "Deep")];
+    const custom = mkPreset("user-b", "B");
+    const team = mkPreset("team", "Team");
+    const { container, getByTestId } = render(
+      <PresetSelector
+        selectedPresetId="deep"
+        allPresets={[custom, team, ...shipped]}
+        ccrPresets={[]}
+        projectPresets={[team]}
+        shippedPresets={{
+          presets: shipped,
+          label: "From Acme",
+          pluginName: "Acme",
+        }}
+        customPresets={[custom]}
+        onChange={onChange}
+        agentColor="#888"
+      />
+    );
+    expect(getByTestId("preset-selector-trigger").textContent).toContain("Deep");
+    expect(getByTestId("preset-group-shipped").textContent).toBe("From Acme");
+    const rows = [...container.querySelectorAll('[role="option"]')].map((el) => el.textContent);
+    expect(rows).toEqual([
+      expect.stringContaining("Default"),
+      expect.stringContaining("Team"),
+      expect.stringContaining("Fast"),
+      expect.stringContaining("Deep"),
+      expect.stringContaining("B"),
+    ]);
+    fireEvent.click(getByTestId("preset-option-shipped-fast"));
+    expect(onChange).toHaveBeenCalledWith("fast");
+
+    const listbox = container.querySelector('[role="listbox"]')!;
+    for (const key of ["Home", "ArrowDown", "ArrowDown", "ArrowDown", "Enter"]) {
+      fireEvent.keyDown(listbox, { key });
+    }
+    expect(onChange).toHaveBeenLastCalledWith("deep");
+  });
+
   it("selecting a custom preset invokes onChange with its id", () => {
     const custom = mkPreset("user-x", "X", "#123456");
     const { getByTestId } = render(

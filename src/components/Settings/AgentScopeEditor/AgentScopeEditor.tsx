@@ -90,6 +90,7 @@ export function AgentScopeEditor(props: AgentScopeEditorProps) {
                 allPresets={scope.allPresets}
                 ccrPresets={scope.ccrPresets ?? []}
                 projectPresets={scope.projectPresets ?? []}
+                shippedPresets={scope.shippedPresets}
                 customPresets={scope.customPresets ?? []}
                 selectionLoading={launchLoading}
                 onChange={scope.handleLaunchPresetChange}
@@ -104,11 +105,18 @@ export function AgentScopeEditor(props: AgentScopeEditorProps) {
 
         <SettingsRow
           label="Edit preset"
-          accessory={<ScopeBadge scopeKind={scope.scopeKind} />}
+          accessory={
+            <ScopeBadge scopeKind={scope.scopeKind} pluginName={scope.shippedPresets?.pluginName} />
+          }
           description={
             selectionLoading
               ? "The preset's settings appear once it loads"
-              : describeScope(scope.scopeKind, agentName, isLaunchPreset)
+              : describeScope(
+                  scope.scopeKind,
+                  agentName,
+                  isLaunchPreset,
+                  scope.shippedPresets?.pluginName
+                )
           }
           control={({ labelId, descriptionId }) => (
             <div className={SETTINGS_CONTROL_WIDTH.wide}>
@@ -117,6 +125,7 @@ export function AgentScopeEditor(props: AgentScopeEditorProps) {
                 allPresets={scope.allPresets}
                 ccrPresets={scope.ccrPresets ?? []}
                 projectPresets={scope.projectPresets ?? []}
+                shippedPresets={scope.shippedPresets}
                 customPresets={scope.customPresets ?? []}
                 selectionLoading={selectionLoading}
                 launchPresetId={scope.launchPresetId ?? null}
@@ -217,10 +226,13 @@ export function AgentScopeEditor(props: AgentScopeEditorProps) {
               />
             )}
 
-            {(scope.scopeKind === "ccr" || scope.scopeKind === "project") &&
+            {(scope.scopeKind === "ccr" ||
+              scope.scopeKind === "project" ||
+              scope.scopeKind === "shipped") &&
               scope.selectedPreset && (
                 <ReadOnlyDetail
                   scopeKind={scope.scopeKind}
+                  pluginName={scope.shippedPresets?.pluginName}
                   selectedPreset={scope.selectedPreset}
                   agentName={agentName}
                   agentCustomFlags={scope.agentDefaultCustomFlags}

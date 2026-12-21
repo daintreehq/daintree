@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import type { AgentSettings } from "@shared/types/agentSettings";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+  unregisterPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 
 vi.mock("@/store/agentSettingsStore", async () => {
   const { create } = await import("zustand");
@@ -42,6 +47,7 @@ function setProject(id: string) {
 }
 
 beforeEach(() => {
+  clearPluginAgentRegistryForTests();
   useAgentSettingsStore.setState({ settings: LOADED_SETTINGS } as never);
   useProjectStore.setState({ currentProject: null } as never);
   useScratchStore.setState({ currentScratch: null } as never);
@@ -50,6 +56,34 @@ beforeEach(() => {
 });
 
 describe("useScheduleLaunchOptions", () => {
+  it("follows a plugin's presets as it loads and unloads, credited to it (#18545)", () => {
+    const { result } = renderHook(() => useScheduleLaunchOptions("acme-agent", "other"));
+    expect(result.current.presets).toEqual([]);
+    act(() =>
+      registerPluginAgents(
+        "acme.plugin",
+        [
+          {
+            id: "acme-agent",
+            name: "Acme",
+            command: "acme",
+            color: "#3366ff",
+            iconId: "terminal",
+            presets: [TEAM, OTHER],
+          },
+        ],
+        undefined,
+        "Acme"
+      )
+    );
+    expect(result.current.presets.map((p) => p.id)).toEqual(["team", "other"]);
+    expect(result.current.shipped?.label).toBe("From Acme");
+    expect(result.current.presetStatus).toBe("found");
+    expect(result.current.preset?.name).toBe("Other");
+    act(() => unregisterPluginAgents("acme.plugin"));
+    expect(result.current.presets).toEqual([]);
+  });
+
   it("never lists another project's presets after a switch", () => {
     setProject("a");
     useProjectPresetsStore.getState().setPresetsByAgent("a", { claude: [TEAM] });

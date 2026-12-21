@@ -1,6 +1,10 @@
 import { beforeAll, describe, it, expect, beforeEach, afterAll, afterEach, vi } from "vitest";
 import { isPtyPanel, type PtyPanelData } from "@shared/types/panel";
 import { getAgentDisplayTitle } from "@shared/config/agentRegistry";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 
 const mockSpawn = vi.fn().mockResolvedValue({ id: "test-1" });
 const mockKill = vi.fn().mockResolvedValue(undefined);
@@ -99,12 +103,14 @@ vi.mock("@/utils/terminalValidation", () => ({
   validateTerminalConfig: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
 }));
 
-vi.mock("@/config/agents", () => ({
+vi.mock("@/config/agents", async () => ({
   isRegisteredAgent: (type: string) => type === "claude" || type === "gemini",
   getAgentConfig: vi.fn().mockReturnValue({ command: "claude" }),
   getAgentIds: () => ["claude", "gemini", "codex"],
   getMergedPreset: (...args: unknown[]) => getMergedPresetMock(...args),
-  sanitizeAgentEnv: (env: Record<string, string> | undefined) => env,
+  sanitizeAgentEnv: (
+    await vi.importActual<typeof import("@shared/utils/agentPresets")>("@shared/utils/agentPresets")
+  ).sanitizeAgentEnv,
 }));
 
 vi.mock("@shared/types", async () => {
@@ -1892,6 +1898,91 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
     expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({
       agentLaunchFlags: ["--rebuilt", ...pair],
     });
+  });
+
+  it("replays the pane's own environment when its preset went with an unloaded plugin (#18545)", async () => {
+    const active = {
+      ...agentPanelBase,
+      launchAgentId: "unloaded-agent",
+      agentState: "working" as const,
+      agentPresetId: "fast",
+      agentLaunchFlags: ["--provider", "fast"],
+      env: { ACME_MODE: "fast", ACME_ROUTE: "1" },
+    };
+    usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    const { agentSettingsClient } = await import("@/clients");
+    vi.mocked(agentSettingsClient.get).mockResolvedValue({
+      agents: { "unloaded-agent": { globalEnv: { ACME_MODE: "agent", KEEP: "1" } } },
+    } as never);
+
+    await usePanelStore.getState().restartTerminal("test-1");
+
+    expect(mockSpawn.mock.calls[0]![0]).toMatchObject({
+      agentPresetId: "fast",
+      env: { ACME_MODE: "fast", ACME_ROUTE: "1", KEEP: "1" },
+      agentLaunchFlags: ["--provider", "fast"],
+    });
+  });
+
+  it("captures the environment a restart ran a shipped preset with (#18545)", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme-agent",
+        name: "Acme",
+        command: "acme",
+        color: "#3366ff",
+        iconId: "terminal",
+        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "updated", ACME_ADDED: "1" } }],
+      },
+    ]);
+    getMergedPresetMock.mockReturnValue({
+      id: "fast",
+      name: "Fast",
+      env: { ACME_MODE: "updated", ACME_ADDED: "1" },
+    });
+    const active = {
+      ...agentPanelBase,
+      launchAgentId: "acme-agent",
+      agentState: "working" as const,
+      agentPresetId: "fast",
+      env: { ACME_MODE: "launched", ACME_DROPPED: "1" },
+    };
+    const start = () =>
+      usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    const captured = () =>
+      (usePanelStore.getState().panelsById["test-1"] as PtyPanelData | undefined)?.env;
+    try {
+      start();
+      await usePanelStore.getState().restartTerminal("test-1");
+      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ ACME_MODE: "updated" });
+      expect(mockSpawn.mock.calls[0]![0].env).not.toHaveProperty("ACME_DROPPED");
+      expect(captured()).toEqual({ ACME_MODE: "updated", ACME_ADDED: "1" });
+
+      // A forced resume runs on what the pane launched with, over what is new.
+      mockSpawn.mockClear();
+      start();
+      await usePanelStore.getState().restartTerminal("test-1", { resumeSessionId: "launch-id" });
+      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({
+        ...active.env,
+        ACME_ADDED: "1",
+      });
+      expect(captured()).toEqual({ ...active.env, ACME_ADDED: "1" });
+
+      // Twice over, with a variable only the launch's caller may set.
+      const path = { ...active.env, PATH: "/toolchain" };
+      usePanelStore.setState({
+        panelsById: { [active.id]: { ...active, env: path } },
+        panelIds: [active.id],
+      });
+      for (const resumeSessionId of ["launch-id", "launch-id-2"]) {
+        mockSpawn.mockClear();
+        await usePanelStore.getState().restartTerminal("test-1", { resumeSessionId });
+        expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ PATH: "/toolchain" });
+        expect(captured()).toMatchObject({ PATH: "/toolchain" });
+      }
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
   });
 
   it("carries it across a preset fallback hop", async () => {

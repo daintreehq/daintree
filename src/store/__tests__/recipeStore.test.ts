@@ -5491,6 +5491,78 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       expect(getAgentsMock).toHaveBeenCalledTimes(1);
     });
 
+    it("launches the saved preset its plugin ships, mirrored here or not (#18545)", async () => {
+      const shipped = {
+        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "fast" } }],
+      };
+      getAgentSettingsMock.mockResolvedValue({
+        agents: { mini: { presetId: "fast" } },
+      });
+      getAgentsMock.mockResolvedValue({
+        mini: {
+          ...agent("mini", TASK_FORM),
+          command: "mini-cli",
+          args: ["--provider", "acme"],
+          ...shipped,
+        },
+      });
+      const launched = async () => {
+        addTerminalMock.mockClear();
+        await run({ terminals: [{ type: "mini", initialPrompt: "Go" }] }, {});
+        return addTerminalMock.mock.calls[0]?.[0];
+      };
+
+      const unmirrored = await launched();
+      expect(unmirrored).toMatchObject({
+        agentPresetId: "fast",
+        env: { ACME_MODE: "fast" },
+        // Built from the agent's whole declaration, not only its preset.
+        command: "mini-cli --provider 'acme' --task 'Go'",
+      });
+
+      getAgentsMock.mockClear();
+      registerPluginAgents("acme.tools", [{ ...agent("mini"), ...shipped }]);
+      const mirrored = await launched();
+      expect(mirrored).toMatchObject({
+        agentPresetId: "fast",
+        env: { ACME_MODE: "fast" },
+      });
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
+    it("doesn't launch without the picked preset when main's catalog can't be read (#18545)", async () => {
+      getAgentSettingsMock.mockResolvedValue({
+        agents: {
+          mini: {
+            presetId: "mine",
+            worktreePresets: { "wt-1": "fast" },
+            customPresets: [{ id: "mine", name: "Mine", env: { ACME_MODE: "mine" } }],
+          },
+        },
+      });
+      getAgentsMock.mockRejectedValue(new Error("no catalog"));
+      const unread = await run({ terminals: [{ type: "mini" }] }, {});
+      expect(unread.failed[0]?.error).toContain("'mini'");
+      expect(addTerminalMock).not.toHaveBeenCalled();
+
+      // Read, but a broadcast without the agent arrived meanwhile.
+      getAgentsMock.mockImplementation(async () => {
+        registerPluginAgents("acme.other", [agent("maxi")]);
+        return { mini: { ...agent("mini"), presets: [{ id: "fast", name: "Fast" }] } };
+      });
+      const overtaken = await run({ terminals: [{ type: "mini" }] }, {});
+      expect(overtaken.failed[0]?.error).toContain("'mini'");
+      expect(addTerminalMock).not.toHaveBeenCalled();
+
+      // Read, and the worktree's pick isn't in it: the agent-wide one applies.
+      getAgentsMock.mockResolvedValue({ mini: agent("mini") });
+      await run({ terminals: [{ type: "mini" }] }, {});
+      expect(addTerminalMock.mock.calls[0]?.[0]).toMatchObject({
+        agentPresetId: "mine",
+        command: expect.stringMatching(/^mini/),
+      });
+    });
+
     it("checks a mirrored agent as this view reads it, a user's own agent included", async () => {
       registerPluginAgents("acme.tools", [agent("mini", TASK_FORM)]);
       getAgentsMock.mockResolvedValue({ mini: { ...agent("mini"), initialPromptForm: DECLINED } });

@@ -4,6 +4,10 @@ import { renderHook } from "@testing-library/react";
 import type { AgentPreset } from "@/config/agents";
 import type { AgentSettings, AgentSettingsEntry } from "@shared/types";
 import type { PresetInventoryState } from "@shared/utils/agentPresets";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { useStaleAgentPresetCleanup } from "../useStaleAgentPresetCleanup";
 
 const updateAgent =
@@ -71,5 +75,62 @@ describe("useStaleAgentPresetCleanup (#15025)", () => {
     });
 
     expect(updateAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pick whose agent's plugin isn't loaded (#18545)", async () => {
+    const both = { ccr: true, project: true };
+    const render = (agentId: string) =>
+      renderHook(() =>
+        useStaleAgentPresetCleanup({
+          agentId,
+          settings: { agents: { [agentId]: { presetId: "fast" } } },
+          ccrPresetsByAgent: EMPTY,
+          projectPresetsByAgent: EMPTY,
+          presetInventory: both,
+          updateAgent,
+          onSettingsChange,
+        })
+      );
+    render("acme-agent");
+    expect(updateAgent).not.toHaveBeenCalled();
+
+    const agent = {
+      id: "acme-agent",
+      name: "Acme",
+      command: "acme",
+      color: "#3366ff",
+      iconId: "terminal",
+    };
+    try {
+      registerPluginAgents("acme.plugin", [{ ...agent, presets: [{ id: "fast", name: "Fast" }] }]);
+      render("acme-agent");
+      expect(updateAgent).not.toHaveBeenCalled();
+
+      // Nor is the person's own preset, which the plugin knows nothing of.
+      renderHook(() =>
+        useStaleAgentPresetCleanup({
+          agentId: "acme-agent",
+          settings: {
+            agents: {
+              "acme-agent": { presetId: "mine", customPresets: [{ id: "mine", name: "Mine" }] },
+            },
+          },
+          ccrPresetsByAgent: EMPTY,
+          projectPresetsByAgent: EMPTY,
+          presetInventory: both,
+          updateAgent,
+          onSettingsChange,
+        })
+      );
+      expect(updateAgent).not.toHaveBeenCalled();
+
+      // Loaded again without the preset, the pick really is gone.
+      registerPluginAgents("acme.plugin", [agent]);
+      render("acme-agent");
+      await vi.waitFor(() => expect(onSettingsChange).toHaveBeenCalledOnce());
+      expect(updateAgent).toHaveBeenCalledExactlyOnceWith("acme-agent", { presetId: undefined });
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
   });
 });

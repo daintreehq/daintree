@@ -32,6 +32,7 @@ import {
   pluginRecipesClient,
 } from "@/clients";
 import { getAgentConfig, getMergedPreset } from "@/config/agents";
+import { getPluginAgentRegistry, setPluginAgentRegistry } from "@shared/config/pluginAgentRegistry";
 import { isBuiltInAgentId, isRetiredAgentId } from "@shared/config/agentIds";
 import {
   declaredPromptModeRefusal,
@@ -1477,8 +1478,11 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
     // mirrored. `null` when the read failed or outlasted its budget: main
     // waits for its catalog with no deadline of its own.
     let pluginAgentCatalog: Promise<Record<string, AgentConfig> | null> | undefined;
-    const readPluginAgentCatalog = () =>
-      (pluginAgentCatalog ??= readPluginAgentCatalogWithin(PLUGIN_AGENT_CATALOG_WAIT_MS));
+    let mirrorBeforeCatalog: ReturnType<typeof getPluginAgentRegistry> | undefined;
+    const readPluginAgentCatalog = () => {
+      mirrorBeforeCatalog ??= getPluginAgentRegistry();
+      return (pluginAgentCatalog ??= readPluginAgentCatalogWithin(PLUGIN_AGENT_CATALOG_WAIT_MS));
+    };
     const spawnBatch =
       requestedSpawnBatch &&
       requestedSpawnBatch.size >= ptySpawnCount &&
@@ -1548,7 +1552,6 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
                 `'${agentId}' isn't an agent any more, so this terminal can't launch.`
               );
             }
-            const agentConfig = getAgentConfig(agentId);
             let launchCliDetail = launchCliDetails.get(agentId);
             if (!launchCliDetail) {
               launchCliDetail = getCurrentLaunchCliDetail(agentId, true);
@@ -1557,6 +1560,25 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const cliDetail = await launchCliDetail;
             // That wait can outlast the dispatch an agent is waiting on.
             if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
+            const entry = agentSettings?.agents?.[agentId] ?? {};
+            const resolvedPresetId = resolveEffectivePresetId(entry, worktreeId);
+            // The picked preset may be one its plugin ships, which an agent this
+            // view hasn't mirrored yet can't say. Main's answer becomes the
+            // mirror, unless a broadcast heard meanwhile is newer, so the launch
+            // is built from the whole declaration (#18545).
+            let shippedPresetsUnread = false;
+            if (resolvedPresetId && !getAgentConfig(agentId)) {
+              const catalog = await readPluginAgentCatalog();
+              if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
+              if (catalog && getPluginAgentRegistry() === mirrorBeforeCatalog) {
+                setPluginAgentRegistry(catalog);
+              }
+              shippedPresetsUnread =
+                !getAgentConfig(agentId) && (catalog === null || Object.hasOwn(catalog, agentId));
+            }
+            // Read after those waits, so the command and a preset its plugin
+            // ships come from one registration.
+            const agentConfig = getAgentConfig(agentId);
             const baseCommand = resolveAgentLaunchBaseCommand(
               agentConfig?.command ?? "",
               cliDetail
@@ -1593,7 +1615,6 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               step.systemPromptArgs.length > 0
                 ? step.systemPromptArgs
                 : extractSystemPromptArgs(terminal.agentLaunchFlags, agentId);
-            const entry = agentSettings?.agents?.[agentId] ?? {};
             const globalSkipPermissions = agentSettings?.globalSkipPermissions ?? false;
 
             // Resolve the selected preset to parity with manual launches
@@ -1601,7 +1622,6 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             // agent-level default, and the preset's args/env/behavioral
             // overrides must fold into the spawn. Without this, recipe
             // launches silently ignored the chosen preset (#10722).
-            const resolvedPresetId = resolveEffectivePresetId(entry, worktreeId);
             const ccrPresets = useCcrPresetsStore.getState().ccrPresetsByAgent[agentId];
             const projectPresets = useProjectPresetsStore.getState().presetsByAgent[agentId];
             const resolution = resolveAgentRuntimeSettings({
@@ -1611,6 +1631,11 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               ccrPresets,
               projectPresets,
             });
+            if (!resolution.preset && shippedPresetsUnread) {
+              throw new Error(
+                `Couldn't read the presets agent '${agentId}' comes with, so this step wasn't launched without the one you picked. Run the recipe again.`
+              );
+            }
             let preset = resolution.preset;
             let effectiveEntry = resolution.effectiveEntry;
             // Stale worktree-scoped preset: fall back to the agent-level
@@ -1621,7 +1646,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const scopedId =
               worktreeId && entry.worktreePresets ? entry.worktreePresets[worktreeId] : undefined;
             if (
-              resolution.presetWasStale &&
+              !resolution.preset &&
               scopedId &&
               scopedId === resolvedPresetId &&
               entry.presetId &&

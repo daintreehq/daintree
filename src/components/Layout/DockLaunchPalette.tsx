@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -63,7 +64,12 @@ import {
 } from "@shared/types/toolbar";
 import { resolveLauncherToolbarButtonId } from "./launcherToolbarCatalog";
 import { resolveEffectivePresetId, type CliAvailability } from "@shared/types";
-import { getAgentConfigFolderAccount } from "@shared/config/agentRegistry";
+import { getAgentConfigFolderAccount, getEffectiveAgentConfig } from "@shared/config/agentRegistry";
+import {
+  getPluginAgentRegistrySnapshot,
+  subscribeToPluginAgentRegistry,
+} from "@shared/config/pluginAgentRegistry";
+import { shippedPresetsOf } from "@/utils/shippedPresets";
 import { resolveEffectiveAccountId, sanitizeAgentAccounts } from "@shared/utils/agentAccounts";
 import { resolveSettledSavedPreset } from "@shared/utils/agentPresets";
 import { getMergedPresets } from "@/config/agents";
@@ -102,9 +108,9 @@ import {
   useDockLaunchModel,
   DOCK_LAUNCH_CATEGORY_LABELS,
   DOCK_LAUNCH_CUE_LABELS,
-  DOCK_LAUNCH_PRESET_GROUP_LABELS,
   DOCK_LAUNCH_SURFACE_HEADER,
   dockLaunchBandLabel,
+  dockLaunchPresetGroupLabel,
   getDockLaunchRowPluginGroup,
   type ActivateDockLaunchItemContext,
   type DockLaunchAgent,
@@ -269,46 +275,66 @@ export function DockLaunchPalette({
   // rebuilt the model and the search index of both mounted launchers on each
   // flip while their menus sat closed. The open menu reads it from
   // `AgentAttentionProvider` instead.
-  const enrichedAgents = useMemo<DockLaunchAgent[]>(
-    () =>
-      agents.map((agent) => {
-        const entry = agentSettings?.agents?.[agent.id];
-        const projectPresets = projectPresetsByAgent[agent.id];
-        const presets = getMergedPresets(
-          agent.id,
-          entry?.customPresets,
-          ccrPresetsByAgent[agent.id],
-          projectPresets
-        );
-        const savedPresetId = resolveEffectivePresetId(entry, activeWorktreeId);
-        // Accounts beside the presets (#16133), the toolbar menu's choice: the
-        // mark sits on what a plain launch signs in as, the saved preset's pin
-        // included.
-        const accounts = getAgentConfigFolderAccount(agent.id)
-          ? sanitizeAgentAccounts(entry?.accounts)
-          : [];
-        const settledPreset = resolveSettledSavedPreset(presets, entry, activeWorktreeId);
-        const accountChoices = buildAccountChoices(
-          accounts,
-          resolveEffectiveAccountId(entry, activeWorktreeId, undefined, settledPreset?.accountId),
-          entry?.defaultLoginName
-        );
-        return {
-          ...agent,
-          presetChoices:
-            presets.length > 0
-              ? buildPresetChoices(
-                  presets,
-                  new Set((projectPresets ?? []).map((preset) => preset.id)),
-                  savedPresetId
-                )
-              : undefined,
-          accountChoices: accountChoices.length > 0 ? accountChoices : undefined,
-          isNew: newAgentIds.has(agent.id),
-        };
-      }),
-    [activeWorktreeId, agentSettings, agents, ccrPresetsByAgent, newAgentIds, projectPresetsByAgent]
+  const pluginAgentRegistry = useSyncExternalStore(
+    subscribeToPluginAgentRegistry,
+    getPluginAgentRegistrySnapshot,
+    getPluginAgentRegistrySnapshot
   );
+  const enrichedAgents = useMemo<DockLaunchAgent[]>(() => {
+    // Referenced so a plugin's presets follow its load, update and unload:
+    // the merge reads them off the registry, not off `agents` (#18545).
+    void pluginAgentRegistry;
+    return agents.map((agent) => {
+      const entry = agentSettings?.agents?.[agent.id];
+      const projectPresets = projectPresetsByAgent[agent.id];
+      const presets = getMergedPresets(
+        agent.id,
+        entry?.customPresets,
+        ccrPresetsByAgent[agent.id],
+        projectPresets
+      );
+      const savedPresetId = resolveEffectivePresetId(entry, activeWorktreeId);
+      // Accounts beside the presets (#16133), the toolbar menu's choice: the
+      // mark sits on what a plain launch signs in as, the saved preset's pin
+      // included.
+      const accounts = getAgentConfigFolderAccount(agent.id)
+        ? sanitizeAgentAccounts(entry?.accounts)
+        : [];
+      const settledPreset = resolveSettledSavedPreset(presets, entry, activeWorktreeId);
+      const accountChoices = buildAccountChoices(
+        accounts,
+        resolveEffectiveAccountId(entry, activeWorktreeId, undefined, settledPreset?.accountId),
+        entry?.defaultLoginName
+      );
+      return {
+        ...agent,
+        presetChoices:
+          presets.length > 0
+            ? buildPresetChoices(
+                presets,
+                new Set((projectPresets ?? []).map((preset) => preset.id)),
+                savedPresetId,
+                shippedPresetsOf(
+                  getEffectiveAgentConfig(agent.id),
+                  entry?.customPresets,
+                  ccrPresetsByAgent[agent.id],
+                  projectPresets
+                )
+              )
+            : undefined,
+        accountChoices: accountChoices.length > 0 ? accountChoices : undefined,
+        isNew: newAgentIds.has(agent.id),
+      };
+    });
+  }, [
+    activeWorktreeId,
+    agentSettings,
+    agents,
+    ccrPresetsByAgent,
+    newAgentIds,
+    pluginAgentRegistry,
+    projectPresetsByAgent,
+  ]);
 
   const model = useDockLaunchModel({
     agents: enrichedAgents,
@@ -538,6 +564,7 @@ export function DockLaunchPalette({
   // folder that preset names is the login's.
   const defaultLoginNamesFolder = useMemo(() => {
     if (!accountRowAgentId) return false;
+    void pluginAgentRegistry;
     const presets = getMergedPresets(
       accountRowAgentId,
       agentSettings?.agents?.[accountRowAgentId]?.customPresets,
@@ -557,6 +584,7 @@ export function DockLaunchPalette({
     activeWorktreeId,
     agentSettings,
     ccrPresetsByAgent,
+    pluginAgentRegistry,
     projectPresetsByAgent,
   ]);
 
@@ -1568,7 +1596,7 @@ function DockLaunchOption({
           // render above it: only the first row of a named group carries one.
           [
             `${row.item.agent.name} preset`,
-            DOCK_LAUNCH_PRESET_GROUP_LABELS[row.preset.group] || undefined,
+            dockLaunchPresetGroupLabel(row.preset) || undefined,
             row.preset.isSelected ? "Current default" : undefined,
           ]
             .filter(Boolean)

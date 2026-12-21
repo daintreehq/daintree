@@ -650,7 +650,7 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         // Rejects an id that resolves to no agent before any settings init,
         // command generation, or panel creation — inside the try so the
         // `finally` always releases the reentrancy entry.
-        const agentConfig = getAgentConfig(agentId);
+        let agentConfig = getAgentConfig(agentId);
         const isAgent = resolveAgentLaunchKind(agentId, isRegisteredAgent(agentId)) === "agent";
 
         if (agentConfig && !useAgentSettingsStore.getState().isInitialized) {
@@ -680,6 +680,14 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           ));
         if (!isMounted.current) return decline("unavailable");
         if (!presetsSettled) return declinePresetsLoading();
+        if (agentConfig) {
+          // The waits above can outlast the plugin that registered this agent.
+          // Read again, so the command and a preset it ships come from one
+          // registration, and an agent that's gone is refused rather than
+          // launched with its saved preset cleared (#18545).
+          resolveAgentLaunchKind(agentId, isRegisteredAgent(agentId));
+          agentConfig = getAgentConfig(agentId);
+        }
         const plan = await buildAgentLaunchPlan({
           ...presetSources(),
           agentConfig,
