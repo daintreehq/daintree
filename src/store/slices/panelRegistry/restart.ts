@@ -747,11 +747,17 @@ export const createRestartActions = (
       !!runtimeForEnv &&
       !runtimeForEnv.settings.preset &&
       !runtimeForEnv.settings.presetWasStale;
-    // A forced resume runs on that environment as well, over the current one.
-    const runtimeEnv =
-      presetUnavailable || (forcedResume && runtimeForEnv)
-        ? { ...runtimeForEnv.settings.env, ...sanitizeAgentEnv(currentTerminal.env) }
-        : runtimeForEnv?.settings.env;
+    // A forced resume reopens a conversation filed under the profile the pane
+    // launched with — a redirected CODEX_HOME — so its whole captured launch
+    // layer rides on top, exactly as a restore replays it (#10922).
+    const replayedEnv = forcedResume
+      ? currentTerminal.env
+      : presetUnavailable
+        ? sanitizeAgentEnv(currentTerminal.env)
+        : undefined;
+    const runtimeEnv = replayedEnv
+      ? { ...runtimeForEnv?.settings.env, ...replayedEnv }
+      : runtimeForEnv?.settings.env;
     // What this restart runs on is what a later one replays if the plugin is
     // gone by then, and an update may have changed the preset since the launch.
     const refreshesCapturedEnv =
@@ -1182,7 +1188,7 @@ export const createRestartActions = (
           command: isDemotedAgent ? undefined : durableCommand,
           ...(isAgent &&
             refreshesCapturedEnv && {
-              env: sanitizeAgentEnv(keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal)),
+              env: keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal),
             }),
           agentLaunchFlags: isAgent ? nextAgentLaunchFlags : t.agentLaunchFlags,
           agentModelId: isAgent ? currentTerminal.agentModelId : t.agentModelId,
@@ -1293,12 +1299,11 @@ export const createRestartActions = (
         ...restartTitle,
         command: isAgent ? spawnCommand : undefined,
         restore: false,
-        // A forced resume reopens a conversation filed under the profile the
-        // pane launched with — a redirected CODEX_HOME — so its captured launch
-        // layer rides on top, exactly as a restore replays it (#10922). So does
-        // a plugin recipe's env that names its settings (#18546).
+        // A forced resume's captured launch layer is already folded into
+        // restartEnv above (#10922); a plugin recipe's env that names its
+        // settings rides on top of it otherwise (#18546).
         env:
-          (forcedResume || recipeEnv) && currentTerminal.env
+          !forcedResume && recipeEnv && currentTerminal.env
             ? { ...restartEnv, ...currentTerminal.env }
             : restartEnv,
         settingsRecipe: recipeEnv?.settingsRecipe,

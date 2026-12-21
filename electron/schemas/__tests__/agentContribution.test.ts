@@ -1418,6 +1418,15 @@ describe("an agent contribution's presets (#18545)", () => {
     };
     expect(parse(full).success).toBe(true);
     expect(sanitizePreset({ ...FAST, ...full })).toEqual({ ...FAST, ...full });
+    // Each entry counts its name, its value and the two bytes between them.
+    const env = (last: number) =>
+      Object.fromEntries(
+        Array.from({ length: 16 }, (_, i) => [
+          String.fromCharCode(65 + i),
+          "x".repeat(i === 15 ? last : 4093),
+        ])
+      );
+    expect([4093, 4094].map((last) => parse({ env: env(last) }).success)).toEqual([true, false]);
     const many = (count: number) =>
       AgentContributionSchema.safeParse({
         ...VALID_AGENT,

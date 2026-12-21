@@ -103,12 +103,14 @@ vi.mock("@/utils/terminalValidation", () => ({
   validateTerminalConfig: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
 }));
 
-vi.mock("@/config/agents", () => ({
+vi.mock("@/config/agents", async () => ({
   isRegisteredAgent: (type: string) => type === "claude" || type === "gemini",
   getAgentConfig: vi.fn().mockReturnValue({ command: "claude" }),
   getAgentIds: () => ["claude", "gemini", "codex"],
   getMergedPreset: (...args: unknown[]) => getMergedPresetMock(...args),
-  sanitizeAgentEnv: (env: Record<string, string> | undefined) => env,
+  sanitizeAgentEnv: (
+    await vi.importActual<typeof import("@shared/utils/agentPresets")>("@shared/utils/agentPresets")
+  ).sanitizeAgentEnv,
 }));
 
 vi.mock("@shared/types", async () => {
@@ -1965,6 +1967,19 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
         ACME_ADDED: "1",
       });
       expect(captured()).toEqual({ ...active.env, ACME_ADDED: "1" });
+
+      // Twice over, with a variable only the launch's caller may set.
+      const path = { ...active.env, PATH: "/toolchain" };
+      usePanelStore.setState({
+        panelsById: { [active.id]: { ...active, env: path } },
+        panelIds: [active.id],
+      });
+      for (const resumeSessionId of ["launch-id", "launch-id-2"]) {
+        mockSpawn.mockClear();
+        await usePanelStore.getState().restartTerminal("test-1", { resumeSessionId });
+        expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ PATH: "/toolchain" });
+        expect(captured()).toMatchObject({ PATH: "/toolchain" });
+      }
     } finally {
       clearPluginAgentRegistryForTests();
     }
