@@ -1394,7 +1394,7 @@ describe("an agent contribution's presets (#18545)", () => {
     ["a description past 200 characters", { description: "x".repeat(201) }],
     ["an id past 100 characters", { id: "x".repeat(101) }],
     ["21 args", { args: Array(21).fill("a") }],
-    ["an arg past 256 characters", { args: ["x".repeat(257)] }],
+    ["an arg past 256 characters", { args: ["a", "x".repeat(257)] }],
     [
       "more than 64 KiB of env once encoded",
       { env: Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`A${i}`, "€".repeat(4096)])) },

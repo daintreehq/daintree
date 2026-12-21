@@ -1930,13 +1930,13 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
         command: "acme",
         color: "#3366ff",
         iconId: "terminal",
-        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "updated" } }],
+        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "updated", ACME_ADDED: "1" } }],
       },
     ]);
     getMergedPresetMock.mockReturnValue({
       id: "fast",
       name: "Fast",
-      env: { ACME_MODE: "updated" },
+      env: { ACME_MODE: "updated", ACME_ADDED: "1" },
     });
     const active = {
       ...agentPanelBase,
@@ -1954,14 +1954,17 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
       await usePanelStore.getState().restartTerminal("test-1");
       expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ ACME_MODE: "updated" });
       expect(mockSpawn.mock.calls[0]![0].env).not.toHaveProperty("ACME_DROPPED");
-      expect(captured()).toEqual({ ACME_MODE: "updated" });
+      expect(captured()).toEqual({ ACME_MODE: "updated", ACME_ADDED: "1" });
 
-      // A forced resume runs on what the pane launched with, and keeps it.
+      // A forced resume runs on what the pane launched with, over what is new.
       mockSpawn.mockClear();
       start();
       await usePanelStore.getState().restartTerminal("test-1", { resumeSessionId: "launch-id" });
-      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject(active.env);
-      expect(captured()).toEqual(active.env);
+      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({
+        ...active.env,
+        ACME_ADDED: "1",
+      });
+      expect(captured()).toEqual({ ...active.env, ACME_ADDED: "1" });
     } finally {
       clearPluginAgentRegistryForTests();
     }

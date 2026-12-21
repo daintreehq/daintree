@@ -747,15 +747,15 @@ export const createRestartActions = (
       !!runtimeForEnv &&
       !runtimeForEnv.settings.preset &&
       !runtimeForEnv.settings.presetWasStale;
-    const runtimeEnv = presetUnavailable
-      ? { ...runtimeForEnv.settings.env, ...sanitizeAgentEnv(currentTerminal.env) }
-      : runtimeForEnv?.settings.env;
+    // A forced resume runs on that environment as well, over the current one.
+    const runtimeEnv =
+      presetUnavailable || (forcedResume && runtimeForEnv)
+        ? { ...runtimeForEnv.settings.env, ...sanitizeAgentEnv(currentTerminal.env) }
+        : runtimeForEnv?.settings.env;
     // What this restart runs on is what a later one replays if the plugin is
     // gone by then, and an update may have changed the preset since the launch.
-    // A forced resume runs on the captured one, so it stays.
     const refreshesCapturedEnv =
       !!effectiveAgentId &&
-      !forcedResume &&
       !!runtimeForEnv?.settings.preset &&
       getEffectiveAgentConfig(effectiveAgentId)?.presetsPluginName !== undefined;
     if (runtimeForEnv?.settings.presetWasStale && effectiveAgentId) {
