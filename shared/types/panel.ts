@@ -425,6 +425,7 @@ export type PresetSwitchPriorLaunch = Pick<
   | "callerLaunchFlags"
   | "agentModelId"
   | "env"
+  | "settingsRecipe"
   | "agentAccountId"
   | "conversationCwd"
   | "conversationStore"
@@ -443,6 +444,7 @@ export function presetSwitchLaunchOf(panel: PtyPanelData): PresetSwitchPriorLaun
     callerLaunchFlags: panel.callerLaunchFlags,
     agentModelId: panel.agentModelId,
     env: panel.env,
+    settingsRecipe: panel.settingsRecipe,
     agentAccountId: panel.agentAccountId,
     conversationCwd: panel.conversationCwd,
     conversationStore: panel.conversationStore,
@@ -461,6 +463,18 @@ export interface ConversationStore {
   sessionId: string;
   /** The config folder (`CLAUDE_CONFIG_DIR`) the conversation was written under. */
   configDir: string;
+}
+
+/**
+ * The plugin recipe step a pane's launch env came from, when that env names the
+ * plugin's settings (#18546). It grants nothing by itself: main resolves only
+ * what a step of the registered recipe still declares under exactly these names.
+ */
+export interface SettingsRecipeRef {
+  /** The recipe's qualified id, as the plugin recipe registry lists it. */
+  recipeId: string;
+  /** Every variable the step's `env` declares, literals included. */
+  envNames: string[];
 }
 
 /**
@@ -821,6 +835,12 @@ export interface PtyPanelData extends BasePanelData {
    * the pane so a retry is held to the same requirement. Runtime only.
    */
   requiredPluginTools?: string[];
+  /**
+   * The plugin recipe step this pane's `env` came from, set only when that env names
+   * the plugin's settings with `${settings:…}` (#18546). Persisted. Main resolves them
+   * against that recipe at every spawn, so `env` holds only the references.
+   */
+  settingsRecipe?: SettingsRecipeRef;
   /** Model ID selected at launch time for per-panel model selection */
   agentModelId?: string;
   /** Preset ID used at launch time, for live color lookup */
@@ -1512,6 +1532,12 @@ export interface TerminalInstance {
    * the pane so a retry is held to the same requirement. Runtime only.
    */
   requiredPluginTools?: string[];
+  /**
+   * The plugin recipe step this pane's `env` came from, set only when that env names
+   * the plugin's settings with `${settings:…}` (#18546). Persisted. Main resolves them
+   * against that recipe at every spawn, so `env` holds only the references.
+   */
+  settingsRecipe?: SettingsRecipeRef;
   /** Model ID selected at launch time for per-panel model selection */
   agentModelId?: string;
   /** Preset ID used at launch time, for live color lookup */

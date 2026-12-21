@@ -733,13 +733,15 @@ const RESERVED_AGENT_ENV_NAMES: ReadonlySet<string> = new Set([
 ]);
 const RESERVED_AGENT_ENV_PREFIXES = ["DAINTREE_", "LD_", "DYLD_"] as const;
 
-function isReservedAgentEnvName(name: string): boolean {
+export function isReservedAgentEnvName(name: string): boolean {
   const upper = name.toUpperCase();
   return (
     RESERVED_AGENT_ENV_NAMES.has(upper) ||
     RESERVED_AGENT_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
   );
 }
+
+export const AGENT_ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const MAX_AGENT_ENV_ENTRIES = 32;
 
@@ -750,12 +752,14 @@ const MAX_AGENT_ENV_ENTRIES = 32;
  * spawn. Names are POSIX identifiers, unique ignoring case, since Windows would
  * otherwise keep one of two spellings at random.
  */
+export const MAX_AGENT_ENV_VALUE_LENGTH = 4096;
+
 const AgentEnvSchema = z
   .record(
     z
       .string()
       .max(128)
-      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, {
+      .regex(AGENT_ENV_NAME_PATTERN, {
         message: "An env name must be letters, digits and '_', not starting with a digit",
       })
       .refine((name) => !isReservedAgentEnvName(name), {
@@ -764,7 +768,7 @@ const AgentEnvSchema = z
       }),
     z
       .string()
-      .max(4096)
+      .max(MAX_AGENT_ENV_VALUE_LENGTH)
       .refine((value) => !/[\r\n\0]/.test(value), {
         message: "An env value can't contain \\r, \\n or NUL",
       })

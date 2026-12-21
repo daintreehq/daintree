@@ -319,6 +319,37 @@ describe("panelDuplicationService", () => {
     expect(result.command).toBe("generated-claude-command");
   });
 
+  it("duplicates and reopens a plugin recipe's agent on the env that names its settings (#18546)", async () => {
+    const { buildPanelSnapshotOptions } = await import("../panelDuplicationService");
+    const env = {
+      ACME_BASE_URL: "https://api.acme.test",
+      ACME_KEY: "${settings:apiKey}",
+    };
+    const settingsRecipe = {
+      recipeId: "acme.provider",
+      envNames: Object.keys(env),
+    };
+    const panel = makePanel({
+      kind: "terminal",
+      launchAgentId: "claude",
+      command: "claude",
+      env,
+      settingsRecipe,
+    });
+    expect(await buildPanelDuplicateOptions(panel, "grid")).toMatchObject({
+      env,
+      settingsRecipe,
+    });
+    expect(buildPanelSnapshotOptions(panel)).toMatchObject({
+      env,
+      settingsRecipe,
+    });
+
+    // Moved off the recipe's env by a preset switch since: nothing to resolve.
+    const moved = { ...panel, env: { ACME_BASE_URL: "https://other.test" } };
+    expect(buildPanelSnapshotOptions(moved)).not.toHaveProperty("settingsRecipe");
+  });
+
   it("holds a duplicated recipe agent to the same required plugin tools (#14096)", async () => {
     const panel = makePanel({
       kind: "terminal",

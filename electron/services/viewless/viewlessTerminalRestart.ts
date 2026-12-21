@@ -17,6 +17,7 @@ import {
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import { mergeTerminalLaunchEnv } from "../../../shared/utils/terminalLaunchOptions.js";
 import { readSpawnProvenance } from "../../../shared/utils/scheduledRunProvenance.js";
+import { readSettingsRecipe } from "../../../shared/utils/pluginSettingReference.js";
 import { conversationStoreFor } from "../../../shared/utils/conversationStore.js";
 import { paneAccountEnv } from "../../../shared/utils/agentAccounts.js";
 import type { TerminalFirstPrompt } from "../../../shared/types/panel.js";
@@ -82,6 +83,11 @@ export async function restartTerminalWithoutView(
   // A demoted pane runs the shell its agent quit to; a view restarts it as that
   // shell, which takes launch state this host never kept for it.
   if (agentId !== undefined && info.agentState === "exited") return "unsupported";
+  // Nor does one a view already restarted as that shell: it keeps the agent it
+  // is filed under, but its command is cleared and its process is no agent's.
+  if (agentId !== undefined && info.launchAgentId === undefined && snapshot.command === undefined) {
+    return "unsupported";
+  }
   // A saved retired model fails the relaunch (#15652), and a view's restart
   // drops it with a notice saying so. With no view, nobody would see the drop,
   // so the pane keeps running until one restarts it.
@@ -176,6 +182,7 @@ export async function restartTerminalWithoutView(
 
   const layers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
   const env = mergeTerminalLaunchEnv(layers?.global, layers?.project, snapshot.env);
+  const settingsRecipe = readSettingsRecipe(snapshot.settingsRecipe);
   const size = state?.terminalSizes?.[terminalId];
   // The launch-time context an agent pane's MCP session replays (#12486),
   // pointed at the pane itself, as a view's restart captures it.
@@ -209,6 +216,8 @@ export async function restartTerminalWithoutView(
         ...(snapshot.titleMode !== undefined ? { titleMode: snapshot.titleMode } : {}),
         ...(command !== undefined ? { command } : {}),
         ...(env !== undefined ? { env } : {}),
+        // What the saved env's setting references resolve against (#18546).
+        ...(settingsRecipe !== undefined ? { settingsRecipe } : {}),
         ...(snapshot.worktreeId !== undefined ? { worktreeId: snapshot.worktreeId } : {}),
         ...(agentId !== undefined
           ? {

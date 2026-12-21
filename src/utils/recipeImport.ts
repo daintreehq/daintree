@@ -119,7 +119,7 @@ export function prepareRecipeImport(
   if (importedRecipeUsesPluginOnlyFeatures(recipe)) {
     throw new RecipeImportInvalidError(
       "This recipe only works in its plugin",
-      `"${String(recipe.name)}" opens a plugin's panels, uses its variables or needs its agent tools, which only work in the plugin's own recipe, so it can't be imported.`
+      `"${String(recipe.name)}" opens a plugin's panels, uses its variables or settings, or needs its agent tools, which only work in the plugin's own recipe, so it can't be imported.`
     );
   }
 

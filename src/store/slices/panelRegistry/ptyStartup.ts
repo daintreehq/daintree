@@ -718,6 +718,7 @@ export function enqueuePtyStartup(
             // main never offers a send as one (#15521).
             ...((options.launchPrompt || _p1.firstPrompt) && { hasFirstPrompt: true }),
             requiredPluginTools: options.requiredPluginTools,
+            settingsRecipe: options.settingsRecipe,
             // Launch-time context the pane's MCP session replays through its
             // workspace binding (#12486): a caller may supply one, and a Claude
             // pane's is captured here for its own worktree.

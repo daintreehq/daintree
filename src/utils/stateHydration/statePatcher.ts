@@ -19,6 +19,7 @@ import type {
   PanelTitleMode,
   RestoreRecoveryReason,
   SessionLostReason,
+  SettingsRecipeRef,
   TerminalFirstPrompt,
   TerminalRestoreProvenance,
   TerminalSpawnSource,
@@ -48,6 +49,7 @@ import {
 } from "@shared/types";
 import { inferKind as inferKindShared } from "@shared/utils/inferPanelKind";
 import { readSpawnProvenance } from "@shared/utils/scheduledRunProvenance";
+import { envHasSettingReference, readSettingsRecipe } from "@shared/utils/pluginSettingReference";
 import { readConversationStore } from "@shared/utils/conversationStore";
 import { extractSystemPromptArgs } from "@shared/utils/agentSystemPrompt";
 import {
@@ -230,6 +232,8 @@ export interface SavedTerminalData {
    * boundary before use.
    */
   env?: Record<string, unknown>;
+  /** Untrusted on-disk value (#18546) — read through `savedSettingsRecipe`. */
+  settingsRecipe?: unknown;
   /** Untrusted on-disk value (#16040) — read through `readAccountId`. */
   agentAccountId?: unknown;
   isUsingFallback?: boolean;
@@ -294,6 +298,13 @@ function readPresetColor(saved: SavedTerminalData): string | undefined {
 function readAccountId(saved: SavedTerminalData): string | undefined {
   return isAccountId(saved.agentAccountId) && sanitizeAgentEnv(saved.env)
     ? saved.agentAccountId
+    : undefined;
+}
+
+/** The recipe step the saved env's setting references resolve against, only beside them (#18546). */
+function savedSettingsRecipe(saved: SavedTerminalData): SettingsRecipeRef | undefined {
+  return envHasSettingReference(sanitizeAgentEnv(saved.env))
+    ? readSettingsRecipe(saved.settingsRecipe)
     : undefined;
 }
 
@@ -555,6 +566,7 @@ export function buildArgsForBackendTerminal(
     // full restart (#10922). Not used to spawn here — the PTY already has it.
     env: sanitizeAgentEnv(saved.env),
     agentAccountId: readAccountId(saved),
+    settingsRecipe: savedSettingsRecipe(saved),
     isUsingFallback: saved.isUsingFallback,
     fallbackChainIndex: saved.fallbackChainIndex,
     extensionState: saved.extensionState,
@@ -658,6 +670,7 @@ export function buildArgsForReconnectedFallback(
     // swap on the next full restart (#10922). Not used to spawn — PTY has it.
     env: sanitizeAgentEnv(saved.env),
     agentAccountId: readAccountId(saved),
+    settingsRecipe: savedSettingsRecipe(saved),
     isUsingFallback: saved.isUsingFallback,
     fallbackChainIndex: saved.fallbackChainIndex,
     extensionState: saved.extensionState,
@@ -1245,6 +1258,7 @@ export function buildArgsForRespawn(
     env: sanitizeAgentEnv(saved.env) ?? presetEnv,
     // The folder is in the saved env, so the account comes back only with it.
     agentAccountId: readAccountId(saved),
+    settingsRecipe: savedSettingsRecipe(saved),
     extensionState: saved.extensionState,
     extensionStateVersion: restoredExtensionStateVersion(saved),
     pluginId: saved.pluginId,

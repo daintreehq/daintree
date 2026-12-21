@@ -22,6 +22,7 @@ import { getWorktreePathIndex } from "@/store/storeAccessors";
 import { classifyLaunchRootAlignment } from "@/utils/worktreeAlignment";
 import { extractSystemPromptArgs } from "@shared/utils/agentSystemPrompt";
 import { keepPaneAccount, paneAccountEnv } from "@shared/utils/agentAccounts";
+import { carriedRecipeEnv } from "@shared/utils/pluginSettingReference";
 import {
   appendCallerLaunchFlagsToCommand,
   splitCallerLaunchFlags,
@@ -344,6 +345,7 @@ export function buildPanelSnapshotOptions(panel: PanelInstance): AddPanelOptions
       fallbackChainIndex: panel.fallbackChainIndex,
       agentLaunchFlags: panel.agentLaunchFlags ? [...panel.agentLaunchFlags] : undefined,
       callerLaunchFlags: panel.callerLaunchFlags ? [...panel.callerLaunchFlags] : undefined,
+      ...carriedRecipeEnv(panel),
       // A reopened recipe agent is still held to its plugin's tools (#14096).
       requiredPluginTools: panel.requiredPluginTools ? [...panel.requiredPluginTools] : undefined,
       ...(firstPrompt && { launchPrompt: firstPrompt }),
@@ -392,6 +394,7 @@ export function buildPanelSnapshotOptions(panel: PanelInstance): AddPanelOptions
       agentPresetColor: panel.agentPresetColor,
       agentLaunchFlags: panel.agentLaunchFlags ? [...panel.agentLaunchFlags] : undefined,
       callerLaunchFlags: panel.callerLaunchFlags ? [...panel.callerLaunchFlags] : undefined,
+      ...carriedRecipeEnv(panel),
       requiredPluginTools: panel.requiredPluginTools ? [...panel.requiredPluginTools] : undefined,
       // Same one-shot rule as the agent branch above (#11782).
       command: panel.command
@@ -444,6 +447,8 @@ export async function buildPanelDuplicateOptions(
     agentSessionId,
     replaysSourceCommand,
   } = await resolveCommandForPanel(sourcePanel);
+  // The copy runs on the plugin recipe's env, not the preset's alone (#18546).
+  const recipeEnv = isPtyPanel(sourcePanel) ? carriedRecipeEnv(sourcePanel) : undefined;
 
   if (isPtyPanel(sourcePanel) && sourcePanel.launchAgentId && kind === "terminal") {
     if (!command) {
@@ -482,6 +487,7 @@ export async function buildPanelDuplicateOptions(
       callerLaunchFlags,
       agentSessionId,
       env,
+      ...(recipeEnv && { ...recipeEnv, env: { ...env, ...recipeEnv.env } }),
       agentAccountId,
       requiredPluginTools: sourcePanel.requiredPluginTools
         ? [...sourcePanel.requiredPluginTools]
@@ -545,6 +551,7 @@ export async function buildPanelDuplicateOptions(
         ? [...sourcePanel.requiredPluginTools]
         : undefined,
       env,
+      ...recipeEnv,
       command,
     };
   }

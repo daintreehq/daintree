@@ -5278,6 +5278,7 @@ export interface GeneratedIpcInvokeMap {
           | undefined;
         requiredPluginTools?: string[] | undefined;
         allowMissingPluginTools?: boolean | undefined;
+        settingsRecipe?: { recipeId: string; envNames: string[] } | undefined;
       },
     ];
     result: string;

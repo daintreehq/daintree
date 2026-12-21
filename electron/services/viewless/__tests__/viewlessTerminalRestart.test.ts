@@ -115,6 +115,29 @@ describe("restartTerminalWithoutView", () => {
     expect(spawned(invoke).agentAccountId).toBeUndefined();
   });
 
+  it("relaunches with the recipe step the saved env's setting references came from (#18546)", async () => {
+    const env = { ACME_KEY: "${settings:apiKey}" };
+    const settingsRecipe = {
+      recipeId: "acme.provider",
+      envNames: ["ACME_KEY"],
+    };
+    const { deps, invoke } = setup(
+      {
+        id: "t1",
+        launchAgentId: "claude",
+        command: "claude",
+        env,
+        settingsRecipe,
+      },
+      { agentState: "working", launchAgentId: "claude" },
+      "sess-123"
+    );
+
+    await restartTerminalWithoutView(PROJECT.id, "t1", deps);
+
+    expect(spawned(invoke)).toMatchObject({ env, settingsRecipe });
+  });
+
   it("records the resumed session for the pane's next restore", async () => {
     const { deps, store } = setup(
       { id: "t1", launchAgentId: "claude", command: "claude", agentSessionId: "old" },
@@ -485,6 +508,21 @@ describe("restartTerminalWithoutView", () => {
     const { deps, invoke } = setup(
       { id: "t1", launchAgentId: "claude", command: "claude" },
       { agentState: "exited" }
+    );
+
+    await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("unsupported");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("leaves the shell a view already restarted a quit agent's pane as (#18546)", async () => {
+    const { deps, invoke } = setup(
+      {
+        id: "t1",
+        launchAgentId: "claude",
+        env: { ACME_KEY: "${settings:apiKey}" },
+        settingsRecipe: { recipeId: "acme.provider", envNames: ["ACME_KEY"] },
+      },
+      {}
     );
 
     await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("unsupported");

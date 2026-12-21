@@ -5612,6 +5612,42 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
     expect(addTerminalMock.mock.calls[0]?.[0].requiredPluginTools).toEqual(["acme.tools"]);
   });
 
+  it("names the recipe step a launch's setting references came from, and no other launch's (#18546)", async () => {
+    const env = {
+      ACME_BASE_URL: "https://api.acme.test",
+      ACME_KEY: "${settings:apiKey}",
+    };
+    await run({
+      terminals: [
+        { type: "claude" as const, env },
+        { type: "terminal" as const, command: "acme", env },
+        {
+          type: "claude" as const,
+          env: { ACME_BASE_URL: "https://api.acme.test" },
+        },
+      ],
+    });
+    const launches = addTerminalMock.mock.calls.map(([options]) => options);
+    const settingsRecipe = {
+      recipeId: expect.stringMatching(/^acme\.tools\./),
+      envNames: ["ACME_BASE_URL", "ACME_KEY"],
+    };
+    expect(launches).toHaveLength(3);
+    for (const launch of launches.slice(0, 2)) {
+      expect(launch).toMatchObject({ env, settingsRecipe });
+    }
+    expect(launches[2]).not.toHaveProperty("settingsRecipe");
+  });
+
+  it("names no recipe for a user's own that copies the reference (#18546)", async () => {
+    await run({
+      origin: undefined,
+      terminals: [{ type: "claude" as const, env: { ACME_KEY: "${settings:apiKey}" } }],
+    });
+    expect(addTerminalMock).toHaveBeenCalledTimes(1);
+    expect(addTerminalMock.mock.calls[0]?.[0]).not.toHaveProperty("settingsRecipe");
+  });
+
   it("asks no launch to require plugin tools when the recipe doesn't", async () => {
     await run({}, { record: "x" });
     expect(addTerminalMock.mock.calls[0]?.[0].requiredPluginTools).toBeUndefined();

@@ -2831,7 +2831,7 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
     env: {
       mode: "verbatim",
       consumers: [{ file: RECIPE_SANITIZER, symbol: "sanitizeRecipeTerminal" }],
-      note: "Environment applied to the spawned terminal; keys and values are control-char checked.",
+      note: "Environment applied to the spawned terminal; keys and values are control-char checked. A `${settings:…}` value stays a reference everywhere but the PTY env: the spawn path resolves it against the registered recipe (`resolveRecipeSettingEnv`).",
     },
     initialPrompt: {
       mode: "verbatim",

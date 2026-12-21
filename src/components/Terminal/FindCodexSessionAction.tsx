@@ -318,6 +318,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
     codexHome,
     worktreeId,
     env,
+    settingsRecipe,
     agentLaunchFlags,
     agentModelId,
     agentPresetId,
@@ -350,6 +351,9 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         // CODEX_HOME — resuming under main's default profile wouldn't find them.
         worktreeId: pty?.worktreeId,
         env,
+        // Another agent's recipe step can't start Codex, so a pane that ran
+        // Codex later in its shell doesn't pass that step on (#18546).
+        settingsRecipe: pty?.launchAgentId === "codex" ? pty.settingsRecipe : undefined,
         agentLaunchFlags: pty?.agentLaunchFlags,
         agentModelId: pty?.agentModelId,
         agentPresetId: pty?.agentPresetId,
@@ -461,6 +465,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         isUsingFallback,
         fallbackChainIndex,
         env,
+        settingsRecipe,
       });
     } catch (error) {
       logError("[FindCodexSessionAction] failed to open session", error);

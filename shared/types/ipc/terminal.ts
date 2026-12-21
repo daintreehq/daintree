@@ -1,5 +1,6 @@
 import type {
   ConversationStore,
+  SettingsRecipeRef,
   PanelKind,
   PanelLocation,
   PanelRestoreRecovery,
@@ -131,6 +132,12 @@ export interface TerminalSpawnOptions {
    * `REQUIRED_PLUGIN_TOOLS_UNAVAILABLE` rather than started without them.
    */
   requiredPluginTools?: string[];
+  /**
+   * The plugin recipe step `env` came from, when it names that plugin's settings with
+   * `${settings:…}` (#18546). Main resolves what the registered recipe declares
+   * and refuses the launch when it can't; without this the text is literal.
+   */
+  settingsRecipe?: SettingsRecipeRef;
   /** Start this one launch even if required plugin tools are missing. Never persisted. */
   allowMissingPluginTools?: boolean;
 }

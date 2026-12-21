@@ -376,8 +376,9 @@ export function validateProcessTools(manifest: ParsedPluginManifest, ctx: z.Refi
 }
 
 // Every `${settings:<id>}` token a manifest resolves at spawn must name a
-// declared setting: an MCP server's command/args/env, and a plugin agent's
-// command/args/env (#18449). The MCP supervisor substitutes only declared ids
+// declared setting: an MCP server's command/args/env, a plugin agent's
+// command/args/env (#18449), and a recipe step's env (#18546), which follows
+// the agent's rules. The MCP supervisor substitutes only declared ids
 // (`SETTINGS_TEMPLATE_RE` in PluginMcpSupervisor.ts), so an unknown id there
 // resolves to the empty string and silently drops the value; an agent's
 // unknown id would refuse every launch with `SettingTemplateError`. Either way
@@ -459,5 +460,20 @@ export function validateSettingsTokens(
         ])
       );
     }
+  });
+  manifest.contributes.recipes.forEach((recipe, recipeIndex) => {
+    recipe.terminals.forEach((step, stepIndex) => {
+      for (const [name, value] of Object.entries(step.env ?? {})) {
+        reportUnknownSettingsTokens(value, "agents", [
+          "contributes",
+          "recipes",
+          recipeIndex,
+          "terminals",
+          stepIndex,
+          "env",
+          name,
+        ]);
+      }
+    });
   });
 }

@@ -272,6 +272,43 @@ describe("restartTerminal agent-exited demotion (#5764)", () => {
     expect(mockSpawn.mock.calls[0]![0].scheduledRun).toBeUndefined();
   });
 
+  it("restarts a plugin recipe's agent on the env that names its settings, and a demoted shell without it (#18546)", async () => {
+    const env = {
+      ACME_BASE_URL: "https://api.acme.test",
+      ACME_KEY: "${settings:apiKey}",
+    };
+    const settingsRecipe = {
+      recipeId: "acme.provider",
+      envNames: Object.keys(env),
+    };
+    const active = {
+      ...agentPanelBase,
+      agentState: "working" as const,
+      env,
+      settingsRecipe,
+    };
+    usePanelStore.setState({
+      panelsById: { [active.id]: active },
+      panelIds: [active.id],
+    });
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(mockSpawn.mock.calls[0]![0]).toMatchObject({ env, settingsRecipe });
+
+    mockSpawn.mockClear();
+    const demoted = { ...active, agentState: "exited" as const, exitCode: 0 };
+    usePanelStore.setState({
+      panelsById: { [demoted.id]: demoted },
+      panelIds: [demoted.id],
+    });
+    await usePanelStore.getState().restartTerminal("test-1");
+    const payload = mockSpawn.mock.calls[0]![0];
+    expect(payload.settingsRecipe).toBeUndefined();
+    expect(payload.env ?? {}).not.toHaveProperty("ACME_KEY");
+    // The pane is still filed under the agent, so a duplicate or a restore that
+    // starts the agent again must find the env it ran on.
+    expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({ env, settingsRecipe });
+  });
+
   it("holds a restart to the pane's required plugin tools, and shows a refusal as the spawn banner (#14096)", async () => {
     const { ClientAppError } = await import("@/utils/clientAppError");
     const tools = [
@@ -2667,6 +2704,28 @@ describe("restartTerminalOnPreset", () => {
           cwd: "/some/path",
         },
       });
+    });
+
+    it("leaves a plugin recipe's settings behind with its env, and puts both back (#18546)", async () => {
+      const env = { ACME_KEY: "${settings:apiKey}" };
+      const settingsRecipe = { recipeId: "acme.provider", envNames: ["ACME_KEY"] };
+      seed({ env, settingsRecipe });
+      await resumeBuilds();
+      await usePanelStore
+        .getState()
+        .restartTerminalOnPreset("test-1", "work", { keepConversation: true });
+      expect(mockSpawn.mock.calls[0]![0].settingsRecipe).toBeUndefined();
+      expect(pane().settingsRecipe).toBeUndefined();
+      // "Back" reopens on the recipe's env.
+      expect(pane().presetSwitchResume?.prior).toMatchObject({ env, settingsRecipe });
+
+      seed({ env, settingsRecipe });
+      mockSpawn.mockRejectedValueOnce(new Error("no pty"));
+      const failed = await usePanelStore
+        .getState()
+        .restartTerminalOnPreset("test-1", "work", { keepConversation: true });
+      expect(failed.success).toBe(false);
+      expect(pane()).toMatchObject({ env, settingsRecipe });
     });
 
     it("falls back to the pane's own id when the capture came from another agent", async () => {

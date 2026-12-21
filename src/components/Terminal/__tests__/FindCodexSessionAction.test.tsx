@@ -277,6 +277,31 @@ describe("FindCodexSessionAction", () => {
     });
   });
 
+  it.each([
+    ["with the step", "codex", true],
+    ["without another agent's step", "claude", false],
+  ])("reopens a plugin recipe pane's session %s (#18546)", async (_name, launchAgentId, kept) => {
+    findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
+    const env = { ACME_URL: "https://api.acme.test", ACME_KEY: "${settings:apiKey}" };
+    const settingsRecipe = { recipeId: "acme.provider", envNames: Object.keys(env) };
+    const runtimeIdentity = {
+      kind: "agent",
+      id: "codex",
+      iconId: "codex",
+      agentId: "codex",
+    } as const;
+    seed(panel("t-1", { launchAgentId, runtimeIdentity, env, settingsRecipe }));
+
+    render(<FindCodexSessionAction panelId="t-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Find session" }));
+    fireEvent.click(await screen.findByText("pick me"));
+
+    await waitFor(() => expect(addPanel).toHaveBeenCalledOnce());
+    const options = addPanel.mock.calls[0]?.[0];
+    expect(options?.env).toEqual(env);
+    expect(options?.settingsRecipe).toEqual(kept ? settingsRecipe : undefined);
+  });
+
   it("carries the fallback-chain state, so a fallback preset isn't presented as the original", async () => {
     findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
     seed(

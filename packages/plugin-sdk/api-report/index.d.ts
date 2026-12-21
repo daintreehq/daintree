@@ -5129,6 +5129,11 @@ interface RecipeContributionTerminal {
     type: string;
     title?: string;
     command?: string;
+    /**
+     * On a terminal or agent step, a value may name one of this plugin's
+     * user-scope settings with `${settings:settingId}`, resolved each time the
+     * terminal starts. An unset setting refuses the launch.
+     */
     env?: Record<string, string>;
     /** First turn for an agent step. `{{plugin.<name>}}` takes one of the recipe's `variables`. */
     initialPrompt?: string;
