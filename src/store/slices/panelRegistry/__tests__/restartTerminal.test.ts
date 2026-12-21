@@ -306,7 +306,11 @@ describe("restartTerminal agent-exited demotion (#5764)", () => {
     expect(payload.env ?? {}).not.toHaveProperty("ACME_KEY");
     // The pane is still filed under the agent, so a duplicate or a restore that
     // starts the agent again must find the env it ran on.
-    expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({ env, settingsRecipe });
+    expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({
+      launchAgentId: "claude",
+      env,
+      settingsRecipe,
+    });
   });
 
   it("holds a restart to the pane's required plugin tools, and shows a refusal as the spawn banner (#14096)", async () => {

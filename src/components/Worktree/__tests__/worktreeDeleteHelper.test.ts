@@ -346,9 +346,8 @@ describe("restoreClosedTerminals", () => {
         .find((options) => options.requestedId === id);
     expect(launch("recipe")).toMatchObject({ env, settingsRecipe });
     expect(launch("step")).toMatchObject({ env, settingsRecipe });
-    // The shell an agent left behind comes back whether or not the plugin is on.
-    expect(launch("shell")).toBeDefined();
-    expect(launch("shell")).not.toHaveProperty("settingsRecipe");
+    // Still filed under its agent, so starting that again must find its env.
+    expect(launch("shell")).toMatchObject({ launchAgentId: "claude", env, settingsRecipe });
   });
 
   // #15977: a rollback brings a scheduled run's pane back still the run's.

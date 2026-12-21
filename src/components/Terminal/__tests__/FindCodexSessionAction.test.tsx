@@ -282,6 +282,7 @@ describe("FindCodexSessionAction", () => {
     ["with its own step", "codex", [], true],
     ["with a Codex step on the same env", "claude", ["claude", "codex"], true],
     ["without another agent's step", "claude", ["claude"], false],
+    ["without a Codex step on another env", "claude", ["claude", "codex-other"], false],
   ])(
     "reopens a plugin recipe pane's session %s (#18546)",
     async (_n, launchAgentId, steps, kept) => {
@@ -300,7 +301,11 @@ describe("FindCodexSessionAction", () => {
             id: "acme.provider",
             name: "Provider",
             createdAt: 0,
-            terminals: steps.map((type) => ({ type, env })),
+            terminals: steps.map((type) =>
+              type === "codex-other"
+                ? { type: "codex", env: { ...env, ACME_URL: "https://other.test" } }
+                : { type, env }
+            ),
           },
         ],
       });

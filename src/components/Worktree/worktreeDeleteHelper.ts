@@ -134,10 +134,7 @@ function getLivePtyPanelsForWorktree(worktreeId: string): PtyPanelData[] {
 
 /** Capture a relaunch snapshot for a single live PTY panel. */
 function snapshotTerminal(panel: PtyPanelData): WorktreeTerminalRestoreSnapshot {
-  // A quit agent's pane restarted as a shell has no command, and comes back as
-  // that shell, which never had the recipe's settings to begin with.
-  const isAgentShell = panel.launchAgentId !== undefined && panel.command === undefined;
-  const recipeEnv = isAgentShell ? undefined : carriedRecipeEnv(panel);
+  const recipeEnv = carriedRecipeEnv(panel);
   return {
     id: panel.id,
     title: panel.title,

@@ -109,6 +109,15 @@ export async function resolveRecipeSettingEnv(
 }> {
   const { env, launchAgentId, projectId } = launch;
   const { recipeId } = launch.source;
+  // A pane still filed under its agent with no command to run opens the shell
+  // that agent left behind. It gets none of the settings, so it needs no recipe
+  // to check against, and opens with the plugin off too.
+  if (launchAgentId !== undefined && !launch.startsCommand) {
+    const remaining = Object.fromEntries(
+      Object.entries(env).filter(([, value]) => !hasSettingReference(value))
+    );
+    return { remaining, resolved: {} };
+  }
   // Loaded here, as only a launch naming a plugin's settings needs it. The same
   // narrowing as `plugin:recipes-get`: another project's plugin, or one hidden
   // in this project, has no recipe to launch here.
@@ -138,15 +147,11 @@ export async function resolveRecipeSettingEnv(
   }
   const stepType = launchAgentId ?? "terminal";
   const envNames = new Set(launch.source.envNames);
-  // An agent that quit leaves its pane a plain shell, which can still hold the
-  // env the agent was launched with, and be filed under that agent with no
-  // command to run: the shell opens, and gets none of its settings.
-  const opensAgentShell = launchAgentId !== undefined && !launch.startsCommand;
-  const source = opensAgentShell
-    ? undefined
-    : findSourceEnv(recipe.terminals, envNames, env, (step) => step.type === stepType);
+  const source = findSourceEnv(recipe.terminals, envNames, env, (step) => step.type === stepType);
+  // A pane relaunched as a plain terminal can still hold the env of the agent it
+  // was started with: it opens too, without that agent's settings.
   const leftByAgent =
-    !source && (opensAgentShell || launchAgentId === undefined)
+    !source && launchAgentId === undefined
       ? findSourceEnv(recipe.terminals, envNames, env, (step) => isAgentRecipeType(step.type))
       : undefined;
   const declared = source ?? leftByAgent;
