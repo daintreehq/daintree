@@ -816,9 +816,16 @@ describe("AgentButton preset UX", () => {
           expect(queryAllByTestId("preset-menu-label").map((el) => el.textContent)).toEqual([
             "From Acme",
           ]);
-          expect(
-            queryAllByTestId("preset-item").filter((el) => el.textContent?.includes("Fast"))
-          ).toHaveLength(1);
+          const rows = queryAllByTestId("preset-item").filter((el) =>
+            el.textContent?.includes("Fast")
+          );
+          expect(rows).toHaveLength(1);
+          dispatchMock.mockClear();
+          fireEvent.click(rows[0]!);
+          expect(dispatchMock.mock.calls[0]?.[1]).toMatchObject({
+            agentId: "acme-agent",
+            presetId: "fast",
+          });
           unmount();
         }
       } finally {

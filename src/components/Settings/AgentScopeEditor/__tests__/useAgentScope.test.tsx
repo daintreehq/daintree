@@ -360,7 +360,7 @@ describe("useAgentScope — presets a plugin ships (#18545)", () => {
           command: "acme",
           color: "#3366ff",
           iconId: "terminal",
-          presets: names.map((id) => ({ id, name: id })),
+          presets: names.map((id) => ({ id, name: id, args: names, env: { IDS: names.join() } })),
         },
       ],
       undefined,
@@ -380,6 +380,10 @@ describe("useAgentScope — presets a plugin ships (#18545)", () => {
 
     act(() => load(["fast", "deep"]));
     expect(result.current.allPresets.map((preset) => preset.id)).toEqual(["fast", "deep"]);
+    expect(result.current.selectedPreset).toMatchObject({
+      args: ["fast", "deep"],
+      env: { IDS: "fast,deep" },
+    });
 
     act(() => unregisterPluginAgents("acme.plugin"));
     expect(result.current.allPresets).toEqual([]);

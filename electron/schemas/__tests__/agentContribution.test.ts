@@ -1456,5 +1456,8 @@ describe("an agent contribution's presets (#18545)", () => {
       })
     ).toEqual(["contributes.agents.0.presets.1.args"]);
     expect(paths({ presets: [{ ...FAST, args: ["--approval", "ask"] }] })).toEqual([]);
+    expect(
+      paths({ permissionBypassArgs: ["--yolo"], presets: [{ ...FAST, args: ["--yolo"] }] })
+    ).toEqual([at]);
   });
 });

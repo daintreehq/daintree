@@ -96,11 +96,13 @@ describe("PresetSelector", () => {
   it("credits a plugin's presets in a group of their own and picks the one clicked (#18545)", () => {
     const shipped = [mkPreset("fast", "Fast"), mkPreset("deep", "Deep")];
     const custom = mkPreset("user-b", "B");
+    const team = mkPreset("team", "Team");
     const { container, getByTestId } = render(
       <PresetSelector
         selectedPresetId="deep"
-        allPresets={[custom, ...shipped]}
+        allPresets={[custom, team, ...shipped]}
         ccrPresets={[]}
+        projectPresets={[team]}
         shippedPresets={{
           presets: shipped,
           label: "From Acme",
@@ -116,6 +118,7 @@ describe("PresetSelector", () => {
     const rows = [...container.querySelectorAll('[role="option"]')].map((el) => el.textContent);
     expect(rows).toEqual([
       expect.stringContaining("Default"),
+      expect.stringContaining("Team"),
       expect.stringContaining("Fast"),
       expect.stringContaining("Deep"),
       expect.stringContaining("B"),
@@ -124,7 +127,7 @@ describe("PresetSelector", () => {
     expect(onChange).toHaveBeenCalledWith("fast");
 
     const listbox = container.querySelector('[role="listbox"]')!;
-    for (const key of ["Home", "ArrowDown", "ArrowDown", "Enter"]) {
+    for (const key of ["Home", "ArrowDown", "ArrowDown", "ArrowDown", "Enter"]) {
       fireEvent.keyDown(listbox, { key });
     }
     expect(onChange).toHaveBeenLastCalledWith("deep");

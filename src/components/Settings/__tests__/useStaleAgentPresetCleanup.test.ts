@@ -106,6 +106,24 @@ describe("useStaleAgentPresetCleanup (#15025)", () => {
       render("acme-agent");
       expect(updateAgent).not.toHaveBeenCalled();
 
+      // Nor is the person's own preset, which the plugin knows nothing of.
+      renderHook(() =>
+        useStaleAgentPresetCleanup({
+          agentId: "acme-agent",
+          settings: {
+            agents: {
+              "acme-agent": { presetId: "mine", customPresets: [{ id: "mine", name: "Mine" }] },
+            },
+          },
+          ccrPresetsByAgent: EMPTY,
+          projectPresetsByAgent: EMPTY,
+          presetInventory: both,
+          updateAgent,
+          onSettingsChange,
+        })
+      );
+      expect(updateAgent).not.toHaveBeenCalled();
+
       // Loaded again without the preset, the pick really is gone.
       registerPluginAgents("acme.plugin", [agent]);
       render("acme-agent");

@@ -1570,10 +1570,11 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             if (resolvedPresetId && !getAgentConfig(agentId)) {
               const catalog = await readPluginAgentCatalog();
               if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
-              shippedPresetsUnread = catalog === null;
               if (catalog && getPluginAgentRegistry() === mirrorBeforeCatalog) {
                 setPluginAgentRegistry(catalog);
               }
+              shippedPresetsUnread =
+                !getAgentConfig(agentId) && (catalog === null || Object.hasOwn(catalog, agentId));
             }
             // Read after those waits, so the command and a preset its plugin
             // ships come from one registration.

@@ -1905,7 +1905,7 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
       agentState: "working" as const,
       agentPresetId: "fast",
       agentLaunchFlags: ["--provider", "fast"],
-      env: { ACME_MODE: "fast" },
+      env: { ACME_MODE: "fast", ACME_ROUTE: "1" },
     };
     usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
     const { agentSettingsClient } = await import("@/clients");
@@ -1917,7 +1917,7 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
 
     expect(mockSpawn.mock.calls[0]![0]).toMatchObject({
       agentPresetId: "fast",
-      env: { ACME_MODE: "fast", KEEP: "1" },
+      env: { ACME_MODE: "fast", ACME_ROUTE: "1", KEEP: "1" },
       agentLaunchFlags: ["--provider", "fast"],
     });
   });
@@ -1943,15 +1943,25 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
       launchAgentId: "acme-agent",
       agentState: "working" as const,
       agentPresetId: "fast",
-      env: { ACME_MODE: "launched" },
+      env: { ACME_MODE: "launched", ACME_DROPPED: "1" },
     };
-    usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    const start = () =>
+      usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+    const captured = () =>
+      (usePanelStore.getState().panelsById["test-1"] as PtyPanelData | undefined)?.env;
     try {
+      start();
       await usePanelStore.getState().restartTerminal("test-1");
       expect(mockSpawn.mock.calls[0]![0].env).toMatchObject({ ACME_MODE: "updated" });
-      expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({
-        env: { ACME_MODE: "updated" },
-      });
+      expect(mockSpawn.mock.calls[0]![0].env).not.toHaveProperty("ACME_DROPPED");
+      expect(captured()).toEqual({ ACME_MODE: "updated" });
+
+      // A forced resume runs on what the pane launched with, and keeps it.
+      mockSpawn.mockClear();
+      start();
+      await usePanelStore.getState().restartTerminal("test-1", { resumeSessionId: "launch-id" });
+      expect(mockSpawn.mock.calls[0]![0].env).toMatchObject(active.env);
+      expect(captured()).toEqual(active.env);
     } finally {
       clearPluginAgentRegistryForTests();
     }

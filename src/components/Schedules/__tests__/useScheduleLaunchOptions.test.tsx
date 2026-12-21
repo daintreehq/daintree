@@ -69,14 +69,14 @@ describe("useScheduleLaunchOptions", () => {
             command: "acme",
             color: "#3366ff",
             iconId: "terminal",
-            presets: [OTHER],
+            presets: [TEAM, OTHER],
           },
         ],
         undefined,
         "Acme"
       )
     );
-    expect(result.current.presets.map((p) => p.id)).toEqual(["other"]);
+    expect(result.current.presets.map((p) => p.id)).toEqual(["team", "other"]);
     expect(result.current.shipped?.label).toBe("From Acme");
     expect(result.current.presetStatus).toBe("found");
     expect(result.current.preset?.name).toBe("Other");

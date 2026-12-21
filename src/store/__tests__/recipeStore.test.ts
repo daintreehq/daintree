@@ -5499,11 +5499,16 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         agents: { mini: { presetId: "fast" } },
       });
       getAgentsMock.mockResolvedValue({
-        mini: { ...agent("mini"), command: "mini-cli", args: ["--provider", "acme"], ...shipped },
+        mini: {
+          ...agent("mini", TASK_FORM),
+          command: "mini-cli",
+          args: ["--provider", "acme"],
+          ...shipped,
+        },
       });
       const launched = async () => {
         addTerminalMock.mockClear();
-        await run({ terminals: [{ type: "mini" }] }, {});
+        await run({ terminals: [{ type: "mini", initialPrompt: "Go" }] }, {});
         return addTerminalMock.mock.calls[0]?.[0];
       };
 
@@ -5512,7 +5517,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         agentPresetId: "fast",
         env: { ACME_MODE: "fast" },
         // Built from the agent's whole declaration, not only its preset.
-        command: "mini-cli --provider 'acme'",
+        command: "mini-cli --provider 'acme' --task 'Go'",
       });
 
       getAgentsMock.mockClear();
@@ -5538,6 +5543,15 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       getAgentsMock.mockRejectedValue(new Error("no catalog"));
       const unread = await run({ terminals: [{ type: "mini" }] }, {});
       expect(unread.failed[0]?.error).toContain("'mini'");
+      expect(addTerminalMock).not.toHaveBeenCalled();
+
+      // Read, but a broadcast without the agent arrived meanwhile.
+      getAgentsMock.mockImplementation(async () => {
+        registerPluginAgents("acme.other", [agent("maxi")]);
+        return { mini: { ...agent("mini"), presets: [{ id: "fast", name: "Fast" }] } };
+      });
+      const overtaken = await run({ terminals: [{ type: "mini" }] }, {});
+      expect(overtaken.failed[0]?.error).toContain("'mini'");
       expect(addTerminalMock).not.toHaveBeenCalled();
 
       // Read, and the worktree's pick isn't in it: the agent-wide one applies.

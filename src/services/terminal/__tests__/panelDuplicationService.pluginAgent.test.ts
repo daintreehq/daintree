@@ -94,7 +94,8 @@ describe("duplicating a plugin agent's pane (#16470)", () => {
 
   it("copies a pane on a preset its plugin ships, loaded or not (#18545)", async () => {
     const env = { PI_MODE: "fast" };
-    const fast = { id: "fast", name: "Fast", env, args: ["--model", "small"] };
+    const updated = { PI_MODE: "updated" };
+    const fast = { id: "fast", name: "Fast", env: updated, args: ["--model", "small"] };
     registerPluginAgents("digitalfrontier.agents", [{ ...PI, presets: [fast] }]);
     const source = piPane({
       agentPresetId: "fast",
@@ -102,16 +103,17 @@ describe("duplicating a plugin agent's pane (#16470)", () => {
       command: "pi --no-banner --model small",
       env,
     });
-    const expected = {
+    // Rebuilt from the preset as it is now, or replayed as the source ran.
+    expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject({
       agentPresetId: "fast",
-      env,
+      env: updated,
       command: expect.stringMatching(/^pi --no-banner .*--model 'small'$/),
-    };
-    expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject(expected);
+    });
 
     clearPluginAgentRegistryForTests();
     expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject({
-      ...expected,
+      agentPresetId: "fast",
+      env,
       command: "pi --no-banner --model small",
     });
   });
