@@ -105,7 +105,7 @@ describe("duplicating a plugin agent's pane (#16470)", () => {
     const expected = {
       agentPresetId: "fast",
       env,
-      command: expect.stringMatching(/^pi --no-banner .*--model small/),
+      command: expect.stringMatching(/^pi --no-banner .*--model 'small'$/),
     };
     expect(await buildPanelDuplicateOptions(source, "grid")).toMatchObject(expected);
 

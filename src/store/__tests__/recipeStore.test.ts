@@ -5512,7 +5512,7 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
         agentPresetId: "fast",
         env: { ACME_MODE: "fast" },
         // Built from the agent's whole declaration, not only its preset.
-        command: expect.stringMatching(/^mini-cli .*--provider acme/),
+        command: "mini-cli --provider 'acme'",
       });
 
       getAgentsMock.mockClear();

@@ -250,7 +250,7 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
       });
       expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
         env: { MODEL: "new" },
-        command: expect.stringMatching(/acme-new.*--model new/),
+        command: "acme-new --model 'new'",
       });
     } finally {
       clearPluginAgentRegistryForTests();
