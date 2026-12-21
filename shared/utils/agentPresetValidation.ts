@@ -24,6 +24,11 @@ export function envValueProblems(env: Record<string, string>, label = "env"): st
       );
       continue;
     }
+    // The sanitiser keeps one, but the process environment ends the value there.
+    if (value.includes("\0")) {
+      problems.push(`${label} "${key}": a value can't contain a NUL character.`);
+      continue;
+    }
     const kept = sanitizeAgentEnv(Object.fromEntries([[key, value]]));
     if (!kept || !Object.hasOwn(kept, key) || kept[key] !== value) {
       problems.push(

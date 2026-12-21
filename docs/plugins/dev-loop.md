@@ -341,11 +341,11 @@ Reads or changes two parts of an agent's settings in the running Daintree: the u
 }
 ```
 
-- **Presets are matched by `id`.** One with that id is updated, and any field left out is kept; otherwise it is added, which needs a `name`. Use an id of your own, so running the same patch again updates the same preset. Adding a preset never makes it the agent's default.
-- **Env vars are merged by name**, in a preset and in `globalEnv` alike. `null` removes one, and `null` also clears `color` or `displayTitle`.
+- **Presets are matched by `id`.** One with that id is updated, and any field left out is kept; otherwise it is added, which needs a `name`. Use an id of your own, so running the same patch again updates the same preset. Adding a preset never makes it the agent's default, and an id some default already names is refused.
+- **Env vars are merged by name**, in a preset and in `globalEnv` alike, matched exactly as `get` prints them. `null` removes one, and `null` also clears `color` or `displayTitle`.
 - **A patch lands whole or not at all.** A value Daintree would drop at launch (`PATH`, a value containing `$(`, a name with `<`) is refused with the reason, and so is any field not shown above. Arguments, flags, permission modes, fallbacks and accounts are changed in Settings, and a preset that has them keeps them.
 
-Both commands print the agent's presets and env var names as JSON. Values are never printed.
+A patch can be up to 64 KB. Both commands print the agent's presets and env var names as JSON. Values are never printed.
 
 ### `daintree-plugin doctor <projectRoot>`
 

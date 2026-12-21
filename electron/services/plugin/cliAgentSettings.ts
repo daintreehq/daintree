@@ -129,6 +129,7 @@ export function applyAgentSettingsPatch(entry: Entry, patch: AgentSettingsPatchP
     } else {
       const next: unknown[] = [...((entry.customPresets as unknown[] | undefined) ?? [])];
       const seen = new Set<string>();
+      const chosen = chosenPresetIds(entry);
       for (const presetPatch of patch.customPresets) {
         const refuse = (problem: string) =>
           problems.push(`customPresets "${presetPatch.id}": ${problem}`);
@@ -137,7 +138,7 @@ export function applyAgentSettingsPatch(entry: Entry, patch: AgentSettingsPatchP
           continue;
         }
         seen.add(presetPatch.id);
-        upsertPreset(next, presetPatch, patch.agentId, refuse);
+        upsertPreset(next, presetPatch, patch.agentId, chosen, refuse);
       }
       changes.customPresets = next;
     }
@@ -153,6 +154,7 @@ function upsertPreset(
   presets: unknown[],
   patch: PresetPatch,
   agentId: string,
+  chosen: ReadonlySet<unknown>,
   refuse: (problem: string) => void
 ): void {
   if (sanitizePreset({ id: patch.id, name: "id" }) === null) {
@@ -182,6 +184,15 @@ function upsertPreset(
       refuse("this id belongs to a preset the agent already comes with; use another.");
       return;
     }
+    // A default naming an id no user preset has means a repository's preset.
+    // One added here would win over it, and so change what launches.
+    if (chosen.has(patch.id)) {
+      refuse("this id is already a chosen default for the agent; use another.");
+      return;
+    }
+  } else if (patch.env !== undefined && base.env !== undefined && !isRecord(base.env)) {
+    refuse("env: the stored value isn't a set of variables; fix it in Settings.");
+    return;
   }
 
   for (const problem of presetValueProblems(
@@ -210,6 +221,12 @@ function upsertPreset(
   }
   if (index === undefined) presets.push(next);
   else presets[index] = next;
+}
+
+/** The preset ids the agent's default and its worktrees' defaults name. */
+function chosenPresetIds(entry: Entry): ReadonlySet<unknown> {
+  const worktrees = isRecord(entry.worktreePresets) ? Object.values(entry.worktreePresets) : [];
+  return new Set([entry.presetId, ...worktrees]);
 }
 
 function setVariables(patch: EnvPatch): Record<string, string> {
