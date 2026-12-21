@@ -29,7 +29,7 @@ describe("agent-settings", () => {
   it("reads one agent", async () => {
     await expect(runAgentSettingsGet("codex")).resolves.toEqual(reply);
     expect(sendCliRequest).toHaveBeenCalledWith("plugin.agentSettings.get", {
-      agentId: "claude",
+      agentId: "codex",
     });
   });
 
