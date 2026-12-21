@@ -288,6 +288,7 @@ describe("pluginCapability consent bridge — routing (#11708)", () => {
       await expect(settled).resolves.toBeUndefined();
       expect(await handleListPresetGrants({ pluginId: "acme.x" })).toEqual([
         expect.objectContaining({
+          agentId: "claude",
           presetId: "zai",
           presetName: "Z.ai",
           source,
