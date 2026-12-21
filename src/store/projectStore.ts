@@ -188,6 +188,16 @@ function buildOutgoingStateIfHeld(
   return buildOutgoingState(projectId);
 }
 
+/** The switch carrying `outgoingState` was answered (#18161). */
+function settleOutgoingDrafts(
+  projectId: string | undefined,
+  outgoingState: ProjectSwitchOutgoingState | undefined
+): void {
+  if (projectId && outgoingState?.draftInputs) {
+    draftInputPersistence.forgetOutgoingSave(projectId, outgoingState.draftInputs);
+  }
+}
+
 function buildOutgoingState(projectId: string): ProjectSwitchOutgoingState {
   const draftInputs = useTerminalInputStore.getState().getProjectDraftInputs(projectId);
   // Diff against this window's last-persisted baseline so Main merges drafts by
@@ -1253,10 +1263,12 @@ const createProjectStore: StateCreator<ProjectState> = (set, get) => ({
     const { entryPoint: _entryPoint, ...switchOptions } = options ?? {};
     projectClient.switch(projectId, outgoingState, { ...switchOptions, trace }).then(
       (result) => {
+        settleOutgoingDrafts(currentProjectId, outgoingState);
         if (requestId !== projectTransitionRequestId) return;
         settleRedirectedTransition(result, set, get, before);
       },
       (error) => {
+        settleOutgoingDrafts(currentProjectId, outgoingState);
         if (requestId !== projectTransitionRequestId) {
           return;
         }
@@ -1633,10 +1645,12 @@ const createProjectStore: StateCreator<ProjectState> = (set, get) => ({
     };
     projectClient.reopen(projectId, outgoingState, reopenOptions).then(
       (result) => {
+        settleOutgoingDrafts(currentProjectId, outgoingState);
         if (requestId !== projectTransitionRequestId) return;
         settleRedirectedTransition(result, set, get, before);
       },
       (error) => {
+        settleOutgoingDrafts(currentProjectId, outgoingState);
         if (requestId !== projectTransitionRequestId) {
           return;
         }

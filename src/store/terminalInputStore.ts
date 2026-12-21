@@ -66,6 +66,34 @@ export function triggerPopStash(terminalId: string): void {
   inputControllers.get(terminalId)?.pop();
 }
 
+/**
+ * Told when one draft is settled: emptied (sent, cleared, or erased in its
+ * composer), or cut down by a send that kept part of it. Bulk resets (a
+ * project's teardown, Sleep) clear drafts the person still wants back, so
+ * they say nothing here.
+ */
+type DraftSettledListener = (terminalId: string, projectId: string | undefined) => void;
+const draftSettledListeners = new Set<DraftSettledListener>();
+
+export function subscribeDraftSettled(listener: DraftSettledListener): () => void {
+  draftSettledListeners.add(listener);
+  return () => {
+    draftSettledListeners.delete(listener);
+  };
+}
+
+function notifyDraftSettled(terminalId: string, projectId: string | undefined): void {
+  for (const listener of [...draftSettledListeners]) listener(terminalId, projectId);
+}
+
+/**
+ * A send kept part of its draft (words dictated after it): a change, not an
+ * emptying, so nothing else says the draft was settled.
+ */
+export function noteDraftCutBySend(terminalId: string, projectId: string | undefined): void {
+  notifyDraftSettled(terminalId, projectId);
+}
+
 function terminalKeyMatcher(terminalId: string): (key: string) => boolean {
   return (key) => isTerminalDraftKey(key, terminalId);
 }
@@ -276,6 +304,7 @@ export const useTerminalInputStore = create<TerminalInputState>()((set, get) => 
     const key = makeDraftKey(terminalId, projectId);
     // An emptied draft takes its chips with it, even one already empty here.
     if (value === "") forgetComposerSnapshots((k) => k === key);
+    const hadDraft = get().draftInputs.has(key);
     set((state) => {
       const existing = state.draftInputs.get(key);
       // Short-circuit on no-op writes — fleet mirroring otherwise causes
@@ -292,15 +321,18 @@ export const useTerminalInputStore = create<TerminalInputState>()((set, get) => 
       }
       return { draftInputs: newDraftInputs };
     });
+    if (value === "" && hadDraft) notifyDraftSettled(terminalId, projectId);
   },
   clearDraftInput: (terminalId, projectId) => {
     const key = makeDraftKey(terminalId, projectId);
     forgetComposerSnapshots((k) => k === key);
+    const hadDraft = get().draftInputs.has(key);
     set((state) => {
       const newDraftInputs = new Map(state.draftInputs);
       newDraftInputs.delete(key);
       return { draftInputs: newDraftInputs };
     });
+    if (hadDraft) notifyDraftSettled(terminalId, projectId);
   },
   bumpExternalDraftRevision: (options) =>
     set((state) => {

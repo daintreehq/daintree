@@ -17,6 +17,7 @@ import {
 import { expandDraftContext } from "../draftContextExpansion";
 import { isDiffNotesTarget } from "../diffNotesReference";
 import { clearDiffNotesOnceWritten } from "../diffNotesDelivery";
+import { beginComposerSend } from "@/lib/composerSendsInFlight";
 
 /** A dictated passage as it settled, and the same passage as the user is sending it. */
 interface CorrectionSnapshot {
@@ -353,6 +354,7 @@ export function useTokenResolution({
       // guard: an awaited `submit` is another window in which a second send
       // could otherwise interleave and double-post.
       isSendingRef.current = true;
+      const settleSend = beginComposerSend();
       try {
         const correctionSnapshot = takeCorrectionSnapshot(
           voiceId,
@@ -464,6 +466,7 @@ export function useTokenResolution({
         return true;
       } finally {
         isSendingRef.current = false;
+        settleSend();
       }
     },
     [

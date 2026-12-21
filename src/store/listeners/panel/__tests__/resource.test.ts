@@ -10,11 +10,13 @@ const flushDraftsMock = vi.hoisted(() => vi.fn());
 const draftsIdleMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const stopLiveSyncMock = vi.hoisted(() => vi.fn());
 const startLiveSyncMock = vi.hoisted(() => vi.fn(() => stopLiveSyncMock));
+const resendOutgoingMock = vi.hoisted(() => vi.fn());
 vi.mock("@/store/persistence/draftInputPersistence", () => ({
   draftInputPersistence: {
     flushAll: flushDraftsMock,
     whenIdle: draftsIdleMock,
     startLiveSync: startLiveSyncMock,
+    resendOutgoingSaves: resendOutgoingMock,
   },
 }));
 
@@ -26,8 +28,11 @@ vi.mock("@/store/resourceMonitoringStore", () => ({
   },
 }));
 
-const { setupResourceListeners } = await import("../resource");
+const { setupResourceListeners, HIDE_FLUSH_SEND_WAIT_MS } = await import("../resource");
 const { __resetProjectViewCacheStateForTests } = await import("@/lib/viewCacheState");
+const { beginComposerSend, _resetComposerSendsForTesting } =
+  await import("@/lib/composerSendsInFlight");
+const { useTerminalInputStore } = await import("@/store/terminalInputStore");
 
 function setHidden(hidden: boolean): void {
   Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
@@ -251,5 +256,132 @@ describe("setupResourceListeners — persistence flush when the view is cached (
     await view.cache();
     expect(flushPanelPersistenceMock).not.toHaveBeenCalled();
     expect(flushDraftsMock).not.toHaveBeenCalled();
+  });
+});
+
+// A send pressed just before a switch clears its draft once it lands, after
+// the cached edge has saved the draft: the removal has to go before main may
+// evict the view, or the next cold load shows the sent prompt again (#18161).
+describe("setupResourceListeners — sends still on their way at the cached edge (#18161)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetProjectViewCacheStateForTests();
+    _resetComposerSendsForTesting();
+    useTerminalInputStore.setState({ voiceSubmittingPanels: new Set() });
+    setHidden(false);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    setHidden(false);
+    _resetComposerSendsForTesting();
+    useTerminalInputStore.setState({ voiceSubmittingPanels: new Set() });
+    __resetProjectViewCacheStateForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the drafts a switch carried again on the cached edge, before the flush", async () => {
+    const view = installViewLifecycle();
+    const d = setupResourceListeners();
+
+    await view.cache();
+
+    expect(resendOutgoingMock).toHaveBeenCalledTimes(1);
+    expect(resendOutgoingMock.mock.invocationCallOrder[0]).toBeLessThan(
+      flushDraftsMock.mock.invocationCallOrder[0]!
+    );
+    d.dispose();
+  });
+
+  it("holds the edge until a composer send settles and its removal has landed", async () => {
+    const view = installViewLifecycle();
+    const d = setupResourceListeners();
+    const settleSend = beginComposerSend();
+    draftsIdleMock.mockReturnValueOnce(Promise.resolve());
+    let landRemoval!: () => void;
+    draftsIdleMock.mockReturnValueOnce(new Promise<void>((resolve) => (landRemoval = resolve)));
+
+    let released = false;
+    void view.cache().then(() => (released = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(draftsIdleMock).toHaveBeenCalledTimes(1);
+    expect(released).toBe(false);
+
+    settleSend();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(draftsIdleMock).toHaveBeenCalledTimes(2);
+    expect(released).toBe(false);
+
+    landRemoval();
+    await vi.waitFor(() => expect(released).toBe(true));
+    // The clear queued its own removal; the edge waits for it, and sends
+    // nothing more itself, so a Sleep meanwhile can't turn into deletions.
+    expect(draftsIdleMock).toHaveBeenCalledTimes(2);
+    expect(flushDraftsMock).toHaveBeenCalledTimes(1);
+    d.dispose();
+  });
+
+  it("holds the edge through a dictated send's wait and the composer send it hands over to", async () => {
+    const view = installViewLifecycle();
+    const d = setupResourceListeners();
+    useTerminalInputStore.getState().setVoiceSubmitting("t1", true);
+
+    let released = false;
+    void view.cache().then(() => (released = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(released).toBe(false);
+
+    // The wait hands the text to the composer before it ends.
+    const settleSend = beginComposerSend();
+    useTerminalInputStore.getState().setVoiceSubmitting("t1", false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(released).toBe(false);
+    expect(draftsIdleMock).toHaveBeenCalledTimes(1);
+
+    settleSend();
+    await vi.waitFor(() => expect(released).toBe(true));
+    expect(draftsIdleMock).toHaveBeenCalledTimes(2);
+    d.dispose();
+  });
+
+  it("lets the edge go after a bounded wait when a send never settles", async () => {
+    vi.useFakeTimers();
+    const view = installViewLifecycle();
+    const d = setupResourceListeners();
+    beginComposerSend();
+
+    let released = false;
+    void view.cache().then(() => (released = true));
+    await vi.advanceTimersByTimeAsync(HIDE_FLUSH_SEND_WAIT_MS - 1);
+    expect(released).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(released).toBe(true);
+    d.dispose();
+  });
+
+  it("waits on the hidden window's edge too, without sending a switch's drafts again", async () => {
+    installViewLifecycle();
+    const d = setupResourceListeners();
+    const settleSend = beginComposerSend();
+
+    setHidden(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    settleSend();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(draftsIdleMock).toHaveBeenCalledTimes(2);
+    expect(resendOutgoingMock).not.toHaveBeenCalled();
+    d.dispose();
+  });
+
+  it("flushes once and waits for nothing with no send on its way", async () => {
+    const view = installViewLifecycle();
+    const d = setupResourceListeners();
+
+    await view.cache();
+
+    expect(flushDraftsMock).toHaveBeenCalledTimes(1);
+    d.dispose();
   });
 });
