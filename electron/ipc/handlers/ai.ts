@@ -66,16 +66,82 @@ function normalizeAgentSettings(value: unknown): NormalizedAgentSettings {
   return { root, agents };
 }
 
+// Every write tells every view of this host (#14700): a view that kept its
+// boot copy would launch an agent with options another view has changed.
+function notifyAgentSettingsChanged(): void {
+  broadcastToRenderer(CHANNELS.AGENT_SETTINGS_CHANGED, store.get("agentSettings"));
+}
+
+/**
+ * Lay the fields `change` returns over one agent's stored settings, save them
+ * and tell every view. `change` gets the entry as stored now and runs in the
+ * same synchronous step as the save, so nothing lands in between; what it
+ * throws leaves the store alone. Shared by the settings IPC and the plugin CLI
+ * socket (#18547), so both keep the same protected fields.
+ */
+export function writeAgentEntry(
+  agentId: string,
+  change: (current: Record<string, unknown>) => Record<string, unknown>,
+  options: { lockContinueAtLimitReset: boolean }
+) {
+  const currentSettings = normalizeAgentSettings(
+    store.get("agentSettings", DEFAULT_AGENT_SETTINGS)
+  );
+  const currentEntry = currentSettings.agents[agentId] ?? {};
+  const settings = change(currentEntry);
+  // A writer that may not arm panes (#17912), the agent-settings action that
+  // MCP reaches, keeps each preset's stored switch: checked against the
+  // stored presets in this same synchronous merge, so a switch the user
+  // changed a moment ago can't be written back from an older read.
+  const storedPresets = currentEntry.customPresets;
+  const lockedResets =
+    options.lockContinueAtLimitReset && Array.isArray(settings.customPresets)
+      ? keepStoredLimitResets(settings.customPresets, storedPresets)
+      : settings.customPresets;
+  // No writer here may link a preset to an inference endpoint, or move or
+  // drop a link (#18446): only the endpoint's own operations do, since a
+  // link is what hands a launch the endpoint's key.
+  const written = Array.isArray(lockedResets)
+    ? {
+        ...settings,
+        customPresets: keepStoredEndpointLinks(lockedResets, storedPresets),
+      }
+    : settings;
+  const merged = {
+    ...currentEntry,
+    ...written,
+  };
+  // Strip retired keys — never persist them back. `pinned` lives in this
+  // machine's toolbar pins now (#14702), so a write from an older Shell or an
+  // agent's settings action can't bring it back as agent configuration.
+  const { selected: _s, enabled: _e, pinned: _p, ...safeEntry } = merged as Record<string, unknown>;
+  // The default login's name (#17080) is saved as clean as a rename saves it,
+  // whoever writes it here.
+  if ("defaultLoginName" in safeEntry) {
+    const name = sanitizeLoginName(safeEntry.defaultLoginName);
+    if (name) safeEntry.defaultLoginName = name;
+    else delete safeEntry.defaultLoginName;
+  }
+  const updatedAgents = {
+    ...currentSettings.agents,
+    [agentId]: safeEntry,
+  };
+  // Write the agents record at slice.field level rather than the whole slice,
+  // so other agentSettings root defaults aren't baked into config.json. We can't
+  // address per-agent leaves via dot-path because user-defined agent IDs may
+  // contain dots, which dot-prop would interpret as nested keys.
+  store.set("agentSettings.agents", updatedAgents);
+  notifyAgentSettingsChanged();
+  return {
+    ...currentSettings.root,
+    agents: updatedAgents,
+  };
+}
+
 export function registerAiHandlers(deps: HandlerDependencies): () => void {
   const handlers: Array<() => void> = [];
   const agentHelpService = new AgentHelpService();
   const userAgentRegistryService = new UserAgentRegistryService();
-
-  // Every write tells every view of this host (#14700): a view that kept its
-  // boot copy would launch an agent with options another view has changed.
-  const notifyAgentSettingsChanged = () => {
-    broadcastToRenderer(CHANNELS.AGENT_SETTINGS_CHANGED, store.get("agentSettings"));
-  };
 
   const handleAgentSettingsGet = async () => {
     return store.get("agentSettings");
@@ -95,60 +161,9 @@ export function registerAiHandlers(deps: HandlerDependencies): () => void {
     if (!isPlainRecord(settings)) {
       throw new Error("Invalid settings object");
     }
-
-    const currentSettings = normalizeAgentSettings(
-      store.get("agentSettings", DEFAULT_AGENT_SETTINGS)
-    );
-    const currentEntry = currentSettings.agents?.[safeAgentType] ?? {};
-    // A writer that may not arm panes (#17912), the agent-settings action that
-    // MCP reaches, keeps each preset's stored switch: checked against the
-    // stored presets in this same synchronous merge, so a switch the user
-    // changed a moment ago can't be written back from an older read.
-    const storedPresets = (currentEntry as Record<string, unknown>).customPresets;
-    const lockedResets =
-      payload.lockContinueAtLimitReset === true && Array.isArray(settings.customPresets)
-        ? keepStoredLimitResets(settings.customPresets, storedPresets)
-        : settings.customPresets;
-    // No writer here may link a preset to an inference endpoint, or move or
-    // drop a link (#18446): only the endpoint's own operations do, since a
-    // link is what hands a launch the endpoint's key.
-    const written = Array.isArray(lockedResets)
-      ? { ...settings, customPresets: keepStoredEndpointLinks(lockedResets, storedPresets) }
-      : settings;
-    const merged = {
-      ...currentEntry,
-      ...written,
-    };
-    // Strip retired keys — never persist them back. `pinned` lives in this
-    // machine's toolbar pins now (#14702), so a write from an older Shell or an
-    // agent's settings action can't bring it back as agent configuration.
-    const {
-      selected: _s,
-      enabled: _e,
-      pinned: _p,
-      ...safeEntry
-    } = merged as Record<string, unknown>;
-    // The default login's name (#17080) is saved as clean as a rename saves it,
-    // whoever writes it here.
-    if ("defaultLoginName" in safeEntry) {
-      const name = sanitizeLoginName(safeEntry.defaultLoginName);
-      if (name) safeEntry.defaultLoginName = name;
-      else delete safeEntry.defaultLoginName;
-    }
-    const updatedAgents = {
-      ...currentSettings.agents,
-      [safeAgentType]: safeEntry,
-    };
-    // Write the agents record at slice.field level rather than the whole slice,
-    // so other agentSettings root defaults aren't baked into config.json. We can't
-    // address per-agent leaves via dot-path because user-defined agent IDs may
-    // contain dots, which dot-prop would interpret as nested keys.
-    store.set("agentSettings.agents", updatedAgents);
-    notifyAgentSettingsChanged();
-    return {
-      ...currentSettings.root,
-      agents: updatedAgents,
-    };
+    return writeAgentEntry(safeAgentType, () => settings, {
+      lockContinueAtLimitReset: payload.lockContinueAtLimitReset === true,
+    });
   };
   handlers.push(typedHandle(CHANNELS.AGENT_SETTINGS_SET, handleAgentSettingsSet));
 
