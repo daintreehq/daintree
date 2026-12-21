@@ -244,6 +244,8 @@ export function presetSourceLabel(source: PluginPresetLaunchSummary["source"]): 
       return "Claude Code Router config";
     case "registry":
       return "Built into Daintree";
+    case "plugin":
+      return "The plugin that adds this agent";
   }
 }
 

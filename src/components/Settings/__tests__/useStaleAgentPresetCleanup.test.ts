@@ -72,4 +72,26 @@ describe("useStaleAgentPresetCleanup (#15025)", () => {
 
     expect(updateAgent).not.toHaveBeenCalled();
   });
+
+  it("keeps a pick whose agent's plugin isn't loaded (#18545)", async () => {
+    const both = { ccr: true, project: true };
+    const render = (agentId: string) =>
+      renderHook(() =>
+        useStaleAgentPresetCleanup({
+          agentId,
+          settings: { agents: { [agentId]: { presetId: "fast" } } },
+          ccrPresetsByAgent: EMPTY,
+          projectPresetsByAgent: EMPTY,
+          presetInventory: both,
+          updateAgent,
+          onSettingsChange,
+        })
+      );
+    render("acme-agent");
+    render("claude");
+    await vi.waitFor(() => expect(onSettingsChange).toHaveBeenCalledOnce());
+    expect(updateAgent).toHaveBeenCalledExactlyOnceWith("claude", {
+      presetId: undefined,
+    });
+  });
 });

@@ -16,7 +16,14 @@ import {
   isLauncherCommandName,
   stripCommandExecutableExtension,
 } from "../../services/ProcessDetector/commandParser.js";
-import { isSafeShellOption } from "../../../shared/utils/shellEscape.js";
+import { hasShellMetachar, isSafeShellOption } from "../../../shared/utils/shellEscape.js";
+import { FALLBACK_CHAIN_MAX } from "../../../shared/config/agentRegistry.js";
+import {
+  CCR_PRESET_ID_PREFIX,
+  PRESET_DESCRIPTION_MAX_CHARS,
+  sanitizeAgentEnv,
+} from "../../../shared/utils/agentPresets.js";
+import { PRESET_HEX_COLOR } from "../../../shared/utils/presetColor.js";
 import { AGENT_CLI_NAMES } from "../../services/ProcessDetector/registries.js";
 import { PROCESS_TOOL_ICON_BY_COMMAND } from "../../../shared/config/processToolRegistry.js";
 import type { PluginAgentContribution } from "../../../shared/types/plugin.js";
@@ -784,6 +791,77 @@ const AgentEnvSchema = z
     { message: "env names must be unique ignoring case" }
   );
 
+/**
+ * Text a preset shows in a picker or a consent dialog: no control characters,
+ * no line breaks, nothing that reorders or hides what follows it, and no angle
+ * bracket, which a launch refuses in a preset's name.
+ */
+const PRESET_TEXT_FORBIDDEN =
+  /[<>\p{Cc}\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/u;
+
+const PluginAgentPresetTextSchema = z
+  .string()
+  .refine((text) => text === text.trim() && text !== "", {
+    message: "A preset's text can't be blank, or start or end with a space",
+  })
+  .refine((text) => !PRESET_TEXT_FORBIDDEN.test(text), {
+    message: "A preset's text can't hold <, >, a line break, or a control or invisible character",
+  });
+
+const PluginAgentPresetIdSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(SAFE_ID_PATTERN)
+  .refine((id) => !id.startsWith(CCR_PRESET_ID_PREFIX), {
+    message: `A preset id can't start with "${CCR_PRESET_ID_PREFIX}", which marks a Claude Code Router route`,
+  });
+
+/**
+ * One `contributes.agents[].presets` entry (#18545). A launch reads presets
+ * through `sanitizePreset`, which quietly drops what it won't run, so whatever
+ * it would drop or change is refused here, where the author sees it. Env names
+ * keep the reserved list the agent's own `env` has, since a preset lands above
+ * that. Values are plain text: a preset's are kept with the pane and shown in
+ * Settings, so a secret belongs in the agent's `env` template instead. Strict,
+ * so a permission mode, an account or a usage-limit opt-in is an error.
+ */
+export const AgentPresetContributionSchema = z
+  .object({
+    id: PluginAgentPresetIdSchema,
+    name: PluginAgentPresetTextSchema.max(100),
+    description: PluginAgentPresetTextSchema.max(PRESET_DESCRIPTION_MAX_CHARS).optional(),
+    env: AgentEnvSchema.refine(
+      (env) => {
+        const kept = sanitizeAgentEnv(env) ?? {};
+        return Object.entries(env).every(
+          ([name, value]) => Object.hasOwn(kept, name) && !value.includes("${")
+        );
+      },
+      {
+        message:
+          "A preset's env values are plain text, with no ${…} template, $(, backtick, ; or | (put a ${settings:…} template in the agent's own env)",
+      }
+    ).optional(),
+    args: z
+      .array(
+        PluginAgentArgSchema.min(1).refine(
+          (arg) => !hasShellMetachar(arg) && !/\p{Cc}/u.test(arg),
+          {
+            message:
+              "A preset's args can't hold a ${…} template, a control character, or any of ; | & > < ` \\ or $(",
+          }
+        )
+      )
+      .max(20)
+      .optional(),
+    fallbacks: z.array(PluginAgentPresetIdSchema).max(FALLBACK_CHAIN_MAX).optional(),
+    color: z.string().regex(PRESET_HEX_COLOR).optional(),
+  })
+  .strict();
+
+const MAX_AGENT_PRESETS = 32;
+
 export const AgentContributionSchema = z
   .object({
     id: z
@@ -845,5 +923,6 @@ export const AgentContributionSchema = z
       })
       .optional(),
     env: AgentEnvSchema.optional(),
+    presets: z.array(AgentPresetContributionSchema).max(MAX_AGENT_PRESETS).optional(),
   })
   .strict();

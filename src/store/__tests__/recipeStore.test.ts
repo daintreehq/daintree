@@ -5491,6 +5491,38 @@ describe("plugin recipe panels, variables and agent tools (#13797)", () => {
       expect(getAgentsMock).toHaveBeenCalledTimes(1);
     });
 
+    it("launches the saved preset its plugin ships, mirrored here or not (#18545)", async () => {
+      const shipped = {
+        presets: [{ id: "fast", name: "Fast", env: { ACME_MODE: "fast" } }],
+      };
+      getAgentSettingsMock.mockResolvedValue({
+        agents: { mini: { presetId: "fast" } },
+      });
+      getAgentsMock.mockResolvedValue({
+        mini: { ...agent("mini"), ...shipped },
+      });
+      const launched = async () => {
+        addTerminalMock.mockClear();
+        await run({ terminals: [{ type: "mini" }] }, {});
+        return addTerminalMock.mock.calls[0]?.[0];
+      };
+
+      const unmirrored = await launched();
+      expect(unmirrored).toMatchObject({
+        agentPresetId: "fast",
+        env: { ACME_MODE: "fast" },
+      });
+
+      getAgentsMock.mockClear();
+      registerPluginAgents("acme.tools", [{ ...agent("mini"), ...shipped }]);
+      const mirrored = await launched();
+      expect(mirrored).toMatchObject({
+        agentPresetId: "fast",
+        env: { ACME_MODE: "fast" },
+      });
+      expect(getAgentsMock).not.toHaveBeenCalled();
+    });
+
     it("checks a mirrored agent as this view reads it, a user's own agent included", async () => {
       registerPluginAgents("acme.tools", [agent("mini", TASK_FORM)]);
       getAgentsMock.mockResolvedValue({ mini: { ...agent("mini"), initialPromptForm: DECLINED } });

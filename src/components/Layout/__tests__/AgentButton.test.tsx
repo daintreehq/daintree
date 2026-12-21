@@ -20,6 +20,11 @@ import { useContext } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, screen, act, within } from "@testing-library/react";
 import type { AgentSettings, CliAvailability } from "@shared/types";
+import type { BuiltInAgentId } from "@shared/config/agentIds";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { MenuActionSourceContext } from "@/components/ui/menu-source";
 import {
   OverlayFocusRestoreContext,
@@ -778,6 +783,39 @@ describe("AgentButton preset UX", () => {
       const texts = labels.map((el) => el.textContent);
       expect(texts).toContain("CCR routes");
       expect(texts).toContain("Custom");
+    });
+
+    it("credits a plugin's presets by name, even as the only group (#18545)", () => {
+      registerPluginAgents(
+        "acme.plugin",
+        [
+          {
+            id: "acme-agent",
+            name: "Acme",
+            command: "acme",
+            color: "#3366ff",
+            iconId: "terminal",
+            presets: [{ id: "fast", name: "Fast" }],
+          },
+        ],
+        undefined,
+        "Acme"
+      );
+      try {
+        mockMergedPresetsFn = () => [{ id: "fast", name: "Fast" }];
+        mockSettings = settingsWith({});
+        const { queryAllByTestId } = render(
+          <AgentButton
+            type={"acme-agent" as BuiltInAgentId}
+            availability={"ready" as unknown as CliAvailability[string]}
+          />
+        );
+        expect(queryAllByTestId("preset-menu-label").map((el) => el.textContent)).toEqual([
+          "From Acme",
+        ]);
+      } finally {
+        clearPluginAgentRegistryForTests();
+      }
     });
   });
 

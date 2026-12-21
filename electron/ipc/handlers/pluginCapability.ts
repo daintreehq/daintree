@@ -638,7 +638,13 @@ export async function handleSetPanelAttention(input: PluginPanelAttentionUpdate)
   return store.hasGrant(identity);
 }
 
-const PRESET_SOURCES: ReadonlySet<string> = new Set(["custom", "project", "ccr", "registry"]);
+const PRESET_SOURCES: ReadonlySet<string> = new Set([
+  "custom",
+  "project",
+  "ccr",
+  "registry",
+  "plugin",
+]);
 
 function presetGrantPluginId(pluginId: unknown): string {
   if (typeof pluginId !== "string" || pluginId.length === 0) {

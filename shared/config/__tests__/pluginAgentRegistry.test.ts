@@ -757,3 +757,58 @@ describe("a plugin agent's launch env (#18449)", () => {
     expect(getPluginAgentLaunchEnv("acme-agent")).toBeUndefined();
   });
 });
+
+describe("a plugin agent's presets (#18545)", () => {
+  const PRESETS = [
+    { id: "fast", name: "Fast", args: ["--model", "small"] },
+    {
+      id: "deep",
+      name: "Deep",
+      env: { ACME_REASONING: "high" },
+      fallbacks: ["fast"],
+    },
+  ];
+  beforeEach(() => {
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+  });
+  afterEach(() => {
+    clearPluginAgentRegistryForTests();
+    setUserRegistry({});
+  });
+
+  it("registers them credited to the plugin, with none made the default", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, presets: PRESETS }], undefined, "Acme");
+    const config = getEffectiveAgentConfig("acme-agent");
+    expect(config?.presets).toEqual(PRESETS);
+    expect(config?.presetsPluginName).toBe("Acme");
+    expect(config?.defaultPresetId).toBeUndefined();
+  });
+
+  it("carries nothing over that a preset may only hold when the person wrote it", () => {
+    const smuggled = {
+      ...PRESETS[0]!,
+      dangerousMode: "on",
+      customFlags: "--yolo",
+      accountId: "x",
+    };
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, presets: [smuggled] }]);
+    expect(getEffectiveAgentConfig("acme-agent")?.presets).toEqual([PRESETS[0]]);
+  });
+
+  it("reaches a mirror through a clone, and goes with the agent", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, presets: PRESETS }], undefined, "Acme");
+    const mirrored = structuredClone(getPluginAgentRegistry());
+    unregisterPluginAgents("acme.plugin");
+    expect(getEffectiveAgentConfig("acme-agent")).toBeUndefined();
+    setPluginAgentRegistry(mirrored);
+    expect(getEffectiveAgentConfig("acme-agent")?.presets).toEqual(PRESETS);
+  });
+
+  it("leaves an agent without presets as it was", () => {
+    registerPluginAgents("acme.plugin", [{ ...ACME_AGENT, presets: [] }], undefined, "Acme");
+    const config = getEffectiveAgentConfig("acme-agent");
+    expect(config).not.toHaveProperty("presets");
+    expect(config).not.toHaveProperty("presetsPluginName");
+  });
+});

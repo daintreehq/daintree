@@ -12,7 +12,7 @@ import {
   type PermissionLevel,
 } from "@shared/types";
 
-export type ScopeKind = "default" | "custom" | "project" | "ccr";
+export type ScopeKind = "default" | "custom" | "project" | "ccr" | "shipped";
 
 export function stripCcrPrefix(name: string): string {
   return name.replace(/^CCR:\s*/, "");
@@ -48,7 +48,8 @@ export function savedPresetStatus(
 export function resolveScopeKind(
   selectedPreset: AgentPreset | undefined,
   customPresets: AgentPreset[] | undefined,
-  projectPresets: AgentPreset[] | undefined
+  projectPresets: AgentPreset[] | undefined,
+  shippedPresets?: AgentPreset[]
 ): {
   scopeKind: ScopeKind;
   selectedIsCustom: boolean;
@@ -75,6 +76,9 @@ export function resolveScopeKind(
     !selectedIsCustom &&
     !selectedIsProject &&
     selectedPreset.id.startsWith("ccr-");
+  // What the agent comes with (#18545): read-only, like the other two.
+  const selectedIsShipped =
+    !!selectedPreset && (shippedPresets ?? []).some((f) => f.id === selectedPreset.id);
 
   const scopeKind: ScopeKind = !selectedPreset
     ? "default"
@@ -82,9 +86,11 @@ export function resolveScopeKind(
       ? "custom"
       : selectedIsProject
         ? "project"
-        : selectedIsCcr
-          ? "ccr"
-          : "default";
+        : selectedIsShipped
+          ? "shipped"
+          : selectedIsCcr
+            ? "ccr"
+            : "default";
 
   return { scopeKind, selectedIsCustom, selectedIsProject, selectedIsCcr };
 }

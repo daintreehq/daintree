@@ -209,11 +209,23 @@ export function validateAgentPermissionBypass(
       [["initialPromptForm", "interactive", "args"], promptFormArgs(agent, "interactive")],
       [["initialPromptForm", "headless", "args"], promptFormArgs(agent, "headless")],
     ];
-    for (const [field, args] of carriers) {
-      if (!args) continue;
-      const carried = groups.find((group) =>
+    const findCarried = (args: readonly string[]) =>
+      groups.find((group) =>
         args.some((_, start) => group.every((token, offset) => args[start + offset] === token))
       );
+    // Read after the agent's own args, as a launch orders them, so an option
+    // left open there can't take its value from a preset (#18545).
+    const ownArgs = agent.args ?? [];
+    agent.presets?.forEach((preset, presetIndex) => {
+      if (!preset.args || findCarried(ownArgs) !== undefined) return;
+      carriers.push([
+        ["presets", presetIndex, "args"],
+        [...ownArgs, ...preset.args],
+      ]);
+    });
+    for (const [field, args] of carriers) {
+      if (!args) continue;
+      const carried = findCarried(args);
       if (carried === undefined) continue;
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -222,6 +234,49 @@ export function validateAgentPermissionBypass(
         params: { errorCode: "agent_permission_bypass_in_args" },
       });
     }
+  });
+}
+
+// A launch keeps the first preset of an id and drops a fallback that names none,
+// or names itself, so a duplicate or a typo would load and then quietly do
+// nothing (#18545).
+export function validateAgentPresets(manifest: ParsedPluginManifest, ctx: z.RefinementCtx): void {
+  manifest.contributes.agents.forEach((agent, index) => {
+    const ids = new Set(agent.presets?.map((preset) => preset.id));
+    const seen = new Set<string>();
+    agent.presets?.forEach((preset, presetIndex) => {
+      const issue = (path: readonly (string | number)[], message: string, errorCode: string) =>
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["contributes", "agents", index, "presets", presetIndex, ...path],
+          message,
+          params: { errorCode },
+        });
+      if (seen.has(preset.id)) {
+        issue(
+          ["id"],
+          `Agent "${agent.id}" declares preset "${preset.id}" more than once.`,
+          "agent_preset_id_duplicate"
+        );
+      }
+      seen.add(preset.id);
+      preset.fallbacks?.forEach((fallback, fallbackIndex) => {
+        const problem =
+          fallback === preset.id
+            ? "names itself as a fallback"
+            : !ids.has(fallback)
+              ? `falls back to "${fallback}", which isn't one of this agent's presets`
+              : preset.fallbacks?.indexOf(fallback) !== fallbackIndex
+                ? `lists the fallback "${fallback}" more than once`
+                : undefined;
+        if (problem === undefined) return;
+        issue(
+          ["fallbacks", fallbackIndex],
+          `Preset "${preset.id}" of agent "${agent.id}" ${problem}.`,
+          "agent_preset_fallback_invalid"
+        );
+      });
+    });
   });
 }
 

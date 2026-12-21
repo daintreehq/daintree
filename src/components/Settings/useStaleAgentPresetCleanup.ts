@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent } from "react";
-import { getMergedPresets, type AgentPreset } from "@/config/agents";
+import { getMergedPresets, isRegisteredAgent, type AgentPreset } from "@/config/agents";
 import type { AgentSettings, AgentSettingsEntry } from "@shared/types";
 import type { PresetInventoryState } from "@shared/utils/agentPresets";
 import { savedPresetStatus } from "./AgentScopeEditor/scopeUtils";
@@ -39,6 +39,8 @@ export function useStaleAgentPresetCleanup({
     if (!agentId) return;
     const entry = settings?.agents?.[agentId];
     if (!entry?.presetId) return;
+    // Its plugin unloaded, taking the presets it ships along (#18545).
+    if (!isRegisteredAgent(agentId)) return;
     const ccr = ccrPresetsByAgent[agentId];
     const project = projectPresetsByAgent[agentId];
     const merged = getMergedPresets(agentId, entry.customPresets, ccr, project);

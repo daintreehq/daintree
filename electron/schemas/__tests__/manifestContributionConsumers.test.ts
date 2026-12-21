@@ -12,6 +12,7 @@ import {
   AgentMcpContributionSchema,
   AgentMcpToolGroupSchema,
   AgentPackagesContributionSchema,
+  AgentPresetContributionSchema,
   CanopyViewContributionSchema,
   CommandContributionSchema,
   ContextMenuContributionSchema,
@@ -253,6 +254,7 @@ const SWEPT_SCHEMAS = {
   "panels.toolbar": PanelToolbarItemSchema,
   "agents.detection": AgentDetectionConfigSchema,
   "agents.packages": AgentPackagesContributionSchema,
+  "agents.presets": AgentPresetContributionSchema,
   "surfaces.emptyCanvas": SurfaceViewSlotSchema,
   "surfaces.projectHome": SurfaceViewSlotSchema,
   "surfaces.worktreeCreate": SurfaceViewSlotSchema,
@@ -457,6 +459,7 @@ type FieldConsumerCoverage = {
     keyof z.infer<typeof AgentPackagesContributionSchema>,
     ConsumerDescriptor
   >;
+  "agents.presets": Record<keyof z.infer<typeof AgentPresetContributionSchema>, ConsumerDescriptor>;
   "surfaces.emptyCanvas": Record<keyof z.infer<typeof SurfaceViewSlotSchema>, ConsumerDescriptor>;
   "surfaces.projectHome": Record<keyof z.infer<typeof SurfaceViewSlotSchema>, ConsumerDescriptor>;
   "surfaces.worktreeCreate": Record<
@@ -2217,6 +2220,14 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
       ],
       note: "Copied onto the agent config, key by key (see agents.packages).",
     },
+    presets: {
+      mode: "verbatim",
+      consumers: [
+        { file: AGENT_REGISTRY, symbol: "contributionToAgentConfig" },
+        { file: "shared/utils/agentPresets.ts", symbol: "getMergedPresets" },
+      ],
+      note: "Copied onto the agent config, key by key (see agents.presets), as the lowest layer of the agent's preset merge.",
+    },
     detection: {
       mode: "verbatim",
       consumers: [{ file: AGENT_REGISTRY, symbol: "toPluginAgentConfig" }],
@@ -2887,6 +2898,68 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
         { file: "electron/services/CliAvailabilityService.ts", symbol: "synthesisePypiProbePaths" },
       ],
       note: "Names the uv and pipx tool directories discovery checks for the agent's command.",
+    },
+  },
+  "agents.presets": {
+    id: {
+      mode: "verbatim",
+      consumers: [{ file: "shared/utils/agentPresets.ts", symbol: "getMergedPresets" }],
+      note: "What a saved pick, a launch and a fallback name; the person's or project's preset of the same id wins.",
+    },
+    name: {
+      mode: "verbatim",
+      consumers: [
+        {
+          file: "src/components/Settings/PresetSelector.tsx",
+          symbol: "PresetSelector",
+        },
+      ],
+      note: "Shown in every preset picker.",
+    },
+    description: {
+      mode: "verbatim",
+      consumers: [
+        {
+          file: "src/components/Settings/AgentScopeEditor/ReadOnlyDetail.tsx",
+          symbol: "ReadOnlyDetail",
+        },
+      ],
+      note: "Shown under the preset in Settings.",
+    },
+    env: {
+      mode: "verbatim",
+      consumers: [
+        {
+          file: "shared/utils/agentPresets.ts",
+          symbol: "mergeAgentRuntimeEnv",
+        },
+      ],
+      note: "Layered over the agent's own env once the preset is picked.",
+    },
+    args: {
+      mode: "verbatim",
+      consumers: [
+        {
+          file: "shared/utils/agentLaunchPlan.ts",
+          symbol: "buildAgentLaunchPlan",
+        },
+      ],
+      note: "Added to the launch command once the preset is picked.",
+    },
+    fallbacks: {
+      mode: "verbatim",
+      consumers: [{ file: "shared/utils/agentPresets.ts", symbol: "sanitizePreset" }],
+      note: "The ids a launch on the preset tries in order.",
+    },
+    color: {
+      mode: "verbatim",
+      consumers: [
+        {
+          file: "src/components/Settings/PresetSelector.tsx",
+          symbol: "PresetSelector",
+        },
+      ],
+      note: "Drawn as the preset's swatch; the agent's own colour when omitted.",
     },
   },
   "agents.detection": {

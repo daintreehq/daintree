@@ -31,7 +31,7 @@ import {
   globalRecipesClient,
   pluginRecipesClient,
 } from "@/clients";
-import { getAgentConfig, getMergedPreset } from "@/config/agents";
+import { getAgentConfig, getMergedPreset, type AgentPreset } from "@/config/agents";
 import { isBuiltInAgentId, isRetiredAgentId } from "@shared/config/agentIds";
 import {
   declaredPromptModeRefusal,
@@ -1604,11 +1604,19 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const resolvedPresetId = resolveEffectivePresetId(entry, worktreeId);
             const ccrPresets = useCcrPresetsStore.getState().ccrPresetsByAgent[agentId];
             const projectPresets = useProjectPresetsStore.getState().presetsByAgent[agentId];
+            // The presets an agent this view hasn't mirrored yet comes with, from
+            // main, so the saved one isn't quietly left out (#18545).
+            let shippedPresets: AgentPreset[] | undefined;
+            if (resolvedPresetId && !agentConfig) {
+              const catalog = await readPluginAgentCatalog();
+              if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
+              shippedPresets = catalog?.[agentId]?.presets;
+            }
             const resolution = resolveAgentRuntimeSettings({
               agentId,
               presetId: resolvedPresetId,
               entry,
-              ccrPresets,
+              ccrPresets: ccrPresets ?? shippedPresets,
               projectPresets,
             });
             let preset = resolution.preset;
@@ -1621,7 +1629,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const scopedId =
               worktreeId && entry.worktreePresets ? entry.worktreePresets[worktreeId] : undefined;
             if (
-              resolution.presetWasStale &&
+              !resolution.preset &&
               scopedId &&
               scopedId === resolvedPresetId &&
               entry.presetId &&
@@ -1631,7 +1639,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
                 agentId,
                 entry.presetId,
                 entry.customPresets,
-                ccrPresets,
+                ccrPresets ?? shippedPresets,
                 projectPresets
               );
               if (fallbackPreset) {

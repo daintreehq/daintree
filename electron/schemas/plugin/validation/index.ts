@@ -9,6 +9,7 @@ import {
   validateAgentMcp,
   validateAgentDiscovery,
   validateAgentPermissionBypass,
+  validateAgentPresets,
   validateAgentPromptFormTerminator,
   validateAgentRegistration,
   validateSettingsTokens,
@@ -77,6 +78,7 @@ export function validatePluginManifest(
   validateAssistantKnowledge(manifest, ctx);
   validateAgentIds(manifest, ctx);
   validateAgentPermissionBypass(manifest, ctx);
+  validateAgentPresets(manifest, ctx);
   validateAgentPromptFormTerminator(manifest, ctx);
   validateAgentDiscovery(manifest, ctx);
   validateAgentExecutableNames(manifest, ctx);

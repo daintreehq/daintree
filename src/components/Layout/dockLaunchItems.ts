@@ -25,6 +25,7 @@ import { isPanelLimitError } from "@/services/actions/definitions/panelLimitErro
 import { notify } from "@/lib/notify";
 import { notifyRecipeSpawnFailures } from "@/utils/recipeNotify";
 import { getRecipeScope } from "@/utils/recipeScope";
+import type { ShippedPresets } from "@/utils/shippedPresets";
 import { logError } from "@/utils/logger";
 import { isAgentLaunchable } from "@shared/utils/agentAvailability";
 import { defaultLoginLabel } from "@shared/utils/agentAccounts";
@@ -74,7 +75,7 @@ export type LaunchAgentIcon = React.ComponentType<{
 }>;
 
 /** Which provenance group a preset renders under, in this order. */
-export type DockLaunchPresetGroup = "default" | "ccr" | "project" | "custom";
+export type DockLaunchPresetGroup = "default" | "ccr" | "project" | "shipped" | "custom";
 
 /**
  * One selectable preset for an agent. `presetId: null` is the synthetic
@@ -87,6 +88,8 @@ export interface DockLaunchPresetChoice {
   label: string;
   color?: string;
   group: DockLaunchPresetGroup;
+  /** The plugin the preset came with (#18545), credited in its heading. */
+  pluginName?: string;
   isSelected: boolean;
 }
 
@@ -270,8 +273,18 @@ export const DOCK_LAUNCH_PRESET_GROUP_LABELS: Record<DockLaunchPresetGroup, stri
   default: "",
   ccr: "CCR routes",
   project: "Project shared",
+  shipped: "Built in",
   custom: "Custom",
 };
+
+/** The heading for a preset's group, naming the plugin when one shipped it. */
+export function dockLaunchPresetGroupLabel(
+  choice: Pick<DockLaunchPresetChoice, "group" | "pluginName">
+): string {
+  return choice.pluginName !== undefined
+    ? `From ${choice.pluginName}`
+    : DOCK_LAUNCH_PRESET_GROUP_LABELS[choice.group];
+}
 
 export const DOCK_LAUNCH_CUE_LABELS: Record<DockLaunchCueId, string> = {
   "create-recipe": "Create a recipe",
@@ -328,7 +341,8 @@ export type DockLaunchRow =
       /**
        * Provenance heading, stamped on the first row of each named group and
        * only when more than one exists — with a single group the heading would
-       * just restate what every row under it already is.
+       * just restate what every row under it already is, unless it credits the
+       * plugin the presets came with.
        */
       groupLabel?: string;
     })
@@ -404,18 +418,27 @@ export function getDockLaunchRowItem(row: DockLaunchRow): DockLaunchItem | undef
  * with the synthetic Default first.
  *
  * Project membership beats the `ccr-` prefix so a project preset with a `ccr-*`
- * id still reads as Project shared; everything neither project nor `ccr-` falls
+ * id still reads as Project shared; `shipped` are the ones the agent comes with
+ * that no other source won (#18545). Everything else that isn't `ccr-` falls
  * through to Custom, preserving display for presets whose origin can't be told
  * from the id alone.
  */
 export function buildPresetChoices(
   presets: ReadonlyArray<{ id: string; name: string; displayTitle?: string; color?: string }>,
   projectPresetIds: ReadonlySet<string>,
-  savedPresetId: string | undefined
+  savedPresetId: string | undefined,
+  shipped?: ShippedPresets
 ): DockLaunchPresetChoice[] {
+  const shippedIds = new Set(shipped?.presets.map((preset) => preset.id));
   const groupOf = (id: string): DockLaunchPresetGroup =>
-    projectPresetIds.has(id) ? "project" : id.startsWith("ccr-") ? "ccr" : "custom";
-  const order: DockLaunchPresetGroup[] = ["ccr", "project", "custom"];
+    shippedIds.has(id)
+      ? "shipped"
+      : projectPresetIds.has(id)
+        ? "project"
+        : id.startsWith("ccr-")
+          ? "ccr"
+          : "custom";
+  const order: DockLaunchPresetGroup[] = ["ccr", "project", "shipped", "custom"];
 
   const named = presets.map((preset) => {
     const group = groupOf(preset.id);
@@ -428,6 +451,10 @@ export function buildPresetChoices(
         (group === "ccr" ? preset.name.replace(/^CCR:\s*/, "") : preset.name),
       color: preset.color,
       group,
+      ...(group === "shipped" &&
+        shipped?.pluginName !== undefined && {
+          pluginName: shipped.pluginName,
+        }),
       isSelected: savedPresetId === preset.id,
     } satisfies DockLaunchPresetChoice;
   });
@@ -503,7 +530,8 @@ function buildPresetChoiceRows(
   const choices = item.agent.presetChoices;
   if (!choices || choices.length === 0) return [];
   // Headings only earn their space when they tell two groups apart — the old
-  // submenu applied exactly this rule.
+  // submenu applied exactly this rule. A plugin's presets are the exception:
+  // nothing else in the list says who wrote them.
   const namedGroups = new Set(
     choices.filter((choice) => choice.presetId !== null).map((choice) => choice.group)
   );
@@ -524,8 +552,10 @@ function buildPresetChoiceRows(
     parentRowKey: parentRow.rowKey,
     preset,
     groupLabel:
-      showGroupLabels && preset.presetId !== null && !labelled.has(preset.group)
-        ? (labelled.add(preset.group), DOCK_LAUNCH_PRESET_GROUP_LABELS[preset.group])
+      (showGroupLabels || preset.pluginName !== undefined) &&
+      preset.presetId !== null &&
+      !labelled.has(preset.group)
+        ? (labelled.add(preset.group), dockLaunchPresetGroupLabel(preset))
         : undefined,
   }));
 }

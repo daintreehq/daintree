@@ -282,11 +282,12 @@ export function getMergedPresets(
 
 /**
  * Which layer a merged preset came from. `registry` is the built-in bucket
- * declared by the agent config; `ccr` replaces that bucket wholesale when the
- * caller supplies CCR-discovered presets, which is why the label is decided per
- * bucket rather than per preset.
+ * declared by the agent config, and `plugin` is that same bucket on an agent a
+ * plugin registered (#18545); `ccr` replaces it wholesale when the caller
+ * supplies CCR-discovered presets, which is why the label is decided per bucket
+ * rather than per preset.
  */
-export type AgentPresetSource = "custom" | "project" | "ccr" | "registry";
+export type AgentPresetSource = "custom" | "project" | "ccr" | "registry" | "plugin";
 
 /** A merged preset reduced to what identifies it — never its launch payload. */
 export interface AgentPresetIdentity {
@@ -371,8 +372,10 @@ export function getMergedPresetIdentities(
   projectPresets?: AgentPreset[]
 ): AgentPresetIdentity[] {
   const ccr = presetBucket(ccrPresets);
-  const registryPresets = ccr ?? presetBucket(getEffectiveAgentConfig(agentId)?.presets) ?? [];
-  const registrySource: AgentPresetSource = ccr !== undefined ? "ccr" : "registry";
+  const config = getEffectiveAgentConfig(agentId);
+  const registryPresets = ccr ?? presetBucket(config?.presets) ?? [];
+  const registrySource: AgentPresetSource =
+    ccr !== undefined ? "ccr" : config?.presetsPluginName !== undefined ? "plugin" : "registry";
 
   const tagged: Array<{ preset: AgentPreset; source: AgentPresetSource }> = [
     ...(presetBucket(customPresets) ?? []).map((preset) => ({ preset, source: "custom" as const })),

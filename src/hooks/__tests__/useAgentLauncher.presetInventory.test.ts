@@ -6,6 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import type { AgentPreset } from "@shared/config/agentRegistry";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import type { AgentSettings, AgentSettingsEntry } from "@shared/types";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
@@ -170,6 +174,50 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
     expect(onDecline).not.toHaveBeenCalled();
     expect(launchedPresetIds()).toEqual(["team"]);
     expect(addPanel.mock.calls[0]?.[0]).toMatchObject({ env: { WHO: "team" } });
+    expect(updateWorktreePreset).not.toHaveBeenCalled();
+    expect(updateAgent).not.toHaveBeenCalled();
+  });
+
+  it("refuses, clearing nothing, when the agent's plugin unloads during the wait (#18545)", async () => {
+    registerPluginAgents("acme.plugin", [
+      {
+        id: "acme-agent",
+        name: "Acme",
+        command: "acme",
+        color: "#3366ff",
+        iconId: "terminal",
+        presets: [{ id: "fast", name: "Fast" }],
+      },
+    ]);
+    useAgentSettingsStore.setState({
+      settings: {
+        agents: {
+          "acme-agent": {
+            presetId: "fast",
+            worktreePresets: { "wt-1": "team" },
+          },
+        },
+      },
+    });
+    const onDecline = vi.fn();
+    const { result } = renderHook(() => useAgentLauncher());
+
+    let launch: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      launch = result.current.launchAgent("acme-agent", {
+        force: true,
+        onDecline,
+      });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      clearPluginAgentRegistryForTests();
+      useProjectPresetsStore.getState().setPresetsByAgent("proj-1", {});
+      await launch;
+    });
+
+    expect(onDecline).toHaveBeenCalledOnce();
+    expect(addPanel).not.toHaveBeenCalled();
     expect(updateWorktreePreset).not.toHaveBeenCalled();
     expect(updateAgent).not.toHaveBeenCalled();
   });

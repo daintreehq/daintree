@@ -68,3 +68,27 @@ describe("ReadOnlyDetail environment", () => {
     expect(screen.getByText("claude-sonnet-5")).toBeTruthy();
   });
 });
+
+describe("ReadOnlyDetail for a preset a plugin ships (#18545)", () => {
+  it("credits the plugin and shows the arguments a launch gets", () => {
+    render(
+      <ReadOnlyDetail
+        scopeKind="shipped"
+        pluginName="Acme"
+        selectedPreset={{
+          id: "deep",
+          name: "Deep",
+          description: "For hard problems",
+          args: ["--model", "acme large"],
+        }}
+        agentName="Acme Agent"
+        agentCustomFlags=""
+        effectiveLevel="cli-default"
+        onDuplicate={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/comes with the Acme plugin/)).toBeTruthy();
+    expect(screen.getByText("For hard problems")).toBeTruthy();
+    expect(screen.getByText('--model "acme large"')).toBeTruthy();
+  });
+});

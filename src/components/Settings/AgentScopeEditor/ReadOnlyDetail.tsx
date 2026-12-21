@@ -9,7 +9,9 @@ import { PERMISSION_LEVEL_LABELS } from "@/lib/permissionLabels";
 import { isSecretEnvEntry, maskSecretValue } from "@/utils/secretDetection";
 
 interface ReadOnlyDetailProps {
-  scopeKind: "ccr" | "project";
+  scopeKind: "ccr" | "project" | "shipped";
+  /** The plugin a shipped preset came with; absent for one Daintree ships. */
+  pluginName?: string;
   selectedPreset: AgentPreset;
   agentName: string;
   /** The agent's own arguments, used when the preset sets none. */
@@ -20,13 +22,14 @@ interface ReadOnlyDetailProps {
 }
 
 /**
- * A project or CCR preset, as read-only rows under the preset picker. Each launch
+ * A project, CCR or shipped preset, as read-only rows under the preset picker. Each launch
  * setting shows the value a launch would actually get and where it comes from, so a
  * preset that sets nothing still answers "what will this do". The way to change one is
  * to duplicate it, so that is the first row's action.
  */
 export function ReadOnlyDetail({
   scopeKind,
+  pluginName,
   selectedPreset,
   agentName,
   agentCustomFlags,
@@ -39,7 +42,11 @@ export function ReadOnlyDetail({
   const source =
     scopeKind === "project"
       ? "It lives in this project's .daintree/presets folder, so edits belong in the repository"
-      : "It comes from your Claude Code Router config";
+      : scopeKind === "ccr"
+        ? "It comes from your Claude Code Router config"
+        : pluginName === undefined
+          ? "It comes with Daintree, so an update can change it"
+          : `It comes with the ${pluginName} plugin, so an update to the plugin can change it`;
   const fromPreset = "Set by this preset";
   const fromAgent = `Follows ${agentName}'s own setting`;
 
@@ -78,7 +85,7 @@ export function ReadOnlyDetail({
           </Button>
         }
       />
-      {scopeKind === "project" && selectedPreset.description && (
+      {scopeKind !== "ccr" && selectedPreset.description && (
         <SettingsRow label="Description" description={selectedPreset.description} />
       )}
       {env.length > 0 && (
@@ -128,6 +135,18 @@ export function ReadOnlyDetail({
                 );
               })}
             </dl>
+          }
+        />
+      )}
+      {scopeKind === "shipped" && !!selectedPreset.args?.length && (
+        <SettingsRow
+          label="Preset arguments"
+          description={`Added to every ${agentName} launch on this preset`}
+          layout="stacked"
+          control={
+            <code className="block whitespace-pre-wrap break-all font-mono text-xs text-text-primary select-text">
+              {selectedPreset.args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ")}
+            </code>
           }
         />
       )}

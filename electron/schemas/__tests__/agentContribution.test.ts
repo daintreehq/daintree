@@ -11,6 +11,7 @@ import {
   getPluginManifestSchema,
   resolveAgentExecutableNames,
 } from "../plugin.js";
+import { sanitizePreset } from "../../../shared/utils/agentPresets.js";
 import { AGENT_CLI_NAMES } from "../../services/ProcessDetector/registries.js";
 import {
   PROCESS_TOOL_ICON_BY_COMMAND,
@@ -1321,5 +1322,99 @@ describe("an agent contribution's env (#18449)", () => {
       Object.fromEntries(Array.from({ length: count }, (_, index) => [`ACME_${index}`, "x"]));
     expect(parse(many(32)).success).toBe(true);
     expect(parse(many(33)).success).toBe(false);
+  });
+});
+
+describe("an agent contribution's presets (#18545)", () => {
+  const FAST = { id: "fast", name: "Fast" };
+  const DEEP = {
+    id: "deep",
+    name: "Deep thinking",
+    description: "The large model, for hard problems",
+    env: {
+      ACME_REASONING: "high",
+      ACME_URL: "https://acme.example/v1?a=1&b=2",
+    },
+    args: ["--model", "acme-large", "--note", "two words"],
+    fallbacks: ["fast"],
+    color: "#22c55e",
+  };
+  const parse = (preset: Record<string, unknown>) =>
+    AgentContributionSchema.safeParse({
+      ...VALID_AGENT,
+      presets: [{ ...FAST, ...preset }],
+    });
+  const issues = (agent: Record<string, unknown>) =>
+    getPluginManifestSchema("user")
+      .safeParse(
+        manifestWith({
+          capabilities: ["agent:register"],
+          contributes: { agents: [{ ...VALID_AGENT, ...agent }] },
+        })
+      )
+      .error?.issues.map((issue) => [
+        issue.path.join("."),
+        (issue as { params?: { errorCode?: string } }).params?.errorCode,
+      ]) ?? [];
+
+  it("takes one or many, which a launch then reads unchanged", () => {
+    const presets = AgentContributionSchema.parse({
+      ...VALID_AGENT,
+      presets: [FAST, DEEP],
+    }).presets;
+    expect(presets).toEqual([FAST, DEEP]);
+    expect(presets?.map((preset) => sanitizePreset(preset))).toEqual([FAST, DEEP]);
+    expect(issues({ presets: [FAST, DEEP] })).toEqual([]);
+  });
+
+  it.each([
+    ["a permission mode", { dangerousMode: "on" }],
+    ["the legacy permission switch", { dangerousEnabled: true }],
+    ["free-text flags", { customFlags: "--yolo" }],
+    ["an account", { accountId: "work" }],
+    ["a usage-limit opt-in", { fallbackOnRateLimit: true }],
+    ["a settings template in env", { env: { ACME_KEY: "${settings:key}" } }],
+    ["a command substitution in env", { env: { ACME_KEY: "$(whoami)" } }],
+    ["a reserved env name", { env: { PATH: "/tmp" } }],
+    ["a settings template in args", { args: ["${settings:key}"] }],
+    ["a shell metacharacter in args", { args: ["a;b"] }],
+    ["a line break in args", { args: ["a\nb"] }],
+    ["an empty arg", { args: [""] }],
+    ["a Claude Code Router id", { id: "ccr-fast" }],
+    ["an unsafe id", { id: "../fast" }],
+    ["a blank name", { name: "  " }],
+    ["markup in a name", { name: "<b>Fast</b>" }],
+    ["a text-reordering character", { name: "Fast\u202e" }],
+    ["a line break in a description", { description: "one\ntwo" }],
+    ["a named colour", { color: "red" }],
+  ])("refuses %s", (_what, preset) => {
+    expect(parse(preset).success).toBe(false);
+  });
+
+  it("refuses a second preset of the same id", () => {
+    expect(issues({ presets: [FAST, { ...FAST, name: "Other" }] })).toEqual([
+      ["contributes.agents.0.presets.1.id", "agent_preset_id_duplicate"],
+    ]);
+  });
+
+  it.each([
+    ["itself", ["deep"], 0],
+    ["a preset the agent doesn't ship", ["missing"], 0],
+    ["the same preset twice", ["fast", "fast"], 1],
+  ])("refuses a fallback naming %s", (_what, fallbacks, at) => {
+    expect(issues({ presets: [FAST, { ...DEEP, fallbacks }] })).toEqual([
+      [`contributes.agents.0.presets.1.fallbacks.${at}`, "agent_preset_fallback_invalid"],
+    ]);
+  });
+
+  it("keeps the permission bypass out of a preset's args, alone or finishing the agent's own", () => {
+    const permissionBypassArgs = ["--approval", "never"];
+    const at = "contributes.agents.0.presets.0.args";
+    const paths = (agent: Record<string, unknown>) =>
+      issues({ permissionBypassArgs, ...agent }).map(([path]) => path);
+
+    expect(paths({ presets: [{ ...FAST, args: ["--approval", "never"] }] })).toEqual([at]);
+    expect(paths({ args: ["--approval"], presets: [{ ...FAST, args: ["never"] }] })).toEqual([at]);
+    expect(paths({ presets: [{ ...FAST, args: ["--approval", "ask"] }] })).toEqual([]);
   });
 });

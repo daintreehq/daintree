@@ -265,7 +265,13 @@ function recordFor(
   };
 }
 
-const PRESET_SOURCES: ReadonlySet<string> = new Set(["custom", "project", "ccr", "registry"]);
+const PRESET_SOURCES: ReadonlySet<string> = new Set([
+  "custom",
+  "project",
+  "ccr",
+  "registry",
+  "plugin",
+]);
 
 /** A stored preset grant's target, or null when any part of it is unreadable. */
 function normalizePresetGrant(raw: unknown): PluginPresetGrant | null {

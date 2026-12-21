@@ -93,6 +93,31 @@ describe("PresetSelector", () => {
     expect(queryByTestId("preset-group-custom")).toBeTruthy();
   });
 
+  it("credits a plugin's presets in a group of their own and picks the one clicked (#18545)", () => {
+    const shipped = [mkPreset("fast", "Fast"), mkPreset("deep", "Deep")];
+    const custom = mkPreset("user-b", "B");
+    const { getByTestId, queryByTestId } = render(
+      <PresetSelector
+        selectedPresetId="deep"
+        allPresets={[custom, ...shipped]}
+        ccrPresets={[]}
+        shippedPresets={{
+          presets: shipped,
+          label: "From Acme",
+          pluginName: "Acme",
+        }}
+        customPresets={[custom]}
+        onChange={onChange}
+        agentColor="#888"
+      />
+    );
+    expect(getByTestId("preset-selector-trigger").textContent).toContain("Deep");
+    expect(getByTestId("preset-group-shipped").textContent).toBe("From Acme");
+    expect(queryByTestId("preset-option-custom-deep")).toBeNull();
+    fireEvent.click(getByTestId("preset-option-shipped-fast"));
+    expect(onChange).toHaveBeenCalledWith("fast");
+  });
+
   it("selecting a custom preset invokes onChange with its id", () => {
     const custom = mkPreset("user-x", "X", "#123456");
     const { getByTestId } = render(

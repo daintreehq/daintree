@@ -6,14 +6,26 @@ import { Badge } from "@/components/ui/badge";
  * default has no chip: it is the baseline, not a source. One word per source, and the
  * same word the picker's trigger uses.
  */
-export function ScopeBadge({ scopeKind }: { scopeKind: ScopeKind }) {
+export function ScopeBadge({
+  scopeKind,
+  pluginName,
+}: {
+  scopeKind: ScopeKind;
+  /** The plugin a shipped preset came with; absent for one Daintree ships. */
+  pluginName?: string;
+}) {
   if (scopeKind === "default") return null;
   const { label, testid } =
     scopeKind === "custom"
       ? { label: "Custom", testid: "preset-badge-custom" }
       : scopeKind === "project"
         ? { label: "Project · read-only", testid: "preset-badge-project" }
-        : { label: "CCR · read-only", testid: "preset-badge-auto" };
+        : scopeKind === "shipped"
+          ? {
+              label: pluginName === undefined ? "Built in · read-only" : "Plugin · read-only",
+              testid: "preset-badge-shipped",
+            }
+          : { label: "CCR · read-only", testid: "preset-badge-auto" };
   return (
     <Badge size="xs" data-testid={testid}>
       {label}
@@ -29,7 +41,8 @@ export function ScopeBadge({ scopeKind }: { scopeKind: ScopeKind }) {
 export function describeScope(
   scopeKind: ScopeKind,
   agentName: string,
-  isLaunchPreset: boolean
+  isLaunchPreset: boolean,
+  pluginName?: string
 ): string {
   const launch = isLaunchPreset
     ? `New ${agentName} sessions launch with it.`
@@ -43,5 +56,7 @@ export function describeScope(
       return `Shared by everyone who opens this project, so read-only here. ${launch}`;
     case "ccr":
       return `A Claude Code Router route, read-only here. ${launch}`;
+    case "shipped":
+      return `${pluginName === undefined ? "Built into Daintree" : `Comes with the ${pluginName} plugin`}, so read-only here. ${launch}`;
   }
 }
