@@ -96,7 +96,7 @@ describe("PresetSelector", () => {
   it("credits a plugin's presets in a group of their own and picks the one clicked (#18545)", () => {
     const shipped = [mkPreset("fast", "Fast"), mkPreset("deep", "Deep")];
     const custom = mkPreset("user-b", "B");
-    const { getByTestId, queryByTestId } = render(
+    const { container, getByTestId } = render(
       <PresetSelector
         selectedPresetId="deep"
         allPresets={[custom, ...shipped]}
@@ -113,7 +113,13 @@ describe("PresetSelector", () => {
     );
     expect(getByTestId("preset-selector-trigger").textContent).toContain("Deep");
     expect(getByTestId("preset-group-shipped").textContent).toBe("From Acme");
-    expect(queryByTestId("preset-option-custom-deep")).toBeNull();
+    const rows = [...container.querySelectorAll('[role="option"]')].map((el) => el.textContent);
+    expect(rows).toEqual([
+      expect.stringContaining("Default"),
+      expect.stringContaining("Fast"),
+      expect.stringContaining("Deep"),
+      expect.stringContaining("B"),
+    ]);
     fireEvent.click(getByTestId("preset-option-shipped-fast"));
     expect(onChange).toHaveBeenCalledWith("fast");
   });

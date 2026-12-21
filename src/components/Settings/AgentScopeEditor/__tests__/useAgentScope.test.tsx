@@ -368,14 +368,20 @@ describe("useAgentScope — presets a plugin ships (#18545)", () => {
   afterEach(() => clearPluginAgentRegistryForTests());
 
   it("reads one as its own read-only scope, and follows the plugin's update", () => {
-    load(["fast"]);
     const props = makeProps("acme-agent", { presetId: "fast" });
     const { result } = renderHook(() => useAgentScope(props));
+    expect(result.current.allPresets).toEqual([]);
+
+    act(() => load(["fast"]));
     expect(result.current.scopeKind).toBe("shipped");
     expect(result.current.shippedPresets?.pluginName).toBe("Acme");
 
     act(() => load(["fast", "deep"]));
     expect(result.current.allPresets.map((preset) => preset.id)).toEqual(["fast", "deep"]);
+
+    act(() => clearPluginAgentRegistryForTests());
+    expect(result.current.allPresets).toEqual([]);
+    expect(result.current.shippedPresets).toBeUndefined();
   });
 
   it("reads the person's preset of the same id as theirs", () => {

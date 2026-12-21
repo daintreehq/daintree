@@ -111,14 +111,17 @@ describe("ownFallbackChainRoot (#17917)", () => {
         command: "acme",
         color: "#3366ff",
         iconId: "terminal",
-        presets: [preset("deep", ["fast"]), preset("fast")],
+        presets: [preset("deep", ["b"]), preset("fast")],
       },
     ]);
     try {
       const mine = { customPresets: [preset("a", ["fast", "b"]), preset("b")] };
       expect(ownFallbackChainRoot("acme-agent", { agentPresetId: "a" }, "fast", mine)).toBeNull();
       expect(
-        ownFallbackChainRoot("acme-agent", { agentPresetId: "deep" }, "fast", mine)
+        ownFallbackChainRoot("acme-agent", { agentPresetId: "deep" }, "b", {
+          ...mine,
+          inventoryReady: true,
+        })
       ).toBeNull();
       expect(
         ownFallbackChainRoot(

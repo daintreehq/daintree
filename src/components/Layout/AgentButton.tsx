@@ -514,11 +514,15 @@ export function AgentButton({
   // project preset whose id happens to start with "ccr-" still lands in
   // "Project shared" rather than being stolen by the CCR group. Everything
   // that isn't CCR-prefixed, project-member or shipped with the agent (#18545)
-  // falls through to the "Custom" bucket — this preserves the historical rendering for user-authored
-  // presets regardless of whether they're also in `entry.customPresets`.
+  // falls through to the "Custom" bucket — this preserves the historical
+  // rendering for user-authored presets regardless of whether they're also in
+  // `entry.customPresets`.
   const projectPresetIds = new Set((projectPresets ?? []).map((f) => f.id));
-  const projectPresetGroup = presets.filter((f) => projectPresetIds.has(f.id));
   const shippedPresetIds = new Set(shippedPresets?.presets.map((f) => f.id));
+  // A stored project preset the merge drops can share a shipped one's id.
+  const projectPresetGroup = presets.filter(
+    (f) => projectPresetIds.has(f.id) && !shippedPresetIds.has(f.id)
+  );
   const shippedPresetGroup = presets.filter((f) => shippedPresetIds.has(f.id));
   const ccrPresetGroup = presets.filter(
     (f) => !projectPresetIds.has(f.id) && !shippedPresetIds.has(f.id) && f.id.startsWith("ccr-")

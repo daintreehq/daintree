@@ -2399,7 +2399,7 @@ Use this when your CLI reads its credential from an environment variable. Daintr
 | `id` | yes | Letters, digits, `.`, `-` and `_`, 1–100 characters, unique within the agent and not starting with `ccr-`. Keep it stable: a saved pick names it. |
 | `name` | yes | 1–100 characters. No `<`, `>`, line break, control or invisible character, and no space at either end. |
 | `description` | no | At most 200 characters, under the same rules as `name`. Shown in Settings. |
-| `env` | no | Environment variables set over the agent's own `env`, under the same limits and reserved names. Values are plain text: a `${…}` template, `$(`, a backtick, `;` or `\|` is rejected. |
+| `env` | no | Environment variables set over the agent's own `env`, under the same limits and reserved names, and at most 64 KiB in all. Values are plain text: a `${…}` template, `$(`, a backtick, `;` or `\|` is rejected. |
 | `args` | no | Arguments added after the agent's own `args`: at most 20, each 1–256 characters with no control character, `$(`, `${` or any of ``; \| & > < ` \``. Settings templates aren't supported here. |
 | `fallbacks` | no | Ids of this agent's other presets, in the order to try when this one's provider fails, at most 8. |
 | `color` | no | Hex color of the preset's mark. The agent's own color when omitted. |

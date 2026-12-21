@@ -2930,7 +2930,7 @@ const MANIFEST_CONTRIBUTION_FIELD_CONSUMERS = {
       mode: "verbatim",
       consumers: [
         {
-          file: "shared/utils/agentPresets.ts",
+          file: "src/utils/agentRuntimeSettings.ts",
           symbol: "mergeAgentRuntimeEnv",
         },
       ],

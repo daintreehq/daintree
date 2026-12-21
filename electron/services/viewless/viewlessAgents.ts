@@ -405,12 +405,14 @@ export async function runAgentLaunch(
   if (panelLimit.tier === "hard") return declined("panel-limit", panelLimit);
 
   const handbackCode = args.handback === true ? mintHandbackCode() : undefined;
-  const agentConfig = getEffectiveAgentConfig(agentId);
   const { settings, ccrPresets, projectPresets, presetInventory } = await readPresetSources(
     agentId,
     project.path,
     deps
   );
+  // Read after that wait, so the command and a preset its plugin ships come
+  // from one registration (#18545).
+  const agentConfig = getEffectiveAgentConfig(agentId);
   const plan = await buildAgentLaunchPlan({
     agentId,
     agentConfig,

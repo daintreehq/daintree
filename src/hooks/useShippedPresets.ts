@@ -7,6 +7,12 @@ import {
 } from "@shared/config/agentRegistry";
 import { shippedPresetsOf, type ShippedPresets } from "@/utils/shippedPresets";
 
+/** `agentId`'s registry entry, kept current as plugins load, update and unload. */
+export function useEffectiveAgentConfig(agentId: string): AgentConfig | undefined {
+  const readConfig = (): AgentConfig | undefined => getEffectiveAgentConfig(agentId);
+  return useSyncExternalStore(subscribeToPluginAgentRegistry, readConfig, readConfig);
+}
+
 /**
  * The presets `agentId` comes with, from Daintree or from the plugin that
  * registered it (#18545), kept current as plugins load, update and unload.
@@ -22,8 +28,7 @@ export function useShippedPresets(
   registryPresets: AgentPreset[] | undefined;
   shipped: ShippedPresets | undefined;
 } {
-  const readConfig = (): AgentConfig | undefined => getEffectiveAgentConfig(agentId);
-  const config = useSyncExternalStore(subscribeToPluginAgentRegistry, readConfig, readConfig);
+  const config = useEffectiveAgentConfig(agentId);
   const shipped = useMemo(
     () => shippedPresetsOf(config, customPresets, ccrPresets, projectPresets),
     [config, customPresets, ccrPresets, projectPresets]

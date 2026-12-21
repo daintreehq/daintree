@@ -389,6 +389,13 @@ describe("PluginCapabilityConsentStore", () => {
       });
     });
 
+    it("reloads a grant for a preset a plugin ships (#18545)", () => {
+      const shipped = { ...zai, preset: { ...zai.preset, source: "plugin" } } as const;
+      const { store, getConfig } = makeStore();
+      store.grant(shipped, { fingerprint: "f1", presetName: "Z.ai" });
+      expect(makeStore(getConfig()).store.getGrant(shipped)?.preset?.fingerprint).toBe("f1");
+    });
+
     it("never mints a preset grant without the content it was approved for", () => {
       const { store } = makeStore();
       expect(() => store.grant(zai)).toThrow();

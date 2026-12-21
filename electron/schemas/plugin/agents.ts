@@ -796,8 +796,10 @@ const AgentEnvSchema = z
  * no line breaks, nothing that reorders or hides what follows it, and no angle
  * bracket, which a launch refuses in a preset's name.
  */
-const PRESET_TEXT_FORBIDDEN =
-  /[<>\p{Cc}\u061c\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/u;
+const PRESET_TEXT_FORBIDDEN = /[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+
+/** What a launch allows the agent's own `env` in all, once resolved. */
+const PRESET_ENV_MAX_BYTES = 64 * 1024;
 
 const PluginAgentPresetTextSchema = z
   .string()
@@ -842,7 +844,13 @@ export const AgentPresetContributionSchema = z
         message:
           "A preset's env values are plain text, with no ${…} template, $(, backtick, ; or | (put a ${settings:…} template in the agent's own env)",
       }
-    ).optional(),
+    )
+      .refine(
+        (env) =>
+          Buffer.byteLength(Object.entries(env).flat().join(""), "utf8") <= PRESET_ENV_MAX_BYTES,
+        { message: "A preset's env can't hold more than 64 KiB in all" }
+      )
+      .optional(),
     args: z
       .array(
         PluginAgentArgSchema.min(1).refine(

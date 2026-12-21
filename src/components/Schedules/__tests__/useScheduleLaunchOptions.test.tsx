@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import type { AgentSettings } from "@shared/types/agentSettings";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 
 vi.mock("@/store/agentSettingsStore", async () => {
   const { create } = await import("zustand");
@@ -50,6 +54,32 @@ beforeEach(() => {
 });
 
 describe("useScheduleLaunchOptions", () => {
+  it("follows a plugin's presets as it loads and unloads, credited to it (#18545)", () => {
+    const { result } = renderHook(() => useScheduleLaunchOptions("acme-agent", null));
+    expect(result.current.presets).toEqual([]);
+    act(() =>
+      registerPluginAgents(
+        "acme.plugin",
+        [
+          {
+            id: "acme-agent",
+            name: "Acme",
+            command: "acme",
+            color: "#3366ff",
+            iconId: "terminal",
+            presets: [OTHER],
+          },
+        ],
+        undefined,
+        "Acme"
+      )
+    );
+    expect(result.current.presets).toEqual([OTHER]);
+    expect(result.current.shipped?.label).toBe("From Acme");
+    act(() => clearPluginAgentRegistryForTests());
+    expect(result.current.presets).toEqual([]);
+  });
+
   it("never lists another project's presets after a switch", () => {
     setProject("a");
     useProjectPresetsStore.getState().setPresetsByAgent("a", { claude: [TEAM] });

@@ -736,6 +736,16 @@ export const createRestartActions = (
     };
 
     const runtimeForEnv = effectiveAgentId ? await loadAgentRuntimeSettings() : undefined;
+    // A preset that went with its unloaded plugin keeps the pane's identity and
+    // flags, so the environment it launched with is replayed too (#18545).
+    const presetUnavailable =
+      !!currentTerminal.agentPresetId &&
+      !!runtimeForEnv &&
+      !runtimeForEnv.settings.preset &&
+      !runtimeForEnv.settings.presetWasStale;
+    const runtimeEnv = presetUnavailable
+      ? { ...runtimeForEnv.settings.env, ...sanitizeAgentEnv(currentTerminal.env) }
+      : runtimeForEnv?.settings.env;
     if (runtimeForEnv?.settings.presetWasStale && effectiveAgentId) {
       nextAgentLaunchFlags = buildAgentLaunchFlagsForRuntimeSettings(
         runtimeForEnv.settings.effectiveEntry,
@@ -969,9 +979,7 @@ export const createRestartActions = (
         // The pane's own account rides on top, never one resolved again (#16040).
         buildRestartEnv(
           capturedProjectId,
-          isAgent
-            ? keepPaneAccount(runtimeForEnv?.settings.env, effectiveAgentId, currentTerminal)
-            : runtimeForEnv?.settings.env,
+          isAgent ? keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal) : runtimeEnv,
           "restart"
         ),
       ]);

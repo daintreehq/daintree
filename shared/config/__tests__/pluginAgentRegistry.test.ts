@@ -760,7 +760,13 @@ describe("a plugin agent's launch env (#18449)", () => {
 
 describe("a plugin agent's presets (#18545)", () => {
   const PRESETS = [
-    { id: "fast", name: "Fast", args: ["--model", "small"] },
+    {
+      id: "fast",
+      name: "Fast",
+      description: "Small",
+      args: ["--model", "small"],
+      color: "#22c55e",
+    },
     {
       id: "deep",
       name: "Deep",
@@ -803,6 +809,7 @@ describe("a plugin agent's presets (#18545)", () => {
     expect(getEffectiveAgentConfig("acme-agent")).toBeUndefined();
     setPluginAgentRegistry(mirrored);
     expect(getEffectiveAgentConfig("acme-agent")?.presets).toEqual(PRESETS);
+    expect(getEffectiveAgentConfig("acme-agent")?.presetsPluginName).toBe("Acme");
   });
 
   it("leaves an agent without presets as it was", () => {

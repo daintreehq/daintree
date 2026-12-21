@@ -9,6 +9,8 @@ import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
+import { useEffectiveAgentConfig } from "@/hooks/useShippedPresets";
+import { shippedPresetsOf, type ShippedPresets } from "@/utils/shippedPresets";
 import { ownedProjectPresets, presetInventoryState } from "@/utils/presetInventory";
 import {
   argsChooseOtherPermissionMode,
@@ -20,6 +22,8 @@ import type { AgentPreset } from "@shared/config/agentRegistry";
 
 export interface ScheduleLaunchOptions {
   presets: AgentPreset[];
+  /** Which of `presets` the agent comes with, and who to credit for them (#18545). */
+  shipped: ShippedPresets | undefined;
   /** The chosen preset, or undefined for none (or one this agent no longer has). */
   preset: AgentPreset | undefined;
   /**
@@ -54,14 +58,21 @@ export function useScheduleLaunchOptions(
   const hydratedProjectId = useProjectPresetsStore((s) => s.hydratedProjectId);
   const projectId = useProjectStore((s) => s.currentProject?.id);
   const scratchId = useScratchStore((s) => s.currentScratch?.id);
+  const config = useEffectiveAgentConfig(agentId);
 
   return useMemo(() => {
     const scope = { projectId, scratchId };
     const projectPresets = ownedProjectPresets(projectPresetsSnapshot, hydratedProjectId, scope);
     const entry = getAgentSettingsEntry(settings, agentId);
     const presets = agentId
-      ? getMergedPresets(agentId, entry.customPresets, ccrPresets, projectPresets)
+      ? getMergedPresets(
+          agentId,
+          entry.customPresets,
+          ccrPresets ?? config?.presets,
+          projectPresets
+        )
       : [];
+    const shipped = shippedPresetsOf(config, entry.customPresets, ccrPresets, projectPresets);
     const preset = presetId === null ? undefined : presets.find((p) => p.id === presetId);
     // Custom presets ride with agent settings, so an unread settings object
     // leaves any id it could hold unsettled too.
@@ -82,7 +93,7 @@ export function useScheduleLaunchOptions(
       level === null
         ? null
         : permissionArgsForLevel(level, entry, agentId).length === 0 || ownModeOverridesAuto;
-    return { presets, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto };
+    return { presets, shipped, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto };
   }, [
     settings,
     agentId,
@@ -93,5 +104,6 @@ export function useScheduleLaunchOptions(
     hydratedProjectId,
     projectId,
     scratchId,
+    config,
   ]);
 }

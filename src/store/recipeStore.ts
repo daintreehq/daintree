@@ -1548,7 +1548,6 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
                 `'${agentId}' isn't an agent any more, so this terminal can't launch.`
               );
             }
-            const agentConfig = getAgentConfig(agentId);
             let launchCliDetail = launchCliDetails.get(agentId);
             if (!launchCliDetail) {
               launchCliDetail = getCurrentLaunchCliDetail(agentId, true);
@@ -1557,10 +1556,10 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const cliDetail = await launchCliDetail;
             // That wait can outlast the dispatch an agent is waiting on.
             if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
-            const baseCommand = resolveAgentLaunchBaseCommand(
-              agentConfig?.command ?? "",
-              cliDetail
-            );
+            // Read after that wait, so the command and a preset its plugin
+            // ships come from one registration (#18545).
+            const agentConfig = getAgentConfig(agentId);
+            let baseCommand = resolveAgentLaunchBaseCommand(agentConfig?.command ?? "", cliDetail);
             const resolvedContext: RecipeContext = { ...context, worktreePath };
             const step = resolveRecipeAgentStep(recipe, terminal, agentId, resolvedContext);
             if (!step.ok) throw new Error(step.reason);
@@ -1604,13 +1603,20 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
             const resolvedPresetId = resolveEffectivePresetId(entry, worktreeId);
             const ccrPresets = useCcrPresetsStore.getState().ccrPresetsByAgent[agentId];
             const projectPresets = useProjectPresetsStore.getState().presetsByAgent[agentId];
-            // The presets an agent this view hasn't mirrored yet comes with, from
-            // main, so the saved one isn't quietly left out (#18545).
+            // An agent this view hasn't mirrored yet is read from main, with the
+            // presets it comes with, so the saved one isn't quietly left out
+            // (#18545).
             let shippedPresets: AgentPreset[] | undefined;
+            let shippedPresetsUnread = false;
             if (resolvedPresetId && !agentConfig) {
               const catalog = await readPluginAgentCatalog();
               if (dispatchExpired()) throw new Error(RECIPE_DISPATCH_EXPIRED_REASON);
-              shippedPresets = catalog?.[agentId]?.presets;
+              const catalogConfig = catalog?.[agentId];
+              shippedPresetsUnread = catalog === null;
+              shippedPresets = catalogConfig?.presets;
+              if (catalogConfig) {
+                baseCommand = resolveAgentLaunchBaseCommand(catalogConfig.command, cliDetail);
+              }
             }
             const resolution = resolveAgentRuntimeSettings({
               agentId,
@@ -1619,6 +1625,11 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               ccrPresets: ccrPresets ?? shippedPresets,
               projectPresets,
             });
+            if (!resolution.preset && shippedPresetsUnread) {
+              throw new Error(
+                `Couldn't read the presets agent '${agentId}' comes with, so this step wasn't launched without the one you picked. Run the recipe again.`
+              );
+            }
             let preset = resolution.preset;
             let effectiveEntry = resolution.effectiveEntry;
             // Stale worktree-scoped preset: fall back to the agent-level

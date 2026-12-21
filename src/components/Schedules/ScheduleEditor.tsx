@@ -351,7 +351,7 @@ export function ScheduleEditor({
   const loadLatestRef = useRef<HTMLButtonElement>(null);
 
   const agents = useFirstAgentOptions();
-  const { presets, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto } =
+  const { presets, shipped, preset, presetStatus, stopsAtPrompts, ownModeOverridesAuto } =
     useScheduleLaunchOptions(draft.agentId, draft.presetId);
 
   const isNew = base === null;
@@ -445,7 +445,12 @@ export function ScheduleEditor({
   // Radix Select can't hold an empty value, so "no preset" travels as a sentinel.
   const presetOptions: SettingsSelectOption[] = [
     { value: NO_PRESET_VALUE, label: "No preset" },
-    ...presets.map((p) => ({ value: p.id, label: p.name })),
+    ...presets.map((p) => ({
+      value: p.id,
+      label: p.name,
+      ...(shipped?.pluginName !== undefined &&
+        shipped.presets.some((own) => own.id === p.id) && { description: shipped.label }),
+    })),
   ];
   // A preset its stores haven't read yet is shown as loading, never as missing.
   const presetMissing = presetStatus === "missing";

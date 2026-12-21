@@ -13,6 +13,7 @@ import type { BuiltInPluginCapability } from "@shared/types/plugin";
 import { cn } from "@/lib/utils";
 import { SECTION_LABEL_CLASS } from "@/components/ui/sectionLabel";
 import { useHostConnection } from "@/hooks/useHostConnection";
+import { formatPresetArgs } from "@/utils/presetArgs";
 import type { PluginPresetLaunchSummary } from "@shared/utils/agentPresetLaunchConsent";
 
 const CONFIRM_COOLDOWN_MS = 1_200;
@@ -282,7 +283,7 @@ function configurationRows(
     { label: "Permission prompts", value: presetBypassLabel(preset, agentName) },
     {
       label: "Arguments",
-      value: preset.args.length > 0 ? preset.args.join(" ") : "None",
+      value: preset.args.length > 0 ? formatPresetArgs(preset.args) : "None",
       mono: preset.args.length > 0,
     },
   ];

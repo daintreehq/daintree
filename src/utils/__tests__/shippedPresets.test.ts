@@ -50,6 +50,14 @@ describe("presets a plugin ships (#18545)", () => {
     });
   });
 
+  it("give way to the project's preset of the same id, payload included", () => {
+    const team = [{ id: "fast", name: "Team fast", env: { ACME_MODE: "team" } }];
+    const config = getEffectiveAgentConfig("acme-agent");
+    expect(shippedPresetsOf(config, undefined, undefined, team)?.presets).toEqual([DEEP]);
+    const merged = getMergedPresets("acme-agent", undefined, undefined, team);
+    expect(merged.find((preset) => preset.id === "fast")?.env).toEqual({ ACME_MODE: "team" });
+  });
+
   it("stay in the group when the preset sharing their id is one a merge drops", () => {
     const broken = [{ id: "fast", name: "" }];
     const shipped = shippedPresetsOf(
@@ -65,6 +73,8 @@ describe("presets a plugin ships (#18545)", () => {
   it("give way to CCR routes, which replace the whole layer", () => {
     const config = getEffectiveAgentConfig("acme-agent");
     expect(shippedPresetsOf(config, undefined, [], undefined)).toBeUndefined();
+    const route = [{ id: "ccr-a", name: "CCR: A" }];
+    expect(shippedPresetsOf(config, undefined, route, undefined)).toBeUndefined();
     expect(getMergedPresets("acme-agent", undefined, [])).toEqual([]);
   });
 

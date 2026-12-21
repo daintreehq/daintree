@@ -6,6 +6,7 @@ import { stripCcrPrefix } from "./scopeUtils";
 import type { AgentPreset } from "@/config/agents";
 import { resolveDangerousMode, type PermissionLevel } from "@shared/types";
 import { PERMISSION_LEVEL_LABELS } from "@/lib/permissionLabels";
+import { formatPresetArgs } from "@/utils/presetArgs";
 import { isSecretEnvEntry, maskSecretValue } from "@/utils/secretDetection";
 
 interface ReadOnlyDetailProps {
@@ -145,7 +146,7 @@ export function ReadOnlyDetail({
           layout="stacked"
           control={
             <code className="block whitespace-pre-wrap break-all font-mono text-xs text-text-primary select-text">
-              {selectedPreset.args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ")}
+              {formatPresetArgs(selectedPreset.args)}
             </code>
           }
         />

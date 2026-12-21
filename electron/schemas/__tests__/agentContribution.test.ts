@@ -1387,8 +1387,38 @@ describe("an agent contribution's presets (#18545)", () => {
     ["a text-reordering character", { name: "Fast\u202e" }],
     ["a line break in a description", { description: "one\ntwo" }],
     ["a named colour", { color: "red" }],
+    ["a tab in args", { args: ["a\tb"] }],
+    ["an invisible name", { name: "\u2063" }],
+    ["a name with a space at its end", { name: "Fast " }],
+    ["a name past 100 characters", { name: "x".repeat(101) }],
+    ["a description past 200 characters", { description: "x".repeat(201) }],
+    ["an id past 100 characters", { id: "x".repeat(101) }],
+    ["21 args", { args: Array(21).fill("a") }],
+    [
+      "more than 64 KiB of env",
+      {
+        env: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`A${i}`, "x".repeat(4096)])),
+      },
+    ],
   ])("refuses %s", (_what, preset) => {
     expect(parse(preset).success).toBe(false);
+  });
+
+  it("takes each field at its limit, and no more than 32 presets", () => {
+    const full = {
+      id: "x".repeat(100),
+      name: "x".repeat(100),
+      description: "x".repeat(200),
+      args: Array(20).fill("x".repeat(256)),
+    };
+    expect(parse(full).success).toBe(true);
+    expect(sanitizePreset({ ...FAST, ...full })).toEqual({ ...FAST, ...full });
+    const many = (count: number) =>
+      AgentContributionSchema.safeParse({
+        ...VALID_AGENT,
+        presets: Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `P${i}` })),
+      }).success;
+    expect([many(32), many(33)]).toEqual([true, false]);
   });
 
   it("refuses a second preset of the same id", () => {
@@ -1415,6 +1445,9 @@ describe("an agent contribution's presets (#18545)", () => {
 
     expect(paths({ presets: [{ ...FAST, args: ["--approval", "never"] }] })).toEqual([at]);
     expect(paths({ args: ["--approval"], presets: [{ ...FAST, args: ["never"] }] })).toEqual([at]);
+    expect(
+      paths({ presets: [FAST, { ...FAST, id: "second", args: ["--approval", "never"] }] })
+    ).toEqual(["contributes.agents.0.presets.1.args"]);
     expect(paths({ presets: [{ ...FAST, args: ["--approval", "ask"] }] })).toEqual([]);
   });
 });

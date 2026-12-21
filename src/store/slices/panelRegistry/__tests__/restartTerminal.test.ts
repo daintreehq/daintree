@@ -1894,6 +1894,26 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
     });
   });
 
+  it("replays the pane's own environment when its preset went with an unloaded plugin (#18545)", async () => {
+    const active = {
+      ...agentPanelBase,
+      launchAgentId: "unloaded-agent",
+      agentState: "working" as const,
+      agentPresetId: "fast",
+      agentLaunchFlags: ["--provider", "fast"],
+      env: { ACME_MODE: "fast" },
+    };
+    usePanelStore.setState({ panelsById: { [active.id]: active }, panelIds: [active.id] });
+
+    await usePanelStore.getState().restartTerminal("test-1");
+
+    expect(mockSpawn.mock.calls[0]![0]).toMatchObject({
+      agentPresetId: "fast",
+      env: { ACME_MODE: "fast" },
+      agentLaunchFlags: ["--provider", "fast"],
+    });
+  });
+
   it("carries it across a preset fallback hop", async () => {
     getMergedPresetMock.mockReturnValue({
       id: "amber-provider",

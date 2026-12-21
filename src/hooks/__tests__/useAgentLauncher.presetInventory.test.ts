@@ -218,6 +218,45 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
     expect(updateAgent).not.toHaveBeenCalled();
   });
 
+  it("takes the command and the preset from one registration when the plugin updates during the wait (#18545)", async () => {
+    const register = (command: string, model: string) =>
+      registerPluginAgents("acme.plugin", [
+        {
+          id: "acme-agent",
+          name: "Acme",
+          command,
+          color: "#3366ff",
+          iconId: "terminal",
+          presets: [{ id: "fast", name: "Fast", env: { MODEL: model } }],
+        },
+      ]);
+    register("acme-old", "old");
+    useAgentSettingsStore.setState({
+      settings: {
+        agents: { "acme-agent": { presetId: "fast", worktreePresets: { "wt-1": "team" } } },
+      },
+    });
+    const { result } = renderHook(() => useAgentLauncher());
+    try {
+      let launch: Promise<unknown> = Promise.resolve();
+      await act(async () => {
+        launch = result.current.launchAgent("acme-agent", { force: true });
+        await Promise.resolve();
+      });
+      await act(async () => {
+        register("acme-new", "new");
+        useProjectPresetsStore.getState().setPresetsByAgent("proj-1", {});
+        await launch;
+      });
+      expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
+        env: { MODEL: "new" },
+        command: expect.stringContaining("acme-new"),
+      });
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
+  });
+
   it("refuses, and says so, when the presets never load", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const onDecline = vi.fn();

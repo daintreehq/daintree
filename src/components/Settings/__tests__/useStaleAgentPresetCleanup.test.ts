@@ -4,6 +4,10 @@ import { renderHook } from "@testing-library/react";
 import type { AgentPreset } from "@/config/agents";
 import type { AgentSettings, AgentSettingsEntry } from "@shared/types";
 import type { PresetInventoryState } from "@shared/utils/agentPresets";
+import {
+  clearPluginAgentRegistryForTests,
+  registerPluginAgents,
+} from "@shared/config/pluginAgentRegistry";
 import { useStaleAgentPresetCleanup } from "../useStaleAgentPresetCleanup";
 
 const updateAgent =
@@ -88,10 +92,18 @@ describe("useStaleAgentPresetCleanup (#15025)", () => {
         })
       );
     render("acme-agent");
-    render("claude");
-    await vi.waitFor(() => expect(onSettingsChange).toHaveBeenCalledOnce());
-    expect(updateAgent).toHaveBeenCalledExactlyOnceWith("claude", {
-      presetId: undefined,
-    });
+    expect(updateAgent).not.toHaveBeenCalled();
+
+    // Loaded again without the preset, the pick really is gone.
+    registerPluginAgents("acme.plugin", [
+      { id: "acme-agent", name: "Acme", command: "acme", color: "#3366ff", iconId: "terminal" },
+    ]);
+    try {
+      render("acme-agent");
+      await vi.waitFor(() => expect(onSettingsChange).toHaveBeenCalledOnce());
+      expect(updateAgent).toHaveBeenCalledExactlyOnceWith("acme-agent", { presetId: undefined });
+    } finally {
+      clearPluginAgentRegistryForTests();
+    }
   });
 });

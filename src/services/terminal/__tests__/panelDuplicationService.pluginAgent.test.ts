@@ -92,6 +92,18 @@ describe("duplicating a plugin agent's pane (#16470)", () => {
     expect(first.agentSessionId).not.toBe(second.agentSessionId);
   });
 
+  it("names no preset the copy lacks when the plugin unloads during the read (#18545)", async () => {
+    getSettings.mockImplementation(async () => {
+      clearPluginAgentRegistryForTests();
+      return { agents: {} };
+    });
+    const options = await buildPanelDuplicateOptions(
+      piPane({ agentPresetId: "fast", agentLaunchFlags: ["--model", "small"] }),
+      "grid"
+    );
+    expect(options.agentPresetId).toBeUndefined();
+  });
+
   it("drops the source's id when settings can't be read to rebuild the command", async () => {
     getSettings.mockRejectedValue(new Error("settings unavailable"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

@@ -115,7 +115,10 @@ async function resolveCommandForPanel(panel: PanelInstance): Promise<ResolvedCom
           ccrPresets,
           projectPresets,
         });
-        const { preset, presetWasStale, effectiveEntry } = runtimeSettings;
+        const { preset, effectiveEntry } = runtimeSettings;
+        // The copy's command is built from what resolved, so it names no preset
+        // it lacks, even one whose plugin unloaded during the read (#18545).
+        const presetWasStale = !!panel.agentPresetId && !preset;
         const globalSkipPermissions = agentSettings?.globalSkipPermissions ?? false;
         const clipboardDirectory = tmpDir
           ? agentClipboardDirectory(tmpDir, isRemoteWindow())

@@ -675,7 +675,7 @@ export class PluginContributionRegistrar {
           executableNames: resolveAgentExecutableNames(agent),
         })),
         pluginDir,
-        manifest.displayName ?? manifest.name
+        manifest.displayName?.trim() || manifest.name
       );
       recordPluginAgentBypassArgs(Object.values(getPluginAgentRegistry()));
       this.deps.broadcaster.scheduleAgentsBroadcast(false);
