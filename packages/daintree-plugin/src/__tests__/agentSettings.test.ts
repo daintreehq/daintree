@@ -27,7 +27,7 @@ async function patchFile(contents: string): Promise<string> {
 
 describe("agent-settings", () => {
   it("reads one agent", async () => {
-    await expect(runAgentSettingsGet("claude")).resolves.toEqual(reply);
+    await expect(runAgentSettingsGet("codex")).resolves.toEqual(reply);
     expect(sendCliRequest).toHaveBeenCalledWith("plugin.agentSettings.get", {
       agentId: "claude",
     });
@@ -43,7 +43,7 @@ describe("agent-settings", () => {
   });
 
   it("sends a patch from stdin", async () => {
-    const stdin = Readable.from(['{"globalEnv":', '{"A":"1"}}']);
+    const stdin = Readable.from(['{"agentId":"claude","globalEnv":', '{"A":"1"}}']);
     await runAgentSettingsPatch("claude", { file: "-", stdin });
     expect(sendCliRequest).toHaveBeenCalledWith("plugin.agentSettings.patch", {
       agentId: "claude",
@@ -54,6 +54,7 @@ describe("agent-settings", () => {
   it.each([
     ['{"globalEnv":{"A":s3cret}}', /isn't valid JSON$/],
     ["[]", /must be a JSON object/],
+    ["null", /must be a JSON object/],
     ['{"agentId":"codex","globalEnv":{}}', /names another agent/],
   ])("sends nothing for %s", async (contents, message) => {
     const error = await runAgentSettingsPatch("claude", {
@@ -70,6 +71,9 @@ describe("agent-settings", () => {
   it("says when Daintree is too old, and passes any other refusal on", async () => {
     sendCliRequest.mockRejectedValueOnce(new Error("Unknown method: plugin.agentSettings.get"));
     await expect(runAgentSettingsGet("claude")).rejects.toThrow(/too old/);
+    sendCliRequest.mockRejectedValueOnce(new Error("Unknown method: plugin.agentSettings.patch"));
+    const file = await patchFile('{"globalEnv":{"A":"1"}}');
+    await expect(runAgentSettingsPatch("claude", { file })).rejects.toThrow(/too old/);
     sendCliRequest.mockRejectedValueOnce(new Error("Nothing was changed."));
     await expect(runAgentSettingsGet("claude")).rejects.toThrow("Nothing was changed.");
   });

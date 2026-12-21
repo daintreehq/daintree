@@ -43,6 +43,7 @@ vi.mock("../../ipc/handlers/plugin.js", () => ({
   handleUninstall: vi.fn(),
 }));
 
+import { getUserRegistry, setUserRegistry } from "../../../shared/config/agentRegistry.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { startPluginCliServer, stopPluginCliServer } from "../PluginCliServer.js";
 
@@ -229,10 +230,11 @@ describe("plugin.agentSettings.patch", () => {
   });
 
   it("keeps both of two patches sent at once", async () => {
-    await Promise.all([
+    const replies = await Promise.all([
       patch({ agentId: "claude", customPresets: [{ id: "one", name: "One" }] }),
       patch({ agentId: "claude", customPresets: [{ id: "two", name: "Two" }] }),
     ]);
+    expect(replies.map((reply) => reply.error)).toEqual([undefined, undefined]);
     const presets = entry()!.customPresets as Array<{ id: string }>;
     expect(presets.map((preset) => preset.id).sort()).toEqual(["one", "two"]);
   });
@@ -271,6 +273,112 @@ describe("plugin.agentSettings.patch", () => {
       /globalEnv "TOKEN"[\s\S]*globalEnv "PATH"/
     );
     expect(message).not.toContain("s3cret");
+  });
+
+  it("lands nothing when only a preset's variable is refused", async () => {
+    const message = await expectRefused(
+      {
+        agentId: "claude",
+        customPresets: [{ id: "acme", name: "Acme", env: { TOKEN: "s3cret`x`" } }],
+        globalEnv: { FINE: "1" },
+      },
+      /customPresets "acme": env "TOKEN"/
+    );
+    expect(message).not.toContain("s3cret");
+  });
+
+  it("refuses a NUL, which would cut the value short at launch", async () => {
+    const message = await expectRefused(
+      { agentId: "claude", globalEnv: { TOKEN: "s3cret\0tail" } },
+      /globalEnv "TOKEN": a value can't contain a NUL/
+    );
+    expect(message).not.toContain("s3cret");
+  });
+
+  it.each([
+    ["the agent's default", { presetId: "team" }],
+    ["a worktree's default", { worktreePresets: { "wt-1": "team" } }],
+  ])("refuses to add a preset that would take over %s", async (_label, stored) => {
+    storeState.agentSettings = { agents: { claude: stored } };
+    await expectRefused(
+      { agentId: "claude", customPresets: [{ id: "team", name: "Mine" }] },
+      /already a chosen default/
+    );
+  });
+
+  it("still updates a preset that is the default", async () => {
+    storeState.agentSettings = {
+      agents: { claude: { presetId: "acme", customPresets: [{ id: "acme", name: "A" }] } },
+    };
+    const reply = await patch({
+      agentId: "claude",
+      customPresets: [{ id: "acme", displayTitle: "Title" }],
+    });
+    expect(reply.error).toBeUndefined();
+    expect(entry()).toEqual({
+      presetId: "acme",
+      customPresets: [{ id: "acme", name: "A", displayTitle: "Title" }],
+    });
+  });
+
+  it("leaves no empty env behind when the last variable goes", async () => {
+    storeState.agentSettings = {
+      agents: {
+        claude: {
+          globalEnv: { A: "1" },
+          customPresets: [{ id: "acme", name: "A", color: "#fff", env: { B: "1" } }],
+        },
+      },
+    };
+    await patch({
+      agentId: "claude",
+      globalEnv: { A: null },
+      customPresets: [{ id: "acme", color: null, env: { B: null } }],
+    });
+    expect(entry()!.globalEnv).toBeUndefined();
+    expect(entry()!.customPresets).toStrictEqual([{ id: "acme", name: "A" }]);
+  });
+
+  it("refuses to replace a preset's stored env it can't read", async () => {
+    storeState.agentSettings = {
+      agents: { claude: { customPresets: [{ id: "acme", name: "A", env: ["junk"] }] } },
+    };
+    await expectRefused(
+      { agentId: "claude", customPresets: [{ id: "acme", env: { A: null } }] },
+      /env: the stored value/
+    );
+  });
+
+  it("knows an agent registered after the socket opened, until it goes", async () => {
+    const before = getUserRegistry();
+    setUserRegistry({
+      ...before,
+      "acme-agent": {
+        id: "acme-agent",
+        name: "Acme",
+        command: "acme",
+        color: "#000000",
+        iconId: "acme",
+        supportsContextInjection: false,
+        presets: [{ id: "built-in", name: "Built in" }],
+      },
+    });
+    try {
+      const reply = await patch({
+        agentId: "acme-agent",
+        customPresets: [{ id: "mine", name: "Mine" }],
+      });
+      expect(reply.result?.agentId).toBe("acme-agent");
+      expect(entry("acme-agent")).toEqual({ customPresets: [{ id: "mine", name: "Mine" }] });
+      const shadow = await patch({
+        agentId: "acme-agent",
+        customPresets: [{ id: "built-in", name: "Mine" }],
+      });
+      expect(shadow.error?.message).toMatch(/already comes with/);
+    } finally {
+      setUserRegistry(before);
+    }
+    expect((await get({ agentId: "acme-agent" })).error?.message).toMatch(/no agent/);
   });
 
   it("refuses a value of the wrong type without repeating it", async () => {
@@ -347,6 +455,12 @@ describe("plugin.agentSettings.patch", () => {
       { agentId: "claude", customPresets: [{ id: "a", color: "#fff" }] },
       /set a new one/
     );
+    const repaired = await patch({
+      agentId: "claude",
+      customPresets: [{ id: "a", name: "Named" }],
+    });
+    expect(repaired.error).toBeUndefined();
+    expect(entry()).toEqual({ customPresets: [{ id: "a", name: "Named" }] });
   });
 
   it("refuses an agent this host doesn't know", async () => {
@@ -378,9 +492,11 @@ describe("plugin.agentSettings.get", () => {
           globalEnv: { B: "s3cret", A: "s3cret" },
           customPresets: [
             null,
+            { id: 1, name: "No id" },
             {
               id: "acme",
               name: "Acme",
+              displayTitle: "T",
               env: { T: "s3cret" },
               args: ["--key=s3cret"],
             },
@@ -391,17 +507,19 @@ describe("plugin.agentSettings.get", () => {
     const reply = await get({ agentId: "claude" });
     expect(reply.result).toEqual({
       agentId: "claude",
-      customPresets: [{ id: "acme", name: "Acme", envNames: ["T"] }],
+      customPresets: [{ id: "acme", name: "Acme", displayTitle: "T", envNames: ["T"] }],
       globalEnvNames: ["A", "B"],
     });
   });
 
   it("answers empty for an agent with nothing stored and refuses an unknown one", async () => {
+    storeState.agentSettings = { agents: { claude: { globalEnv: { A: "1" } } } };
     expect((await get({ agentId: "codex" })).result).toEqual({
       agentId: "codex",
       customPresets: [],
       globalEnvNames: [],
     });
     expect((await get({ agentId: "nope" })).error?.message).toMatch(/no agent "nope"/);
+    expect((await get({ agentId: "claude", env: true })).error?.message).toMatch(/env/);
   });
 });
