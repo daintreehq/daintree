@@ -5,6 +5,7 @@ import { useFleetRunStore } from "@/store/fleetRunStore";
 import { useFleetTargetOverridesStore } from "@/store/fleetTargetOverridesStore";
 import { useAnnouncerStore } from "@/store/accessibilityAnnouncerStore";
 import { logWarn } from "@/utils/logger";
+import { beginComposerSend } from "@/lib/composerSendsInFlight";
 import { resolveFleetBroadcastTargetIds } from "./fleetBroadcast";
 import { getCrossHostTarget, isHostQualifiedTargetId } from "./crossHostFleet";
 import { notify } from "@/lib/notify";
@@ -508,6 +509,9 @@ export function tryFleetBroadcastFromEditor(
     }
   };
 
-  void doSend();
+  // Held like a pane's own send: the draft it clears on delivery has to
+  // reach main before a cached view may go (#18161).
+  const settleSend = beginComposerSend();
+  void doSend().finally(settleSend);
   return true;
 }

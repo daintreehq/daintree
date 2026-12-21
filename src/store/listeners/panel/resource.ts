@@ -3,6 +3,42 @@ import { flushPanelPersistence } from "@/store/slices";
 import { draftInputPersistence } from "@/store/persistence/draftInputPersistence";
 import { DisposableStore, toDisposable } from "@/utils/disposable";
 import { isProjectViewCached, subscribeProjectViewCachedFlush } from "@/lib/viewCacheState";
+import { composerSendsInFlight, subscribeComposerSendsSettled } from "@/lib/composerSendsInFlight";
+import { useTerminalInputStore } from "@/store/terminalInputStore";
+
+/**
+ * How long a hide edge waits for sends still on their way, within main's own
+ * hold on a cached view's flush (`CACHED_VIEW_FLUSH_TIMEOUT_MS`).
+ */
+export const HIDE_FLUSH_SEND_WAIT_MS = 2_500;
+
+function voiceSendsPending(): boolean {
+  return useTerminalInputStore.getState().voiceSubmittingPanels.size > 0;
+}
+
+/**
+ * Null when no send is waiting on dictation or on its terminal; otherwise
+ * settles once none is, or the wait runs out. A dictated send hands its text
+ * to the composer before its wait ends, so the composer's send is under way by
+ * the time the first wait is over.
+ */
+function whenPendingSendsSettle(timeoutMs: number): Promise<void> | null {
+  if (!voiceSendsPending() && !composerSendsInFlight()) return null;
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!voiceSendsPending() && !composerSendsInFlight()) finish();
+    };
+    const offVoice = useTerminalInputStore.subscribe(check);
+    const offComposer = subscribeComposerSendsSettled(check);
+    const timer = setTimeout(() => finish(), timeoutMs);
+    function finish() {
+      clearTimeout(timer);
+      offVoice();
+      offComposer();
+      resolve();
+    }
+  });
+}
 
 export function setupResourceListeners(): DisposableStore {
   const d = new DisposableStore();
@@ -36,7 +72,20 @@ export function setupResourceListeners(): DisposableStore {
     const panels = flushPanelPersistence();
     draftInputPersistence.flushAll();
     // `flushAll` queues each project's write synchronously, so this sees them.
-    return Promise.all([panels, draftInputPersistence.whenIdle()]);
+    const drafts = draftInputPersistence.whenIdle();
+    // A send pressed just before the switch clears its draft after the flush
+    // above saved it, and an evicted view would never send that removal: the
+    // view is held until the clear has queued it and it has landed (#18161).
+    const sends = whenPendingSendsSettle(HIDE_FLUSH_SEND_WAIT_MS)?.then(() =>
+      draftInputPersistence.whenIdle()
+    );
+    return Promise.all([panels, drafts, sends]);
+  };
+  const flushOnCached = (): Promise<unknown> => {
+    // Queued first, so the drafts the switch carried go up again behind main's
+    // save of them before anything else does.
+    draftInputPersistence.resendOutgoingSaves();
+    return flushOnHide();
   };
   const handleVisibilityChange = () => {
     if (!document.hidden) return;
@@ -46,7 +95,7 @@ export function setupResourceListeners(): DisposableStore {
   d.add(
     toDisposable(() => document.removeEventListener("visibilitychange", handleVisibilityChange))
   );
-  d.add(toDisposable(subscribeProjectViewCachedFlush(flushOnHide)));
+  d.add(toDisposable(subscribeProjectViewCachedFlush(flushOnCached)));
   // Both signals are edges: cover a view already hidden or cached when the
   // listeners register (e.g. a fast project switch between render and this).
   if (document.hidden || isProjectViewCached()) void flushOnHide();

@@ -88,6 +88,7 @@ vi.mock("../persistence/draftInputPersistence", () => ({
   draftInputPersistence: {
     computeDelta: vi.fn(() => ({ changedIds: ["terminal-1"], removedIds: [] })),
     noteOutgoingSave: vi.fn(),
+    forgetOutgoingSave: vi.fn(),
     flushAll: vi.fn(),
     primeProject: vi.fn(),
     whenIdle: vi.fn(() => Promise.resolve()),
@@ -231,6 +232,44 @@ describe("buildOutgoingState draft propagation (#4985)", () => {
       expect.objectContaining({ draftDelta: { changedIds: ["terminal-1"], removedIds: [] } }),
       expect.objectContaining({
         trace: expect.objectContaining({ switchId: expect.any(String), entryPoint: "api" }),
+      })
+    );
+  });
+
+  it("forgets the drafts a switch carried once it is answered (#18161)", async () => {
+    const { useProjectStore } = await import("../projectStore");
+    const { useTerminalInputStore } = await import("../terminalInputStore");
+    const { draftInputPersistence } = await import("../persistence/draftInputPersistence");
+
+    useProjectStore.setState({ projects: [projectA, projectB], currentProject: projectA });
+    useTerminalInputStore.getState().setDraftInput("terminal-1", "hello", projectA.id);
+    projectClientMock.switch.mockResolvedValueOnce({
+      outcome: "focused-elsewhere",
+      project: projectB,
+      targetWindowId: 2,
+    });
+
+    await useProjectStore.getState().switchProject(projectB.id);
+    await vi.waitFor(() =>
+      expect(draftInputPersistence.forgetOutgoingSave).toHaveBeenCalledWith(projectA.id, {
+        "terminal-1": "hello",
+      })
+    );
+  });
+
+  it("forgets the drafts a failed switch carried (#18161)", async () => {
+    const { useProjectStore } = await import("../projectStore");
+    const { useTerminalInputStore } = await import("../terminalInputStore");
+    const { draftInputPersistence } = await import("../persistence/draftInputPersistence");
+
+    useProjectStore.setState({ projects: [projectA, projectB], currentProject: projectA });
+    useTerminalInputStore.getState().setDraftInput("terminal-1", "hello", projectA.id);
+    projectClientMock.switch.mockRejectedValueOnce(new Error("refused"));
+
+    await useProjectStore.getState().switchProject(projectB.id);
+    await vi.waitFor(() =>
+      expect(draftInputPersistence.forgetOutgoingSave).toHaveBeenCalledWith(projectA.id, {
+        "terminal-1": "hello",
       })
     );
   });

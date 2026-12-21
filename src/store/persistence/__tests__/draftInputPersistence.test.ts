@@ -20,6 +20,8 @@ const { draftInputPersistence, LIVE_DRAFT_FLUSH_DELAY_MS, LIVE_DRAFT_FLUSH_MAX_W
   await import("../draftInputPersistence");
 const { useTerminalInputStore } = await import("@/store/terminalInputStore");
 const { setDriveLeaseSnapshot } = await import("@/services/terminal/inputGate");
+const { noteDraftCutBySend } = await import("@/store/terminalInputStore");
+const { isolatedComposerScope } = await import("@/lib/draftKey");
 const { dropDeferredHostOwnedWrites } = await import("../hostOwnedWrites");
 
 let projectSeq = 0;
@@ -529,6 +531,24 @@ describe("draftInputPersistence.startLiveSync — drafts watchers can follow (#1
     expect(setDraftInputsMock.mock.calls[0]).toEqual([projectId, {}, [], ["t1"]]);
   });
 
+  it("sends a draft a send cut down at once, not after the typing pause", async () => {
+    const projectId = freshProjectId();
+    setDriveLeaseSnapshot(lease(projectId, true));
+    setDraft(projectId, "t1", "the prompt, and the next dictation");
+    await vi.advanceTimersByTimeAsync(LIVE_DRAFT_FLUSH_MAX_WAIT_MS);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    setDraft(projectId, "t1", "the next dictation");
+    noteDraftCutBySend("t1", projectId);
+    await vi.advanceTimersByTimeAsync(0);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([
+      [projectId, { t1: "the next dictation" }, ["t1"], []],
+    ]);
+  });
+
   it("sends nothing for a view that only runs locally", async () => {
     const projectId = freshProjectId();
     setDraft(projectId, "t1", "local only");
@@ -571,5 +591,381 @@ describe("draftInputPersistence.startLiveSync — drafts watchers can follow (#1
     setDraft(projectId, "t1", "pending more");
     await vi.advanceTimersByTimeAsync(LIVE_DRAFT_FLUSH_MAX_WAIT_MS * 2);
     expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("draftInputPersistence — a sent draft's removal from a local view (#18161)", () => {
+  let stop: (() => void) | null = null;
+
+  beforeEach(() => {
+    stop = draftInputPersistence.startLiveSync();
+  });
+
+  afterEach(() => {
+    stop?.();
+    stop = null;
+  });
+
+  async function saveAtHideEdge(projectId: string, text: string): Promise<void> {
+    setDraft(projectId, "t1", text);
+    draftInputPersistence.flushAll();
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+  }
+
+  it("sends a saved draft's removal as soon as a send clears it, with no hide edge after", async () => {
+    const projectId = freshProjectId();
+    await saveAtHideEdge(projectId, "the prompt");
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends the removal of a draft the switch carried, cleared by a send that lands after it", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "pressed just before the switch");
+    const drafts = useTerminalInputStore.getState().getProjectDraftInputs(projectId);
+    const { changedIds } = draftInputPersistence.computeDelta(projectId, drafts);
+    draftInputPersistence.noteOutgoingSave(projectId, drafts, changedIds);
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends the removal once a save still in flight when the send cleared it lands", async () => {
+    const projectId = freshProjectId();
+    let answer!: () => void;
+    setDraftInputsMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (answer = resolve))
+    );
+    setDraft(projectId, "t1", "saved as the view was cached");
+    draftInputPersistence.flushAll();
+    await flushMicrotasks();
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    answer();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).toHaveBeenCalledTimes(2);
+    expect(setDraftInputsMock.mock.calls[1]).toEqual([projectId, {}, [], ["t1"]]);
+  });
+
+  it("sends the removal when the composer is erased", async () => {
+    const projectId = freshProjectId();
+    await saveAtHideEdge(projectId, "typed, then deleted");
+
+    setDraft(projectId, "t1", "");
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends nothing for a draft this view never saved", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "never left the view");
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+
+  it("sends nothing when the drafts are reset in bulk, as Sleep and teardown do", async () => {
+    const projectId = freshProjectId();
+    await saveAtHideEdge(projectId, "kept for the next visit");
+
+    useTerminalInputStore.getState().resetForProjectSwitch(projectId);
+    useTerminalInputStore.getState().clearAllDraftInputs();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+
+  it("stops sending removals once disposed", async () => {
+    const projectId = freshProjectId();
+    await saveAtHideEdge(projectId, "the prompt");
+    stop?.();
+    stop = null;
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("draftInputPersistence.resendOutgoingSaves — the cached edge after a switch (#18161)", () => {
+  let stop: (() => void) | null = null;
+
+  beforeEach(() => {
+    stop = draftInputPersistence.startLiveSync();
+  });
+
+  afterEach(() => {
+    stop?.();
+    stop = null;
+  });
+
+  function captureSwitch(projectId: string): Record<string, string> {
+    const drafts = useTerminalInputStore.getState().getProjectDraftInputs(projectId);
+    const { changedIds } = draftInputPersistence.computeDelta(projectId, drafts);
+    draftInputPersistence.noteOutgoingSave(projectId, drafts, changedIds);
+    return drafts;
+  }
+
+  it("removes a prompt sent between the capture and main's save again, behind that save", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "sent between the capture and main's save");
+    captureSwitch(projectId);
+    // The send's removal goes, and is answered, before main saves the capture.
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends a draft still being written as it stands, and only the drafts the switch carried", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "first words");
+    captureSwitch(projectId);
+    setDraft(projectId, "t1", "first words, and more");
+    setDraft(projectId, "t2", "typed after the switch");
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).toHaveBeenCalledTimes(1);
+    const [, , changedIds, removedIds] = setDraftInputsMock.mock.calls[0]!;
+    expect(changedIds).toEqual(["t1"]);
+    expect(removedIds).toEqual([]);
+    expect(setDraftInputsMock.mock.calls[0]![1].t1).toBe("first words, and more");
+  });
+
+  it("sends each capture once", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "kept");
+    captureSwitch(projectId);
+
+    draftInputPersistence.resendOutgoingSaves();
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing for a switch that was answered without caching this view", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "still here");
+    const capture = captureSwitch(projectId);
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    draftInputPersistence.forgetOutgoingSave(projectId, capture);
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer switch's capture when an older, superseded switch is answered", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "pressed before both switches");
+    const first = captureSwitch(projectId);
+    captureSwitch(projectId);
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    draftInputPersistence.forgetOutgoingSave(projectId, first);
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends a removal it couldn't send again at the next flush", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "sent between the capture and main's save");
+    captureSwitch(projectId);
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+    setDraftInputsMock.mockImplementationOnce(() => Promise.reject(new Error("main busy")));
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+    draftInputPersistence.flushAll();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).toHaveBeenCalledTimes(2);
+    expect(setDraftInputsMock.mock.calls[1]).toEqual([projectId, {}, [], ["t1"]]);
+  });
+
+  it("keeps an earlier switch's capture when a later one is answered first", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "pressed before both switches");
+    captureSwitch(projectId);
+    const later = captureSwitch(projectId);
+    draftInputPersistence.forgetOutgoingSave(projectId, later);
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([[projectId, {}, [], ["t1"]]]);
+  });
+
+  it("sends a cut-down draft again at the next flush when its forced write failed", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "the prompt, and the next dictation");
+    captureSwitch(projectId);
+    // What the send kept lands before main saves the whole capture.
+    setDraft(projectId, "t1", "the next dictation");
+    noteDraftCutBySend("t1", projectId);
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+    setDraftInputsMock.mockImplementationOnce(() => Promise.reject(new Error("main busy")));
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+    draftInputPersistence.flushAll();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).toHaveBeenCalledTimes(2);
+    expect(setDraftInputsMock.mock.calls[1]).toEqual([
+      projectId,
+      { t1: "the next dictation" },
+      ["t1"],
+      [],
+    ]);
+  });
+
+  it("sends nothing once the view has rebased onto a newer record", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "captured");
+    captureSwitch(projectId);
+    useTerminalInputStore.getState().restoreProjectDraftInputs(projectId, {});
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    draftInputPersistence.rebaseProject(projectId, {});
+
+    draftInputPersistence.resendOutgoingSaves();
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("draftInputPersistence — what a send leaves goes up at once (#18161)", () => {
+  let stop: (() => void) | null = null;
+
+  beforeEach(() => {
+    stop = draftInputPersistence.startLiveSync();
+  });
+
+  afterEach(() => {
+    stop?.();
+    stop = null;
+  });
+
+  it("leaves another pane's draft, such as a fleet's mirrored text, out of the removal", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "the primary's prompt");
+    setDraft(projectId, "t2", "the follower's own draft");
+    draftInputPersistence.flushAll();
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+    setDraft(projectId, "t2", "the primary's prompt, mirrored");
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toHaveLength(1);
+    const [, , changedIds, removedIds] = setDraftInputsMock.mock.calls[0]!;
+    expect(changedIds).toEqual([]);
+    expect(removedIds).toEqual(["t1"]);
+    expect(draftInputPersistence.getBaseline(projectId)).toEqual({
+      t2: "the follower's own draft",
+    });
+  });
+
+  it("sends the words a send kept, in place of the whole draft it saved", async () => {
+    const projectId = freshProjectId();
+    setDraft(projectId, "t1", "the prompt, and the next dictation");
+    draftInputPersistence.flushAll();
+    await draftInputPersistence.whenIdle();
+    setDraftInputsMock.mockClear();
+
+    setDraft(projectId, "t1", "the next dictation");
+    noteDraftCutBySend("t1", projectId);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock.mock.calls).toEqual([
+      [projectId, { t1: "the next dictation" }, ["t1"], []],
+    ]);
+  });
+
+  it("sends nothing for an isolated composer's draft, which no project keeps", async () => {
+    const scope = isolatedComposerScope();
+    draftInputPersistence.primeProject(scope, { t1: "a Canopy reply" });
+    setDraft(scope, "t1", "a Canopy reply");
+
+    useTerminalInputStore.getState().clearDraftInput("t1", scope);
+    await draftInputPersistence.whenIdle();
+
+    expect(setDraftInputsMock).not.toHaveBeenCalled();
+    draftInputPersistence.clearProject(scope);
+  });
+
+  it("doesn't count a write still queued as saved when the host is read", async () => {
+    const projectId = freshProjectId();
+    let answerFirst!: () => void;
+    setDraftInputsMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (answerFirst = resolve))
+    );
+    setDraft(projectId, "t0", "on its way");
+    draftInputPersistence.flushAll();
+    await flushMicrotasks();
+    setDraft(projectId, "t1", "queued behind it");
+    draftInputPersistence.flushAll();
+
+    expect(draftInputPersistence.savedFromHere(projectId).has("t1")).toBe(false);
+    answerFirst();
+    await draftInputPersistence.whenIdle();
+  });
+
+  it("sends the removal of a draft a queued write will save, after that write", async () => {
+    const projectId = freshProjectId();
+    let answerFirst!: () => void;
+    setDraftInputsMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (answerFirst = resolve))
+    );
+    setDraft(projectId, "t0", "an earlier save, still on its way");
+    draftInputPersistence.flushAll();
+    await flushMicrotasks();
+    // Queued behind the first: it hasn't gone out when the send clears it.
+    setDraft(projectId, "t1", "the prompt");
+    draftInputPersistence.flushAll();
+
+    useTerminalInputStore.getState().clearDraftInput("t1", projectId);
+    answerFirst();
+    await draftInputPersistence.whenIdle();
+
+    const last = setDraftInputsMock.mock.calls.at(-1)!;
+    expect(last[2]).toEqual([]);
+    expect(last[3]).toEqual(["t1"]);
+    expect(draftInputPersistence.getBaseline(projectId)).toEqual({
+      t0: "an earlier save, still on its way",
+    });
   });
 });

@@ -108,6 +108,7 @@ import {
 import { useKeyLabels } from "@/lib/keyboardLayout";
 import { getLoadedVoiceRecordingService } from "@/services/voiceRecordingRuntime";
 import {
+  noteDraftCutBySend,
   registerInputController,
   selectHomeFocusTarget,
   unregisterInputController,
@@ -1743,6 +1744,7 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
               selection: EditorSelection.create([EditorSelection.cursor(kept.length)]),
               resetHistory: true,
             });
+            noteDraftCutBySend(terminalId, latest?.projectId);
           }
         : undefined;
       // A `@diff` fetch is awaited, and a handoff or the user's own typing can

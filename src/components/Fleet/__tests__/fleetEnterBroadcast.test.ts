@@ -505,6 +505,41 @@ describe("tryFleetBroadcastFromEditor — the composer lets go only of a deliver
   });
 });
 
+describe("tryFleetBroadcastFromEditor — a send on its way holds a cached view (#18161)", () => {
+  beforeEach(async () => {
+    // Counted across the whole view: a send an earlier test left waiting isn't this one's.
+    const { _resetComposerSendsForTesting } = await import("@/lib/composerSendsInFlight");
+    _resetComposerSendsForTesting();
+  });
+
+  it("counts as a composer send until delivery has cleared the draft", async () => {
+    const { composerSendsInFlight } = await import("@/lib/composerSendsInFlight");
+    const landings: Array<() => void> = [];
+    submitMock.mockImplementation(() => new Promise<void>((resolve) => landings.push(resolve)));
+    arm(["a", "b"]);
+    let inFlightAtDelivery: boolean | null = null;
+    tryFleetBroadcastFromEditor("a", "hello", () => {
+      inFlightAtDelivery = composerSendsInFlight();
+    });
+
+    expect(composerSendsInFlight()).toBe(true);
+    await vi.waitFor(() => expect(landings).toHaveLength(2));
+    for (const land of landings) land();
+    await vi.waitFor(() => expect(composerSendsInFlight()).toBe(false));
+    expect(inFlightAtDelivery).toBe(true);
+  });
+
+  it("settles when no target remains at dispatch", async () => {
+    const { composerSendsInFlight } = await import("@/lib/composerSendsInFlight");
+    arm(["a", "b"]);
+    tryFleetBroadcastFromEditor("a", "hello", vi.fn());
+    useFleetArmingStore.setState({ armedIds: new Set<string>(), armOrder: [], armOrderById: {} });
+
+    await flush();
+    expect(composerSendsInFlight()).toBe(false);
+  });
+});
+
 describe("tryFleetBroadcastFromEditor — locked panes (#14964)", () => {
   function lock(id: string, isInputLocked: boolean): void {
     usePanelStore.setState((s) => ({
