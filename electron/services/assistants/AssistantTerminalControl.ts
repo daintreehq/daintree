@@ -207,6 +207,12 @@ export interface AssistantTerminalControlDeps {
    * (#18280). Absent, the first running session is.
    */
   globalCoordinatorSlot?: () => number;
+  /**
+   * Whether a run's CLI still has to be served Daintree's tools (#18553): it
+   * can draw its prompt well before that, a resumed one especially. Absent, no
+   * run waits for them.
+   */
+  awaitsTools?: (sessionId: string) => boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** The reply a screen shows, ending at the handback marker observed when there is one. */
@@ -235,6 +241,14 @@ export class AssistantTargetError extends Error {
 /** How long a started assistant gets, once its screen is ready, to settle where a send is admitted. */
 const START_SETTLE_WAIT_MS = 20_000;
 const START_SETTLE_POLL_MS = 250;
+/**
+ * How long a send waits for the assistant's tools before it is refused. Kept
+ * well inside the budget a relayed call or a `waitForReply` gives the send.
+ */
+const TOOLS_WAIT_MS = 10_000;
+const TOOLS_POLL_MS = 250;
+const TOOLS_NOT_READY_MESSAGE =
+  "The assistant hasn't connected to its Daintree tools yet, so it would answer without them. Nothing was sent; send again shortly.";
 /** What a started assistant's screen can show that no amount of waiting clears. */
 const WAITING_WONT_CLEAR: ReadonlySet<WakeBlockReason> = new Set(["approval", "error"]);
 
@@ -863,7 +877,9 @@ export class AssistantTerminalControl {
       attached: lane !== undefined && lane.attached !== false,
       startedBy: startedByCaller(caller),
     };
-    const settled = result.ready ? await this.untilSendAdmitted(result.terminalId) : null;
+    const settled = result.ready
+      ? await this.untilSendAdmitted(result.terminalId, result.sessionId)
+      : null;
     const ready = settled === "ready";
     const entry = (await this.entryFor(target, caller, result.agentId)) ?? {
       terminalId: result.terminalId,
@@ -887,26 +903,31 @@ export class AssistantTerminalControl {
    * turn can still be finishing under a prompt the CLI already draws, and a
    * send then is refused as busy. Waits, bounded, for the gate `submit` asks,
    * so a send right after a start goes in. An approval or error on screen
-   * won't clear by waiting. Each read counts against the same bound.
+   * won't clear by waiting. Its tools count too (#18553). Each read counts
+   * against the same bound.
    */
   private async untilSendAdmitted(
-    terminalId: string
+    terminalId: string,
+    sessionId: string
   ): Promise<"ready" | NonNullable<AssistantStartResult["notReadyReason"]>> {
     const now = this.deps.now ?? Date.now;
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const deadline = now() + START_SETTLE_WAIT_MS;
+    let onlyTools = false;
+    const expired = () => (onlyTools ? "tools-not-ready" : "timed-out");
     for (;;) {
       const left = deadline - now();
-      if (left <= 0) return "timed-out";
+      if (left <= 0) return expired();
       const record = await readWithin(this.deps.getTerminal(terminalId), left);
       if (record) {
         const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
-        if (verdict.kind === "ready") return "ready";
+        onlyTools = verdict.kind === "ready" && this.awaitsTools(sessionId);
+        if (verdict.kind === "ready" && !onlyTools) return "ready";
         if (verdict.kind === "blocked" && WAITING_WONT_CLEAR.has(verdict.reason)) {
           return verdict.reason === "error" ? "agent-error" : "timed-out";
         }
       }
-      if (now() >= deadline) return "timed-out";
+      if (now() >= deadline) return expired();
       await sleep(START_SETTLE_POLL_MS);
     }
   }
@@ -919,7 +940,9 @@ export class AssistantTerminalControl {
    * asks. The strict settled-prompt guard closes the gap between that read
    * and the write, mid-turn included, so a second brief sent alongside the
    * first never lands in its turn. Mid-turn with `whenBusy` it is held for
-   * the next prompt instead (#16620); refused otherwise.
+   * the next prompt instead (#16620); refused otherwise. An assistant at its
+   * prompt but not yet served its tools is given a moment to get them
+   * (#18553), or with `whenBusy` the send is held until it has.
    */
   async submit(
     caller: AssistantCaller,
@@ -929,6 +952,10 @@ export class AssistantTerminalControl {
       generation: number | undefined;
       handback: boolean;
       whenBusy?: AssistantWhenBusy;
+      /** The call's own cancellation: a send given up on is never typed later. */
+      signal?: AbortSignal;
+      /** Asked again after a wait for the assistant's tools; null while the send may go ahead. */
+      reauthorize?: () => { code: string; message: string } | null;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
     // A held plain send is typed only at the peer's own settled prompt (#18509),
@@ -940,14 +967,16 @@ export class AssistantTerminalControl {
       );
     }
     this.requireGeneration(caller, target, request.generation);
-    const record = await this.deps.getTerminal(target.terminalId);
-    if (!record) {
-      throw new AssistantTargetError(
-        ASSISTANT_TARGET_REFUSALS.notFound,
-        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was sent.`
-      );
+    let { record, verdict } = await this.readForSend(target);
+    if (verdict.kind === "ready" && this.awaitsTools(target.sessionId)) {
+      if (request.whenBusy) {
+        return this.hold(caller, target, record, request, request.whenBusy, "tools-not-ready");
+      }
+      await this.untilToolsServed(target.sessionId, request.signal);
+      const refusal = request.reauthorize?.() ?? null;
+      if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+      ({ record, verdict } = await this.readForSend(target));
     }
-    const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
     // Only a turn still running is waited out; every other refusal stands.
     if (verdict.kind === "hold" && verdict.reason === "working" && request.whenBusy) {
       return this.hold(caller, target, record, request, request.whenBusy);
@@ -967,6 +996,13 @@ export class AssistantTerminalControl {
     // The read was async: the run must still be the one the caller named, and
     // one it still reaches, since a handover moves which global session that is.
     this.requireGeneration(caller, target, request.generation);
+    // A view taking the assistant over in that time cut its connection again.
+    if (this.awaitsTools(target.sessionId) || request.signal?.aborted === true) {
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+        TOOLS_NOT_READY_MESSAGE
+      );
+    }
     const { text, handbackCode } = this.prepareLine(caller, target, request);
     const submissionToken = randomUUID();
     this.deps.submit(
@@ -978,6 +1014,39 @@ export class AssistantTerminalControl {
       inputOwnerOf(caller)
     );
     return buildTerminalSendCommandReceipt(target.terminalId, request.command, submissionToken);
+  }
+
+  private async readForSend(
+    target: AssistantTarget
+  ): Promise<{ record: AssistantTerminalRecord; verdict: WakeGateVerdict }> {
+    const record = await this.deps.getTerminal(target.terminalId);
+    if (!record) {
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.notFound,
+        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was sent.`
+      );
+    }
+    return { record, verdict: evaluateWakeGate(record, ASSISTANT_SEND_GATE) };
+  }
+
+  private awaitsTools(sessionId: string): boolean {
+    return this.deps.awaitsTools?.(sessionId) === true;
+  }
+
+  /** Waits, bounded, until the run has been served its tools; throws when it hasn't been. */
+  private async untilToolsServed(sessionId: string, signal?: AbortSignal): Promise<void> {
+    const now = this.deps.now ?? Date.now;
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    const deadline = now() + TOOLS_WAIT_MS;
+    while (this.awaitsTools(sessionId)) {
+      if (signal?.aborted === true || now() >= deadline) {
+        throw new AssistantTargetError(
+          ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+          TOOLS_NOT_READY_MESSAGE
+        );
+      }
+      await sleep(TOOLS_POLL_MS);
+    }
   }
 
   /**
@@ -1040,19 +1109,25 @@ export class AssistantTerminalControl {
   }
 
   /**
-   * Hold a send for an assistant mid-turn (#16620) on the queue a worker's
-   * held send waits on, which asks again right before typing it whether the
-   * run is the same, nobody else has put input there since, and it waits at
-   * its own prompt rather than a question. Nothing is written here.
+   * Hold a send for an assistant mid-turn (#16620), or at its prompt without
+   * its tools yet (#18553), on the queue a worker's held send waits on, which
+   * asks again right before typing it whether the run is the same, nobody else
+   * has put input there since, and it waits at its own prompt rather than a
+   * question. Nothing is written here.
    */
   private hold(
     caller: AssistantCaller,
     target: AssistantTarget,
     record: AssistantTerminalRecord,
     request: { command: string; generation: number | undefined; handback: boolean },
-    whenBusy: AssistantWhenBusy
+    whenBusy: AssistantWhenBusy,
+    waitingOn: "working" | "tools-not-ready" = "working"
   ): QueuedSendReceipt {
     const { terminalId } = target;
+    const forTools = waitingOn === "tools-not-ready";
+    const state = forTools
+      ? "The assistant hasn't connected to its Daintree tools yet"
+      : "The assistant is mid-turn";
     const busy = (why: string): never => {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
@@ -1062,7 +1137,7 @@ export class AssistantTerminalControl {
     const queue = this.deps.queue?.() ?? null;
     if (queue === null) {
       busy(
-        "The assistant is mid-turn, and this host can't hold a message for it right now. Nothing was sent; send once it is waiting at its prompt."
+        `${state}, and this host can't hold a message for it right now. Nothing was sent; ${forTools ? "send again shortly" : "send once it is waiting at its prompt"}.`
       );
     }
     const owner = inputOwnerOf(caller);
@@ -1112,6 +1187,7 @@ export class AssistantTerminalControl {
         promptAsWritten: request.command,
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
+        waitingOn,
         // Still the session the caller named, and still one it reaches.
         authorize: () => {
           if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
@@ -1134,7 +1210,7 @@ export class AssistantTerminalControl {
       });
     } catch (error) {
       if (!(error instanceof HoldRefusedError)) throw error;
-      busy(`The assistant is mid-turn. ${error.message} Nothing was sent.`);
+      busy(`${state}. ${error.message} Nothing was sent.`);
     }
     const superseded = held!.supersededToken
       ? ` It replaces your earlier held message ${held!.supersededToken}, which won't be sent.`
@@ -1147,7 +1223,7 @@ export class AssistantTerminalControl {
       queuedSendToken: held!.queuedSendToken,
       expiresAt: held!.expiresAt,
       ...(held!.supersededToken ? { supersededToken: held!.supersededToken } : {}),
-      message: `Held, not sent: it is typed the next time the assistant waits at its own prompt with nothing typed there, and dropped if anyone else puts a prompt or a draft there, the run changes, or it expires first.${superseded} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
+      message: `Held, not sent: it is typed the next time the assistant waits at its own prompt with nothing typed there${forTools ? " and its Daintree tools connected" : ""}, and dropped if anyone else puts a prompt or a draft there, the run changes, or it expires first.${superseded} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
     };
   }
 
@@ -1516,6 +1592,7 @@ export function liveAssistantTerminalControl(deps: {
   projectName: AssistantTerminalControlDeps["projectName"];
   queue?: AssistantTerminalControlDeps["queue"];
   globalCoordinatorSlot?: AssistantTerminalControlDeps["globalCoordinatorSlot"];
+  awaitsTools: NonNullable<AssistantTerminalControlDeps["awaitsTools"]>;
 }): AssistantTerminalControl {
   return new AssistantTerminalControl({
     listRunningLanes: () => deps.help.listRunningLanes(),
@@ -1555,6 +1632,7 @@ export function liveAssistantTerminalControl(deps: {
     ...(deps.globalCoordinatorSlot !== undefined
       ? { globalCoordinatorSlot: deps.globalCoordinatorSlot }
       : {}),
+    awaitsTools: deps.awaitsTools,
     extractReply: deps.extractReply,
     projectName: deps.projectName,
     ...(deps.queue !== undefined ? { queue: deps.queue } : {}),

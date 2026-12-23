@@ -63,6 +63,9 @@ const {
     setAssistantControl: vi.fn(),
     disconnectHelpBearer: vi.fn(),
     resetHelpTransports: vi.fn(),
+    expectHelpTools: vi.fn(),
+    restartHelpTools: vi.fn(),
+    helpAwaitsTools: vi.fn(() => false),
     bindHelpConversation: vi.fn(),
     forgetAssistantConversation: vi.fn(),
     recordTurnOutcome: vi.fn(),
@@ -3418,6 +3421,23 @@ describe("HelpSessionService", () => {
         code: "MCP_PROBE_FAILED",
       });
       expect(events).toEqual([expect.objectContaining({ slot: 0, reason: "probe-failed" })]);
+    });
+
+    it("waits for the CLI's own tool listing, asked for once the probes are done, and again in a new PTY (#18553)", async () => {
+      mockMcpServerService.expectHelpTools.mockClear();
+      mockMcpServerService.restartHelpTools.mockClear();
+      const probed = mockProbeMcpSseServer.mock.calls.length;
+      const result = await service.provisionSession(provisionInput());
+      if (!result) throw new Error("expected result");
+      expect(mockMcpServerService.expectHelpTools.mock.calls).toEqual([[result.sessionId]]);
+      expect(mockProbeMcpSseServer.mock.invocationCallOrder[probed]!).toBeLessThan(
+        mockMcpServerService.expectHelpTools.mock.invocationCallOrder[0]!
+      );
+
+      service.markTerminalForToken(result.token, "term-1");
+      expect(mockMcpServerService.restartHelpTools).not.toHaveBeenCalled();
+      service.markTerminalForToken(result.token, "term-2");
+      expect(mockMcpServerService.restartHelpTools.mock.calls).toEqual([[result.sessionId]]);
     });
 
     it("ends the run when the same session is bound to a new PTY, not when it is re-bound to its own", async () => {

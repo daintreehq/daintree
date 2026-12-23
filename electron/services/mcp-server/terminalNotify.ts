@@ -248,6 +248,11 @@ export interface TerminalNotifyServiceDeps {
    * wakes need their scope live instead.
    */
   isEnabled: () => boolean;
+  /**
+   * Whether the pane runs an Assistant not yet served Daintree's tools
+   * (#18553): a line typed now would run a turn without them, so it waits.
+   */
+  awaitsTools?: (terminalId: string) => boolean;
   /** Push a pane's chrome state to the views of its project. */
   publish: (projectId: string, state: PaneNotifyState) => void;
   now?: () => number;
@@ -316,6 +321,8 @@ const OUTSTANDING_RELEASE_MS = 60_000;
  */
 export const NOTIFY_RECHECK_MIN_MS = 15_000;
 export const NOTIFY_RECHECK_MAX_MS = 60_000;
+/** Between looks at an Assistant still connecting to its tools, which usually takes seconds. */
+export const NOTIFY_TOOLS_RECHECK_MS = 2_000;
 
 /** Entries kept in each of the service's recency maps. */
 const MAX_REMEMBERED = 512;
@@ -2604,6 +2611,13 @@ export class TerminalNotifyService {
       if (followsLine) return;
       this.setDelivery(owner, { status: "blocked", reason: "unreadable" });
       this.armRecheck(owner);
+      return;
+    }
+
+    if (!followsLine && this.deps.awaitsTools?.(owner.terminalId) === true) {
+      this.holdWakes(owner, "tools-not-ready");
+      this.setDelivery(owner, { status: "held", reason: "tools-not-ready" }, info);
+      this.armTimer(owner, NOTIFY_TOOLS_RECHECK_MS);
       return;
     }
 

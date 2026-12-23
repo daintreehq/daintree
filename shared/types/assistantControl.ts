@@ -209,13 +209,15 @@ export const AssistantKeepPreferenceResultSchema = z.object({
 });
 export type AssistantKeepPreferenceResult = z.infer<typeof AssistantKeepPreferenceResultSchema>;
 
-export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error"] as const;
+export const ASSISTANT_NOT_READY_REASONS = ["timed-out", "agent-error", "tools-not-ready"] as const;
 
 export const AssistantStartResultSchema = z.object({
   assistant: AssistantEntrySchema,
   ready: z
     .boolean()
-    .describe("At its prompt. False: it runs but is stopped short of one; don't start another."),
+    .describe(
+      "At its prompt with its Daintree tools. False: it runs but isn't there yet; don't start another."
+    ),
   notReadyReason: z.enum(ASSISTANT_NOT_READY_REASONS).nullable(),
 });
 export type AssistantStartResult = z.infer<typeof AssistantStartResultSchema>;
@@ -274,6 +276,8 @@ export const ASSISTANT_TARGET_REFUSALS = {
   restarted: "ASSISTANT_RESTARTED",
   /** Mid-turn, a draft in its composer, or stopped on something only a person answers. */
   busy: "ASSISTANT_BUSY",
+  /** Its CLI hasn't been served Daintree's tools yet (#18553): nothing was sent. */
+  toolsNotReady: "ASSISTANT_TOOLS_NOT_READY",
   /** Only an assistant this caller started may be closed by it. */
   notStarter: "ASSISTANT_NOT_STARTED_BY_YOU",
   /** Starting one was refused: no project, no vacant slot, a kept slot, or it could not launch. */

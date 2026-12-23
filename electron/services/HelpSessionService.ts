@@ -1708,6 +1708,7 @@ export class HelpSessionService {
     }
 
     const mcpUrl = this.buildMcpUrl(input.agentId, settings.daintreeControl, port);
+    if (mcpUrl !== null) mcpServerService.expectHelpTools(sessionId);
     return { sessionId, sessionPath, token, tier, mcpUrl, windowId: input.windowId };
   }
 
@@ -4040,6 +4041,7 @@ export class HelpSessionService {
         // Read synchronously at each call, so resolving a target and stamping
         // a send see the same side of a handover (#18280).
         globalCoordinatorSlot: () => globalAssistantCoordinatorSlot(),
+        awaitsTools: (sessionId) => mcpServerService.helpAwaitsTools(sessionId),
       }),
       steer: liveGlobalWorkerSteer({
         pty: () => getPtyClient(),
@@ -4048,6 +4050,9 @@ export class HelpSessionService {
       }),
       sessionProject: (sessionId) => this.getSessionLane(sessionId)?.projectId ?? null,
       sessionAgent: (sessionId) => this.getSessionAgent(sessionId),
+    });
+    this.addSessionEndedListener(({ sessionId, reason }) => {
+      if (reason === "relaunched") mcpServerService.restartHelpTools(sessionId);
     });
     this.assistantControlWired = true;
   }

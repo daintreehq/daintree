@@ -99,6 +99,7 @@ export function fakeSessionStore(tier: "core" | "full" | "external" = "core"): S
     // would make the ownership assertions in this file vacuous (#11909).
     resourceOwnership: new ResourceOwnershipLedger(),
     drain: vi.fn(),
+    noteToolsListed: vi.fn(),
     getTier: vi.fn(() => tier),
     createIdleTimer: vi.fn(() => setTimeout(() => {}, 1_000_000)),
     createHttpIdleTimer: vi.fn(() => setTimeout(() => {}, 1_000_000)),

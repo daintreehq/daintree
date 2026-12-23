@@ -474,6 +474,10 @@ export class McpServerService {
           listener(payload.terminalId, payload.handback, payload.code, payload.lastStateChange)
         ),
       isEnabled: () => this.isEnabled(),
+      awaitsTools: (terminalId) => {
+        const helpSessionId = this.getSessionIdForTerminal(terminalId);
+        return helpSessionId !== null && this.helpAwaitsTools(helpSessionId);
+      },
       publish: (projectId, state) =>
         broadcastToProjectRenderers(projectId, CHANNELS.EVENTS_PUSH, {
           name: "terminal:notify-state",
@@ -1840,7 +1844,31 @@ export class McpServerService {
       this.terminalNotify.revokeOwner(helpNotifyKey(helpSessionId));
     } finally {
       this.closeHelpTransports(rawToken);
+      this.sessionStore.helpToolReadiness.forget(helpSessionId);
     }
+  }
+
+  /**
+   * A help session's CLI is about to run with Daintree's tools (#18553), first
+   * asked once the readiness probes on its bearer are done, so what they
+   * listed never counts as the CLI's own.
+   */
+  expectHelpTools(helpSessionId: string): void {
+    this.sessionStore.helpToolReadiness.expect(helpSessionId);
+  }
+
+  /** The same bearer now drives another terminal, whose CLI has listed nothing yet. */
+  restartHelpTools(helpSessionId: string): void {
+    this.sessionStore.helpToolReadiness.restart(helpSessionId);
+  }
+
+  /**
+   * Whether a help session's CLI still has to be served Daintree's tools: a
+   * prompt sent now would run a turn without them. With the server off there
+   * is nothing to wait for.
+   */
+  helpAwaitsTools(helpSessionId: string): boolean {
+    return this.isEnabled() && this.sessionStore.helpToolReadiness.awaitsTools(helpSessionId);
   }
 
   /**
@@ -2006,6 +2034,22 @@ export class McpServerService {
     return this.terminalNotify.relayCallsWatching(
       relayNotifyKey(relayOwnershipPrincipal(senderId, helpSessionId))
     );
+  }
+
+  /**
+   * Whether this machine's view answers for its actions now (#18553). A page
+   * finishes loading before its app does, and an Assistant pinned to it in
+   * between reconnects to a listing that fails. Asking also leaves the view's
+   * manifest cached, which that listing falls back to. True with the server
+   * off, when no Assistant lists anything.
+   */
+  async viewListsActions(webContentsId: number): Promise<boolean> {
+    if (!this.isEnabled()) return true;
+    try {
+      return (await this.requestManifestForHost(webContentsId)).length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /** Remote Hosts: the action manifest of the local view that drives a host's project. */

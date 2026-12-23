@@ -1206,6 +1206,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           command,
           generation,
           handback: record.handback === true,
+          signal: extra.signal,
+          reauthorize: () => (peer ? null : assistantWriteRefusal(driveProjectId)),
           ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
             ? {
                 // No notice: it would quote the peer's screen. A peer changes

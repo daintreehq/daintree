@@ -916,6 +916,80 @@ describe("McpServerService", () => {
     expect(httpSessions.size).toBe(1);
   });
 
+  it("counts an Assistant's own listing, over each transport, as having its tools (#18553)", async () => {
+    let answers = true;
+    const { window } = createMockWindow({
+      getManifest: () =>
+        answers
+          ? [
+              createManifestEntry({
+                id: "terminal.list",
+                title: "List terminals",
+                description: "List terminals",
+              }),
+            ]
+          : [],
+    });
+    await service.start(window);
+    const pinned = [...electronMocks.webContentsById.keys()].at(-1)!;
+    const sessions: Record<string, string> = { "tok-sse": "help-sse", "tok-http": "help-http" };
+    service.setHelpTokenValidator((token) => (token in sessions ? "full" : false));
+    service.setHelpSessionWebContentsResolver((token) => (token in sessions ? pinned : null));
+    service.setHelpSessionIdResolver((token) => sessions[token] ?? null);
+    const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+    const overSse = async () => {
+      const connection = await connectClient(service.currentPort!, auth("tok-sse"));
+      transports.push(connection.transport);
+      return connection.client;
+    };
+    const overHttp = async () => {
+      const connection = await connectHttpClient(service.currentPort!, auth("tok-http"));
+      httpTransports.push(connection.transport);
+      return connection.client;
+    };
+
+    // Started without Daintree's tools, a session waits for none.
+    expect(service.helpAwaitsTools("help-sse")).toBe(false);
+    // What a readiness probe lists before the CLI starts isn't the CLI's.
+    await (await overSse()).listTools();
+    service.expectHelpTools("help-sse");
+    service.expectHelpTools("help-http");
+    expect(service.helpAwaitsTools("help-sse")).toBe(true);
+
+    // Connected is not listed, and a listing with nothing in it hands over nothing.
+    const sse = await overSse();
+    const http = await overHttp();
+    answers = false;
+    await sse.listTools();
+    expect(service.helpAwaitsTools("help-sse")).toBe(true);
+    answers = true;
+    await sse.listTools();
+    expect(service.helpAwaitsTools("help-sse")).toBe(false);
+    expect(service.helpAwaitsTools("help-http")).toBe(true);
+    await http.listTools();
+    expect(service.helpAwaitsTools("help-http")).toBe(false);
+
+    // A view taking them over cuts both connections. Claude, over SSE, has no
+    // tools until it has listed again; Codex keeps the list it has, and only
+    // connects again once it calls one.
+    service.resetHelpTransports("tok-sse");
+    service.resetHelpTransports("tok-http");
+    expect(service.helpAwaitsTools("help-sse")).toBe(true);
+    expect(service.helpAwaitsTools("help-http")).toBe(false);
+    await (await overSse()).listTools();
+    expect(service.helpAwaitsTools("help-sse")).toBe(false);
+
+    // The same bearer in another terminal is another CLI.
+    service.restartHelpTools("help-http");
+    expect(service.helpAwaitsTools("help-http")).toBe(true);
+    // One that never waited isn't made to by starting again.
+    service.restartHelpTools("help-off");
+    expect(service.helpAwaitsTools("help-off")).toBe(false);
+
+    service.disconnectHelpBearer("tok-http", "help-http");
+    expect(service.helpAwaitsTools("help-http")).toBe(false);
+  });
+
   it("asks a viewless assistant's close question in the window that took it over (#18176)", async () => {
     const closeManifest = () => [
       createManifestEntry({
