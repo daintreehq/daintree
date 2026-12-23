@@ -75,6 +75,10 @@ interface Internals {
     lastForeignInputAt?: number;
     lastOwnedPromptInput?: { owner: string; at: number };
     lastForeignPromptInputAt?: number;
+    unheldPromptInput?: {
+      lastOwnedPromptInput?: { owner: string; at: number };
+      lastForeignPromptInputAt?: number;
+    };
     detectedAgentId?: string;
     launchAgentId?: string;
     agentIncarnation?: number;
@@ -278,6 +282,41 @@ describe("TerminalProcess typed-input stamp and settled-prompt guard (#12491)", 
     // It never reads as a draft: the lane's own writes leave the composer empty.
     await vi.advanceTimersByTimeAsync(3_000);
     expect(t.lastTypedInputAt).toBeUndefined();
+  });
+
+  it("files a prompt held for the agent apart from every other prompt (#18554)", async () => {
+    const terminal = createTerminal();
+    const t = info(terminal);
+    t.detectedAgentId = "claude";
+    settleAtPrompt(terminal, Date.now() - 5_000);
+    const submit = (token: string, owner: string, heldPrompt?: true) =>
+      terminal.submit(
+        "brief",
+        token,
+        undefined,
+        { kind: "settled-prompt-exact", ...(heldPrompt ? { heldPrompt } : {}) },
+        undefined,
+        undefined,
+        undefined,
+        owner
+      );
+
+    submit("tok-1", "principal-a", true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(terminal.getSubmission("tok-1")).toMatchObject({ phase: "pty_written" });
+    expect(t.lastOwnedPromptInput?.owner).toBe("principal-a");
+    expect(t.unheldPromptInput).toBeUndefined();
+
+    settleAtPrompt(terminal, Date.now());
+    vi.setSystemTime(Date.now() + 10);
+    submit("tok-2", "principal-b");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(t.unheldPromptInput?.lastOwnedPromptInput?.owner).toBe("principal-b");
+    expect(t.unheldPromptInput?.lastForeignPromptInputAt).toBeUndefined();
+
+    const at = Date.now();
+    terminal.submit("a person's prompt");
+    expect(t.unheldPromptInput?.lastForeignPromptInputAt).toBe(at);
   });
 
   it("still holds a strict submission after an assistant's own keys (#16094)", async () => {

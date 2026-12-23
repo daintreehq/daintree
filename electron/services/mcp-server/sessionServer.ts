@@ -40,6 +40,7 @@ import {
   QUEUED_SEND_TTL_MAX_SECONDS,
   QUEUED_SEND_TTL_MIN_SECONDS,
   TERMINAL_CANCEL_QUEUED_SEND_TOOL,
+  holdsWhenBusy,
 } from "../../../shared/types/queuedSend.js";
 import type { McpDispatchAuthorization } from "../../../shared/types/ipc/mcpServer.js";
 import type { DispatchEnvelope } from "./shared.js";
@@ -583,17 +584,17 @@ function isHeldReceipt(result: unknown): boolean {
  */
 function readQueueTtlSeconds(args: Record<string, unknown>): number {
   const { whenBusy, queueTtlSeconds: ttl } = args;
-  if (whenBusy !== undefined && whenBusy !== "refuse" && whenBusy !== "queue") {
+  if (whenBusy !== undefined && whenBusy !== "refuse" && !holdsWhenBusy(whenBusy)) {
     throw new AssistantTargetError(
       "VALIDATION_ERROR",
-      "`whenBusy` is `refuse` or `queue`. Nothing was sent."
+      "`whenBusy` is `refuse`, `queue` or `queue-append`. Nothing was sent."
     );
   }
   if (ttl === undefined) return QUEUED_SEND_TTL_DEFAULT_SECONDS;
-  if (whenBusy !== "queue") {
+  if (!holdsWhenBusy(whenBusy)) {
     throw new AssistantTargetError(
       "VALIDATION_ERROR",
-      '`queueTtlSeconds` goes only with `whenBusy: "queue"`. Nothing was sent.'
+      '`queueTtlSeconds` goes only with `whenBusy: "queue"` or `"queue-append"`. Nothing was sent.'
     );
   }
   if (
@@ -608,6 +609,11 @@ function readQueueTtlSeconds(args: Record<string, unknown>): number {
     );
   }
   return ttl;
+}
+
+/** How a send that may be held waits, and whether it joins what its sender already holds (#18554). */
+function heldQueue(ttlSeconds: number, whenBusy: unknown): { ttlSeconds: number; append?: true } {
+  return { ttlSeconds, ...(whenBusy === "queue-append" ? { append: true as const } : {}) };
 }
 
 /**
@@ -1212,17 +1218,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           signal: extra.signal,
           reauthorize: () => (peer ? null : assistantWriteRefusal(driveProjectId)),
           ...(replyBy !== undefined ? { replyBy } : {}),
-          ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
+          ...(ttlSeconds !== undefined && holdsWhenBusy(record.whenBusy) && peer
             ? {
                 // No notice: it would quote the peer's screen. A peer changes
                 // no project, so no drive rule holds it; the control still
                 // drops it once either session is gone.
-                whenBusy: { queue: { ttlSeconds }, authorize: () => null },
+                whenBusy: { queue: heldQueue(ttlSeconds, record.whenBusy), authorize: () => null },
               }
-            : ttlSeconds !== undefined && record.whenBusy === "queue"
+            : ttlSeconds !== undefined && holdsWhenBusy(record.whenBusy)
               ? {
                   whenBusy: {
-                    queue: { ttlSeconds },
+                    queue: heldQueue(ttlSeconds, record.whenBusy),
                     // The notice armed for this call follows the held send.
                     takeNotice: () => {
                       const notice = pendingNotify;
@@ -1314,10 +1320,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           command,
           handback: callArgs.handback === true,
           machineName: deps.relay?.shellName ?? "another machine",
-          ...(callArgs.whenBusy === "queue"
+          ...(holdsWhenBusy(callArgs.whenBusy)
             ? {
                 whenBusy: {
-                  queue: { ttlSeconds },
+                  queue: heldQueue(ttlSeconds, callArgs.whenBusy),
                   // The notice armed for this call now follows the held
                   // prompt: completed once it is written, cancelled if it
                   // never is.
@@ -1813,13 +1819,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           "This host can't read the terminal for `whenBusy` right now. Nothing was sent."
         );
       }
-      const queueing = callArgs.whenBusy === "queue";
+      const queueing = holdsWhenBusy(callArgs.whenBusy);
       // A held send is read back and withdrawn under this session's principal;
       // an api-key client has none to answer for it.
       if (queueing && workerSteerQueue === undefined) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          '`whenBusy: "queue"` needs a connection that can read back and withdraw a held message, and this one can\'t. Nothing was sent. Send with `whenBusy: "refuse"`, or without `whenBusy`.'
+          '`whenBusy` holds a message only for a connection that can read it back and withdraw it, and this one can\'t. Nothing was sent. Send with `whenBusy: "refuse"`, or without `whenBusy`.'
         );
       }
       // Checked by identity, so a release and re-creation, or a take-back and
@@ -1855,7 +1861,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       const whenBusy: OwnedWhenBusy = queueing
         ? {
             kind: "queue",
-            ttlSeconds,
+            ...heldQueue(ttlSeconds, callArgs.whenBusy),
             // The notice armed for this call follows the held send.
             takeNotice: () => {
               const notice = pendingNotify;
@@ -3374,7 +3380,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (
           waitForReply &&
           actionId === "terminal.sendCommandOwned" &&
-          callArgs.whenBusy === "queue"
+          holdsWhenBusy(callArgs.whenBusy)
         ) {
           const message =
             "`waitForReply` can't wait for a message that may be held: pass `notify: true` to hear when it is answered. Nothing was sent.";

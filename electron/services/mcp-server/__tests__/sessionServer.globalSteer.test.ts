@@ -9,7 +9,7 @@ import { createSessionServer, type SessionServerDeps } from "../sessionServer.js
 import { RESOURCE_NOT_OWNED_CODE } from "../shared.js";
 import { GlobalWorkerSteer, type WorkerSteerRecord } from "../../assistants/GlobalWorkerSteer.js";
 import {
-  stampPromptInput,
+  recordPromptInput,
   stampTypedInput,
 } from "../../../../shared/utils/terminalInputProvenance.js";
 import { WorkerSteerQueue } from "../../assistants/WorkerSteerQueue.js";
@@ -654,6 +654,43 @@ describe.each(LANES)(
       expect(pty.submit).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["a worker it steers", WORKER],
+      ["its own worker", MINE],
+    ])("types an append to %s after what it already holds there (#18554)", async (_name, id) => {
+      const { deps, pty, records, wakes } = harness({ shellName, global: true });
+      records.set(id, working());
+      const server = await serve(deps);
+      const hold = async (command: string, whenBusy: string) =>
+        answerOf(
+          await callTool(server, {
+            name: "terminal.sendCommandOwned",
+            arguments: {
+              terminalId: id,
+              command,
+              ...(id === WORKER ? { generation: 4 } : {}),
+              whenBusy,
+            },
+          })
+        ) as { queuedSendToken: string; supersededToken?: string; message: string };
+
+      const first = await hold("Stop the release", "queue");
+      const second = await hold("Then update the notes", "queue-append");
+      expect(second.supersededToken).toBeUndefined();
+      expect(second.message).toContain(first.queuedSendToken);
+
+      const live = wakes.filter((wake) => wake.beforeType());
+      expect(live).toHaveLength(1);
+      expect(live[0]!.steer?.promptAsWritten).toBe("Stop the release\n\nThen update the notes");
+
+      // Behind a line already going out, a plain `queue` twice still replaces.
+      const third = await hold("Third", "queue");
+      const fourth = await hold("Fourth", "queue");
+      expect(fourth.supersededToken).toBe(third.queuedSendToken);
+      expect(fourth.message).toContain("queue-append");
+      expect(pty.submit).not.toHaveBeenCalled();
+    });
+
     it("outlives the MCP session that queued it, still held to the drive rule", async () => {
       const { deps, store, records, wakes, refuseWrite } = harness({ shellName, global: true });
       records.set(WORKER, working());
@@ -704,7 +741,7 @@ describe.each(LANES)(
       expect(wakes[0]!.recheck(approved)).toEqual({ kind: "held", reason: "approval" });
 
       const prompted = atItsPrompt();
-      stampPromptInput(prompted, 6_000);
+      recordPromptInput(prompted, 6_000);
       expect(wakes[0]!.recheck(prompted)).toEqual({ kind: "unavailable", reason: "typed" });
     });
 
@@ -814,7 +851,7 @@ describe.each(LANES)(
         [{ whenBusy: "queue", waitForReply: true }, /waitForReply/],
         [{ queueTtlSeconds: 600 }, /goes only with/],
         [{ whenBusy: "queue", queueTtlSeconds: 5 }, /from 60 to 3600/],
-        [{ whenBusy: "later" }, /`refuse` or `queue`/],
+        [{ whenBusy: "later" }, /`refuse`, `queue` or `queue-append`/],
       ] as const) {
         const result = await callTool(server, {
           name: "terminal.sendCommandOwned",

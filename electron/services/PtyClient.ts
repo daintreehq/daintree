@@ -53,6 +53,7 @@
  * - Multiple services need to interact (composition root in main.ts)
  */
 
+import type { PromptInputProvenance } from "../../shared/utils/terminalInputProvenance.js";
 import type { MessagePortMain } from "electron";
 import { EventEmitter } from "events";
 import os from "os";
@@ -212,6 +213,8 @@ interface TerminalInfoResponse {
   lastOwnedPromptInput?: OwnedTypedInput;
   /** The last of that input anyone but `lastOwnedPromptInput`'s owner wrote. */
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
   lastOutputTime?: number;
   /** A submission is queued or still being written; absent from older hosts. */
   hasPendingSubmission?: boolean;

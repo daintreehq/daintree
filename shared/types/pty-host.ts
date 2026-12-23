@@ -7,6 +7,7 @@
  * All types are serializable (no functions, no circular refs) for IPC transport.
  */
 
+import type { PromptInputProvenance } from "../utils/terminalInputProvenance.js";
 import type { HostLogEvent } from "./host-log.js";
 import type { AgentState, AgentId, ApprovalKind, WaitingReason } from "./agent.js";
 import type {
@@ -1529,6 +1530,8 @@ export interface PtyHostTerminalInfo {
   lastOwnedPromptInput?: OwnedTypedInput;
   /** The last of that input anyone but `lastOwnedPromptInput`'s owner wrote. */
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
   lastOutputTime?: number;
   /** A submission is queued or still being written; absent from older hosts. */
   hasPendingSubmission?: boolean;
@@ -1832,6 +1835,11 @@ export interface ExactPromptGuard {
   acceptWorking?: true;
   /** At a question the agent asked in prose as well as at its prompt. */
   acceptQuestion?: true;
+  /**
+   * The line carries a prompt an assistant had held for this one (#18554), so
+   * writing it leaves out {@link TerminalInfoPayload.unheldPromptInput}.
+   */
+  heldPrompt?: true;
   /**
    * Only while the terminal still reports the Claude Code update observation
    * main read (#17908), by its `observedAt`, and it still names `/restart`: a

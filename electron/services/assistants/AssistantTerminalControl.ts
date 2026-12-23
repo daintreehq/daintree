@@ -50,6 +50,7 @@ import {
   foreignInputMoved,
   foreignTypedInputAt,
   typedSinceSettle,
+  type PromptInputProvenance,
 } from "../../../shared/utils/terminalInputProvenance.js";
 import {
   evaluateWakeGate,
@@ -79,7 +80,12 @@ import type {
   AssistantLaunchResult,
 } from "./assistantLaunch.js";
 import type { WhenBusy } from "./GlobalWorkerSteer.js";
-import { HoldRefusedError, type WorkerSteerQueue } from "./WorkerSteerQueue.js";
+import {
+  describeEarlierHeld,
+  HoldRefusedError,
+  type HeldSendQueue,
+  type WorkerSteerQueue,
+} from "./WorkerSteerQueue.js";
 
 /**
  * An assistant addressing another (#13496), as main established it from the
@@ -138,6 +144,8 @@ export interface AssistantTerminalRecord {
   worktreeId?: string;
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
   /** Its run hasn't yet been seen at its own input row (#18014). */
   promptUnseen?: boolean;
 }
@@ -200,7 +208,7 @@ export interface AssistantTerminalControlDeps {
   /** Ends the session, which kills its PTY. */
   revoke(sessionId: string): Promise<void>;
   /** Where a send for a mid-turn assistant is held (#16620); absent or null, none is. */
-  queue?: () => Pick<WorkerSteerQueue, "hold"> | null;
+  queue?: () => HeldSendQueue | null;
   /**
    * The global assistant session that coordinates (#18143): the one a
    * project's assistant reaches, and which side each global session is on
@@ -994,7 +1002,14 @@ export class AssistantTerminalControl {
       ({ record, verdict } = await this.readForSend(target));
     }
     // Only a turn still running is waited out; every other refusal stands.
-    if (verdict.kind === "hold" && verdict.reason === "working" && request.whenBusy) {
+    // An append to what is still held joins it, never jumping ahead (#18554).
+    if (
+      request.whenBusy &&
+      ((verdict.kind === "hold" && verdict.reason === "working") ||
+        (verdict.kind === "ready" &&
+          request.whenBusy.queue.append === true &&
+          this.deps.queue?.()?.holds(inputOwnerOf(caller), target.terminalId) === true))
+    ) {
       return this.hold(caller, target, record, request, request.whenBusy);
     }
     if (verdict.kind !== "ready") {
@@ -1206,18 +1221,14 @@ export class AssistantTerminalControl {
           ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
           // Detection can hand the PTY to another agent without a respawn (#18172).
           ...(record.detectedAgentId !== undefined ? { agentId: record.detectedAgentId } : {}),
-          ...(record.lastOwnedPromptInput !== undefined
-            ? { lastOwnedPromptInput: record.lastOwnedPromptInput }
-            : {}),
-          ...(record.lastForeignPromptInputAt !== undefined
-            ? { lastForeignPromptInputAt: record.lastForeignPromptInputAt }
-            : {}),
+          ...record.unheldPromptInput,
         },
         text,
         promptAsWritten: request.command,
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
         waitingOn,
+        ...(whenBusy.queue.append === true ? { append: true } : {}),
         // Still the session the caller named, and still one it reaches.
         authorize: () => {
           if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
@@ -1242,9 +1253,6 @@ export class AssistantTerminalControl {
       if (!(error instanceof HoldRefusedError)) throw error;
       busy(`${state}. ${error.message} Nothing was sent.`);
     }
-    const superseded = held!.supersededToken
-      ? ` It replaces your earlier held message ${held!.supersededToken}, which won't be sent.`
-      : "";
     return {
       sent: false,
       queued: true,
@@ -1252,8 +1260,8 @@ export class AssistantTerminalControl {
       command: request.command.slice(0, MAX_ECHOED_COMMAND_CHARS),
       queuedSendToken: held!.queuedSendToken,
       expiresAt: held!.expiresAt,
-      ...(held!.supersededToken ? { supersededToken: held!.supersededToken } : {}),
-      message: `Held, not sent: it is typed the next time the assistant waits at its own prompt with nothing typed there${forTools ? " and its Daintree tools connected" : ""}, and dropped if anyone else puts a prompt or a draft there, the run changes, or it expires first.${superseded} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
+      ...(held!.supersededTokens ? { supersededToken: held!.supersededTokens.at(-1) } : {}),
+      message: `Held, not sent: it is typed the next time the assistant waits at its own prompt with nothing typed there${forTools ? " and its Daintree tools connected" : ""}, and dropped if anyone else puts a prompt or a draft there, the run changes, or it expires first.${describeEarlierHeld(held!)} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
     };
   }
 

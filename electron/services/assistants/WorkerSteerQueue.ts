@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
+  QUEUED_SEND_APPEND_MAX_BYTES,
+  QUEUED_SEND_APPEND_MAX_PARTS,
   QUEUED_SEND_TTL_MAX_SECONDS,
   QUEUED_SEND_TTL_MIN_SECONDS,
   type QueuedSendDropReason,
   type QueuedSendRecord,
 } from "../../../shared/types/queuedSend.js";
+import {
+  appendHandbackInstruction,
+  withoutHandbackInstruction,
+} from "../../../shared/utils/handback.js";
 import {
   foreignPromptInputAt,
   foreignPromptInputMoved,
@@ -21,7 +27,11 @@ import type {
   PendingNotify,
 } from "../mcp-server/terminalNotify.js";
 
-/** The run a held prompt is for, as the steer read it when it was queued. */
+/**
+ * The run a held prompt is for, as the steer read it when it was queued. Its
+ * prompt input is the record's `unheldPromptInput`: a line this queue wrote
+ * for another sender is no reason to drop this one (#18554).
+ */
 export interface HeldRunIdentity extends PromptInputProvenance {
   agentIncarnation?: number;
   agentSessionId?: string;
@@ -34,7 +44,7 @@ export interface HeldRunIdentity extends PromptInputProvenance {
 }
 
 export interface HoldSteerRequest {
-  /** The steering assistant's ownership principal: one held prompt per principal and worker. */
+  /** The steering assistant's ownership principal: what a principal holds for a worker is typed as one prompt. */
   principal: string;
   projectId: string;
   terminalId: string;
@@ -46,6 +56,11 @@ export interface HoldSteerRequest {
   promptAsWritten: string;
   handbackCode?: string;
   ttlSeconds: number;
+  /**
+   * Join what the principal already holds for the worker (#18554), typed after
+   * it as one prompt, rather than replace it. Held alone when nothing is.
+   */
+  append?: boolean;
   /** What it waits on as it is held, as a status read reports it; `working` when absent. */
   waitingOn?: string;
   /**
@@ -72,7 +87,29 @@ export interface HoldSteerRequest {
 export interface HoldSteerResult {
   queuedSendToken: string;
   expiresAt: number;
-  supersededToken?: string;
+  /** The sender's own held prompts this one replaced, oldest first. */
+  supersededTokens?: readonly string[];
+  /** The sender's own held prompts this one is typed after, oldest first. */
+  appendedToTokens?: readonly string[];
+}
+
+/** Where a send for a busy agent is held. */
+export type HeldSendQueue = Pick<WorkerSteerQueue, "hold" | "holds">;
+
+/** What a held send's answer says of the sender's earlier ones; empty when it had none. */
+export function describeEarlierHeld(held: HoldSteerResult): string {
+  const { supersededTokens: replaced = [], appendedToTokens: joined = [] } = held;
+  if (joined.length > 0) {
+    return ` It joins your earlier held ${messages(joined)}, typed after ${joined.length === 1 ? "it" : "them"} as one prompt.`;
+  }
+  if (replaced.length > 0) {
+    return ` It replaces your earlier held ${messages(replaced)}, which won't be sent; \`whenBusy: "queue-append"\` would have kept ${replaced.length === 1 ? "it" : "them"} and added this.`;
+  }
+  return "";
+}
+
+function messages(tokens: readonly string[]): string {
+  return `message${tokens.length === 1 ? "" : "s"} ${tokens.join(", ")}`;
 }
 
 export interface WorkerSteerQueueDeps {
@@ -106,9 +143,26 @@ interface Entry {
   readonly authorize: HoldSteerRequest["authorize"];
   readonly isWriting: HoldSteerRequest["isWriting"];
   readonly onWritten: HoldSteerRequest["onWritten"];
+  /** Forgotten once it ends: only its record is read from then. */
+  text: string;
+  promptAsWritten: string;
+  readonly handbackCode: string | undefined;
   notice?: PendingNotify;
   /** Taken onto a line: from here only the host's record says what became of it. */
   reserved: boolean;
+}
+
+/** One sender's held prompts for one worker, typed in order as one line. */
+interface Group {
+  readonly key: string;
+  readonly terminalId: string;
+  readonly projectId: string;
+  readonly principal: string;
+  readonly entries: Entry[];
+  /** The one wake that may type it: an earlier one it outgrew no longer can. */
+  wake: LaneWake | undefined;
+  /** When `wake` ends on the line, whatever it still holds. */
+  wakeEndsAt: number;
 }
 
 /** Ended records kept for status reads, oldest forgotten first. */
@@ -128,6 +182,39 @@ function pendingKey(principal: string, terminalId: string): string {
   return `${principal}\u0000${terminalId}`;
 }
 
+function byteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
+}
+
+/**
+ * The line that types `entries`: each as its sender wrote and stamped it, then
+ * one handback instruction for them all, since the agent ends its turn once.
+ */
+function lineOf(entries: readonly Entry[]): NonNullable<LaneWake["steer"]> {
+  const { principal } = entries[0]!;
+  const handbackCode = entries
+    .map((entry) => entry.handbackCode)
+    .filter(Boolean)
+    .at(-1);
+  const text =
+    entries.length === 1
+      ? entries[0]!.text
+      : entries
+          .map(({ text, handbackCode: own }) =>
+            own === undefined ? text : withoutHandbackInstruction(text, own)
+          )
+          .join("\n\n");
+  return {
+    text:
+      entries.length > 1 && handbackCode !== undefined
+        ? appendHandbackInstruction(text, handbackCode, "run")
+        : text,
+    promptAsWritten: entries.map((entry) => entry.promptAsWritten).join("\n\n"),
+    ...(handbackCode !== undefined ? { handbackCode } : {}),
+    principal,
+  };
+}
+
 /**
  * Prompts the global Assistant asked to deliver the next time a busy worker
  * waits at its own prompt (#16187). Each rides the worker's own notice line
@@ -135,12 +222,14 @@ function pendingKey(principal: string, terminalId: string): string {
  * right before it is typed exactly as an immediate steer is: the same run,
  * nothing typed since the settle, at its own prompt and not at a question,
  * and still allowed there. Someone else's prompt-capable input since it was
- * held drops it rather than holding it. Kept in memory only; nothing here
- * outlives the app.
+ * held drops it rather than holding it, unless that was another held prompt:
+ * one sender's never costs another theirs, and each takes a turn of its own
+ * (#18554). A sender's own newer prompt replaces its older one unless it asks
+ * to join it. Kept in memory only; nothing here outlives the app.
  */
 export class WorkerSteerQueue {
   private readonly entries = new Map<string, Entry>();
-  private readonly pending = new Map<string, string>();
+  private readonly pending = new Map<string, Group>();
   private readonly ended: string[] = [];
   private readonly fenced = new Set<string>();
   private disposed = false;
@@ -157,6 +246,9 @@ export class WorkerSteerQueue {
     const expiresAt = now + clampTtlSeconds(request.ttlSeconds) * 1_000;
     const entry: Entry = {
       token,
+      text: request.text,
+      promptAsWritten: request.promptAsWritten,
+      handbackCode: request.handbackCode,
       terminalId: request.terminalId,
       record: {
         status: "queued",
@@ -175,30 +267,33 @@ export class WorkerSteerQueue {
       reserved: false,
     };
     this.entries.set(token, entry);
-    const wake: LaneWake = {
-      id: token,
-      kind: "steer",
-      steer: {
-        text: request.text,
-        promptAsWritten: request.promptAsWritten,
-        ...(request.handbackCode !== undefined ? { handbackCode: request.handbackCode } : {}),
-        principal: request.principal,
-      },
-      maxPendingMs: expiresAt - now,
-      recheck: (info) => this.recheck(entry, info),
-      beforeType: () => this.beforeType(entry),
-      report: (outcome, evidence) => this.report(entry, outcome, evidence),
-    };
-    let queueError: unknown;
-    try {
-      this.deps.enqueueWake(this.deps.paneFor(request.terminalId), request.projectId, wake);
-    } catch (err) {
-      queueError = err;
-    }
-    // The engine answers some refusals synchronously, through `report`.
-    if (queueError !== undefined || entry.record.status !== "queued") {
+    const key = pendingKey(request.principal, request.terminalId);
+    const previous = this.pending.get(key);
+    if (previous !== undefined) this.endOvertaken(previous, request.run);
+    const earlier = previous === undefined ? [] : this.waitingIn(previous);
+    const joins = request.append === true && earlier.length > 0;
+    const group: Group = joins
+      ? previous!
+      : {
+          key,
+          terminalId: request.terminalId,
+          projectId: request.projectId,
+          principal: request.principal,
+          entries: [],
+          wake: undefined,
+          wakeEndsAt: 0,
+        };
+    if (joins) this.requireRoom(earlier, entry);
+    group.entries.push(entry);
+    // Another prompt can outlast the wake it joins, which then gives way to one that lasts.
+    const taken =
+      group.wakeEndsAt >= expiresAt
+        ? this.recheck(group).kind !== "unavailable"
+        : this.offer(group, token, expiresAt);
+    if (!taken || entry.record.status !== "queued") {
       // Ended before it is forgotten, so a wake the engine kept anyway never types it.
       this.end(entry, "dropped", { reason: "stopped" });
+      group.entries.splice(group.entries.indexOf(entry), 1);
       const reason = entry.record.reason;
       this.entries.delete(token);
       throw new HoldRefusedError(
@@ -208,18 +303,24 @@ export class WorkerSteerQueue {
       );
     }
     entry.notice = request.takeNotice?.();
-    const key = pendingKey(request.principal, request.terminalId);
-    const previousToken = this.pending.get(key);
-    this.pending.set(key, token);
-    const previous = previousToken === undefined ? undefined : this.entries.get(previousToken);
-    let supersededToken: string | undefined;
-    if (previous !== undefined && previous.record.status === "queued") {
-      supersededToken = previous.token;
-      // Already on a line, it is no longer this one's to replace.
-      if (!previous.reserved) this.end(previous, "superseded", { supersededBy: token });
-      else supersededToken = undefined;
+    const answer = { queuedSendToken: token, expiresAt };
+    if (joins) {
+      const joined = earlier.filter((held) => held.record.status === "queued");
+      return joined.length > 0
+        ? { ...answer, appendedToTokens: joined.map((held) => held.token) }
+        : answer;
     }
-    return { queuedSendToken: token, expiresAt, ...(supersededToken ? { supersededToken } : {}) };
+    this.pending.set(key, group);
+    for (const held of earlier) this.end(held, "superseded", { supersededBy: token });
+    return earlier.length > 0
+      ? { ...answer, supersededTokens: earlier.map((held) => held.token) }
+      : answer;
+  }
+
+  /** Whether `principal` holds a prompt for the worker that hasn't gone to its line. */
+  holds(principal: string, terminalId: string): boolean {
+    const group = this.pending.get(pendingKey(principal, terminalId));
+    return group !== undefined && this.waitingIn(group).length > 0;
   }
 
   /** What became of `token`, for the principal that queued it; null when this host holds no record. */
@@ -280,7 +381,89 @@ export class WorkerSteerQueue {
     }
   }
 
-  private recheck(entry: Entry, info?: NotifyTerminalInfo): LaneWakeCheck {
+  /** What of `group` still waits: not ended, and not already on a line. */
+  private waitingIn(group: Group): Entry[] {
+    for (const entry of [...group.entries]) this.expireIfDue(entry);
+    return group.entries.filter((entry) => entry.record.status === "queued" && !entry.reserved);
+  }
+
+  /** End what the reading behind a newer send already shows won't be typed, so its answer never counts on it. */
+  private endOvertaken(group: Group, run: HeldRunIdentity): void {
+    for (const entry of this.waitingIn(group)) {
+      if (entry.run.agentIncarnation !== run.agentIncarnation) {
+        this.end(entry, "dropped", { reason: "restarted" });
+      } else if (foreignPromptInputMoved(run, entry.principal, entry.promptBaseline)) {
+        this.end(entry, "dropped", { reason: "typed" });
+      }
+    }
+  }
+
+  private requireRoom(earlier: readonly Entry[], entry: Entry): void {
+    const full =
+      earlier.length >= QUEUED_SEND_APPEND_MAX_PARTS
+        ? `you already hold ${earlier.length} for this agent, the most one prompt joins`
+        : byteLength(lineOf([...earlier, entry]).text) > QUEUED_SEND_APPEND_MAX_BYTES
+          ? `joined to what you already hold it would pass ${QUEUED_SEND_APPEND_MAX_BYTES / 1024} KB`
+          : null;
+    if (full === null) return;
+    this.entries.delete(entry.token);
+    throw new HoldRefusedError(
+      `${full}, and what is held stays (${earlier.map((held) => held.token).join(", ")})`
+    );
+  }
+
+  /**
+   * Put `group` on the worker's notice line, in place of any wake it had, for
+   * as long as `until`. False leaves it with the one it had.
+   */
+  private offer(group: Group, id: string, until: number): boolean {
+    const previous = { wake: group.wake, wakeEndsAt: group.wakeEndsAt };
+    let admitting = true;
+    let refused = false;
+    const current = (): boolean => group.wake === wake;
+    const wake: LaneWake = {
+      id,
+      kind: "steer",
+      steer: lineOf(group.entries.filter((entry) => entry.record.status === "queued")),
+      maxPendingMs: until - this.now(),
+      recheck: (info) =>
+        current() ? this.recheck(group, info) : { kind: "unavailable", reason: "superseded" },
+      beforeType: () => current() && this.beforeType(group, wake),
+      report: (outcome, evidence) => {
+        if (!current()) return;
+        // The engine answers some refusals synchronously, through `report`.
+        if (admitting && outcome.kind !== "held") refused = true;
+        else this.report(group, outcome, evidence);
+      },
+    };
+    group.wake = wake;
+    group.wakeEndsAt = until;
+    try {
+      this.deps.enqueueWake(this.deps.paneFor(group.terminalId), group.projectId, wake);
+    } catch {
+      refused = true;
+    }
+    admitting = false;
+    if (refused) Object.assign(group, previous);
+    return !refused;
+  }
+
+  /** Each prompt answers for itself, so one that can't go leaves the rest waiting. */
+  private recheck(group: Group, info?: NotifyTerminalInfo): LaneWakeCheck {
+    let verdict: LaneWakeCheck = {
+      kind: "unavailable",
+      reason: group.entries.at(-1)?.record.status ?? "stopped",
+    };
+    for (const entry of [...group.entries]) {
+      if (entry.record.status !== "queued") continue;
+      const check = this.recheckEntry(entry, info);
+      if (verdict.kind === "held" || (verdict.kind === "ready" && check.kind !== "held")) continue;
+      verdict = check;
+    }
+    return verdict;
+  }
+
+  private recheckEntry(entry: Entry, info?: NotifyTerminalInfo): LaneWakeCheck {
     const { terminalId } = entry;
     if (entry.record.status !== "queued")
       return { kind: "unavailable", reason: entry.record.status };
@@ -314,7 +497,11 @@ export class WorkerSteerQueue {
     // Keys pressed at an approval dialog are no prompt and let it be;
     // anything the agent could have taken as one means the moment it was
     // queued for has passed.
-    if (foreignPromptInputMoved(info, entry.principal, entry.promptBaseline)) return drop("typed");
+    if (
+      foreignPromptInputMoved(info.unheldPromptInput ?? {}, entry.principal, entry.promptBaseline)
+    ) {
+      return drop("typed");
+    }
     if (entry.isWriting()) return this.waiting(entry, "writing");
     // Its own prompt only: an Assistant that never saw a question must not answer it.
     const verdict = evaluateWakeGate(info, EXACT_PROMPT_GATE);
@@ -327,50 +514,58 @@ export class WorkerSteerQueue {
     return { kind: "held", reason };
   }
 
-  private beforeType(entry: Entry): boolean {
-    if (entry.record.status !== "queued") return false;
-    let refusal: { code: string; message: string } | null;
-    try {
-      refusal = entry.authorize();
-    } catch {
-      refusal = { code: "EXECUTION_ERROR", message: "unreadable" };
+  private beforeType(group: Group, wake: LaneWake): boolean {
+    for (const entry of [...group.entries]) {
+      if (entry.record.status !== "queued") continue;
+      let refusal: { code: string; message: string } | null;
+      try {
+        refusal = entry.authorize();
+      } catch {
+        refusal = { code: "EXECUTION_ERROR", message: "unreadable" };
+      }
+      if (refusal !== null) this.end(entry, "dropped", { reason: "not-allowed" });
     }
-    if (refusal !== null) {
-      this.end(entry, "dropped", { reason: "not-allowed" });
-      return false;
+    const going = group.entries.filter((entry) => entry.record.status === "queued");
+    if (going.length === 0) return false;
+    for (const entry of going) {
+      entry.reserved = true;
+      delete entry.record.waitingOn;
     }
-    entry.reserved = true;
-    delete entry.record.waitingOn;
+    wake.steer = lineOf(going);
     return true;
   }
 
-  private report(entry: Entry, outcome: LaneWakeOutcome, evidence?: LaneWakeEvidence): void {
+  private report(group: Group, outcome: LaneWakeOutcome, evidence?: LaneWakeEvidence): void {
+    const entries = group.entries.filter((entry) => entry.record.status === "queued");
     if (outcome.kind === "held") {
-      if (entry.record.status === "queued") entry.record.waitingOn = outcome.reason;
+      for (const entry of entries) entry.record.waitingOn = outcome.reason;
       return;
     }
-    if (outcome.kind === "delivered" && entry.reserved) {
-      const submissionToken = evidence?.submissionToken;
-      if (evidence?.phase !== "pty_written" || submissionToken === undefined) {
-        this.end(entry, "unconfirmed");
-        return;
+    const reserved = entries.some((entry) => entry.reserved);
+    const submissionToken =
+      evidence?.phase === "pty_written" ? evidence.submissionToken : undefined;
+    if (outcome.kind === "delivered" && reserved && submissionToken !== undefined) {
+      const notices: PendingNotify[] = [];
+      for (const entry of entries) {
+        if (entry.notice !== undefined) notices.push(entry.notice);
+        entry.notice = undefined;
+        this.end(entry, "delivered", { submissionToken });
       }
-      const notice = entry.notice;
-      entry.notice = undefined;
-      this.end(entry, "delivered", { submissionToken });
-      if (notice !== undefined) notice.complete({ submissionToken });
-      else this.safely(entry.onWritten);
+      // The pane keeps one notice per worker, so all but the last to ask are already moot.
+      for (const notice of notices) notice.complete({ submissionToken });
+      if (notices.length === 0) this.safely(entries.at(-1)?.onWritten);
       return;
     }
-    if (entry.record.status !== "queued") return;
-    if (outcome.kind === "ambiguous" || entry.reserved) {
-      this.end(entry, "unconfirmed");
-      return;
+    for (const entry of entries) {
+      if (reserved || outcome.kind === "ambiguous") {
+        this.end(entry, "unconfirmed");
+        continue;
+      }
+      this.end(entry, "dropped", {
+        reason:
+          outcome.kind === "unavailable" && outcome.reason === "expired" ? "expired" : "stopped",
+      });
     }
-    this.end(entry, "dropped", {
-      reason:
-        outcome.kind === "unavailable" && outcome.reason === "expired" ? "expired" : "stopped",
-    });
   }
 
   private expireIfDue(entry: Entry): void {
@@ -391,8 +586,16 @@ export class WorkerSteerQueue {
     if (entry.record.status !== "queued") return;
     Object.assign(entry.record, fields, { status, endedAt: this.now() });
     delete entry.record.waitingOn;
+    entry.text = "";
+    entry.promptAsWritten = "";
     const key = pendingKey(entry.principal, entry.terminalId);
-    if (this.pending.get(key) === entry.token) this.pending.delete(key);
+    const group = this.pending.get(key);
+    if (
+      group?.entries.includes(entry) &&
+      group.entries.every((held) => held.record.status !== "queued")
+    ) {
+      this.pending.delete(key);
+    }
     // The notice follows the line, so one with no line written has nothing to follow.
     if (status !== "delivered") {
       const notice = entry.notice;

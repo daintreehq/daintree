@@ -26,7 +26,10 @@ import {
   type TerminalNotifyWhenIdleResult,
 } from "../../../shared/types/terminalNotify.js";
 import { readTailSnapshot } from "../../../shared/utils/artifactParser.js";
-import { COMPOSER_PROMPT_OWNER } from "../../../shared/utils/terminalInputProvenance.js";
+import {
+  COMPOSER_PROMPT_OWNER,
+  type PromptInputProvenance,
+} from "../../../shared/utils/terminalInputProvenance.js";
 import { evaluateWakeGate, wakeGateOptionsFor } from "../../../shared/utils/terminalWakeGate.js";
 import { createLogger } from "../../utils/logger.js";
 import {
@@ -181,6 +184,8 @@ export interface NotifyTerminalInfo {
   /** Input it could have taken as a prompt, and whose (#16187): a held prompt drops on someone else's. */
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
 }
 
 export interface TerminalNotifyPtyClient {
@@ -559,6 +564,13 @@ interface Notice {
    * the events left over, in order.
    */
   replayOf?: Notice;
+  /** Its call was answered or dropped: `complete` or `cancel` has run. */
+  settled?: true;
+  /**
+   * The notice for the same target this one replaced while that one's prompt
+   * was still held (#18554): it comes back if this one's never goes out.
+   */
+  displaced?: Notice;
   /** The latest marker seen for this notice's prompt. */
   handback?: TerminalHandback;
   /** Its code, when the observation named it. */
@@ -815,6 +827,7 @@ export class TerminalNotifyService {
     const replyLines = options.replyLines;
     const { owner, notice } = await this.admit(pane, targetId, (owner) => {
       this.dropUndelivered(owner, targetId);
+      const displaced = unsettledSend(owner.notices.get(targetId));
       const notice = this.addNotice(
         owner,
         targetId,
@@ -823,17 +836,19 @@ export class TerminalNotifyService {
         replyLines,
         relayTagOf(pane)
       );
+      if (displaced !== undefined) notice.displaced = displaced;
       if (options.hold !== undefined && options.hold.settled !== true) notice.heldBy = options.hold;
       if (options.handback === true) notice.handbackRequested = true;
       this.publish(owner);
       return { owner, notice };
     });
-    let settled = false;
     return {
       complete: (result) => {
-        if (settled) return;
-        settled = true;
-        if (!this.isCurrent(owner, notice)) return;
+        if (notice.settled) return;
+        notice.settled = true;
+        const current = this.isCurrent(owner, notice);
+        notice.displaced = undefined;
+        if (!current) return;
         const token = readString(result, "submissionToken");
         // With no token there is no record of the prompt being written, and
         // counting from now could report the end of the previous task.
@@ -847,9 +862,14 @@ export class TerminalNotifyService {
         });
       },
       cancel: () => {
-        if (settled) return;
-        settled = true;
-        if (this.isCurrent(owner, notice)) this.removeNotice(owner, notice);
+        if (notice.settled) return;
+        notice.settled = true;
+        const displaced = unsettledSend(notice.displaced);
+        notice.displaced = displaced;
+        if (this.isCurrent(owner, notice)) {
+          this.removeNotice(owner, notice);
+          if (displaced !== undefined) this.restoreNotice(owner, displaced);
+        }
         this.maybeDispose(owner);
       },
     };
@@ -1295,6 +1315,8 @@ export class TerminalNotifyService {
     if (owner === undefined || owner.disposed || owner.relay === undefined) return calls;
     for (const notice of owner.notices.values()) {
       if (notice.relay !== undefined) calls.add(notice.relay.callId);
+      const displaced = unsettledSend(notice.displaced)?.relay;
+      if (displaced !== undefined) calls.add(displaced.callId);
     }
     for (const entry of owner.fired) {
       if (entry.relay !== undefined) calls.add(entry.relay.callId);
@@ -1704,6 +1726,12 @@ export class TerminalNotifyService {
       handbackSeen: false,
       ...(relay !== undefined ? { relay } : {}),
     };
+    this.restoreNotice(owner, notice);
+    return notice;
+  }
+
+  private restoreNotice(owner: PaneOwner, notice: Notice): void {
+    const { targetId } = notice;
     owner.notices.set(targetId, notice);
     let watchers = this.watchersByTarget.get(targetId);
     if (watchers === undefined) {
@@ -1711,7 +1739,6 @@ export class TerminalNotifyService {
       this.watchersByTarget.set(targetId, watchers);
     }
     watchers.add(owner);
-    return notice;
   }
 
   /**
@@ -2809,6 +2836,7 @@ export class TerminalNotifyService {
               ? {}
               : { acceptWorking: true as const }),
             ...(decisionsOnly ? { acceptQuestion: true as const } : {}),
+            ...(steerOnLine ? { heldPrompt: true as const } : {}),
           }
         : "settled-prompt-notice";
     // The host re-checks the gate when the line reaches the lane, and drops
@@ -3228,6 +3256,13 @@ function clearSettling(notice: Notice): void {
 function handbackMatches(notice: Notice, handback: TerminalHandback): boolean {
   if (notice.source === "when-idle") return true;
   return handback.submissionToken === notice.submissionToken;
+}
+
+/** `notice`, or the nearest it displaced, whose prompt is still on its way out. */
+function unsettledSend(notice: Notice | undefined): Notice | undefined {
+  let candidate = notice;
+  while (candidate?.settled) candidate = candidate.displaced;
+  return candidate?.source === "send" ? candidate : undefined;
 }
 
 /** A notice reporting `terminalId` waiting, entered at or after `since`. */

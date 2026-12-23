@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKER_STEER_REFUSALS } from "../../../../shared/types/assistantControl.js";
 import {
-  stampPromptInput,
+  recordPromptInput,
   stampTypedInput,
 } from "../../../../shared/utils/terminalInputProvenance.js";
 import { AssistantTargetError } from "../AssistantTerminalControl.js";
@@ -56,6 +56,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
   let held: HoldSteerRequest[];
   /** Whose prompt each submit was filed as, in order. */
   let owners: string[];
+  let holdsNow: boolean;
   let holdAnswer: ((request: HoldSteerRequest) => HoldSteerResult) | null;
 
   const atPrompt = (extra: Partial<WorkerSteerRecord> = {}): WorkerSteerRecord => ({
@@ -108,6 +109,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
     held = [];
     owners = [];
     holdAnswer = null;
+    holdsNow = false;
     const deps: GlobalWorkerSteerDeps = {
       getTerminalProjectId: () => fake.projectId,
       getLiveGeneration: () => fake.generation,
@@ -137,6 +139,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
         holdAnswer === null
           ? null
           : {
+              holds: () => holdsNow,
               hold: (request) => {
                 held.push(request);
                 return holdAnswer!(request);
@@ -291,7 +294,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
 
     it("carries the run's prompt-capable input as the baseline someone else's must move past", async () => {
       fake.record = working();
-      stampPromptInput(fake.record, 1_500);
+      recordPromptInput(fake.record, 1_500);
 
       await queueSend();
 
@@ -299,12 +302,43 @@ describe("GlobalWorkerSteer (#14551)", () => {
     });
 
     it("names the held prompt it replaced", async () => {
-      holdAnswer = () => ({ queuedSendToken: "q-2", expiresAt: 901_000, supersededToken: "q-1" });
+      holdAnswer = () => ({
+        queuedSendToken: "q-2",
+        expiresAt: 901_000,
+        supersededTokens: ["q-1"],
+      });
 
       const receipt = await queueSend();
 
       expect(receipt).toMatchObject({ queuedSendToken: "q-2", supersededToken: "q-1" });
       expect(receipt.message).toContain("q-1");
+    });
+
+    it("asks for an append only when told to, and joins what is held even at the prompt (#18554)", async () => {
+      const append = { queue: { ttlSeconds: 600, append: true as const } };
+      await queueSend();
+      await steer.prompt(heldTarget(), {
+        command: "and this",
+        handback: false,
+        machineName: "studio-01",
+        whenBusy: append,
+      });
+      expect(held.map((request) => request.append)).toEqual([undefined, true]);
+
+      fake.record = atPrompt();
+      const atItsPrompt = () =>
+        steer.prompt(heldTarget(), {
+          command: "and this",
+          handback: false,
+          machineName: "studio-01",
+          whenBusy: append,
+        });
+      holdsNow = true;
+      expect(await atItsPrompt()).toMatchObject({ queued: true });
+      expect(submits).toEqual([]);
+      holdsNow = false;
+      expect(await atItsPrompt()).toMatchObject({ sent: true });
+      expect(submits).toHaveLength(1);
     });
 
     it("hands the deferred authority and writer check to the queue, never the session's", async () => {

@@ -134,7 +134,7 @@ import { TerminalProcessLifecycle } from "./TerminalProcessLifecycle.js";
 import { ReplyOwnership } from "./ReplyOwnership.js";
 import { isTerminalAgentLive } from "./agentLiveness.js";
 import { readScheduledRunRef } from "../../../shared/utils/scheduledRunProvenance.js";
-import { stampPromptInput } from "../../../shared/utils/terminalInputProvenance.js";
+import { recordPromptInput } from "../../../shared/utils/terminalInputProvenance.js";
 import type {
   TerminalInputWriter,
   TerminalInputWritten,
@@ -1374,6 +1374,7 @@ export class TerminalProcess {
       lastForeignInputAt: t.lastForeignInputAt,
       lastOwnedPromptInput: t.lastOwnedPromptInput,
       lastForeignPromptInputAt: t.lastForeignPromptInputAt,
+      unheldPromptInput: t.unheldPromptInput,
       lastOutputTime: t.lastOutputTime,
       lastCheckTime: t.lastCheckTime,
       detectedAgentId: t.detectedAgentId,
@@ -1547,9 +1548,10 @@ export class TerminalProcess {
       this.terminalInfo.lastHandback = undefined;
       this.terminalInfo.lastHandbackUnpublished = false;
       // An assistant's prompt, as written (#16187): what another held for
-      // this worker before it is overtaken.
+      // this worker before it is overtaken, unless this one was held too.
       if (promptOwner !== undefined) {
-        stampPromptInput(this.terminalInfo, Date.now(), promptOwner);
+        const held = typeof guard === "object" && guard.heldPrompt === true;
+        recordPromptInput(this.terminalInfo, Date.now(), promptOwner, held);
       }
       onTrackerWritten?.();
       // Only a tokened send can ever be read back, so only one is captured.

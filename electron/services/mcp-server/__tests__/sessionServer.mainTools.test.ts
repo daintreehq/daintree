@@ -1427,6 +1427,21 @@ describe("one assistant addressing another (#13496)", () => {
       expect(deps.dispatchAction).not.toHaveBeenCalled();
     });
 
+    it("forwards an append as one (#18554)", async () => {
+      const { deps, control } = relayed();
+      await callTool(await serve(deps), {
+        name: "terminal.sendCommandOwned",
+        arguments: {
+          terminalId: ASSISTANT_TERMINAL,
+          command: "And the docs",
+          generation: 4,
+          whenBusy: "queue-append",
+          queueTtlSeconds: 120,
+        },
+      });
+      expect(heldBy(control)!.queue).toEqual({ ttlSeconds: 120, append: true });
+    });
+
     it("forwards none without `queue`, or on the unowned send", async () => {
       const owned = relayed();
       await callTool(await serve(owned.deps), {
@@ -1457,9 +1472,10 @@ describe("one assistant addressing another (#13496)", () => {
       const server = await serve(deps);
       for (const [args, pattern] of [
         [{ whenBusy: "queue", waitForReply: true }, /waitForReply/],
+        [{ whenBusy: "queue-append", waitForReply: true }, /waitForReply/],
         [{ queueTtlSeconds: 600 }, /goes only with/],
         [{ whenBusy: "queue", queueTtlSeconds: 5 }, /from 60 to 3600/],
-        [{ whenBusy: "later" }, /`refuse` or `queue`/],
+        [{ whenBusy: "later" }, /`refuse`, `queue` or `queue-append`/],
       ] as const) {
         const result = await callTool(server, {
           name: "terminal.sendCommandOwned",

@@ -121,6 +121,26 @@ export function stampPromptInput(
   record.lastOwnedPromptInput = { owner: inputOwner, at };
 }
 
+/**
+ * A record that keeps prompt-capable input twice: all of it, and all but the
+ * prompts an assistant had held for the agent's next one (#18554). The held
+ * ones are typed one to a turn, so one landing doesn't mean another's moment
+ * has passed, as a person's prompt or an immediate send does.
+ */
+export interface PromptInputRecord extends PromptInputProvenance {
+  unheldPromptInput?: PromptInputProvenance;
+}
+
+export function recordPromptInput(
+  record: PromptInputRecord,
+  at: number,
+  inputOwner?: string,
+  held = false
+): void {
+  stampPromptInput(record, at, inputOwner);
+  if (!held) stampPromptInput((record.unheldPromptInput ??= {}), at, inputOwner);
+}
+
 /** The last prompt-capable input anyone but `owner` wrote. */
 export function foreignPromptInputAt(
   record: PromptInputProvenance,

@@ -46,7 +46,7 @@ import {
 import { markPromptUnseen, restartsRunInPlace } from "./promptUnseen.js";
 import {
   keysReachPrompt,
-  stampPromptInput,
+  recordPromptInput,
   stampTypedInput,
 } from "../../../shared/utils/terminalInputProvenance.js";
 import {
@@ -337,7 +337,7 @@ export class TerminalInputController {
   private stampTyped(at: number, inputOwner?: string): void {
     const terminal = this.host.terminalInfo;
     stampTypedInput(terminal, at, inputOwner);
-    if (keysReachPrompt(terminal)) stampPromptInput(terminal, at, inputOwner);
+    if (keysReachPrompt(terminal)) recordPromptInput(terminal, at, inputOwner);
   }
 
   /**
@@ -621,7 +621,7 @@ export class TerminalInputController {
     // Someone's prompt, by whoever submitted it (#16187). A guarded line is
     // Daintree's own, typed only at a settled prompt, and is nobody's.
     if (ownPrompt && text.trim().length > 0) {
-      stampPromptInput(this.host.terminalInfo, Date.now());
+      recordPromptInput(this.host.terminalInfo, Date.now());
     }
 
     const admit =

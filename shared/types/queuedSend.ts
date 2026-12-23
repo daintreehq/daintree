@@ -14,9 +14,13 @@ export const QUEUED_SEND_TTL_DEFAULT_SECONDS = 30 * 60;
 export const QUEUED_SEND_TTL_MIN_SECONDS = 60;
 export const QUEUED_SEND_TTL_MAX_SECONDS = 60 * 60;
 
+/** The most messages, and bytes of text, that `whenBusy: "queue-append"` joins into one prompt (#18554). */
+export const QUEUED_SEND_APPEND_MAX_PARTS = 8;
+export const QUEUED_SEND_APPEND_MAX_BYTES = 64 * 1024;
+
 /**
  * `queued` still waits; `delivered` was written to the worker's terminal;
- * `superseded` gave way to a newer one for the same worker; `dropped` ended
+ * `superseded` gave way to its sender's newer one for the same worker; `dropped` ended
  * unwritten, for its `reason`; `cancelled` was withdrawn by its sender;
  * `unconfirmed` went to the terminal's lane, but the host never confirmed
  * whether it was written, so it is never sent again.
@@ -80,6 +84,18 @@ export interface QueuedSendReceipt {
   message: string;
 }
 
+/**
+ * What `whenBusy` takes. `queue` replaces what the sender already holds for
+ * the agent, as an update to it; `queue-append` joins it, both typed in order
+ * as one prompt (#18554).
+ */
+export const WHEN_BUSY_VALUES = ["refuse", "queue", "queue-append"] as const;
+
+/** Whether a `whenBusy` value may hold the send rather than write it. */
+export function holdsWhenBusy(whenBusy: unknown): whenBusy is "queue" | "queue-append" {
+  return whenBusy === "queue" || whenBusy === "queue-append";
+}
+
 /** Withdraws a held prompt not yet on its worker's line (#16187). Runs in main. */
 export const TERMINAL_CANCEL_QUEUED_SEND_TOOL = "terminal.cancelQueuedSend";
 
@@ -108,10 +124,10 @@ export const QUEUED_SEND_DROP_REASONS = [
  * mid-turn too (#18172); only an explicit value reads it first.
  */
 export const WhenBusyArgSchema = z
-  .enum(["refuse", "queue"])
+  .enum(WHEN_BUSY_VALUES)
   .optional()
   .describe(
-    "Busy agent: `refuse` sends nothing; `queue` holds it for its next prompt. Omitted: `refuse`, but your own worker takes it mid-turn."
+    "Busy: `queue` holds it for its next prompt, replacing your held one; `queue-append` adds to it. Omitted: `refuse`, but your worker takes it mid-turn."
   );
 
 export const QueueTtlSecondsArgSchema = z
@@ -120,7 +136,7 @@ export const QueueTtlSecondsArgSchema = z
   .min(QUEUED_SEND_TTL_MIN_SECONDS)
   .max(QUEUED_SEND_TTL_MAX_SECONDS)
   .optional()
-  .describe("Seconds held text waits before it is dropped (60-3600, default 1800).");
+  .describe("Seconds held text waits (default 1800).");
 
 export const QueuedSendRecordSchema = z.object({
   status: z

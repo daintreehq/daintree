@@ -1356,6 +1356,34 @@ describe("TerminalNotifyService", () => {
       expect(h.client.submitted).toEqual([]);
     });
 
+    it("gives back the notice a send replaced when that send never goes out (#18554)", async () => {
+      const h = setup();
+      const held = await h.service.prepareSend(PANE, "t-a");
+      const refused = await h.service.prepareSend(PANE, "t-a");
+      const alsoRefused = await h.service.prepareSend(PANE, "t-a");
+      refused.cancel();
+      alsoRefused.cancel();
+
+      h.client.records.set("tok-1", { phase: "pty_written", at: Date.now() });
+      held.complete({ sent: true, submissionToken: "tok-1" });
+      await vi.advanceTimersByTimeAsync(60);
+      h.handbackObserved("t-a", "tok-1", "the held answer");
+      await flushNotice();
+
+      expect(h.client.submitted).toHaveLength(1);
+      expect(h.client.submitted[0].text).toContain("t-a printed its done marker");
+    });
+
+    it("never gives back a notice whose own send ended first", async () => {
+      const h = setup();
+      const replaced = await h.service.prepareSend(PANE, "t-a");
+      const newer = await h.service.prepareSend(PANE, "t-a");
+      replaced.cancel();
+      newer.cancel();
+
+      expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(0);
+    });
+
     it("never holds a notice set up after its wait already ended", async () => {
       const h = setup();
       const hold = createNoticeHold();
@@ -3816,9 +3844,11 @@ describe("held prompts on a worker's line (#16187)", () => {
           agentIncarnation: 3,
           agentSessionId: "session-9",
           agentId: "claude",
+          // Written as a held prompt, so another sender's waits its turn (#18554).
+          heldPrompt: true,
         },
         promptAsWritten: "Rebase onto develop",
-        // Filed as the Assistant's prompt once written, so another's held prompt drops on it.
+        // Filed as the Assistant's prompt once written.
         promptOwner: "principal-assistant",
       },
     ]);

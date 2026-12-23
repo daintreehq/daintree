@@ -57,7 +57,7 @@ export function registerTerminalNotifyActions(
     id: "terminal.cancelQueuedSend",
     title: "Cancel held terminal message",
     description:
-      'Withdraw text held for a busy agent with `whenBusy: "queue"` before it is typed. Text already going in stays; the answer says which.',
+      "Withdraw text a send with `whenBusy` held for a busy agent, before it is typed. Text already going in stays; the answer says which.",
     category: "terminal",
     kind: "command",
     danger: "safe",

@@ -46,6 +46,7 @@ function exactPromptGuardOf(value: unknown): ExactPromptGuard | undefined {
     agentId,
     acceptWorking,
     acceptQuestion,
+    heldPrompt,
     updateObservedAt,
   } = guard;
   if (agentIncarnation !== undefined && !Number.isInteger(agentIncarnation)) return REFUSING_GUARD;
@@ -55,6 +56,7 @@ function exactPromptGuardOf(value: unknown): ExactPromptGuard | undefined {
   }
   if (acceptWorking !== undefined && acceptWorking !== true) return REFUSING_GUARD;
   if (acceptQuestion !== undefined && acceptQuestion !== true) return REFUSING_GUARD;
+  if (heldPrompt !== undefined && heldPrompt !== true) return REFUSING_GUARD;
   if (
     updateObservedAt !== undefined &&
     (typeof updateObservedAt !== "number" || !Number.isFinite(updateObservedAt))
@@ -68,6 +70,7 @@ function exactPromptGuardOf(value: unknown): ExactPromptGuard | undefined {
     ...(agentId !== undefined ? { agentId } : {}),
     ...(acceptWorking === true ? { acceptWorking: true } : {}),
     ...(acceptQuestion === true ? { acceptQuestion: true } : {}),
+    ...(heldPrompt === true ? { heldPrompt: true } : {}),
     ...(updateObservedAt !== undefined ? { updateObservedAt: updateObservedAt as number } : {}),
   };
 }
