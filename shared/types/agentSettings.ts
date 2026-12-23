@@ -1739,7 +1739,8 @@ export function stripConversationSelectorFlags(
         const word = flags[i + offset] ?? "";
         // A rebuilt command quotes a subcommand (`codex 'resume' --last`), but
         // writes every option bare, so a quoted option is a prompt's text.
-        return shapeWordMatches(token, token.startsWith("-") ? word : unquoteShellWord(word));
+        const subcommand = /^\w[\w-]*$/.test(token);
+        return shapeWordMatches(token, subcommand ? unquoteShellWord(word) : word);
       })
     );
     if (shape) {
