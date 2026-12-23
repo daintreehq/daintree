@@ -60,7 +60,7 @@
   },
   "dependencies": {
     "clsx": "^2.1.1",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.3"
   },
   "peerDependencies": {
     "lucide-react": "^1.47.0",
@@ -75,8 +75,8 @@
     }
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
-    "lucide-react": "^1.69.0",
+    "@types/react": "^19.3.4",
+    "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "tsup": "^9.0.0"
   }

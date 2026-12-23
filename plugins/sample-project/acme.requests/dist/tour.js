@@ -1,7 +1,7 @@
-import { jsx, jsxs } from "react/jsx-runtime";
 import { MockLines, MockSpotlight, reveal } from "@daintreehq/tour/kit";
 import { MockApp, MockGrid, MockPane, MockWorktreeCard } from "@daintreehq/tour/mock-app";
 import { useCue } from "@daintreehq/tour/react";
+import { jsx, jsxs } from "react/jsx-runtime";
 /**
 * The welcome tour's scenes, one per chapter in tours/welcome.narration.json.
 * Every beat waits on a cue from the narration, never a timer, so the scene

@@ -131,7 +131,7 @@ export type ResilientWriteResult = "durable" | "quota" | "memory";
  * nothing and would needlessly re-hit broken localStorage).
  */
 interface ResilientStorage {
-  getItem: (name: string) => string | null | Promise<string | null>;
+  getItem: StateStorage["getItem"];
   setItem: (name: string, value: string) => ResilientWriteResult;
   removeItem: (name: string) => void;
   writeBackup: (name: string, value: string) => void;
@@ -175,7 +175,7 @@ function createResilientStorage(baseStorage: StateStorage | undefined): Resilien
         activeStorage === memoryStorage ? "memory" : "localStorage";
       try {
         const value = activeStorage.getItem(name);
-        if (collectPerf && !(value instanceof Promise)) {
+        if (collectPerf && (value === null || typeof value === "string")) {
           markRendererPerformance("persistence_localstorage_get", {
             key: name,
             payloadBytes: estimateStringBytes(value),
@@ -272,7 +272,7 @@ function createResilientStorage(baseStorage: StateStorage | undefined): Resilien
       if (activeStorage === memoryStorage || !baseStorage) return null;
       try {
         const value = baseStorage.getItem(backupKeyFor(name));
-        return value instanceof Promise ? null : value;
+        return typeof value === "string" ? value : null;
       } catch {
         return null;
       }
@@ -345,10 +345,9 @@ function parseBackup<T>(raw: string | null): StorageValue<T> | null {
 function readPersistedValue<T>(
   raw: ResilientStorage,
   name: string,
-  value: string | null | Promise<string | null> = raw.getItem(name)
+  value = raw.getItem(name)
 ): StorageValue<T> | null {
-  if (value instanceof Promise) return null;
-  if (value === null) return null;
+  if (typeof value !== "string") return null;
   try {
     return parseJson<StorageValue<T>>(value);
   } catch (error) {
@@ -752,7 +751,7 @@ export function readLocalStorageItemSafely(name: string): string | null {
 
   try {
     const value = storage.getItem(name);
-    return value instanceof Promise ? null : value;
+    return typeof value === "string" ? value : null;
   } catch {
     return null;
   }
@@ -776,7 +775,7 @@ export function createSafeStringStorage(): SafeStringStorage {
   return {
     getItem: (name) => {
       const value = raw.getItem(name);
-      return value instanceof Promise ? null : value;
+      return typeof value === "string" ? value : null;
     },
     setItem: raw.setItem,
     removeItem: raw.removeItem,

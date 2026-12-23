@@ -27,7 +27,7 @@
     "prepare": "tsup"
   },
   "dependencies": {
-    "svelte": "^5.57.3"
+    "svelte": "^5.61.1"
   },
   "devDependencies": {
     "tsup": "^9.0.0"

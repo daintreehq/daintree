@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StateStorage } from "zustand/middleware";
 import type { PersistWriteMerge } from "../persistence/persistWriteMerge";
 
 type StorageMock = {
@@ -11,7 +12,7 @@ type StorageMock = {
 
 const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 
-function installLocalStorage(value: StorageMock): void {
+function installLocalStorage(value: StateStorage): void {
   Object.defineProperty(globalThis, "localStorage", {
     value,
     configurable: true,
@@ -1644,6 +1645,18 @@ describe("persistence boundary hardening", () => {
 
 describe("createSafeStringStorage", () => {
   const quotaError = () => new DOMException("The quota has been exceeded.", "QuotaExceededError");
+
+  it("treats a non-native thenable as unavailable on synchronous reads", async () => {
+    const promise = Promise.resolve("async");
+    const thenable = { then: promise.then.bind(promise) };
+    installLocalStorage({ ...createStorageMock(), getItem: () => thenable });
+    const { createSafeStringStorage, createSafeJSONStorage, readLocalStorageItemSafely } =
+      await import("../persistence/safeStorage");
+
+    expect(readLocalStorageItemSafely("plain")).toBeNull();
+    expect(createSafeStringStorage().getItem("plain")).toBeNull();
+    expect(createSafeJSONStorage().getItem("json")).toBeNull();
+  });
 
   it("stores the string as given, with no envelope or backup", async () => {
     const mock = createStorageMock();

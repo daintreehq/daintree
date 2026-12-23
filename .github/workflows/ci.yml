@@ -202,8 +202,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    # A force-rerun trigger means the whole suite on one runner, about 35 minutes.
-    timeout-minutes: 50
+    # A package.json change selects the whole suite, which can exceed 50 minutes on one runner.
+    timeout-minutes: 65
     outputs:
       host_scripts: ${{ steps.select.outputs.host_scripts }}
 
