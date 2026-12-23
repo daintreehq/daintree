@@ -5138,6 +5138,49 @@ describe("HelpSessionService", () => {
           expect(ownershipOfLane()).toBe(id);
         });
 
+        it("records a running lane's first id once, keeping what it owns (#18552)", async () => {
+          await launchLane("term-1");
+          const id = ownershipOfLane();
+          const lane = service.laneAwaitingSessionId("term-1");
+          expect(lane).not.toBeNull();
+          expect(service.laneAwaitingSessionId("term-other")).toBeNull();
+
+          await expect(service.noteLiveCapture("term-1", lane!, "thread-1")).resolves.toBe(true);
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("thread-1");
+          expect(ownershipOfLane()).toBe(id);
+
+          // Known now, so nothing later overwrites it.
+          expect(service.laneAwaitingSessionId("term-1")).toBeNull();
+          await expect(service.noteLiveCapture("term-1", lane!, "thread-2")).resolves.toBe(false);
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("thread-1");
+        });
+
+        it("keeps a live id through an eviction whose capture fails (#18552)", async () => {
+          mockPtyGracefulKill.mockResolvedValueOnce(null);
+          await launchLane("term-1");
+          await service.noteLiveCapture(
+            "term-1",
+            service.laneAwaitingSessionId("term-1")!,
+            "thread-1"
+          );
+
+          await service.revokeByWebContentsId(42);
+          await Promise.resolve();
+
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("thread-1");
+        });
+
+        it("refuses a live id read for a run the lane has replaced (#18552)", async () => {
+          const first = await launchLane("term-1");
+          const lane = service.laneAwaitingSessionId("term-1")!;
+          await service.revokeSession(first.sessionId);
+          await launchLane("term-2");
+
+          await expect(service.noteLiveCapture("term-1", lane, "thread-1")).resolves.toBe(false);
+          await expect(service.noteLiveCapture("term-2", lane, "thread-1")).resolves.toBe(false);
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("");
+        });
+
         it("gives a conversation the run moved to none of the one it started with", async () => {
           mockPtyGracefulKill.mockResolvedValueOnce("conv-after-clear");
           await launchLane("term-1", "conv-1");

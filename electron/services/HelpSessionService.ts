@@ -2800,6 +2800,64 @@ export class HelpSessionService {
   }
 
   /**
+   * The lane a running assistant's conversation could still be recorded for
+   * (#18552): one whose launch named no id, so its pointer resumes nothing
+   * until one turns up. Null for any other terminal.
+   */
+  laneAwaitingSessionId(terminalId: string): AssistantLaneSnapshot | null {
+    const store = this.pendingHibernationStore;
+    if (!store) return null;
+    for (const [sessionId, bound] of this.terminalBySessionId) {
+      if (bound !== terminalId) continue;
+      const record = this.sessionsById.get(sessionId);
+      if (!record || record.revoked || record.ending || record.switchingTo !== undefined) continue;
+      const slotKey = assistantSlotKey(record.projectId, record.slot);
+      if (this.activeHelpTerminalBySlotKey.get(slotKey) !== terminalId) continue;
+      if (this.pendingCapturesBySlotKey.has(slotKey)) continue;
+      const entry = store.get(slotKey);
+      if (!entry || entry.agentId !== record.agentId) continue;
+      if (entry.agentSessionId !== "" || record.agentSessionId !== undefined) continue;
+      return {
+        slotKey,
+        agentSessionId: "",
+        revision: this.laneRevisionBySlotKey.get(slotKey) ?? 0,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Record the conversation a running assistant was seen in (#18552), so a
+   * crash or a quit whose capture fails can still resume it. Fills an absent id
+   * and nothing else, for the same run of the same lane `lane` was read from;
+   * the quit's own capture still replaces it after a `/new`. Resolves whether
+   * the lane took it; rejects when the write didn't reach disk.
+   */
+  async noteLiveCapture(
+    terminalId: string,
+    lane: AssistantLaneSnapshot,
+    agentSessionId: string
+  ): Promise<boolean> {
+    const store = this.pendingHibernationStore;
+    const current = this.laneAwaitingSessionId(terminalId);
+    if (!store || !agentSessionId || !current) return false;
+    if (current.slotKey !== lane.slotKey || current.revision !== lane.revision) return false;
+    const entry = store.get(lane.slotKey);
+    const record = [...this.sessionsById.values()].find(
+      (session) =>
+        !session.revoked && this.terminalBySessionId.get(session.sessionId) === terminalId
+    );
+    if (!entry || !record) return false;
+    record.agentSessionId = agentSessionId;
+    await store.set(lane.slotKey, {
+      ...entry,
+      agentSessionId,
+      capturedAt: Date.now(),
+    });
+    return true;
+  }
+
+  /**
    * The ownership id a capture's pointer write carries (#17919). A first id
    * for a conversation the lane knew none for is that conversation's. One the
    * run moved to from a conversation it knew (`/clear`, `/new`, `/resume`

@@ -32,6 +32,7 @@ import { appendHandbackInstruction, mintHandbackCode } from "../../../shared/uti
 import { assessInterruptCandidate } from "../../../shared/utils/terminalInterrupt.js";
 import { isBuiltInAgentId } from "../../../shared/config/agentIds.js";
 import { getAgentDisplayTitle } from "../../../shared/config/agentRegistry.js";
+import { supportsSessionIdAssignment } from "../../../shared/types/agentSettings.js";
 import type { QueuedSendReceipt } from "../../../shared/types/queuedSend.js";
 import {
   buildTerminalSendCommandReceipt,
@@ -73,6 +74,7 @@ import type {
   RunningLaneSession,
 } from "../HelpSessionService.js";
 import type { PtyClient } from "../PtyClient.js";
+import { observeExactAgentResume } from "../pty/exactAgentResume.js";
 import type {
   AssistantLaunchRefusal,
   AssistantLaunchRequest,
@@ -119,7 +121,9 @@ export interface AssistantTarget {
 /** The pty-host record fields the control reads. */
 export interface AssistantTerminalRecord {
   detectedAgentId?: AgentId;
+  everDetectedAgent?: boolean;
   launchAgentId?: string;
+  cwd?: string;
   agentState?: AgentState;
   waitingReason?: WaitingReason;
   lastStateChange?: number;
@@ -383,6 +387,8 @@ function resumeRefusalMessage(
       return `Slot ${slot}'s conversation ran in a folder its lane no longer uses, so it can't be reopened there. Nothing was started, and its conversation was left as it was.`;
     case "withdrawn":
       return `Slot ${slot}'s conversation was cleared while it was being resumed. Nothing is running for it.`;
+    case "conversation-missing":
+      return `${getAgentDisplayTitle(agentId)}'s own session store has no conversation under the id slot ${slot} recorded, so it can't be reopened. Nothing was started. To start new in that slot, 'assistant.forget' {"slot":${slot}} frees it once the person confirms, then 'assistant.start'.`;
     default:
       return `Slot ${slot}'s conversation couldn't be reopened. Nothing is running for it.`;
   }
@@ -589,7 +595,7 @@ export class AssistantTerminalControl {
       const role = lane.slot === coordinator ? "coordinator" : "conversation";
       if (lane.slot !== ownSlot) {
         if (ownSlot === null) continue;
-        const entry = await this.entryFor(
+        const entry = await this.listEntryFor(
           {
             scope: "global-peer",
             projectId: lane.projectId,
@@ -610,6 +616,7 @@ export class AssistantTerminalControl {
         slot: lane.slot,
         agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
         role,
+        ...(await this.resumableField(lane.projectId, lane.slot, running.terminalId, record)),
         ...usageLimitField(record),
       };
     }
@@ -643,7 +650,7 @@ export class AssistantTerminalControl {
     if (caller.kind === "local" && isGlobalAssistantId(caller.projectId)) {
       return this.listForGlobal(caller);
     }
-    const assistants: AssistantEntry[] = [];
+    const assistants: AssistantListEntry[] = [];
     const occupied = new Set<number>();
     // The session that coordinates (#18143), and none while it isn't running:
     // the other one acts on no worker, so it isn't the global assistant to reach.
@@ -664,11 +671,12 @@ export class AssistantTerminalControl {
         self = {
           slot: lane.slot,
           agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+          ...(await this.resumableField(lane.projectId, lane.slot, running.terminalId, record)),
           ...usageLimitField(record),
         };
         continue;
       }
-      const entry = await this.entryFor(
+      const entry = await this.listEntryFor(
         {
           scope: "project",
           projectId: lane.projectId,
@@ -1466,16 +1474,50 @@ export class AssistantTerminalControl {
     }
   }
 
+  /** Read from the lane's pointer, which is what a resume of it would open. */
+  private async resumableField(
+    projectId: string,
+    slot: number,
+    terminalId: string,
+    record: AssistantTerminalRecord | null
+  ): Promise<{ resumable?: boolean }> {
+    const pointer = this.deps.keptLanes(projectId).find((lane) => lane.slot === slot);
+    const resumable = await observeResumable(terminalId, record, pointer?.agentSessionId);
+    return resumable === null ? {} : { resumable };
+  }
+
   private async entryFor(
     target: AssistantTarget,
     caller: AssistantCaller,
     laneAgentId: string | null
   ): Promise<AssistantEntry | null> {
+    return (await this.readEntry(target, caller, laneAgentId))?.entry ?? null;
+  }
+
+  private async listEntryFor(
+    target: AssistantTarget,
+    caller: AssistantCaller,
+    laneAgentId: string | null
+  ): Promise<AssistantListEntry | null> {
+    const read = await this.readEntry(target, caller, laneAgentId);
+    if (!read) return null;
+    const { projectId, slot, terminalId } = target;
+    return {
+      ...read.entry,
+      ...(await this.resumableField(projectId, slot, terminalId, read.record)),
+    };
+  }
+
+  private async readEntry(
+    target: AssistantTarget,
+    caller: AssistantCaller,
+    laneAgentId: string | null
+  ): Promise<{ entry: AssistantEntry; record: AssistantTerminalRecord | null } | null> {
     const generation = this.deps.getLiveGeneration(target.terminalId);
     if (generation === null) return null;
     const record = await this.deps.getTerminal(target.terminalId).catch(() => null);
     const agentState = record?.agentState ?? null;
-    return {
+    const entry: AssistantEntry = {
       terminalId: target.terminalId,
       generation,
       slot: target.slot,
@@ -1486,7 +1528,34 @@ export class AssistantTerminalControl {
       attached: target.attached,
       startedByYou: wasStartedBy(target, caller),
     };
+    return { entry, record };
   }
+}
+
+/**
+ * Whether a resume of the running lane's recorded conversation would find it
+ * (#18552): false with no id recorded, or when the agent's store has nothing
+ * under it yet; null when that can't be told. An id the CLI itself reported,
+ * rather than one Daintree chose, names a conversation it wrote.
+ */
+async function observeResumable(
+  terminalId: string,
+  record: AssistantTerminalRecord | null,
+  agentSessionId: string | undefined
+): Promise<boolean | null> {
+  if (agentSessionId === undefined) return null;
+  if (agentSessionId === "") return false;
+  if (!record) return null;
+  if (!supportsSessionIdAssignment(record.launchAgentId)) return true;
+  const verdict = await observeExactAgentResume({
+    ...record,
+    id: terminalId,
+    cwd: record.cwd ?? "",
+    agentSessionId,
+  }).catch(() => null);
+  if (!verdict) return null;
+  if (verdict.resumesExactly) return true;
+  return verdict.reason === "no-transcript" ? false : null;
 }
 
 /** The pane's usage-limit sighting (#18511), left out when none is held. */

@@ -45,6 +45,7 @@ import { FindCodexSessionAction } from "./FindCodexSessionAction";
 import {
   dismissAgentResumeOffer,
   resumeFromAgentEndOffer,
+  startNewAfterRefusedResume,
 } from "@/services/terminal/agentEndRecovery";
 import { RestoreRecoveryGate } from "./RestoreRecoveryGate";
 import { MemoryPressureGate } from "./MemoryPressureGate";
@@ -1539,9 +1540,11 @@ function TerminalPaneComponent({
   // A lost session or a resume offer is an advisory: it sits below the
   // notices that need acting on, where an exit error or a restart in flight
   // sits with the failures.
+  const isResumeOfferBanner =
+    restartBannerVariant.type === "agent-resume-offer" ||
+    restartBannerVariant.type === "agent-resume-refused";
   const isAdvisoryRestartBanner =
-    restartBannerVariant.type === "session-resume-unavailable" ||
-    restartBannerVariant.type === "agent-resume-offer";
+    restartBannerVariant.type === "session-resume-unavailable" || isResumeOfferBanner;
   const attachedProcessRunning = isAttachedProcessRunning({
     spawnStatus,
     runtimeStatus: runtimeStopped ? "exited" : undefined,
@@ -1786,10 +1789,11 @@ function TerminalPaneComponent({
             onDismiss={() =>
               restartBannerVariant.type === "session-resume-unavailable"
                 ? sessionLostBanner.dismiss()
-                : restartBannerVariant.type === "agent-resume-offer"
+                : isResumeOfferBanner
                   ? dismissAgentResumeOffer(id)
                   : setDismissedRestartPrompt(true)
             }
+            onStartNew={() => void startNewAfterRefusedResume(id)}
             onResumeConversation={
               offeredSessionId
                 ? () => void resumeFromAgentEndOffer(id, offeredSessionId)
@@ -1804,7 +1808,8 @@ function TerminalPaneComponent({
               restartBannerVariant.type === "session-resume-unavailable" &&
               effectiveAgentId === "codex" ? (
                 <FindCodexSessionAction panelId={id} />
-              ) : restartBannerVariant.type === "agent-resume-offer" &&
+              ) : (restartBannerVariant.type === "agent-resume-offer" ||
+                  restartBannerVariant.type === "agent-resume-refused") &&
                 restartBannerVariant.agentId === "codex" ? (
                 <FindCodexSessionAction
                   panelId={id}
@@ -1836,10 +1841,11 @@ function TerminalPaneComponent({
             onDismiss={() =>
               restartBannerVariant.type === "session-resume-unavailable"
                 ? sessionLostBanner.dismiss()
-                : restartBannerVariant.type === "agent-resume-offer"
+                : isResumeOfferBanner
                   ? dismissAgentResumeOffer(id)
                   : setDismissedRestartPrompt(true)
             }
+            onStartNew={() => void startNewAfterRefusedResume(id)}
             onResumeConversation={
               offeredSessionId
                 ? () => void resumeFromAgentEndOffer(id, offeredSessionId)
@@ -1854,7 +1860,8 @@ function TerminalPaneComponent({
               restartBannerVariant.type === "session-resume-unavailable" &&
               effectiveAgentId === "codex" ? (
                 <FindCodexSessionAction panelId={id} />
-              ) : restartBannerVariant.type === "agent-resume-offer" &&
+              ) : (restartBannerVariant.type === "agent-resume-offer" ||
+                  restartBannerVariant.type === "agent-resume-refused") &&
                 restartBannerVariant.agentId === "codex" ? (
                 <FindCodexSessionAction
                   panelId={id}

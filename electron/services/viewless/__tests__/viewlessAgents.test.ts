@@ -900,6 +900,32 @@ describe("an Assistant reopening one exact conversation with no frontend (#16753
     expect(String(payload.command)).toContain("conv-7");
   });
 
+  it("passes on a conversation its store doesn't have, and no other failure (#18552)", async () => {
+    const resume = {
+      ...spec,
+      resumeAgentSessionId: "conv-7",
+      exactResume: true as const,
+    };
+    const missing = Object.assign(new Error("gone"), {
+      code: "CLAUDE_CONVERSATION_NOT_FOUND",
+    });
+    const failing = (error: Error) => {
+      const launch = launchDeps();
+      const invoke = launch.invoke.getMockImplementation();
+      launch.invoke.mockImplementation(async (...args: Parameters<NonNullable<typeof invoke>>) => {
+        if (args[1] === CHANNELS.TERMINAL_SPAWN) throw error;
+        return invoke?.(...args);
+      });
+      return launch.deps;
+    };
+
+    await expect(spawnHostAssistant(PROJECT, resume, failing(missing))).rejects.toBe(missing);
+    await expect(spawnHostAssistant(PROJECT, spec, failing(missing))).resolves.toBe(false);
+    await expect(spawnHostAssistant(PROJECT, resume, failing(new Error("no")))).resolves.toBe(
+      false
+    );
+  });
+
   it("reopens a conversation asked for itself without the fork its flags would make (#18169)", async () => {
     const { deps, invoke } = launchDeps();
     const flags = ["--fork-session", "--verbose"];

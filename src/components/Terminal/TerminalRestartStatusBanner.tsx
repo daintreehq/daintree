@@ -25,6 +25,8 @@ export interface TerminalRestartStatusBannerProps {
   findSessionSlot?: ReactNode;
   /** Reopen the offered conversation; only read for the `agent-resume-offer` variant. */
   onResumeConversation?: () => void;
+  /** Start a new conversation in the pane; only read for the `agent-resume-refused` variant. */
+  onStartNew?: () => void;
 }
 
 export function TerminalRestartStatusBanner({
@@ -34,6 +36,7 @@ export function TerminalRestartStatusBanner({
   onDismissAll,
   findSessionSlot,
   onResumeConversation,
+  onStartNew,
 }: TerminalRestartStatusBannerProps) {
   switch (variant.type) {
     case "none":
@@ -143,6 +146,36 @@ export function TerminalRestartStatusBanner({
               : undefined
           }
           trailingSlot={variant.sessionId === undefined ? findSessionSlot : undefined}
+          onClose={onDismiss}
+        />
+      );
+    }
+
+    case "agent-resume-refused": {
+      const copy = RESTART_BANNER_COPY["agent-resume-refused"]({
+        agentName: getAgentConfig(variant.agentId)?.name ?? variant.agentId,
+      });
+      return (
+        <InlineStatusBanner
+          title={copy.title}
+          description={copy.description}
+          severity="warning"
+          animated={false}
+          role="status"
+          ariaLive="polite"
+          layout="pane"
+          action={
+            onStartNew
+              ? {
+                  id: "start-new-conversation",
+                  label: copy.startNewLabel,
+                  icon: Play,
+                  variant: "primary",
+                  onClick: onStartNew,
+                }
+              : undefined
+          }
+          trailingSlot={findSessionSlot}
           onClose={onDismiss}
         />
       );

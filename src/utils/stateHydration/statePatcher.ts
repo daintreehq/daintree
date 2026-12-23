@@ -39,6 +39,7 @@ import {
   buildResumeLatestCommand,
   buildLaunchCommandFromFlags,
   mintAssignedSessionId,
+  assignFreshSession,
   getPluginBypassArgHistory,
   reconcilePermissionFlags,
   reconcileDecorationFlags,
@@ -936,10 +937,9 @@ export function buildArgsForRespawn(
     // A branch that abandons the saved conversation starts a new one, so it
     // mints its own id rather than replaying the snapshot's (#11782) — the CLI
     // rejects an id it has already issued. Only the settings-derived rebuilds
-    // do this: the from-persisted-flags branches reproduce a captured
-    // configuration, which an assigned id is deliberately not part of, so those
-    // panes keep the pre-existing capture behaviour rather than being handed an
-    // id the command never actually carried.
+    // do this inline: the from-persisted-flags branches reproduce a captured
+    // configuration, which an assigned id is deliberately not part of, so
+    // theirs is added to the finished command below.
     const mintFreshSessionId = (): string | undefined => {
       respawnSessionId = mintAssignedSessionId(agentId);
       return respawnSessionId;
@@ -1132,6 +1132,14 @@ export function buildArgsForRespawn(
         reason: policyHold,
         ...(resumedSessionId !== undefined && { sessionId: resumedSessionId }),
       };
+    }
+
+    // A fresh start from captured flags gets its id here (#18552), on the launch
+    // alone: the captured flags themselves never hold one.
+    if (!restoreRecovery && !resumed && sessionLostOnRestore && command && !respawnSessionId) {
+      const fresh = assignFreshSession(command, agentId, baseCommand);
+      command = fresh.command;
+      respawnSessionId = fresh.sessionId;
     }
 
     if (restoreRecovery) {

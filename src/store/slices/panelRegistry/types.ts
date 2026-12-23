@@ -48,6 +48,13 @@ export interface RestartTerminalOptions {
    */
   resumeSessionId?: string;
   /**
+   * Relaunch the pane's launch agent into a new conversation, even when the
+   * agent has already quit to the shell (#18552): the way on from a
+   * conversation the CLI couldn't find. The pane keeps its name, worktree and
+   * launch settings. Ignored alongside `resumeSessionId`.
+   */
+  startNewConversation?: boolean;
+  /**
    * Start the agent this once even if plugin tools it requires aren't ready
    * (#14096). The user's explicit choice from the refusal banner; never stored.
    */

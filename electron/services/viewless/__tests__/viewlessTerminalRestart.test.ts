@@ -46,6 +46,18 @@ function spawned(invoke: ReturnType<typeof makeDeps>["invoke"]): Record<string, 
   return call[2][0] as Record<string, unknown>;
 }
 
+/** A new conversation, under one id on the command and the record alike (#18552). */
+function expectFreshLaunch(
+  launch: { command?: string; agentSessionId?: string },
+  command: string,
+  executable = "claude"
+): void {
+  expect(launch.agentSessionId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  expect(launch.command).toBe(
+    command.replace(executable, `${executable} --session-id '${launch.agentSessionId}'`)
+  );
+}
+
 describe("restartTerminalWithoutView", () => {
   it("quits an agent gracefully and relaunches the same id resuming its captured session", async () => {
     const { deps, invoke } = setup(
@@ -158,7 +170,11 @@ describe("restartTerminalWithoutView", () => {
 
     await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
     // The stored arguments, started with the copy a launch starts now.
-    expect(spawned(invoke).command).toBe("/usr/local/bin/claude --model opus");
+    expectFreshLaunch(
+      spawned(invoke),
+      "/usr/local/bin/claude --model opus",
+      "/usr/local/bin/claude"
+    );
   });
 
   // A pane launched before another copy was chosen starts over with the chosen
@@ -180,7 +196,11 @@ describe("restartTerminalWithoutView", () => {
     });
 
     await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
-    expect(spawned(invoke).command).toBe("/opt/chosen/claude --model opus 'Fix the login bug'");
+    expectFreshLaunch(
+      spawned(invoke),
+      "/opt/chosen/claude --model opus 'Fix the login bug'",
+      "/opt/chosen/claude"
+    );
   });
 
   // #15977: the pane is still the scheduled run's, so the host's record keeps

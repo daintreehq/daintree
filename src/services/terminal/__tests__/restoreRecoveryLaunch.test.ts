@@ -677,3 +677,19 @@ describe("closing every held pane with no process (#18408)", () => {
     expect(recordedCloses).toEqual([]);
   });
 });
+
+describe("starting new under a recorded id (#18552)", () => {
+  it("assigns one id to both the command and the pane, dropping a flag that reopens another", () => {
+    const options = buildRestoreRecoveryLaunchOptions(
+      heldPane({
+        launchAgentId: "claude",
+        command: "claude --verbose --continue",
+        restoreRecovery: { reason: "resume-deferred" },
+      }),
+      { kind: "fresh" },
+      { flags: [], baseCommand: "claude" }
+    );
+    expect(options?.agentSessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(options?.command).toBe(`claude --session-id '${options?.agentSessionId}' --verbose`);
+  });
+});

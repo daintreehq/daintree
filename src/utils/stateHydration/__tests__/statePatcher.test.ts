@@ -96,6 +96,18 @@ beforeEach(() => {
   );
 });
 
+/** A new conversation, under one id on the command and the record alike (#18552). */
+function expectFreshLaunch(
+  launch: { command?: string; agentSessionId?: string },
+  command: string,
+  executable = "claude"
+): void {
+  expect(launch.agentSessionId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  expect(launch.command).toBe(
+    command.replace(executable, `${executable} --session-id '${launch.agentSessionId}'`)
+  );
+}
+
 describe("inferAgentIdFromTitle", () => {
   it("returns existing agentId when provided", () => {
     expect(inferAgentIdFromTitle("Claude AI", "agent", "gemini", "t1", "test")).toBe("gemini");
@@ -780,7 +792,7 @@ describe("buildArgsForRespawn", () => {
         undefined,
         { allowResumeLatest: false }
       );
-      expect(result.command).toBe("claude");
+      expectFreshLaunch(result, "claude");
       expect(result.sessionLostOnRestore).toBe("sibling-owns-resume-latest-slot");
     });
 
@@ -827,7 +839,7 @@ describe("buildArgsForRespawn", () => {
         undefined,
         { allowResumeLatest: false }
       );
-      expect(result.command).toBe("claude --flagged");
+      expectFreshLaunch(result, "claude --flagged");
       expect(result.sessionLostOnRestore).toBe("sibling-owns-resume-latest-slot");
     });
 
@@ -911,7 +923,7 @@ describe("buildArgsForRespawn", () => {
         undefined,
         { allowSessionIdResume: false, allowResumeLatest: false }
       );
-      expect(result.command).toBe("claude");
+      expectFreshLaunch(result, "claude");
       expect(result.sessionLostOnRestore).toBe("sibling-owns-session-id");
     });
 
@@ -1033,7 +1045,7 @@ describe("buildArgsForRespawn", () => {
     // `--...` flags pass through raw; the positional `claude-opus-4-7` is escaped.
     // dangerousEnabled keeps the effective bypass on, so reconciliation (#10432)
     // leaves the persisted flag in place.
-    expect(result.command).toBe("claude --dangerously-skip-permissions --model 'claude-opus-4-7'");
+    expectFreshLaunch(result, "claude --dangerously-skip-permissions --model 'claude-opus-4-7'");
     expect(generateAgentCommandMock).not.toHaveBeenCalled();
   });
 
@@ -1104,7 +1116,7 @@ describe("buildArgsForRespawn", () => {
       false,
       undefined
     );
-    expect(result.command).toBe("claude --dangerously-skip-permissions");
+    expectFreshLaunch(result, "claude --dangerously-skip-permissions");
     expect(generateAgentCommandMock).not.toHaveBeenCalled();
   });
 
@@ -1203,7 +1215,7 @@ describe("buildArgsForRespawn", () => {
       false,
       undefined
     );
-    expect(result.command).toBe("claude --dangerously-skip-permissions");
+    expectFreshLaunch(result, "claude --dangerously-skip-permissions");
     expect(buildResumeLatestCommandMock).toHaveBeenCalledOnce();
     expect(generateAgentCommandMock).not.toHaveBeenCalled();
   });
@@ -1498,7 +1510,7 @@ describe("buildArgsForRespawn", () => {
       false,
       undefined
     );
-    expect(result.command).toBe("claude --log '/tmp/a;b.log'");
+    expectFreshLaunch(result, "claude --log '/tmp/a;b.log'");
     expect(generateAgentCommandMock).not.toHaveBeenCalled();
   });
 

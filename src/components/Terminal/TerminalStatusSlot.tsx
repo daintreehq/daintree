@@ -1,6 +1,7 @@
-import { Hourglass, Pause, type LucideIcon } from "lucide-react";
+import { Hourglass, Pause, Unlink, type LucideIcon } from "lucide-react";
 import type { TerminalFlowStatus } from "@/types";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useConversationUnrecorded } from "@/hooks/useConversationUnrecorded";
 import { usePanelStore } from "@/store";
 import { isPtyPanel } from "@shared/types/panel";
 import { formatElapsedDuration } from "@/utils/formatElapsedDuration";
@@ -106,17 +107,22 @@ export interface TerminalStatusSlotProps {
 export function TerminalStatusSlot({ id, flowStatus, submitStatus }: TerminalStatusSlotProps) {
   const hold = toHoldStatus(flowStatus);
   const isSubmitSlow = submitStatus === "slow";
-  const isActive = hold !== null || isSubmitSlow;
+  // Ambient, since most panes that show it quit cleanly and record it then (#18552).
+  const isUnrecorded = useConversationUnrecorded(id);
+  const isActive = hold !== null || isSubmitSlow || isUnrecorded;
 
   const holdDisplay = hold ? HOLD_DISPLAY[hold] : null;
   // Held output is often why a prompt has not landed yet, so the hold owns the
   // glyph; the label and tooltip still name both states.
-  const Icon = holdDisplay?.icon ?? Hourglass;
-  const label = holdDisplay
-    ? isSubmitSlow
-      ? `${holdDisplay.label}, prompt still sending`
-      : holdDisplay.label
-    : "Prompt still sending";
+  const Icon = holdDisplay?.icon ?? (isSubmitSlow ? Hourglass : Unlink);
+  const states: string[] = [];
+  if (holdDisplay) states.push(holdDisplay.label);
+  if (isSubmitSlow)
+    states.push(states.length > 0 ? "prompt still sending" : "Prompt still sending");
+  if (isUnrecorded) {
+    states.push(states.length > 0 ? "session ID not recorded" : "Session ID not recorded");
+  }
+  const label = states.join(", ");
 
   // The glyph shows no text, so it takes focus and its tooltip stays up while
   // focused — the tooltip is the only place a keyboard user can read the
@@ -162,6 +168,13 @@ export function TerminalStatusSlot({ id, flowStatus, submitStatus }: TerminalSta
               <div className="flex flex-col gap-0.5">
                 <span className="font-medium">Prompt still sending</span>
                 <span>Later prompts stay queued so they can&apos;t merge into this one.</span>
+              </div>
+            )}
+            {isUnrecorded && (
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">Session ID not recorded</span>
+                <span>If this agent stops unexpectedly, its session may not reopen here.</span>
+                <span>Quitting the agent normally usually records it.</span>
               </div>
             )}
           </div>

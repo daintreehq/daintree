@@ -6,8 +6,11 @@
  * exit — so a mid-turn quit, a force quit, a crash or a kill leaves it with no
  * id, and restore can't tell its conversation from any other in the folder.
  *
- * The evidence is what Daintree itself recorded and what the app-server
- * reports, never the CLI's own files: the first prompt Daintree delivered to
+ * The first evidence is the rollout the pane's own Codex process holds open for
+ * writing (#18552), which names the conversation outright, prompt or no prompt,
+ * and is the only evidence used for an assistant. Where that can't be read
+ * (Windows, or a listing that failed), a worker falls back to what Daintree
+ * itself recorded and what the app-server reports: the first prompt Daintree delivered to
  * the run (`TerminalFirstPrompt`), and the folder's root threads with their
  * first message (`preview`) and creation time. Spawn time alone can't separate
  * panes launched seconds apart; spawn time plus the exact prompt can.
@@ -29,6 +32,7 @@ import {
 } from "../../../shared/utils/handback.js";
 import { createLogger } from "../../utils/logger.js";
 import { events } from "../events.js";
+import type { AssistantLaneSnapshot, HelpSessionService } from "../HelpSessionService.js";
 import type { PtyClient } from "../PtyClient.js";
 import {
   acceptLiveSessionAttribution,
@@ -37,6 +41,7 @@ import {
 } from "../pty/agentSessionCapturePersistence.js";
 import { getEnvVar, hasEnvVar } from "../pty/EnvironmentFilter.js";
 import { subagentTerminalAgentId } from "../subagentTerminalAgent.js";
+import { observeCodexRollout } from "./CodexSessionFileProbe.js";
 import { listCodexThreadsCreatedSince, type CodexCreatedThread } from "./CodexSubagentService.js";
 
 const logger = createLogger("main:CodexLiveSessionAttribution");
@@ -46,10 +51,13 @@ const CODEX_AGENT_ID = "codex";
 /**
  * Delays before each attempt, from the run's first `working` observation. The
  * first waits out the renderer's save of the launch prompt and Codex indexing
- * the new thread; later ones cover a slow machine. After the last, the run is
- * left unattributed — there is no standing poll.
+ * the new thread; later ones cover a slow machine. After the last, the run
+ * waits for a later turn — there is no standing poll.
  */
 const ATTEMPT_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 45_000];
+
+/** How long a run that used up its attempts waits before a later turn starts them over (#18552). */
+const RETRY_COOLDOWN_MS = 5 * 60_000;
 
 /** Bound on remembered finished runs; one entry per pane. */
 const MAX_SETTLED_RUNS = 1_000;
@@ -186,11 +194,15 @@ type TerminalRecord = Awaited<
  * they expire, so they stay in the running for threads; nothing writes to them.
  */
 function isLaunchedCodexRun(info: TerminalRecord): boolean {
+  return isLaunchedCodex(info) && info.isAssistantTerminal !== true;
+}
+
+/** {@link isLaunchedCodexRun}, an assistant's run included. */
+function isLaunchedCodex(info: TerminalRecord): boolean {
   return (
     info.launchAgentId === CODEX_AGENT_ID &&
     subagentTerminalAgentId(info) === CODEX_AGENT_ID &&
     info.agentIncarnation === 0 &&
-    info.isAssistantTerminal !== true &&
     typeof info.projectId === "string" &&
     !isHostThrowawayWorkspaceId(info.projectId) &&
     Boolean(info.cwd)
@@ -249,13 +261,22 @@ interface AttemptGroup {
   unavailable: boolean;
 }
 
+type AssistantLanes = Pick<HelpSessionService, "laneAwaitingSessionId" | "noteLiveCapture">;
+
 export interface CodexLiveSessionAttributionDeps {
   ptyClient: Pick<
     PtyClient,
-    "getAllTerminalsWithCompletenessAsync" | "getLiveGeneration" | "noteLiveAgentSessionId"
+    | "getAllTerminalsWithCompletenessAsync"
+    | "getTerminalInfo"
+    | "getLiveGeneration"
+    | "noteLiveAgentSessionId"
   >;
   /** True while graceful shutdown tears every terminal down. */
   isQuitting?: () => boolean;
+  /** The conversation of the rollout the Codex under this process holds open, or null when unseen. */
+  observeRollout?: (ptyPid: number) => Promise<string | null>;
+  /** The assistant lanes, for the ids they still lack. */
+  assistants?: () => Promise<AssistantLanes>;
   getProjectState?: (projectId: string) => Promise<ProjectState | null>;
   listThreads?: typeof listCodexThreadsCreatedSince;
   persist?: typeof acceptLiveSessionAttribution;
@@ -278,6 +299,8 @@ export class CodexLiveSessionAttribution {
   private readonly tracks = new Map<string, RunTrack>();
   /** The generation each pane finished with, so its later turns don't start it over. */
   private readonly settled = new Map<string, number>();
+  /** Runs whose attempts found nothing, and when a turn may start them over. */
+  private readonly exhausted = new Map<string, { generation: number; retryAt: number }>();
   private readonly due = new Set<string>();
   /**
    * Folder resolutions still in flight, shared across passes. `realpath` can
@@ -301,6 +324,15 @@ export class CodexLiveSessionAttribution {
     this.deps = {
       ptyClient: deps.ptyClient,
       isQuitting: deps.isQuitting ?? (() => false),
+      observeRollout:
+        deps.observeRollout ??
+        (async (pid) => {
+          const observed = await observeCodexRollout(pid);
+          return observed.status === "observed" ? observed.sessionId : null;
+        }),
+      assistants:
+        deps.assistants ??
+        (async () => (await import("../HelpSessionService.js")).helpSessionService),
       // Resolved on first use: the store's module constructs it, and this is
       // built for every terminal-event registration, tests included.
       getProjectState:
@@ -326,6 +358,7 @@ export class CodexLiveSessionAttribution {
       if (track.timer) clearTimeout(track.timer);
     }
     this.tracks.clear();
+    this.exhausted.clear();
     this.due.clear();
   }
 
@@ -335,6 +368,9 @@ export class CodexLiveSessionAttribution {
     if (generation === null || this.settled.get(terminalId) === generation) return;
     const existing = this.tracks.get(terminalId);
     if (existing?.generation === generation) return;
+    const spent = this.exhausted.get(terminalId);
+    if (spent?.generation === generation && this.deps.now() < spent.retryAt) return;
+    this.exhausted.delete(terminalId);
     if (existing?.timer) clearTimeout(existing.timer);
     this.due.delete(terminalId);
     this.tracks.set(terminalId, { generation, attempt: 0, timer: null });
@@ -346,7 +382,17 @@ export class CodexLiveSessionAttribution {
     if (!track) return;
     const delay = this.deps.attemptDelaysMs[track.attempt];
     if (delay === undefined) {
-      this.settle(terminalId, track.generation);
+      this.tracks.delete(terminalId);
+      this.due.delete(terminalId);
+      this.exhausted.delete(terminalId);
+      this.exhausted.set(terminalId, {
+        generation: track.generation,
+        retryAt: this.deps.now() + RETRY_COOLDOWN_MS,
+      });
+      if (this.exhausted.size > MAX_SETTLED_RUNS) {
+        const oldest = this.exhausted.keys().next().value;
+        if (oldest !== undefined) this.exhausted.delete(oldest);
+      }
       return;
     }
     track.timer = setTimeout(() => {
@@ -384,6 +430,7 @@ export class CodexLiveSessionAttribution {
       this.tracks.delete(terminalId);
       this.due.delete(terminalId);
     }
+    this.exhausted.delete(terminalId);
     this.settled.delete(terminalId);
     this.settled.set(terminalId, generation);
     if (this.settled.size > MAX_SETTLED_RUNS) {
@@ -496,9 +543,19 @@ export class CodexLiveSessionAttribution {
       if (info.agentSessionId) claimed.add(info.agentSessionId);
     }
 
+    const awaitingAssistants = await this.attemptByRollout(
+      due,
+      inventory.terminals,
+      revisions,
+      claimed,
+      finished
+    );
+    if (this.disposed || this.deps.isQuitting()) return finished;
+
     const groups = new Map<string, AttemptGroup>();
     for (const info of inventory.terminals) {
       const dueGeneration = due.get(info.id);
+      if (finished.has(info.id) || awaitingAssistants.has(info.id)) continue;
       if (!isLaunchedCodexRun(info) || info.agentSessionId) {
         if (dueGeneration !== undefined) finished.add(info.id);
         continue;
@@ -632,5 +689,105 @@ export class CodexLiveSessionAttribution {
       }
     }
     return finished;
+  }
+
+  /**
+   * Record each due run under the rollout its own Codex process is writing
+   * (#18552). The process is the evidence, so nothing is weighed against a
+   * sibling; only an id another terminal holds, or two runs reading the same
+   * one, is refused. Adds what it settles to `finished` and `claimed`, and
+   * returns the assistants still waiting on one, which nothing else looks for.
+   */
+  private async attemptByRollout(
+    due: ReadonlyMap<string, number>,
+    terminals: readonly TerminalRecord[],
+    revisions: ReadonlyMap<string, number>,
+    claimed: Set<string>,
+    finished: Set<string>
+  ): Promise<Set<string>> {
+    const { ptyClient } = this.deps;
+    const awaiting = new Set<string>();
+    const observed: Array<{
+      info: TerminalRecord;
+      generation: number;
+      sessionId: string;
+      lane: AssistantLaneSnapshot | null;
+    }> = [];
+    let lanes: AssistantLanes | null = null;
+    // One listing at a time: each walks the whole process table.
+    for (const info of terminals) {
+      const generation = due.get(info.id);
+      if (generation === undefined || info.agentSessionId || !isLaunchedCodex(info)) continue;
+      if (info.launchGeneration !== generation || info.isTrashed === true) continue;
+      if (ptyClient.getLiveGeneration(info.id) !== generation) continue;
+      let lane: AssistantLaneSnapshot | null = null;
+      if (info.isAssistantTerminal === true) {
+        lanes ??= await this.deps.assistants();
+        lane = lanes.laneAwaitingSessionId(info.id);
+        if (!lane) continue;
+        awaiting.add(info.id);
+      }
+      const sessionId = await this.rolloutOf(info);
+      if (this.disposed || this.deps.isQuitting()) return awaiting;
+      if (sessionId !== null) observed.push({ info, generation, sessionId, lane });
+    }
+
+    for (const { info, generation, sessionId, lane } of observed) {
+      if (claimed.has(sessionId)) continue;
+      if (observed.some((other) => other.info !== info && other.sessionId === sessionId)) continue;
+      if (this.disposed || this.deps.isQuitting()) return awaiting;
+      if (ptyClient.getLiveGeneration(info.id) !== generation) continue;
+      let held: boolean;
+      if (lane) {
+        held = (await lanes?.noteLiveCapture(info.id, lane, sessionId)) === true;
+      } else {
+        const outcome = await this.deps.persist({
+          terminalId: info.id,
+          generation,
+          projectId: info.projectId as string,
+          agentId: CODEX_AGENT_ID,
+          sessionId,
+          identityRevision: revisions.get(info.id) ?? 0,
+        });
+        held = HOLDS_ID.has(outcome);
+      }
+      if (this.disposed || this.deps.isQuitting()) return awaiting;
+      if (!held) continue;
+      claimed.add(sessionId);
+      ptyClient.noteLiveAgentSessionId(info.id, sessionId, generation);
+      if (!lane) {
+        events.emit("agent-session:attributed", {
+          terminalId: info.id,
+          launchGeneration: generation,
+        });
+      }
+      finished.add(info.id);
+    }
+    logger.info("Live Codex rollout attribution pass", {
+      observed: observed.length,
+      recorded: observed.filter(({ info }) => finished.has(info.id)).length,
+    });
+    return awaiting;
+  }
+
+  /** The conversation `info`'s run is writing, or null when it can't be told or the run moved on. */
+  private async rolloutOf(info: TerminalRecord): Promise<string | null> {
+    const { ptyClient } = this.deps;
+    try {
+      // The process id is only on the diagnostic read.
+      const process = await ptyClient.getTerminalInfo(info.id);
+      if (process?.hasPty !== true || typeof process.ptyPid !== "number") return null;
+      if (process.spawnedAt !== info.spawnedAt || process.agentIncarnation !== 0) return null;
+      const sessionId = await this.deps.observeRollout(process.ptyPid);
+      if (sessionId === null) return null;
+      const after = await ptyClient.getTerminalInfo(info.id);
+      return after?.spawnedAt === info.spawnedAt &&
+        after.agentIncarnation === 0 &&
+        after.hasPty === true
+        ? sessionId
+        : null;
+    } catch {
+      return null;
+    }
   }
 }
