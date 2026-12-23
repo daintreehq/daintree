@@ -160,6 +160,9 @@ async function hideWindow() {
   }
 }
 
+/** The first open loads the page's chunk, which takes about 5s on a busy machine. */
+const MCP_PAGE_LOAD_MS = 10_000;
+
 async function openOnIntegrations() {
   const onClose = vi.fn();
   render(<SettingsDialog isOpen onClose={onClose} defaultTab="integrations" />);
@@ -175,7 +178,7 @@ async function openOnMcp() {
   const port = await screen.findByLabelText<HTMLInputElement>(
     "MCP server port",
     {},
-    { timeout: 5_000 }
+    { timeout: MCP_PAGE_LOAD_MS }
   );
   await waitFor(() => expect(port.value).toBe("9020"));
   const recordsKept = screen.getByLabelText<HTMLInputElement>("Records kept");
@@ -438,7 +441,7 @@ describe("SettingsDialog closed while a hide is still flushing", () => {
     );
     const onClose = vi.fn();
     render(<SettingsDialog isOpen onClose={onClose} defaultTab="mcp" />);
-    await screen.findByLabelText("MCP server port", {}, { timeout: 5_000 });
+    await screen.findByLabelText("MCP server port", {}, { timeout: MCP_PAGE_LOAD_MS });
     await act(async () => {
       fireEvent.click(document.getElementById("settings-tab-integrations")!);
     });

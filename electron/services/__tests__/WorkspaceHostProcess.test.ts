@@ -37,7 +37,9 @@ class MockUtilityChild extends EventEmitter {
   stderr: Readable;
   postMessage = vi.fn();
   kill = vi.fn(() => true);
-  pid = 42;
+  // Above any pid Linux or macOS hands out: a dispose backstop that outlives its
+  // test sends a real signal, and a small pid can belong to a live process.
+  pid = 99_999_999;
 
   constructor() {
     super();
@@ -2193,7 +2195,7 @@ describe("WorkspaceHostProcess heartbeat kills under memory pressure (#18295)", 
     loggerCalls.length = 0;
     appMock.removeAllListeners();
     // Hosts disposed by earlier suites keep real 1.5s dispose backstops that
-    // SIGKILL their pid-42 children after those tests end. On a slow runner
+    // SIGKILL their children, all on one pid, after those tests end. On a slow runner
     // they land here, so each child gets its own pid and only kills sent to it
     // are counted.
     let nextPid = 10_000;
