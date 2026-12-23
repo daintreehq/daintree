@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { app } from "electron";
 
 // Spy on registerDeferredTask before importing globalServicesInit so that the
 // imported module captures our mock. Names recorded here drive the
