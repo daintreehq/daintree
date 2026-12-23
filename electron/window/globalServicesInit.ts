@@ -1705,6 +1705,15 @@ export async function initGlobalServices(
   });
 
   registerDeferredTask({
+    name: "own-compile-cache-cleanup",
+    run: async () => {
+      const { initializeOwnCompileCacheCleanup } =
+        await import("../services/OwnCompileCacheCleanupService.js");
+      initializeOwnCompileCacheCleanup();
+    },
+  });
+
+  registerDeferredTask({
     name: "trashed-pid-cleanup",
     run: async () => {
       const { initializeTrashedPidCleanup } = await import("../services/TrashedPidTracker.js");
