@@ -1229,7 +1229,6 @@ describe("restartTerminal captured live-session resume", () => {
     await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
     expect(now().restartError).toBeDefined();
     expect(now().agentSessionId).toBeUndefined();
-    expect(now().agentResumeOffer).toEqual({ agentId: "claude", refused: true });
 
     mockSpawn.mockClear();
     await usePanelStore.getState().restartTerminal("test-1");
@@ -1237,6 +1236,35 @@ describe("restartTerminal captured live-session resume", () => {
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
     expectFreshLaunch(mockSpawn.mock.calls[0]![0], "claude --flag");
     expect(now().agentResumeOffer).toBeUndefined();
+  });
+
+  it("retries a spawn main refused after answering, until one starts (#18552)", async () => {
+    const { buildResumeCommand } = await import("@shared/types");
+    const { forgetFreshAttempt } = await import("../freshAttempts");
+    const shell = { ...agentPanelBase, agentState: "exited" as const, agentSessionId: "gone-abc" };
+    const relaunch = async () => {
+      mockSpawn.mockClear();
+      usePanelStore.getState().setSpawnError("test-1", { code: "UNKNOWN", message: "refused" });
+      await usePanelStore.getState().restartTerminal("test-1");
+      return mockSpawn.mock.calls[0]![0];
+    };
+    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    const first = mockSpawn.mock.calls[0]![0].agentSessionId;
+
+    const second = await relaunch();
+    expect(buildResumeCommand).not.toHaveBeenCalled();
+    expectFreshLaunch(second, "claude --flag");
+    expect(second.agentSessionId).not.toBe(first);
+
+    // Once it has started, its id is a conversation again.
+    forgetFreshAttempt("test-1");
+    await relaunch();
+    expect(buildResumeCommand).toHaveBeenCalledWith(
+      "claude",
+      second.agentSessionId,
+      expect.anything()
+    );
   });
 
   it("leaves a pane the user has carried on in alone when asked to start new (#18552)", async () => {

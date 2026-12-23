@@ -305,6 +305,8 @@ export class CodexLiveSessionAttribution {
   /** Runs whose attempts found nothing, and when a turn may start them over. */
   private readonly exhausted = new Map<string, { generation: number; retryAt: number }>();
   private readonly due = new Set<string>();
+  /** Terminals whose rollout observation hasn't answered, past its deadline included. */
+  private readonly probing = new Set<string>();
   /**
    * Folder resolutions still in flight, shared across passes. `realpath` can
    * hang on a dead network mount and hold a threadpool thread while it does,
@@ -546,7 +548,7 @@ export class CodexLiveSessionAttribution {
       if (info.agentSessionId) claimed.add(info.agentSessionId);
     }
 
-    const awaitingAssistants = await this.attemptByRollout(
+    const withheld = await this.attemptByRollout(
       due,
       inventory.terminals,
       revisions,
@@ -559,7 +561,7 @@ export class CodexLiveSessionAttribution {
     const groups = new Map<string, AttemptGroup>();
     for (const info of inventory.terminals) {
       const dueGeneration = due.get(info.id);
-      if (finished.has(info.id) || awaitingAssistants.has(info.id)) continue;
+      if (finished.has(info.id) || withheld.has(info.id)) continue;
       if (!isLaunchedCodexRun(info) || info.agentSessionId) {
         if (dueGeneration !== undefined) finished.add(info.id);
         continue;
@@ -700,7 +702,8 @@ export class CodexLiveSessionAttribution {
    * (#18552). The process is the evidence, so nothing is weighed against a
    * sibling; only an id another terminal holds, or two runs reading the same
    * one, is refused. Adds what it settles to `finished` and `claimed`, and
-   * returns the assistants still waiting on one, which nothing else looks for.
+   * returns the runs the prompt match must leave alone: every assistant, and
+   * any run whose rollout was seen, recorded or not.
    */
   private async attemptByRollout(
     due: ReadonlyMap<string, number>,
@@ -711,7 +714,7 @@ export class CodexLiveSessionAttribution {
     stateOf: (projectId: string) => Promise<ProjectState | null>
   ): Promise<Set<string>> {
     const { ptyClient } = this.deps;
-    const awaiting = new Set<string>();
+    const withheld = new Set<string>();
     const observed: Array<{
       info: TerminalRecord;
       generation: number;
@@ -730,17 +733,20 @@ export class CodexLiveSessionAttribution {
         lanes ??= await this.deps.assistants();
         lane = lanes.laneAwaitingSessionId(info.id);
         if (!lane) continue;
-        awaiting.add(info.id);
+        withheld.add(info.id);
       }
       const sessionId = await this.rolloutOf(info);
-      if (this.disposed || this.deps.isQuitting()) return awaiting;
-      if (sessionId !== null) observed.push({ info, generation, sessionId, lane });
+      if (this.disposed || this.deps.isQuitting()) return withheld;
+      if (sessionId === null) continue;
+      // Seen writing one conversation, it must not be matched to another by prompt.
+      withheld.add(info.id);
+      observed.push({ info, generation, sessionId, lane });
     }
 
     for (const { info, generation, sessionId, lane } of observed) {
       if (claimed.has(sessionId)) continue;
       if (observed.some((other) => other.info !== info && other.sessionId === sessionId)) {
-        // Kept from the prompt match too, which would hand it to one of them.
+        // Kept from a third run's prompt match too.
         claimed.add(sessionId);
         continue;
       }
@@ -752,7 +758,7 @@ export class CodexLiveSessionAttribution {
       // The passes above took a while, and Codex can have been quit and started
       // again in the same PTY, which the generation doesn't show.
       if (!(await this.stillRuns(info))) continue;
-      if (this.disposed || this.deps.isQuitting()) return awaiting;
+      if (this.disposed || this.deps.isQuitting()) return withheld;
       if (ptyClient.getLiveGeneration(info.id) !== generation) continue;
       let held: boolean;
       if (lane) {
@@ -768,7 +774,7 @@ export class CodexLiveSessionAttribution {
         });
         held = HOLDS_ID.has(outcome);
       }
-      if (this.disposed || this.deps.isQuitting()) return awaiting;
+      if (this.disposed || this.deps.isQuitting()) return withheld;
       if (!held) continue;
       claimed.add(sessionId);
       ptyClient.noteLiveAgentSessionId(info.id, sessionId, generation);
@@ -784,18 +790,24 @@ export class CodexLiveSessionAttribution {
       observed: observed.length,
       recorded: observed.filter(({ info }) => finished.has(info.id)).length,
     });
-    return awaiting;
+    return withheld;
   }
 
   /** The conversation `info`'s run is writing, or null when it can't be told or the run moved on. */
   private async rolloutOf(info: TerminalRecord): Promise<string | null> {
     const { ptyClient } = this.deps;
     try {
+      // One still unanswered since an earlier attempt would only be joined by another.
+      if (this.probing.has(info.id)) return null;
       // The process id is only on the diagnostic read.
       const process = await ptyClient.getTerminalInfo(info.id);
       if (process?.hasPty !== true || typeof process.ptyPid !== "number") return null;
       if (process.spawnedAt !== info.spawnedAt || process.agentIncarnation !== 0) return null;
-      const sessionId = await this.withinDeadline(this.deps.observeRollout(process.ptyPid));
+      const observation = this.deps.observeRollout(process.ptyPid);
+      this.probing.add(info.id);
+      const settled = () => this.probing.delete(info.id);
+      observation.then(settled, settled);
+      const sessionId = await this.withinDeadline(observation);
       return sessionId !== null && (await this.stillRuns(info)) ? sessionId : null;
     } catch {
       return null;
@@ -805,7 +817,13 @@ export class CodexLiveSessionAttribution {
   /** Whether the agent `info` launched is still the one its PTY is running. */
   private async stillRuns(info: TerminalRecord): Promise<boolean> {
     const now = await this.deps.ptyClient.getTerminalInfo(info.id).catch(() => null);
-    return now?.spawnedAt === info.spawnedAt && now.agentIncarnation === 0 && now.hasPty === true;
+    return (
+      now?.spawnedAt === info.spawnedAt &&
+      now.agentIncarnation === 0 &&
+      now.hasPty === true &&
+      now.agentState !== "exited" &&
+      now.detectedAgentId === info.detectedAgentId
+    );
   }
 
   /** A rollout on a filesystem that stopped answering must not hold up every other run. */

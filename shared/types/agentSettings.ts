@@ -1729,24 +1729,28 @@ export function stripConversationSelectorFlags(
     resume.resumeLatestArgs ?? [],
   ].filter((shape) => shape.some((token) => token !== SESSION_ID_SLOT));
   const kept: string[] = [];
-  let positional = false;
   for (let i = 0; i < flags.length;) {
+    if (flags[i] === "--") {
+      kept.push(...flags.slice(i));
+      break;
+    }
     const shape = shapes.find((candidate) =>
-      candidate.every((token, offset) => shapeWordMatches(token, flags[i + offset] ?? ""))
+      candidate.every((token, offset) => {
+        const word = flags[i + offset] ?? "";
+        // A rebuilt command quotes a subcommand (`codex 'resume' --last`), but
+        // writes every option bare, so a quoted option is a prompt's text.
+        return shapeWordMatches(token, token.startsWith("-") ? word : unquoteShellWord(word));
+      })
     );
     if (shape) {
       i += shape.length;
       continue;
     }
-    if (agentId === "claude" && !positional) {
-      const bare = unquoteShellWord(flags[i]!);
-      positional = bare === "--";
-      if (CLAUDE_CONVERSATION_SELECTOR.test(bare)) {
-        const value = CLAUDE_SELECTOR_WITH_VALUE.test(bare) ? flags[i + 1] : undefined;
-        // Several words are a prompt, never the id or number these take.
-        i += value !== undefined && !/^-|\s/.test(unquoteShellWord(value)) ? 2 : 1;
-        continue;
-      }
+    if (agentId === "claude" && CLAUDE_CONVERSATION_SELECTOR.test(flags[i]!)) {
+      const value = CLAUDE_SELECTOR_WITH_VALUE.test(flags[i]!) ? flags[i + 1] : undefined;
+      // Several words are a prompt, never the id or number these take.
+      i += value !== undefined && !/^-|\s/.test(unquoteShellWord(value)) ? 2 : 1;
+      continue;
     }
     kept.push(flags[i]!);
     i++;

@@ -227,6 +227,9 @@ export function captureAgentEndSession(args: AgentEndCaptureArgs): AgentEndObser
     return observe(false);
   }
 
+  // A copy the host already holds follows the launched run to where it ended:
+  // a reloaded view reads it ahead of the saved pane (#18552).
+  if (launchedRun && terminal.agentSessionId) terminal.agentSessionId = match.sessionId;
   emitCapture(args, match.sessionId);
   logOutcome("captured");
   return observe(true);

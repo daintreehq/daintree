@@ -291,7 +291,8 @@ function harness(
     async (_attribution: LiveSessionAttribution): Promise<PaneWritebackOutcome> => "filled"
   );
   const observeRollout = vi.fn(
-    async (pid: number) => world.rollouts[world.terminals[pid - 1_000]?.id ?? ""] ?? null
+    async (pid: number): Promise<string | null> =>
+      world.rollouts[world.terminals[pid - 1_000]?.id ?? ""] ?? null
   );
   const lane = { slotKey: "project-1:0", agentSessionId: "", revision: 1 };
   const assistants = {
@@ -1091,6 +1092,42 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist).not.toHaveBeenCalled();
     });
 
+    it("never matches a run by prompt to another thread than the one it was seen writing", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2")],
+          rollouts: { "pane-1": "same", "pane-2": "same" },
+          threads: [thread("other", "Fix the tests")],
+        })
+      );
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("drops a reading whose Codex quit to the shell while others were read", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1"), saved("pane-2")],
+          rollouts: { "pane-1": "session-a" },
+        })
+      );
+      h.observeRollout.mockImplementationOnce(async () => "session-a");
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) =>
+          row.id === "pane-1" ? { ...row, agentState: "exited" as const } : row
+        );
+        return null;
+      });
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
     it("drops a reading once Codex was quit and started again in the same PTY", async () => {
       const h = track(harness({ panes: [saved("pane-1")], rollouts: { "pane-1": "session-9" } }));
       h.observeRollout.mockImplementationOnce(async () => {
@@ -1117,6 +1154,10 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist).toHaveBeenCalledWith(
         expect.objectContaining({ terminalId: "pane-2", sessionId: "session-b" })
       );
+
+      // Still unanswered, so a later attempt doesn't pile another onto it.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(h.observeRollout.mock.calls.filter(([pid]) => pid === 1_000)).toHaveLength(1);
     });
 
     it("mirrors nothing for an assistant whose lane refused the id", async () => {

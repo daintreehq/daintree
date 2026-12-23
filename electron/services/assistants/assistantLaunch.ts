@@ -231,7 +231,7 @@ export interface AssistantLaunchDeps {
   ): Promise<SpawnOutcome>;
   /** Whether the session is still the one running in its lane. */
   isRunning(projectId: string, slot: number, sessionId: string): boolean;
-  /** Whether an agent is seen running in the terminal now (#18552). */
+  /** Whether an agent may still be running in the terminal; true when that went unanswered (#18552). */
   runsAgent?(terminalId: string): Promise<boolean>;
   /** A resumed run reached its prompt: its lane's pointer may take today's date (#18358). */
   confirmResume?(sessionId: string): Promise<void>;
@@ -584,8 +584,10 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
     isRunning: (projectId, slot, sessionId) =>
       helpSessionService.getRunningLaneSession(projectId, slot)?.sessionId === sessionId,
     confirmResume: (sessionId) => helpSessionService.confirmLaneResume(sessionId),
-    runsAgent: async (terminalId) =>
-      (await getPtyClient()?.getTerminalAsync(terminalId))?.detectedAgentId !== undefined,
+    runsAgent: async (terminalId) => {
+      const record = await getPtyClient()?.getTerminalAsync(terminalId);
+      return !record || record.detectedAgentId !== undefined;
+    },
     serializedState: (terminalId, options) =>
       getPtyClient()?.getSerializedStateAsync(terminalId, options) ?? Promise.resolve(null),
     write: (terminalId, data) => getPtyClient()?.write(terminalId, data),

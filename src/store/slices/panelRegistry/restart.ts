@@ -98,6 +98,7 @@ import {
   getAgentSettingsEntrySnapshot,
   getGlobalSkipPermissionsSnapshot,
 } from "@/store/storeAccessors";
+import { failedFreshAttempt, launchFailed, noteFreshAttempt } from "./freshAttempts";
 import { ownFallbackChainRoot } from "./fallbackChainStep";
 import { saveNormalized } from "./persistence";
 import { buildAgentLaunchContext } from "./agentLaunchContext";
@@ -475,9 +476,14 @@ export const createRestartActions = (
 
     // A "Start new" that failed is still what a retry of the pane is for: an
     // ordinary restart could reopen another pane's conversation (#18552).
+    // Main can refuse a spawn after its call has answered, so the attempt is
+    // remembered here rather than put back by whoever hears of the failure.
+    const unstarted = failedFreshAttempt(terminal);
     const retriesStartNew =
-      terminal.agentResumeOffer?.refused === true &&
-      (terminal.restartError !== undefined || terminal.spawnStatus === "failed");
+      unstarted?.startNew === true ||
+      (isPtyPanel(terminal) &&
+        terminal.agentResumeOffer?.refused === true &&
+        launchFailed(terminal));
     const startNew =
       !forcedResumeSessionId && (options?.startNewConversation === true || retriesStartNew);
 
@@ -1060,7 +1066,10 @@ export const createRestartActions = (
         const sessionId = resumesHere
           ? (forcedResumeSessionId ??
             (captureTrusted ? capturedSessionId : null) ??
-            currentTerminal.agentSessionId)
+            // One made for a launch that never started names no conversation.
+            (currentTerminal.agentSessionId === unstarted?.sessionId
+              ? undefined
+              : currentTerminal.agentSessionId))
           : undefined;
         if (sessionId) {
           // An exact candidate never degrades to resume-latest: if its
@@ -1275,6 +1284,7 @@ export const createRestartActions = (
         saveNormalized(newById, state.panelIds);
         return { panelsById: newById };
       });
+      noteFreshAttempt(get().panelsById[id], fresh, forcedNew);
       // Told as soon as the change is saved: a spawn that then fails leaves the
       // pane on the default with nothing retired left to report on the retry.
       if (isAgent && effectiveAgentId && droppedModelIds.size > 0) {
@@ -1435,9 +1445,6 @@ export const createRestartActions = (
           : freshSessionId !== undefined && t.agentSessionId === freshSessionId
             ? { agentSessionId: undefined }
             : {}),
-        ...(forcedNew && effectiveAgentId
-          ? { agentResumeOffer: { agentId: effectiveAgentId, refused: true as const } }
-          : {}),
       });
 
       // A refusal for missing plugin tools is the same blocker the first launch
@@ -1484,14 +1491,17 @@ export const createRestartActions = (
       peekTerminalService()?.setInputLocked(id, false);
 
       unmarkTerminalRestarting(id);
-      set((state) =>
-        updateTerminal(state, id, (t) => ({
-          ...t,
-          isRestarting: false,
-          restartError,
-          ...(isPtyPanel(t) ? identityAfterFailure(t) : {}),
-          ...(wasFailed ? { spawnStatus: "failed" as const } : {}),
-        }))
+      // Persisted: the attempt saved its new id, which nothing ever ran under.
+      updateAndSaveTerminal(set, id, (t) =>
+        isPtyPanel(t)
+          ? {
+              ...t,
+              isRestarting: false,
+              restartError,
+              ...identityAfterFailure(t),
+              ...(wasFailed ? { spawnStatus: "failed" as const } : {}),
+            }
+          : t
       );
 
       logError("[TerminalStore] Failed to restart terminal", error, {
@@ -2536,6 +2546,7 @@ async function respawnAgentOnPreset(
       saveNormalized(newById, state.panelIds);
       return { panelsById: newById };
     });
+    noteFreshAttempt(get().panelsById[id], fresh, false);
     if (droppedModelIds.length > 0) {
       // Saved and reported from here, so a spawn that now fails rolls back to
       // the cleaned launch rather than bringing the retired model back.

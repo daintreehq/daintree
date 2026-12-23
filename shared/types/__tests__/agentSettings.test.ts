@@ -3211,12 +3211,21 @@ describe("Claude Code's other selector spellings (#18552)", () => {
     ["claude -c --verbose", "claude --verbose"],
     ["claude -r abc --verbose", "claude --verbose"],
     ["claude --resume=abc --verbose", "claude --verbose"],
-    ["claude '--resume' 'abc' --verbose", "claude --verbose"],
+    ["claude --resume 'abc' --verbose", "claude --verbose"],
+    ["claude --verbose '-c'", "claude --verbose '-c'"],
     ["claude --session-id=abc", "claude"],
     ["claude -r 'Fix the bug'", "claude 'Fix the bug'"],
+    ["claude --from-pr 12 --fork-session", "claude"],
     ["claude -- -c", "claude -- -c"],
+    ["claude -- --resume example", "claude -- --resume example"],
   ])("strips %s to %s", (command, expected) => {
     expect(stripConversationSelectorArgs(command, "claude")).toBe(expected);
+  });
+
+  it("strips a subcommand a rebuilt command quoted", () => {
+    expect(stripConversationSelectorArgs("codex 'resume' --last --yolo", "codex")).toBe(
+      "codex --yolo"
+    );
   });
 
   it("leaves Codex's own -c alone", () => {
