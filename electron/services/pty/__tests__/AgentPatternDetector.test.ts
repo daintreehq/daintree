@@ -709,6 +709,69 @@ wraps to the next line where the escape hint appears: esc to interrupt)`;
     });
   });
 
+  describe("detectFromRows", () => {
+    const STATUS = "[build] Verifying package checksums and running integration tests";
+    const HEAD = STATUS.slice(0, 44);
+    const TAIL = STATUS.slice(44);
+    const pattern = /^\[build\] Verifying package checksums and running integration tests$/im;
+    const row = (text: string, isWrapped = false) => ({ text, isWrapped });
+    const detectorFor = (scanLineCount = 10) =>
+      createPatternDetector("wrapfixture", { primaryPatterns: [pattern], scanLineCount });
+
+    it.each([
+      ["on one row", [row("older"), row(STATUS), row("next")]],
+      ["wrapped alone", [row(HEAD), row(TAIL, true)]],
+      ["wrapped below another row", [row("older"), row(HEAD), row(TAIL, true)]],
+      ["wrapped above another row", [row(HEAD), row(TAIL, true), row("next")]],
+      ["wrapped between rows", [row("older"), row(HEAD), row(TAIL, true), row("next")]],
+      [
+        "wrapped over three rows",
+        [row("older"), row(STATUS.slice(0, 20)), row(STATUS.slice(20, 44), true), row(TAIL, true)],
+      ],
+    ])("matches a whole-line status %s", (_name, rows) => {
+      expect(detectorFor().detectFromRows(rows).matchTier).toBe("primary");
+    });
+
+    it.each([
+      ["split over two hard lines", [row(HEAD), row(TAIL)]],
+      ["quoted in a wrapped line", [row("The log said: " + HEAD), row(TAIL, true)]],
+      ["followed by more text on its line", [row(HEAD), row(TAIL + " passed", true)]],
+      ["cut off above the first row", [row(HEAD, true), row(TAIL, true)]],
+    ])("ignores a status %s", (_name, rows) => {
+      expect(detectorFor().detectFromRows(rows).isWorking).toBe(false);
+    });
+
+    it("reads a line that wraps into the scan window from its start", () => {
+      const rows = [row(HEAD), row(TAIL, true), row("next")];
+      expect(detectorFor(2).detectFromRows(rows).isWorking).toBe(true);
+      const quoted = [row("The log said: "), row(HEAD, true), row(TAIL, true)];
+      expect(detectorFor(2).detectFromRows(quoted).isWorking).toBe(false);
+    });
+
+    it("does not scan rows above the window", () => {
+      const rows = [row(HEAD), row(TAIL, true), row("a"), row("b")];
+      expect(detectorFor(2).detectFromRows(rows).isWorking).toBe(false);
+    });
+
+    it("keeps a match on one row whose wrap flag is stale", () => {
+      const rows = [row("older"), row(STATUS, true), row("next", true)];
+      expect(detectorFor().detectFromRows(rows).isWorking).toBe(true);
+    });
+
+    it("prefers a primary match on the joined line to a fallback match on a row", () => {
+      const detector = createPatternDetector(undefined, {
+        primaryPatterns: [pattern],
+        fallbackPatterns: [/Verifying/],
+      });
+      expect(detector.detectFromRows([row(HEAD), row(TAIL)]).matchTier).toBe("fallback");
+      expect(detector.detectFromRows([row(HEAD), row(TAIL, true)]).matchTier).toBe("primary");
+    });
+
+    it("reports nothing for no rows", () => {
+      expect(detectorFor().detectFromRows([]).matchTier).toBe("none");
+    });
+  });
+
   describe("working signal beats a visible prompt", () => {
     it("still reports working when a prompt row sits under the status line", () => {
       // Agents redraw their input prompt while background work continues; the

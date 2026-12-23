@@ -1,4 +1,5 @@
 import type { IBufferCell, Terminal as HeadlessTerminal } from "@xterm/headless";
+import type { PatternScanRow } from "../AgentPatternDetector.js";
 import { isCosmeticParticleCell, MIN_PARTICLE_CELLS } from "../CosmeticParticleFilter.js";
 import {
   createVisibleContentSnapshot,
@@ -42,7 +43,11 @@ type CursorBuffer = {
   getLine: (index: number) => CursorBufferLine | undefined;
 };
 
-export function readLastNLines(terminal: HeadlessTerminal | undefined, n: number): string[] {
+/** The last n non-empty viewport rows, each with its soft-wrap flag. */
+export function readLastTextRows(
+  terminal: HeadlessTerminal | undefined,
+  n: number
+): PatternScanRow[] {
   if (!terminal) return [];
 
   const buffer = terminal.buffer.active;
@@ -51,16 +56,25 @@ export function readLastNLines(terminal: HeadlessTerminal | undefined, n: number
   const viewportTop = buffer.baseY;
   const viewportBottom = buffer.baseY + terminal.rows;
 
-  const lines: string[] = [];
+  const rows: PatternScanRow[] = [];
+  // A continuation of a dropped blank row must not attach to the row above it.
+  let droppedPrevious = false;
   for (let i = viewportTop; i < viewportBottom; i++) {
     const line = buffer.getLine(i);
     if (!line) continue;
     const text = line.translateToString(true);
-    if (text.trim().length > 0) {
-      lines.push(text);
+    if (text.trim().length === 0) {
+      droppedPrevious = true;
+      continue;
     }
+    rows.push({ text, isWrapped: line.isWrapped === true && !droppedPrevious });
+    droppedPrevious = false;
   }
-  return lines.slice(-n);
+  return rows.slice(-n);
+}
+
+export function readLastNLines(terminal: HeadlessTerminal | undefined, n: number): string[] {
+  return readLastTextRows(terminal, n).map((row) => row.text);
 }
 
 export function readVisibleActivityLines(

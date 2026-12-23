@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ActivityMonitor } from "../ActivityMonitor.js";
 import { buildActivityMonitorOptions } from "../pty/terminalActivityPatterns.js";
+import type { PatternScanRow } from "../pty/AgentPatternDetector.js";
 import { createVisibleContentSnapshot } from "../pty/SustainedChangeTracker.js";
 
 type StateChange = ConstructorParameters<typeof ActivityMonitor>[2];
@@ -54,7 +55,10 @@ function digitsOnly(seconds: number): string {
 // An inline TUI that hasn't reached the bottom of a tall pane: its content sits
 // at the top and the bottom rows are blank, as the headless mirror reads them.
 class Viewport {
-  constructor(public content: string[]) {}
+  constructor(
+    public content: string[],
+    private readonly wrapped: ReadonlySet<string> = new Set()
+  ) {}
 
   rows(): string[] {
     return [
@@ -67,10 +71,11 @@ class Viewport {
     return this.rows().slice(-n);
   }
 
-  lastTextRows(n: number): string[] {
+  lastTextRows(n: number): PatternScanRow[] {
     return this.rows()
       .filter((row) => row.trim().length > 0)
-      .slice(-n);
+      .slice(-n)
+      .map((text) => ({ text, isWrapped: this.wrapped.has(text) }));
   }
 }
 
@@ -82,7 +87,7 @@ function createIdleClaudeMonitor(
   return new ActivityMonitor(id, 1000, onStateChange, {
     ...buildActivityMonitorOptions("claude", {
       getVisibleLines: (n) => viewport.bottomRows(n),
-      getLastTextLines: (n) => viewport.lastTextRows(n),
+      getLastTextRows: (n) => viewport.lastTextRows(n),
       getVisibleContentSnapshot: () => createVisibleContentSnapshot(viewport.rows()),
       getCursorLine: () => viewport.content[viewport.content.length - 1] ?? null,
     }),
@@ -220,6 +225,41 @@ describe("ActivityMonitor visible working screen (#16062)", () => {
 
     expect(monitor.getState()).toBe("idle");
     expect(onStateChange).not.toHaveBeenCalled();
+    monitor.dispose();
+  });
+
+  it.each([
+    { name: "soft-wrapped", soft: true, state: "busy" },
+    { name: "hard-broken", soft: false, state: "idle" },
+  ])("reads a $name status between other rows as $state", ({ soft, state }) => {
+    const status = "[build] Verifying package checksums and running integration tests";
+    const pair = [status.slice(0, 44), status.slice(44)];
+    const screen = (tick: number) => ["older output", ...pair, `next ${tick}`];
+    const viewport = new Viewport(screen(0), new Set(soft ? [pair[1]!] : []));
+    const onStateChange = vi.fn<StateChange>();
+    const monitor = new ActivityMonitor("wrapped-status", 1000, onStateChange, {
+      ...buildActivityMonitorOptions("claude", {
+        getVisibleLines: (n) => viewport.bottomRows(n),
+        getLastTextRows: (n) => viewport.lastTextRows(n),
+        getVisibleContentSnapshot: () => createVisibleContentSnapshot(viewport.rows()),
+        getCursorLine: () => null,
+      }),
+      patternConfig: {
+        primaryPatterns: [
+          /^\[build\] Verifying package checksums and running integration tests$/im,
+        ],
+      },
+      initialState: "idle",
+      skipInitialStateEmit: true,
+    });
+    monitor.startPolling();
+    for (let tick = 1; tick <= 6; tick++) {
+      vi.advanceTimersByTime(1000);
+      viewport.content = screen(tick);
+      monitor.onData(`\x1b[4;6H${tick}`);
+    }
+
+    expect(monitor.getState()).toBe(state);
     monitor.dispose();
   });
 

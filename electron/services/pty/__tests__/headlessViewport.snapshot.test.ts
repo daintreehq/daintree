@@ -20,9 +20,11 @@ const { Unicode11Addon } = unicode11;
 
 import {
   readCursorLine,
+  readLastTextRows,
   readVisibleActivitySnapshot,
   ViewportSnapshotCache,
 } from "../analysis/headlessViewport.js";
+import { createPatternDetector } from "../AgentPatternDetector.js";
 import {
   createVisibleCellContentSnapshot,
   measureVisibleContentDelta,
@@ -473,5 +475,63 @@ describe("readCursorLine", () => {
     const line = readCursorLine(term) ?? "";
     expect(line.length).toBeLessThanOrEqual(10 * 33);
     expect(line.length).toBeGreaterThan(10);
+  });
+});
+
+describe("readLastTextRows", () => {
+  const STATUS = "[build] Verifying package checksums and running integration tests";
+  const detector = createPatternDetector("wrapfixture", {
+    primaryPatterns: [/^\[build\] Verifying package checksums and running integration tests$/im],
+  });
+
+  it("keeps the soft wrap of a status between other rows (#18566)", async () => {
+    const term = createTerminal(44, 8);
+    await write(term, `older\r\n${STATUS}\r\nnext`);
+    const rows = readLastTextRows(term, 15);
+    expect(rows).toEqual([
+      { text: "older", isWrapped: false },
+      { text: STATUS.slice(0, 44), isWrapped: false },
+      { text: STATUS.slice(44), isWrapped: true },
+      { text: "next", isWrapped: false },
+    ]);
+    expect(detector.detectFromRows(rows).isWorking).toBe(true);
+    term.dispose();
+  });
+
+  it("keeps rows the program broke itself separate", async () => {
+    const term = createTerminal(44, 8);
+    await write(term, `older\r\n${STATUS.slice(0, 44)}\r\n${STATUS.slice(44)}\r\nnext`);
+    const rows = readLastTextRows(term, 15);
+    expect(rows.some((row) => row.isWrapped)).toBe(false);
+    expect(detector.detectFromRows(rows).isWorking).toBe(false);
+    term.dispose();
+  });
+
+  it("rejoins a line exactly when a space or a wide character sits at the wrap", async () => {
+    const term = createTerminal(5, 8);
+    await write(term, "abcd efg\r\nabcd界x");
+    const rows = readLastTextRows(term, 15);
+    expect(rows.map((row) => row.isWrapped)).toEqual([false, true, false, true]);
+    expect(rows[0]!.text + rows[1]!.text).toBe("abcd efg");
+    expect(rows[2]!.text + rows[3]!.text).toBe("abcd界x");
+    term.dispose();
+  });
+
+  it("does not attach the continuation of a dropped blank row to the row above", async () => {
+    const term = createTerminal(5, 8);
+    await write(term, "older\r\n     tail");
+    expect(readLastTextRows(term, 15)).toEqual([
+      { text: "older", isWrapped: false },
+      { text: "tail", isWrapped: false },
+    ]);
+    term.dispose();
+  });
+
+  it("returns the last n rows with text", async () => {
+    const term = createTerminal(20, 8);
+    await write(term, "one\r\n\r\ntwo\r\nthree\r\n");
+    expect(readLastTextRows(term, 2).map((row) => row.text)).toEqual(["two", "three"]);
+    expect(readLastTextRows(undefined, 2)).toEqual([]);
+    term.dispose();
   });
 });

@@ -160,8 +160,8 @@ export const config: AgentConfig = {
     primaryPatterns: [
       // Observed spinner cycle + the literal two-space gap agy renders before
       // the status text. Spaces are literal, not `\s`: `\s` matches newlines
-      // and tabs, and `detectFromLines` rescans visible rows joined with no
-      // separator, so a `\s`-gap could be manufactured across a row boundary.
+      // and tabs, and visible rows are scanned joined by newlines, so a
+      // `\s`-gap could be manufactured across a row boundary.
       "[⣷⣯⣟⡿⢿⣻⣽⣾] {2}\\S",
     ],
     fallbackPatterns: [

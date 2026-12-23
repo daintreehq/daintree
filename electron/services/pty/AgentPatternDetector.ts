@@ -43,6 +43,13 @@ export interface PatternDetectionConfig {
   fallbackConfidence?: number;
 }
 
+/** A terminal row that still knows whether it continues the row above it. */
+export interface PatternScanRow {
+  text: string;
+  /** The terminal soft-wrapped the previous row into this one. */
+  isWrapped: boolean;
+}
+
 export interface PatternDetectionResult {
   /**
    * Whether a working pattern was detected.
@@ -292,7 +299,8 @@ export class AgentPatternDetector {
 
   /**
    * Detect working state from semantic buffer lines.
-   * More efficient when lines are already split and cleaned.
+   * More efficient when lines are already split and cleaned. Plain strings
+   * can't say which rows soft-wrapped; use `detectFromRows` when that is known.
    *
    * @param lines Array of terminal output lines
    * @returns Detection result with working state and confidence
@@ -324,6 +332,43 @@ export class AgentPatternDetector {
     // wrap produces a cross-row phrase, so the false-positive surface is
     // negligible.
     return this.matchPatterns(cleanedLines.join(""));
+  }
+
+  /**
+   * Detect working state from terminal rows that carry their soft-wrap flag, so
+   * a status split across rows is read as the one line it is, whatever sits
+   * next to it, and rows the program broke itself stay separate.
+   */
+  detectFromRows(rows: readonly PatternScanRow[]): PatternDetectionResult {
+    const start = Math.max(0, rows.length - this.scanLineCount);
+    const texts = rows.map((row) => stripAnsi(row.text));
+
+    // Rows as drawn come first: a TUI repainting in place can leave a stale
+    // wrap flag behind, which would glue a status to an unrelated row.
+    const drawn = this.matchPatterns(texts.slice(start).join("\n"));
+    if (drawn.matchTier === "primary") return drawn;
+
+    // A line that wrapped into the window is read from its start. One whose
+    // start isn't here is left out, or its tail would pass for a whole line.
+    let first = start;
+    while (first > 0 && rows[first]?.isWrapped) first -= 1;
+    while (rows[first]?.isWrapped) first += 1;
+
+    const logicalLines: string[] = [];
+    let joined = false;
+    for (let i = first; i < rows.length; i += 1) {
+      const text = texts[i] ?? "";
+      if (rows[i]?.isWrapped) {
+        logicalLines[logicalLines.length - 1] += text;
+        joined = true;
+      } else {
+        logicalLines.push(text);
+      }
+    }
+    if (!joined) return drawn;
+
+    const logical = this.matchPatterns(logicalLines.join("\n"));
+    return logical.matchTier === "primary" || !drawn.isWorking ? logical : drawn;
   }
 }
 
