@@ -413,6 +413,9 @@ export function startMcpServerOnce(registry: WindowRegistry): Promise<void> {
       helpSessionService.setOnMcpSessionRepinned((token) =>
         mcpServerService.resetHelpTransports(token)
       );
+      helpSessionService.setOnSessionCliRestarting((token, sessionId) =>
+        mcpServerService.restartHelpTools(token, sessionId)
+      );
       // What an Assistant launches follows its conversation (#17919).
       helpSessionService.setConversationOwnershipListener(
         conversationOwnershipFor(mcpServerService)

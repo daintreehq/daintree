@@ -249,12 +249,31 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
-    it("waits no longer than its caller has", async () => {
+    it("waits no longer than half of what its caller's reply wait has left", async () => {
       toolsAt = 3_000;
-      await expect(send({ toolsWaitMs: 500 })).rejects.toMatchObject({
+      await expect(send({ replyBy: 1_000 })).rejects.toMatchObject({
         code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
       });
-      expect(clock).toBeLessThan(1_000);
+      expect(clock).toBe(500);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing once its caller's reply wait ran out as the terminal was read", async () => {
+      toolsAt = 250;
+      duringRead(2, () => {
+        clock = 1_000;
+      });
+      await expect(send({ replyBy: 1_000 })).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+      });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("asks again who may change the project for a send that waited for nothing", async () => {
+      toolsAt = 0;
+      await expect(
+        send({ reauthorize: () => ({ code: "DRIVEN_ELSEWHERE", message: "no" }) })
+      ).rejects.toMatchObject({ code: "DRIVEN_ELSEWHERE" });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
@@ -2533,7 +2552,7 @@ describe("liveAssistantTerminalControl (#15521)", () => {
         command: "Hello",
         generation: 3,
         handback: false,
-        toolsWaitMs: 0,
+        replyBy: 0,
       })
     ).rejects.toMatchObject({ code: "ASSISTANT_TOOLS_NOT_READY" });
     expect(new Set(asked)).toEqual(new Set(["session-1"]));

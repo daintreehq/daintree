@@ -957,8 +957,12 @@ export class AssistantTerminalControl {
       signal?: AbortSignal;
       /** Asked again right before anything is typed; null while the send may go ahead. */
       reauthorize?: () => { code: string; message: string } | null;
-      /** The longest this send may wait for tools, when its caller has less time than usual. */
-      toolsWaitMs?: number;
+      /**
+       * When the caller's own wait for the reply runs out, in epoch ms. A
+       * prompt held for tools past it would be answered with whatever the
+       * screen showed before it was typed, so it is refused instead.
+       */
+      replyBy?: number;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
     // A held plain send is typed only at the peer's own settled prompt (#18509),
@@ -977,12 +981,15 @@ export class AssistantTerminalControl {
         "The call was cancelled before anything was typed. Nothing was sent."
       );
     };
+    const now = this.deps.now ?? Date.now;
+    let waitedForTools = false;
     let { record, verdict } = await this.readForSend(target);
     requireWanted();
     if (verdict.kind === "ready" && this.awaitsTools(target.sessionId)) {
       if (request.whenBusy) {
         return this.hold(caller, target, record, request, request.whenBusy, "tools-not-ready");
       }
+      waitedForTools = true;
       await this.untilToolsServed(target.sessionId, request);
       ({ record, verdict } = await this.readForSend(target));
     }
@@ -1006,7 +1013,8 @@ export class AssistantTerminalControl {
     // one it still reaches, since a handover moves which global session that is.
     this.requireGeneration(caller, target, request.generation);
     // A view taking the assistant over in that time cut its connection again.
-    if (this.awaitsTools(target.sessionId)) {
+    const tooLate = waitedForTools && request.replyBy !== undefined && now() >= request.replyBy;
+    if (tooLate || this.awaitsTools(target.sessionId)) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.toolsNotReady,
         TOOLS_NOT_READY_MESSAGE
@@ -1052,11 +1060,14 @@ export class AssistantTerminalControl {
    */
   private async untilToolsServed(
     sessionId: string,
-    { signal, toolsWaitMs }: { signal?: AbortSignal; toolsWaitMs?: number }
+    { signal, replyBy }: { signal?: AbortSignal; replyBy?: number }
   ): Promise<void> {
     const now = this.deps.now ?? Date.now;
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    const deadline = now() + Math.min(TOOLS_WAIT_MS, toolsWaitMs ?? TOOLS_WAIT_MS);
+    const start = now();
+    // At most half of what the caller has left, so the reply gets the rest.
+    const callersHalf = replyBy === undefined ? TOOLS_WAIT_MS : (replyBy - start) / 2;
+    const deadline = start + Math.min(TOOLS_WAIT_MS, callersHalf);
     while (this.awaitsTools(sessionId) && signal?.aborted !== true) {
       if (now() >= deadline) {
         throw new AssistantTargetError(

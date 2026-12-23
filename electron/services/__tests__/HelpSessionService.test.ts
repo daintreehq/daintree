@@ -3461,7 +3461,7 @@ describe("HelpSessionService", () => {
       pty.emit("incarnation-lost", { terminalId: "term-1", launchGeneration: 1 });
       expect(restarted.mock.calls).toEqual([[result.token, result.sessionId]]);
       service.markTerminalForToken(result.token, "term-2");
-      expect(restarted).toHaveBeenCalledTimes(2);
+      expect(restarted.mock.calls[1]).toEqual([result.token, result.sessionId]);
     });
 
     it("ends the run when the same session is bound to a new PTY, not when it is re-bound to its own", async () => {
