@@ -277,6 +277,10 @@ vi.mock("../../services/AgentCompileCacheCleanupService.js", () => ({
   requestAgentCompileCacheCleanup: vi.fn(async () => {}),
 }));
 
+vi.mock("../../services/OwnCompileCacheCleanupService.js", () => ({
+  initializeOwnCompileCacheCleanup: vi.fn(),
+}));
+
 vi.mock("../../services/CrashDumpRetentionService.js", () => ({
   requestNativeCrashDumpPrune: vi.fn(async () => null),
 }));
@@ -1746,6 +1750,23 @@ describe("initGlobalServices task ordering", () => {
     await run!();
 
     expect(spy).toHaveBeenCalled();
+  });
+
+  it("defers the sweep of Daintree's own compile cache (#18557)", async () => {
+    const { initializeOwnCompileCacheCleanup } =
+      await import("../../services/OwnCompileCacheCleanupService.js");
+    const spy = initializeOwnCompileCacheCleanup as ReturnType<typeof vi.fn>;
+    spy.mockClear();
+
+    const fakeRegistry = { all: () => [], size: 0 } as unknown as WindowRegistry;
+    await initGlobalServices(fakeRegistry);
+    expect(spy).not.toHaveBeenCalled();
+
+    const run = registeredTaskRuns.get("own-compile-cache-cleanup");
+    expect(run).toBeDefined();
+    await run!();
+
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   /**
