@@ -17,6 +17,8 @@ import type { AgentId } from "../../../shared/types/agent.js";
 import type { PtyClient } from "../PtyClient.js";
 import type { SpawnErrorCode, SpawnResult } from "../../../shared/types/pty-host.js";
 import type { AssistantLaunchSettings } from "../../../shared/utils/assistantLaunchFlags.js";
+import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
+import { tailMatchesPattern } from "../pty/sessionIdCapture.js";
 import { READY_SCREEN_LINES, untilAssistantReady } from "./assistantReadiness.js";
 
 /** The agents started as an assistant with no view (#13511). */
@@ -138,6 +140,8 @@ export type AssistantLaunchRefusal =
   | "folder-moved"
   /** Asked again before the spawn and no longer wanted: its claim was dropped. */
   | "withdrawn"
+  /** The agent's own store has no conversation under the id a resume named (#18552). */
+  | "conversation-missing"
   | "launch-failed";
 
 export type AssistantLaunchResult =
@@ -227,6 +231,8 @@ export interface AssistantLaunchDeps {
   ): Promise<SpawnOutcome>;
   /** Whether the session is still the one running in its lane. */
   isRunning(projectId: string, slot: number, sessionId: string): boolean;
+  /** Whether an agent may still be running in the terminal; true when that went unanswered (#18552). */
+  runsAgent?(terminalId: string): Promise<boolean>;
   /** A resumed run reached its prompt: its lane's pointer may take today's date (#18358). */
   confirmResume?(sessionId: string): Promise<void>;
   /** The PTY's screen, as its pty-host serializes it. */
@@ -382,7 +388,11 @@ export async function startAssistantWithoutView(
         ? { resumeAgentSessionId: resume.agentSessionId, exactResume: true as const }
         : {}),
     })
-    .catch((): SpawnOutcome => ({ started: false }));
+    .catch((err: unknown): SpawnOutcome =>
+      (err as { code?: unknown } | null)?.code === "CLAUDE_CONVERSATION_NOT_FOUND"
+        ? { started: false, conversationMissing: true }
+        : { started: false }
+    );
   // A pointer this attempt may have left in the lane is named, so it can be
   // found and let go; a lane another run took is that run's.
   const laneSlot = slot;
@@ -401,16 +411,21 @@ export async function startAssistantWithoutView(
       await deps.releaseUnstarted?.(session.sessionId).catch(() => false);
     }
     await deps.revoke(session.sessionId).catch(() => {});
-    return launchFailed();
+    return spawned.conversationMissing === true ? refused("conversation-missing") : launchFailed();
   }
 
   const { sessionId } = session;
   const startedSlot = slot;
   const stillOurs = () => deps.isRunning(project.id, startedSlot, sessionId);
+  let lastScreen = "";
   const ready = await untilAssistantReady({
     agentId,
     cwd: session.sessionPath,
-    screen: () => readScreen(deps, terminalId, READY_SCREEN_LINES),
+    screen: async () => {
+      const screen = await readScreen(deps, terminalId, READY_SCREEN_LINES);
+      if (screen) lastScreen = screen;
+      return screen;
+    },
     answerTrust: async (answer) => {
       const plan = planChoice(
         (await readScreen(deps, terminalId, CHOOSE_SCREEN_LINES)) ?? "",
@@ -431,6 +446,18 @@ export async function startAssistantWithoutView(
     now,
     sleep,
   });
+  // A CLI whose store main can't read says for itself that the conversation is
+  // gone (#18552), then quits to a shell nobody can use as an assistant.
+  // While the agent still runs, those words are part of the conversation.
+  if (
+    resume &&
+    ready !== "ready" &&
+    endsOnResumeRefusal(agentId, lastScreen) &&
+    (await deps.runsAgent?.(terminalId).catch(() => true)) !== true
+  ) {
+    if (stillOurs()) await deps.revoke(sessionId).catch(() => {});
+    return refused("conversation-missing");
+  }
   if (ready === "consent-withdrawn" || !stillOurs()) return launchFailed();
   if (resume && ready === "ready") await deps.confirmResume?.(sessionId).catch(() => {});
   return {
@@ -442,6 +469,19 @@ export async function startAssistantWithoutView(
     ready: ready === "ready",
     notReadyReason: ready === "ready" ? null : ready,
   };
+}
+
+/** Only the last lines count: a reopened conversation can quote the refusal further up. */
+const REFUSAL_TAIL_LINES = 8;
+
+function endsOnResumeRefusal(agentId: string, screen: string): boolean {
+  const resume = getEffectiveAgentConfig(agentId)?.resume;
+  return (
+    resume?.kind === "session-id" &&
+    tailMatchesPattern(screen.trimEnd(), resume.refusalPattern, {
+      tailLines: REFUSAL_TAIL_LINES,
+    })
+  );
 }
 
 async function readScreen(
@@ -473,7 +513,7 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
     },
     { spawnHostAssistantLive },
     { store },
-    { getAssistantSupportedAgentIds, getAssistantWiredAgentIds, getEffectiveAgentConfig },
+    { getAssistantSupportedAgentIds, getAssistantWiredAgentIds },
     { isAgentLaunchable },
     { readAgentDefaults },
     { assistantLaunchFlags, assistantModelNeedsCatalog },
@@ -544,6 +584,10 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
     isRunning: (projectId, slot, sessionId) =>
       helpSessionService.getRunningLaneSession(projectId, slot)?.sessionId === sessionId,
     confirmResume: (sessionId) => helpSessionService.confirmLaneResume(sessionId),
+    runsAgent: async (terminalId) => {
+      const record = await getPtyClient()?.getTerminalAsync(terminalId);
+      return !record || record.detectedAgentId !== undefined;
+    },
     serializedState: (terminalId, options) =>
       getPtyClient()?.getSerializedStateAsync(terminalId, options) ?? Promise.resolve(null),
     write: (terminalId, data) => getPtyClient()?.write(terminalId, data),
@@ -557,7 +601,9 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
 const SPAWN_RESULT_WAIT_MS = 15_000;
 
 /** How a spawn went, with the code the terminal host refused it with, when it gave one. */
-export type SpawnOutcome = { started: true } | { started: false; code?: SpawnErrorCode };
+export type SpawnOutcome =
+  | { started: true }
+  | { started: false; code?: SpawnErrorCode; conversationMissing?: true };
 
 /**
  * Whether the assistant's PTY actually started. The spawn handler only queues

@@ -6,7 +6,12 @@ export type RestartBannerVariant =
   | { type: "auto-restarting" }
   | { type: "restarting" }
   | { type: "session-resume-unavailable"; reason: SessionLostReason }
-  | { type: "agent-resume-offer"; agentId: string; sessionId: string | undefined }
+  | {
+      type: "agent-resume-offer";
+      agentId: string;
+      sessionId: string | undefined;
+    }
+  | { type: "agent-resume-refused"; agentId: string }
   | { type: "exit-error"; exitCode: number }
   | { type: "none" };
 
@@ -71,13 +76,34 @@ export function getRestartBannerVariant(input: RestartBannerInput): RestartBanne
     !input.reconnectError &&
     !input.spawnError
   ) {
-    return { type: "session-resume-unavailable", reason: input.sessionLostOnRestore };
+    return {
+      type: "session-resume-unavailable",
+      reason: input.sessionLostOnRestore,
+    };
+  }
+
+  // The CLI couldn't find the conversation, and the pane has nothing else to go
+  // on with, whether or not a shell outlived it (#18552).
+  if (
+    input.agentResumeOffer?.refused &&
+    !input.agentResumeOffer.starting &&
+    !input.isRestarting &&
+    !input.isAutoRestarting &&
+    !input.restartError &&
+    !input.reconnectError &&
+    !input.spawnError
+  ) {
+    return {
+      type: "agent-resume-refused",
+      agentId: input.agentResumeOffer.agentId,
+    };
   }
 
   // The agent quit to a live shell. Once that shell exits too, its own exit is
   // the newer observation and the offer stops describing the pane.
   if (
     input.agentResumeOffer &&
+    !input.agentResumeOffer.refused &&
     !input.isExited &&
     !input.isRestarting &&
     !input.isAutoRestarting &&

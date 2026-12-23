@@ -472,6 +472,48 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
     });
 
+    it("says whether each running lane's conversation could be reopened (#18552)", async () => {
+      const codex = atPrompt({ launchAgentId: "codex" });
+      addLane(0, "t-hub", { sessionId: "hub-session", record: codex });
+      addLane(1, "t-one", { record: codex });
+      addLane(2, "t-two", { record: codex });
+      addLane(3, "t-three", { record: atPrompt({ launchAgentId: "claude" }) });
+      kept = [
+        {
+          slot: 0,
+          agentId: "codex",
+          agentSessionId: "",
+          capturedAt: 10,
+          revision: 1,
+        },
+        {
+          slot: 1,
+          agentId: "codex",
+          agentSessionId: "thread-1",
+          capturedAt: 10,
+          revision: 1,
+        },
+        // Chosen at launch, in a store this pane never registered: it can't be told.
+        {
+          slot: 3,
+          agentId: "claude",
+          agentSessionId: "conv-3",
+          capturedAt: 10,
+          revision: 1,
+        },
+      ];
+
+      const listed = await control.list(LOCAL);
+      expect(listed.self?.resumable).toBe(false);
+      expect(listed.assistants.map(({ slot, resumable }) => [slot, resumable])).toEqual([
+        [1, true],
+        [2, undefined],
+        [3, undefined],
+      ]);
+      expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
+      expect(JSON.stringify(listed)).not.toContain("thread-1");
+    });
+
     it("lists a stopped lane's kept conversation apart, and never as vacant (#16763)", async () => {
       addLane(1, "t-one");
       kept = [
@@ -1819,6 +1861,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       ["withdrawn", /cleared while it was being resumed/],
       ["no-slot", /taken while it was being resumed/],
       ["launch-failed", /couldn't be reopened/],
+      ["conversation-missing", /own session store has no conversation.*assistant\.forget/],
     ] as const)(
       "refuses a resume the launch answered %s, never starting fresh",
       async (reason, message) => {

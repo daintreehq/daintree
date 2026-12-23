@@ -156,6 +156,24 @@ describe("findPaneCodexProcess", () => {
     });
   });
 
+  it("names none when a background Codex sits shallower than the one in front (#18552)", () => {
+    const tree = [
+      censusLine(100, 1, "-zsh"),
+      censusLine(101, 100, "codex"),
+      censusLine(102, 100, "node"),
+      censusLine(103, 102, "codex"),
+    ];
+    expect(findPaneCodexProcess(parseCensus(tree.join("\n")), 100)).toEqual({
+      status: "ambiguous",
+    });
+    // One the outer Codex ran is still its own business.
+    const nested = [tree[0], tree[1], censusLine(104, 101, "node"), censusLine(105, 104, "codex")];
+    expect(findPaneCodexProcess(parseCensus(nested.join("\n")), 100)).toMatchObject({
+      status: "found",
+      process: { pid: 101 },
+    });
+  });
+
   it("looks past a wrapper named like Codex to the real binary under it", () => {
     const wrapped = [
       censusLine(100, 1, "-bash"),

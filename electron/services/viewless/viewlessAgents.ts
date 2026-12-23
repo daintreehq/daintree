@@ -731,6 +731,14 @@ export async function spawnHostAssistant(
     return true;
   } catch (err) {
     console.warn("[Viewless] Assistant launch failed:", formatErrorMessage(err, "unknown"));
+    // The caller named one conversation, so it's told that one is gone (#18552)
+    // rather than handed a start that failed for some reason.
+    if (
+      spec.exactResume &&
+      (err as { code?: unknown } | null)?.code === "CLAUDE_CONVERSATION_NOT_FOUND"
+    ) {
+      throw err;
+    }
     return false;
   }
 }

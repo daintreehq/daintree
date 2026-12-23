@@ -22,6 +22,9 @@ import {
   stripAssignedSessionIdArgs,
   stripConversationSelectorFlags,
   supportsSessionIdAssignment,
+  assignFreshSession,
+  mintAssignedSessionId,
+  stripConversationSelectorArgs,
   getPluginBypassArgHistory,
   reconcilePermissionFlags,
   reconcileDecorationFlags,
@@ -471,10 +474,24 @@ export const createRestartActions = (
       return;
     }
 
+    // A "Start new" that failed is still what a retry of the pane is for: with
+    // no id on record, an ordinary restart could reopen another pane's
+    // conversation (#18552).
+    const startNew =
+      !forcedResumeSessionId &&
+      (options?.startNewConversation === true ||
+        (isPtyPanel(terminal) &&
+          terminal.agentResumeOffer?.refused === true &&
+          (terminal.restartError !== undefined ||
+            terminal.spawnError !== undefined ||
+            terminal.spawnStatus === "failed")));
+
     // Refused before anything is reset, so a pane the user has carried on in
     // keeps its live state untouched; re-checked once more before the kill.
-    if (forcedResumeSessionId && terminal.launchAgentId && shellMovedOn(terminal)) {
-      logWarn("[TerminalStore] Forced resume refused: the pane moved on", { id });
+    if ((forcedResumeSessionId || startNew) && terminal.launchAgentId && shellMovedOn(terminal)) {
+      logWarn("[TerminalStore] Forced relaunch refused: the pane moved on", {
+        id,
+      });
       return;
     }
 
@@ -663,8 +680,10 @@ export const createRestartActions = (
     // An explicit resume names the conversation to reopen, so the pane relaunches
     // as its agent whatever it is running now (#13226).
     const forcedResume = !!effectiveAgentId && !!forcedResumeSessionId;
+    const forcedNew = !!effectiveAgentId && startNew;
     const isAgent =
       forcedResume ||
+      forcedNew ||
       (!!effectiveAgentId &&
         (currentTerminal.agentState !== "exited" || failedAgentLaunch) &&
         currentTerminal.exitCode === undefined);
@@ -681,7 +700,7 @@ export const createRestartActions = (
     // caller's own selector (`--continue`, `resume --last`) can't ride along
     // and reopen whichever conversation the new folder has last (#14954).
     let callerLaunchFlags =
-      plannedCwd !== terminal.cwd
+      plannedCwd !== terminal.cwd || forcedNew
         ? stripConversationSelectorFlags(storedCallerFlags, effectiveAgentId)
         : storedCallerFlags;
     let nextAgentLaunchFlags =
@@ -922,12 +941,12 @@ export const createRestartActions = (
     // means they carried on in the meantime, and tearing it down for the old
     // conversation would discard their work (#13226). Checked last, after every
     // settings await, as the final gate before the shell is killed.
-    if (forcedResume) {
+    if (forcedResume || forcedNew) {
       const live = get().panelsById[id];
       if (!live || !isPtyPanel(live) || live.location === "trash" || shellMovedOn(live)) {
         unmarkTerminalRestarting(id);
         set((state) => updateTerminal(state, id, (t) => ({ ...t, isRestarting: false })));
-        logWarn("[TerminalStore] Forced resume abandoned: the pane moved on", { id });
+        logWarn("[TerminalStore] Forced relaunch abandoned: the pane moved on", { id });
         return;
       }
     }
@@ -972,7 +991,9 @@ export const createRestartActions = (
         (async (): Promise<string | null> => {
           // A forced resume of a pane whose agent already quit has nothing live
           // to quit and capture; the shell it left behind just goes.
-          if (isAgent && !(forcedResume && currentTerminal.agentState === "exited")) {
+          const nothingLive =
+            (forcedResume || forcedNew) && currentTerminal.agentState === "exited";
+          if (isAgent && !nothingLive) {
             try {
               const captured = await terminalClient.gracefulKill(id, { forRestart: true });
               // A failed spawn usually left nothing on the host, but one whose
@@ -1019,7 +1040,7 @@ export const createRestartActions = (
       // is often another pane's session.
       if (isAgent && effectiveAgentId) {
         // Captured beats stored: a stored id dates from a resume launch and
-        // goes stale the moment the CLI rotates session ids mid-run. Two
+        // goes stale the moment the CLI rotates session ids mid-run. Three
         // gates on the capture:
         //   - identity: the graceful shutdown quits whatever agent is LIVE
         //     (detected), so a pane whose detected identity diverged from its
@@ -1030,15 +1051,19 @@ export const createRestartActions = (
         //     changed, and resuming a session scoped to the old one would mask
         //     that. A stored id still resumes in that case (pre-existing
         //     contract the update-cwd flow relies on).
+        //   - rolled-back switch: what still runs is the switch's own launch,
+        //     in another account's store (#18552).
         const captureTrusted =
           allowResumeLatest &&
+          terminal.restartError?.context?.rolledBackLaunch !== true &&
           (currentTerminal.detectedAgentId === undefined ||
             currentTerminal.detectedAgentId === effectiveAgentId);
         // A conversation reopens in another folder only for an agent that
         // resumes across directories. The rest start over where the pane now
         // runs; the restart journaled the conversation they leave, so it still
         // reopens where it began (#14954).
-        const resumesHere = !relocated || supportsCrossDirectoryResume(effectiveAgentId);
+        const resumesHere =
+          !forcedNew && (!relocated || supportsCrossDirectoryResume(effectiveAgentId));
         const sessionId = resumesHere
           ? (forcedResumeSessionId ??
             (captureTrusted ? capturedSessionId : null) ??
@@ -1055,7 +1080,12 @@ export const createRestartActions = (
             commandToRun = resumeCmd;
             consumedSessionId = sessionId;
           }
-        } else if (allowResumeLatest && !currentTerminal.conversationCwd && !relocated) {
+        } else if (
+          allowResumeLatest &&
+          !forcedNew &&
+          !currentTerminal.conversationCwd &&
+          !relocated
+        ) {
           // Resume-latest reads the launch directory, and a pane whose
           // conversation began somewhere else would reopen nothing — or another
           // pane's conversation — from here (#12434), as would one about to
@@ -1072,13 +1102,22 @@ export const createRestartActions = (
           // Genuinely starting over. `freshCommand` can still be the pane's
           // original launch command, which for an assigning agent carries the
           // id this pane already used — replaying it would be rejected by the
-          // CLI and the restart would fail outright (#11782). Strip it and let
-          // this launch be what it is: a new conversation with no id yet.
+          // CLI and the restart would fail outright (#11782). Strip it; the
+          // launch gets an id of its own once the command is final.
           commandToRun = freshCommand
             ? stripAssignedSessionIdArgs(freshCommand, effectiveAgentId)
             : freshCommand;
           nextAgentLaunchFlags = freshLaunchFlags;
         }
+      }
+
+      // From the saved flags too, or the next resume would carry both (#18552).
+      if (forcedNew) {
+        commandToRun =
+          commandToRun && stripConversationSelectorArgs(commandToRun, effectiveAgentId);
+        nextAgentLaunchFlags =
+          nextAgentLaunchFlags &&
+          stripConversationSelectorFlags(nextAgentLaunchFlags, effectiveAgentId);
       }
 
       // The preset and settings are merged in after the saved fields were
@@ -1096,7 +1135,13 @@ export const createRestartActions = (
         for (const modelId of assembled.droppedModelIds) droppedModelIds.add(modelId);
       }
 
-      const spawnCommand = commandToRun;
+      // A new conversation is on the record from the start (#18552): without an
+      // id, a run that never quits cleanly has nothing to come back by.
+      const fresh =
+        isAgent && commandToRun && !consumedSessionId && !usedResumeLatest
+          ? assignFreshSession(commandToRun, effectiveAgentId, resolvedAgentBaseCommand)
+          : undefined;
+      const spawnCommand = fresh?.command ?? commandToRun;
       // The record of what the run was first asked (#14592) stays only while
       // that run goes on: a resume of the pane's own conversation (a forced
       // resume may name another one), or a start-over that replays the stored
@@ -1145,7 +1190,7 @@ export const createRestartActions = (
         isAgent &&
         (supportsSessionIdAssignment(currentTerminal.launchAgentId) ||
           (forcedResume && consumedSessionId === forcedResumeSessionId))
-          ? consumedSessionId
+          ? (consumedSessionId ?? fresh?.sessionId)
           : undefined;
 
       // A resumed conversation stays filed where it began, which a relaunch in
@@ -1210,8 +1255,13 @@ export const createRestartActions = (
           isRestarting: true,
           restartError: undefined,
           // Answered only once the replacement is actually spawning, so a
-          // restart that fails validation leaves the offer to try again.
-          agentResumeOffer: undefined,
+          // restart that fails validation leaves the offer to try again. A new
+          // conversation with no id to retry by keeps it, unseen, until its
+          // agent is up: main can refuse a spawn after its call has answered.
+          agentResumeOffer:
+            forcedNew && effectiveAgentId && !fresh?.sessionId
+              ? { agentId: effectiveAgentId, refused: true as const, starting: true as const }
+              : undefined,
           presetSwitchResume: undefined,
           exitCode: undefined,
           sessionPreservingExit: undefined,
@@ -2136,6 +2186,8 @@ async function respawnAgentOnPreset(
   // The conversation a keeping switch resolved, kept through a rollback: the
   // teardown may have captured a newer id than the pane held.
   let resumedSessionId: string | undefined;
+  let freshSessionId: string | undefined;
+  let tornDown = true;
 
   try {
     // An assistant's hop already read these before its claim (#17917), and
@@ -2333,6 +2385,7 @@ async function respawnAgentOnPreset(
         id,
         error,
       });
+      tornDown = false;
       if (keepConversation) {
         await terminalClient.kill(id, { forRestart: true }).catch(() => {});
       }
@@ -2380,6 +2433,11 @@ async function respawnAgentOnPreset(
       spawnCommand = resumeCommand;
     }
     const keptSessionId = keepConversation ? resumedSessionId : undefined;
+    const fresh = keepConversation
+      ? undefined
+      : assignFreshSession(commandToRun, effectiveAgentId, baseCommand);
+    if (fresh) spawnCommand = fresh.command;
+    freshSessionId = fresh?.sessionId;
     // Where the kept conversation is written, which the switch leaves behind:
     // a folder an earlier switch already carried it from, or the one the run
     // just stopped wrote it to. A newer conversation the run moved on to was
@@ -2442,7 +2500,7 @@ async function respawnAgentOnPreset(
         // A new conversation starts where the pane runs, and is never handed
         // the prompt the last one launched with (#14592). A kept one is still
         // the conversation that prompt began, filed where it began (#16045).
-        agentSessionId: keptSessionId,
+        agentSessionId: keptSessionId ?? fresh?.sessionId,
         conversationCwd: keptConversationCwd,
         conversationStore: keptStore,
         firstPrompt: keptSessionId ? t.firstPrompt : undefined,
@@ -2593,7 +2651,7 @@ async function respawnAgentOnPreset(
             : undefined,
       // On the record as the PTY starts, so the kept conversation is the
       // pane's from its first moment (#11782).
-      agentSessionId: keptSessionId,
+      agentSessionId: keptSessionId ?? fresh?.sessionId,
       // The switch promised this conversation: one the launch can't find is
       // refused, never started afresh under its id (#16019, #17087).
       ...(keptSessionId && { exactResume: true }),
@@ -2637,6 +2695,8 @@ async function respawnAgentOnPreset(
     // Persisted: the respawn already saved the destination, and a reload
     // must not bring the pane back on a preset it never started on.
     updateAndSaveTerminal(set, id, (t) => {
+      const rolledBackLaunch =
+        isPtyPanel(t) && freshSessionId !== undefined && t.agentSessionId === freshSessionId;
       const rolledBack = {
         ...t,
         isRestarting: false,
@@ -2653,7 +2713,13 @@ async function respawnAgentOnPreset(
           : { cwd: terminal.cwd }),
         // Nothing runs to watch, and the conversation stays reachable.
         presetSwitchResume: undefined,
-        ...(resumedSessionId ? { agentSessionId: resumedSessionId } : {}),
+        // The id made for the destination may be in use there if only its answer
+        // was lost, so the old launch retries under one of its own (#18552).
+        ...(resumedSessionId
+          ? { agentSessionId: resumedSessionId }
+          : rolledBackLaunch
+            ? { agentSessionId: mintAssignedSessionId(t.launchAgentId) }
+            : {}),
         // Only the stamp this switch wrote: a rename since then, even one that
         // happens to spell the same title, now belongs to the user.
         ...(switchedTitle &&
@@ -2673,6 +2739,8 @@ async function respawnAgentOnPreset(
           recoverable: false,
           context: {
             failedCwd: launchCwd,
+            // Without a confirmed teardown it may still be the pane's own run.
+            ...(rolledBackLaunch && tornDown && { rolledBackLaunch: true as const }),
             phase:
               mode.kind === "fallback"
                 ? "fallback-activation"

@@ -181,6 +181,18 @@ const agentPanelBase = {
   worktreeId: "wt-1",
 };
 
+/** A new conversation, under one id on the command and the record alike (#18552). */
+function expectFreshLaunch(
+  launch: { command?: string; agentSessionId?: string },
+  command: string,
+  executable = "claude"
+): void {
+  expect(launch.agentSessionId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+  expect(launch.command).toBe(
+    command.replace(executable, `${executable} --session-id '${launch.agentSessionId}'`)
+  );
+}
+
 describe("restartTerminal agent-exited demotion (#5764)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -1141,7 +1153,7 @@ describe("restartTerminal captured live-session resume", () => {
     expect(buildResumeCommand).not.toHaveBeenCalled();
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
     const payload = mockSpawn.mock.calls[0]![0];
-    expect(payload.command).toBe("claude --flag");
+    expectFreshLaunch(payload, "claude --flag");
   });
 
   it("falls back to bare kill and resume-latest when gracefulKill rejects", async () => {
@@ -1172,6 +1184,104 @@ describe("restartTerminal captured live-session resume", () => {
 
     expect(mockGracefulKill).not.toHaveBeenCalled();
     expect(mockKill).toHaveBeenCalledWith("test-1", { forRestart: true });
+  });
+
+  it("starts a new conversation in a pane whose agent quit on a refused resume (#18552)", async () => {
+    const { buildResumeCommand, buildResumeLatestCommand } = await import("@shared/types");
+    const refused = {
+      ...agentPanelBase,
+      title: "Reviewer",
+      titleMode: "user" as const,
+      agentState: "exited" as const,
+      agentSessionId: "gone-abc",
+      agentLaunchFlags: ["--persisted-flag", "--continue"],
+      callerLaunchFlags: ["--continue"],
+      agentResumeOffer: { agentId: "claude", refused: true as const },
+    };
+    usePanelStore.setState({ panelsById: { [refused.id]: refused }, panelIds: [refused.id] });
+
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+
+    expect(buildResumeCommand).not.toHaveBeenCalled();
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+    const payload = mockSpawn.mock.calls[0]![0];
+    expect(payload.launchAgentId).toBe("claude");
+    expect(payload.title).toBe("Reviewer");
+    expectFreshLaunch(payload, "claude --flag");
+    const after = usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+    expect(after.agentSessionId).toBe(payload.agentSessionId);
+    expect(after.command).not.toContain("--session-id");
+    expect(after.agentResumeOffer).toBeUndefined();
+  });
+
+  it("keeps the new id through a launch that may have started, for the retry (#18552)", async () => {
+    const { buildResumeCommand, buildResumeLatestCommand } = await import("@shared/types");
+    const shell = { ...agentPanelBase, agentState: "exited" as const, agentSessionId: "gone-abc" };
+    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
+    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
+    const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    const minted = mockSpawn.mock.calls[0]![0].agentSessionId;
+    expect(now().restartError).toBeDefined();
+    expect(now().agentSessionId).toBe(minted);
+
+    // Main starts it fresh under that id when nothing was written for it.
+    vi.mocked(buildResumeCommand).mockReturnValueOnce("claude --resume that-one");
+    mockSpawn.mockClear();
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(buildResumeCommand).toHaveBeenCalledWith("claude", minted, expect.anything());
+    expect(mockSpawn.mock.calls[0]![0].command).toBe("claude --resume that-one");
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+  });
+
+  it("retries a start-new that has no id as another one, until its agent is up (#18552)", async () => {
+    const { buildResumeLatestCommand } = await import("@shared/types");
+    const shell = { ...agentPanelBase, launchAgentId: "codex", agentState: "exited" as const };
+    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
+    const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+    // Refused by the spawn call itself.
+    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
+    const retry = async () => {
+      // Refused after the spawn call had answered.
+      usePanelStore.getState().setSpawnError("test-1", { code: "UNKNOWN", message: "refused" });
+      await usePanelStore.getState().restartTerminal("test-1");
+    };
+
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    expect(now().restartError).toBeDefined();
+    expect(now().agentResumeOffer).toEqual({ agentId: "codex", refused: true, starting: true });
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+    await retry();
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+    expect(now().agentResumeOffer).toMatchObject({ starting: true });
+
+    // What the identity listener does once the agent is seen.
+    usePanelStore.setState((state) => ({
+      panelsById: {
+        ...state.panelsById,
+        "test-1": { ...now(), agentResumeOffer: undefined },
+      },
+    }));
+    await retry();
+    expect(buildResumeLatestCommand).toHaveBeenCalled();
+  });
+
+  it("leaves a pane the user has carried on in alone when asked to start new (#18552)", async () => {
+    const busy = {
+      ...agentPanelBase,
+      agentState: "exited" as const,
+      detectedProcessId: "npm",
+    };
+    usePanelStore.setState({ panelsById: { [busy.id]: busy }, panelIds: [busy.id] });
+
+    // The suite's own reset kills the pane an earlier test left.
+    mockKill.mockClear();
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(mockKill).not.toHaveBeenCalled();
   });
 
   it("bare-kills a failed-spawn retry the host has nothing for, after asking to capture", async () => {
@@ -1244,7 +1354,7 @@ describe("restartTerminal captured live-session resume", () => {
     expect(buildResumeCommand).toHaveBeenCalled();
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
     const payload = mockSpawn.mock.calls[0]![0];
-    expect(payload.command).toBe("claude --flag");
+    expectFreshLaunch(payload, "claude --flag");
   });
 
   it("ignores the captured id when a different agent is live in the pane", async () => {
@@ -2121,7 +2231,7 @@ describe("restartTerminal keeps the caller's own launch flags", () => {
 
     const payload = mockSpawn.mock.calls[0]![0];
     expect(payload.agentLaunchFlags).toEqual(["--rebuilt", ...caller]);
-    expect(payload.command).toBe("claude --effort high");
+    expectFreshLaunch(payload, "claude --effort high");
   });
 
   // A caller-only snapshot is still a captured configuration: its (empty)
@@ -2397,8 +2507,11 @@ describe("restartTerminalOnPreset", () => {
 
     await usePanelStore.getState().restartTerminalOnPreset("test-1", "work");
 
-    expect(pane().agentSessionId).toBeUndefined();
-    expect(mockSpawn.mock.calls[0]![0].agentSessionId).toBeUndefined();
+    const launched = mockSpawn.mock.calls[0]![0].agentSessionId;
+    expect(launched).toMatch(/^[0-9a-f-]{36}$/);
+    expect(pane().agentSessionId).toBe(launched);
+    expect(mockSpawn.mock.calls[0]![0].command).toContain(launched);
+    expect(pane().command).not.toContain(launched);
     // Neither an exact resume nor resume-latest is ever built for this respawn.
     expect(vi.mocked(buildResumeCommand)).not.toHaveBeenCalled();
     expect(vi.mocked(buildResumeLatestCommand)).not.toHaveBeenCalled();
@@ -2454,7 +2567,8 @@ describe("restartTerminalOnPreset", () => {
     expect(payload.command).toContain("--system-prompt 'two words'");
     expect(payload.agentLaunchFlags).toEqual(["--system-prompt", "two words"]);
     expect(pane().agentLaunchFlags).toEqual(["--system-prompt", "two words"]);
-    expect(payload.command).toBe(
+    expectFreshLaunch(
+      payload,
       actual.buildLaunchCommandFromFlags(baseCommand, "claude", payload.agentLaunchFlags)
     );
   });
@@ -2735,6 +2849,11 @@ describe("restartTerminalOnPreset", () => {
     expect(pane().title).toBe("Claude [Personal]");
     expect(pane().isRestarting).toBe(false);
     expect(pane().restartError?.context?.phase).toBe("preset-switch");
+    // The destination's id may be in use there, if only the answer was lost.
+    const destinationId = mockSpawn.mock.calls[0]![0].agentSessionId;
+    expect(destinationId).toBeDefined();
+    expect(pane().agentSessionId).toBeDefined();
+    expect(pane().agentSessionId).not.toBe(destinationId);
   });
 
   it("refuses an unknown preset without touching the process", async () => {
@@ -3386,7 +3505,7 @@ describe("accounts on restart and switch (#16040)", () => {
     expect(payload.env.ANTHROPIC_BASE_URL).toBe("https://api.z.ai");
     expect(payload.agentPresetId).toBe("zai");
     expect(payload.agentAccountId).toBe("personal");
-    expect(payload.agentSessionId).toBeUndefined();
+    expect(payload.agentSessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(pane()).toMatchObject({
       agentAccountId: "personal",
       agentPresetId: "zai",
@@ -3394,7 +3513,7 @@ describe("accounts on restart and switch (#16040)", () => {
       title: "Claude [Z.ai]",
       env: { ANTHROPIC_BASE_URL: "https://api.z.ai", CLAUDE_CONFIG_DIR: PERSONAL },
     });
-    expect(pane().agentSessionId).toBeUndefined();
+    expect(pane().agentSessionId).toBe(payload.agentSessionId);
     // A caller's own resume selector would reopen the new folder's latest conversation.
     expect(pane().callerLaunchFlags).toEqual(["--verbose"]);
     expect(payload.command).not.toContain("--continue");
@@ -3455,6 +3574,43 @@ describe("accounts on restart and switch (#16040)", () => {
     expect(pane().env?.CLAUDE_CONFIG_DIR).toBe(COMPANY);
     expect(pane().restartError?.context?.phase).toBe("account-switch");
   });
+
+  it.each([
+    ["account", true],
+    ["preset", true],
+    ["account", false],
+    ["preset", false],
+    ["fallback", true],
+  ] as const)(
+    "retries a failed %s switch under its own id once the old run is known gone (%s) (#18552)",
+    async (kind, tornDown) => {
+      const { buildResumeCommand } = await import("@shared/types");
+      seed();
+      if (!tornDown) mockKill.mockRejectedValueOnce(new Error("disconnected"));
+      mockSpawn.mockRejectedValueOnce(new Error("the answer was lost"));
+      const store = usePanelStore.getState();
+      if (kind === "preset") await store.restartTerminalOnPreset("test-1", "legacy");
+      else if (kind === "fallback") await store.activateFallbackPreset("test-1", "legacy", "zai");
+      else {
+        await store.restartTerminalOnAccount("test-1", {
+          id: "personal",
+          envVar: "CLAUDE_CONFIG_DIR",
+          configDir: PERSONAL,
+        });
+      }
+      const destinationId = mockSpawn.mock.calls[0]![0].agentSessionId;
+      const ownId = pane().agentSessionId;
+      expect(ownId).toBeDefined();
+      expect(ownId).not.toBe(destinationId);
+
+      vi.mocked(buildResumeCommand).mockClear();
+      mockGracefulKill.mockResolvedValueOnce("still-running");
+      await usePanelStore.getState().restartTerminal("test-1");
+      expect(vi.mocked(buildResumeCommand).mock.calls.map((call) => call[1])).toEqual([
+        tornDown ? ownId : "still-running",
+      ]);
+    }
+  );
 
   describe("keeping the conversation (#16135)", () => {
     const toPersonal = { id: "personal", envVar: "CLAUDE_CONFIG_DIR", configDir: PERSONAL };
@@ -3859,7 +4015,7 @@ describe("restartTerminal and the run's first prompt (#14592)", () => {
 
     await usePanelStore.getState().restartTerminal("test-1");
 
-    expect(mockSpawn.mock.calls[0]![0].command).toBe("claude --flag");
+    expectFreshLaunch(mockSpawn.mock.calls[0]![0], "claude --flag");
     expect(paneAfterRestart().firstPrompt).toBeUndefined();
     // The new conversation's first send written becomes its record (#15521).
     expect(mockSpawn.mock.calls[0]![0]).not.toHaveProperty("hasFirstPrompt");
@@ -3872,7 +4028,7 @@ describe("restartTerminal and the run's first prompt (#14592)", () => {
 
     await usePanelStore.getState().restartTerminal("test-1");
 
-    expect(mockSpawn.mock.calls[0]![0].command).toBe(launched.command);
+    expectFreshLaunch(mockSpawn.mock.calls[0]![0], launched.command);
     expect(paneAfterRestart().firstPrompt).toEqual(firstPrompt);
   });
 
@@ -3903,7 +4059,7 @@ describe("restartTerminal and the run's first prompt (#14592)", () => {
 
     await usePanelStore.getState().restartTerminal("test-1");
 
-    expect(mockSpawn.mock.calls[0]![0].command).toBe(launched.command);
+    expectFreshLaunch(mockSpawn.mock.calls[0]![0], launched.command);
     expect(paneAfterRestart().firstPrompt).toBeUndefined();
     expect(mockSpawn.mock.calls[0]![0]).not.toHaveProperty("hasFirstPrompt");
   });
@@ -4110,11 +4266,10 @@ describe("restartTerminal starts a moved pane where it is filed (#14954)", () =>
     const payload = mockSpawn.mock.calls[0]![0];
     expect(payload.cwd).toBe(worktreeB);
     expect(payload.launchAgentId).toBe("claude");
-    expect(payload.command).toBe("claude --persisted-flag");
-    expect(payload.agentSessionId).toBeUndefined();
+    expectFreshLaunch(payload, "claude --persisted-flag");
     const after = paneAfterRestart();
     expect(after.cwd).toBe(worktreeB);
-    expect(after.agentSessionId).toBeUndefined();
+    expect(after.agentSessionId).toBe(payload.agentSessionId);
     expect(after.conversationCwd).toBeUndefined();
   });
 
@@ -4207,7 +4362,7 @@ describe("restartTerminal starts a moved pane where it is filed (#14954)", () =>
 
     await usePanelStore.getState().restartTerminal("test-1");
 
-    expect(mockSpawn.mock.calls[0]![0].command).toBe("claude --persisted-flag");
+    expectFreshLaunch(mockSpawn.mock.calls[0]![0], "claude --persisted-flag");
     const after = paneAfterRestart();
     expect(after.agentLaunchFlags).toEqual(["--persisted-flag"]);
     expect(after.callerLaunchFlags).toBeUndefined();

@@ -62,6 +62,13 @@ const slotSchema = z
   .max(MAX_ASSISTANT_SLOTS - 1);
 
 /**
+ * Whether its recorded conversation could be reopened after a stop (#18552):
+ * false with no id recorded, or nothing under it in the agent's own store.
+ * Absent when that can't be told, or from a host that predates it.
+ */
+const resumableSchema = z.boolean().optional();
+
+/**
  * When its pane last showed a usage-limit banner, held until it works again
  * (#18511). Printed text, not an account fact; absent when not observed.
  */
@@ -80,7 +87,7 @@ export const AssistantEntrySchema = z.object({
   agentState: z
     .enum(["idle", "working", "waiting", "directing", "completed", "exited"])
     .nullable()
-    .describe("As last observed; not proof of what it is doing."),
+    .describe("As last observed; not proof of what it does."),
   waitingReason: z.enum(["prompt", "question", "approval", "error"]).nullable(),
   usageLimitObservedAt: usageLimitObservedAtSchema,
   /** Shown in a window here; false while it runs with no view. */
@@ -110,8 +117,8 @@ export type GlobalAssistantEntry = z.infer<typeof GlobalAssistantEntrySchema>;
 export const KeptAssistantSlotSchema = z.object({
   slot: z.number(),
   agentId: z.string(),
-  capturedAt: z.number().describe("When its conversation was last recorded, epoch ms."),
-  hasConversationId: z.boolean().describe("False: no id recorded, so resume is refused."),
+  capturedAt: z.number().describe("Last recorded, epoch ms."),
+  hasConversationId: z.boolean().describe("False: resume is refused."),
 });
 export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
@@ -129,6 +136,7 @@ export const AssistantSelfSchema = z.object({
   agentId: z.string(),
   /** A global session's side as of this listing (#18280); absent for a project's lane. */
   role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+  resumable: resumableSchema,
   usageLimitObservedAt: usageLimitObservedAtSchema,
 });
 export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
@@ -139,6 +147,7 @@ export type AssistantSelf = z.infer<typeof AssistantSelfSchema>;
  */
 export const AssistantListEntrySchema = AssistantEntrySchema.extend({
   role: z.enum(GLOBAL_ASSISTANT_ROLES).optional(),
+  resumable: resumableSchema.describe("False: resume fails."),
 });
 export type AssistantListEntry = z.infer<typeof AssistantListEntrySchema>;
 
@@ -147,7 +156,7 @@ export const AssistantListResultSchema = z.object({
   /** Absent when the caller isn't one of this project's lanes. */
   self: AssistantSelfSchema.optional(),
   assistants: z.array(AssistantListEntrySchema),
-  vacantSlots: z.array(z.number()).describe("Slots a start may use."),
+  vacantSlots: z.array(z.number()).describe("Slots to start in."),
   keptSlots: z
     .array(KeptAssistantSlotSchema)
     .describe("Stopped slots keeping a conversation: resume one, never start there."),

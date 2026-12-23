@@ -337,4 +337,21 @@ describe("TerminalRestartStatusBanner", () => {
       expect(screen.queryByRole("button", { name: "Resume conversation" })).toBeNull();
     });
   });
+
+  it("offers a new conversation for one the agent couldn't find (#18552)", () => {
+    const onStartNew = vi.fn();
+    render(
+      <TerminalRestartStatusBanner
+        variant={{ type: "agent-resume-refused", agentId: "claude" }}
+        onRestart={vi.fn()}
+        onDismiss={vi.fn()}
+        onResumeConversation={vi.fn()}
+        onStartNew={onStartNew}
+      />
+    );
+    expect(screen.getByText("Conversation not found")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resume conversation" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start new" }));
+    expect(onStartNew).toHaveBeenCalledTimes(1);
+  });
 });

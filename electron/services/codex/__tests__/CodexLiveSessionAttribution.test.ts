@@ -250,6 +250,8 @@ function harness(
     quitting?: boolean;
     folders?: Record<string, string>;
     delays?: number[];
+    /** The conversation each terminal's own process holds open. */
+    rollouts?: Record<string, string>;
   } = {}
 ) {
   const world = {
@@ -260,6 +262,8 @@ function harness(
     degraded: options.degraded ?? false,
     quitting: options.quitting ?? false,
     generations: new Map<string, number>(),
+    rollouts: options.rollouts ?? {},
+    now: NOW_MS,
   };
   const ptyClient = {
     getAllTerminalsWithCompletenessAsync: vi.fn(async () => ({
@@ -270,6 +274,10 @@ function harness(
     })),
     getLiveGeneration: vi.fn((id: string) => world.generations.get(id) ?? 1),
     noteLiveAgentSessionId: vi.fn(),
+    getTerminalInfo: vi.fn(async (id: string) => {
+      const at = world.terminals.findIndex((row) => row.id === id);
+      return at < 0 ? null : ({ ...world.terminals[at], ptyPid: 1_000 + at } as never);
+    }),
   };
   const getProjectState = vi.fn(async (projectId: string): Promise<ProjectState | null> => ({
     projectId,
@@ -282,6 +290,15 @@ function harness(
   const persist = vi.fn(
     async (_attribution: LiveSessionAttribution): Promise<PaneWritebackOutcome> => "filled"
   );
+  const observeRollout = vi.fn(
+    async (pid: number): Promise<string | null> =>
+      world.rollouts[world.terminals[pid - 1_000]?.id ?? ""] ?? null
+  );
+  const lane = { slotKey: "project-1:0", agentSessionId: "", revision: 1 };
+  const assistants = {
+    laneAwaitingSessionId: vi.fn((_id: string): typeof lane | null => lane),
+    noteLiveCapture: vi.fn(async () => true),
+  };
   const canonicalFolder = vi.fn(async (cwd: string) => options.folders?.[cwd] ?? cwd);
   const service = new CodexLiveSessionAttribution({
     ptyClient,
@@ -290,10 +307,23 @@ function harness(
     listThreads,
     persist,
     canonicalFolder,
-    now: () => NOW_MS,
+    observeRollout,
+    assistants: async () => assistants,
+    now: () => world.now,
     attemptDelaysMs: options.delays ?? DELAYS,
   });
-  return { world, ptyClient, getProjectState, listThreads, persist, canonicalFolder, service };
+  return {
+    world,
+    ptyClient,
+    getProjectState,
+    listThreads,
+    persist,
+    canonicalFolder,
+    observeRollout,
+    assistants,
+    lane,
+    service,
+  };
 }
 
 /** The pane relaunched: Main and, once `hostCaughtUp`, its host record are on `generation`. */
@@ -512,7 +542,6 @@ describe("CodexLiveSessionAttribution", () => {
     ["already holds an id on the host", terminal("pane-1", { agentSessionId: "known" })],
     ["is running another agent now", terminal("pane-1", { detectedAgentId: "claude" })],
     ["hosts a later agent session", terminal("pane-1", { agentIncarnation: 1 })],
-    ["is the assistant", terminal("pane-1", { isAssistantTerminal: true })],
     ["has exited", terminal("pane-1", { isExited: true })],
   ])("leaves a pane alone that %s", async (_label, record) => {
     const h = track(harness({ terminals: [record] }));
@@ -981,5 +1010,326 @@ describe("CodexLiveSessionAttribution", () => {
     expect(logCalls.length).toBeGreaterThan(0);
     expect(logged).not.toContain("Triage issue");
     expect(logged).not.toContain("session-1");
+  });
+
+  describe("by the rollout the pane's own process is writing (#18552)", () => {
+    it("records a run with no saved prompt, asking the app-server nothing", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1")],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          terminalId: "pane-1",
+          sessionId: "session-9",
+          generation: 1,
+        })
+      );
+      expect(h.ptyClient.noteLiveAgentSessionId).toHaveBeenCalledWith("pane-1", "session-9", 1);
+      expect(h.listThreads).not.toHaveBeenCalled();
+      expect(JSON.stringify(logCalls)).not.toContain("session-9");
+    });
+
+    it("tells apart two panes sent the same prompt", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Fix the tests")],
+          rollouts: { "pane-1": "session-a", "pane-2": "session-b" },
+        })
+      );
+
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist.mock.calls.map(([call]) => [call.terminalId, call.sessionId])).toEqual([
+        ["pane-1", "session-a"],
+        ["pane-2", "session-b"],
+      ]);
+      expect(h.ptyClient.noteLiveAgentSessionId.mock.calls).toEqual([
+        ["pane-1", "session-a", 1],
+        ["pane-2", "session-b", 1],
+      ]);
+    });
+
+    it("refuses an id another terminal holds, or two runs both read", async () => {
+      const h = track(
+        harness({
+          terminals: [
+            terminal("pane-1"),
+            terminal("pane-2"),
+            terminal("pane-3"),
+            terminal("pane-4", { agentSessionId: "held" }),
+          ],
+          panes: [saved("pane-1"), saved("pane-2"), saved("pane-3")],
+          rollouts: { "pane-1": "same", "pane-2": "same", "pane-3": "held" },
+        })
+      );
+
+      for (const id of ["pane-1", "pane-2", "pane-3"]) working(id);
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).not.toHaveBeenCalled();
+      expect(h.ptyClient.noteLiveAgentSessionId).not.toHaveBeenCalled();
+    });
+
+    it("refuses an id another saved pane holds", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1"), { ...saved("dormant"), agentSessionId: "session-9" }],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("never matches a run by prompt to another thread than the one it was seen writing", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2")],
+          rollouts: { "pane-1": "same", "pane-2": "same" },
+          threads: [thread("other", "Fix the tests")],
+        })
+      );
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("never hands a seen conversation to another pane when its own write fails", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          // With no prompt on record, only its reading speaks for pane-1.
+          panes: [saved("pane-1"), saved("pane-2", "Fix the tests")],
+          rollouts: { "pane-1": "session-x" },
+          threads: [thread("session-x", "Fix the tests")],
+        })
+      );
+      h.persist.mockResolvedValueOnce("conflict");
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist.mock.calls.map(([call]) => call.terminalId)).toEqual(["pane-1"]);
+    });
+
+    it("keeps a run that quit while it was read as another pane's rival", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Fix the tests")],
+          threads: [thread("session-x", "Fix the tests")],
+        })
+      );
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) =>
+          row.id === "pane-1" ? { ...row, agentState: "exited" as const } : row
+        );
+        return null;
+      });
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("never matches a run seen writing one conversation to another, whatever its later checks say", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Other work")],
+          rollouts: { "pane-1": "session-x" },
+          threads: [thread("session-x", "Fix the tests"), thread("session-y", "Fix the tests")],
+        })
+      );
+      h.persist.mockResolvedValueOnce("conflict");
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist.mock.calls.map(([call]) => call.sessionId)).toEqual(["session-x"]);
+    });
+
+    it("holds a run to the thread it was seen writing when the check on it goes unanswered", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1", "Fix the tests")],
+          rollouts: { "pane-1": "session-x" },
+          threads: [thread("session-x", "Fix the tests"), thread("session-y", "Fix the tests")],
+        })
+      );
+      const answer = h.ptyClient.getTerminalInfo.getMockImplementation()!;
+      h.ptyClient.getTerminalInfo.mockImplementationOnce(answer);
+      h.ptyClient.getTerminalInfo.mockRejectedValueOnce(new Error("timed out"));
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist.mock.calls.map(([call]) => call.sessionId)).not.toContain("session-y");
+    });
+
+    it("leaves a run that quit while it was read out of the prompt match", async () => {
+      const h = track(harness());
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) => ({
+          ...row,
+          agentState: "exited" as const,
+        }));
+        return "session-1";
+      });
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("drops a reading whose Codex quit to the shell while others were read", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1"), saved("pane-2")],
+          rollouts: { "pane-1": "session-a" },
+        })
+      );
+      h.observeRollout.mockImplementationOnce(async () => "session-a");
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) =>
+          row.id === "pane-1" ? { ...row, agentState: "exited" as const } : row
+        );
+        return null;
+      });
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("drops a reading once Codex was quit and started again in the same PTY", async () => {
+      const h = track(harness({ panes: [saved("pane-1")], rollouts: { "pane-1": "session-9" } }));
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) => ({ ...row, agentIncarnation: 1 }));
+        return "session-9";
+      });
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("isn't held up by a rollout that never answers", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1"), saved("pane-2")],
+          rollouts: { "pane-2": "session-b" },
+        })
+      );
+      h.observeRollout.mockImplementationOnce(() => new Promise<null>(() => {}));
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS + 10_000);
+      expect(h.persist).toHaveBeenCalledWith(
+        expect.objectContaining({ terminalId: "pane-2", sessionId: "session-b" })
+      );
+
+      // Still unanswered, so a later attempt doesn't pile another onto it.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(h.observeRollout.mock.calls.filter(([pid]) => pid === 1_000)).toHaveLength(1);
+    });
+
+    it("mirrors nothing for an assistant whose lane refused the id", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1", { isAssistantTerminal: true })],
+          panes: [],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+      h.assistants.noteLiveCapture.mockResolvedValue(false);
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.ptyClient.noteLiveAgentSessionId).not.toHaveBeenCalled();
+    });
+
+    it("drops a reading whose run was replaced while it was taken", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1")],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+      h.observeRollout.mockImplementationOnce(async () => {
+        relaunch(h, "pane-1", 2);
+        return "session-9";
+      });
+
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).not.toHaveBeenCalled();
+      expect(h.ptyClient.noteLiveAgentSessionId).not.toHaveBeenCalled();
+    });
+
+    it("records an assistant on its lane, never on a saved pane", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1", { isAssistantTerminal: true })],
+          panes: [],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.assistants.noteLiveCapture).toHaveBeenCalledExactlyOnceWith(
+        "pane-1",
+        h.lane,
+        "session-9"
+      );
+      expect(h.persist).not.toHaveBeenCalled();
+      expect(h.ptyClient.noteLiveAgentSessionId).toHaveBeenCalledWith("pane-1", "session-9", 1);
+    });
+
+    it("never matches an assistant by prompt, and stops once its lane has an id", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1", { isAssistantTerminal: true })],
+        })
+      );
+
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.listThreads).not.toHaveBeenCalled();
+      expect(h.assistants.noteLiveCapture).not.toHaveBeenCalled();
+
+      h.assistants.laneAwaitingSessionId.mockReturnValue(null);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.ptyClient.getAllTerminalsWithCompletenessAsync).toHaveBeenCalledTimes(2);
+    });
+
+    it("tries again on a turn long after its attempts ran out", async () => {
+      const h = track(harness({ panes: [saved("pane-1")] }));
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.persist).not.toHaveBeenCalled();
+
+      h.world.rollouts = { "pane-1": "session-9" };
+      h.world.now += 5 * 60_000 - 1;
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.persist).not.toHaveBeenCalled();
+
+      h.world.now += 1;
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).toHaveBeenCalledTimes(1);
+    });
   });
 });

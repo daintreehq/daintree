@@ -2319,6 +2319,8 @@ type AgentResumeTemplate = {
     /** Expands into {@link AgentResume} `assignSessionIdArgs` (#16470). */
     assignSessionIdArgs?: string[];
     sessionIdPattern?: string;
+    /** {@link AgentResume} `refusalPattern`, as the plugin declares it (#18552). */
+    refusalPattern?: string;
     quitCommand?: string;
     resumeLatestArgs?: string[];
 } | {

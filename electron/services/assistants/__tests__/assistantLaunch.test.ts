@@ -446,6 +446,61 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       });
     });
 
+    it("tells a conversation its agent's store doesn't have from any other failure (#18552)", async () => {
+      const request = {
+        slot: 2,
+        agentId: "claude",
+        startedBy: UPDATE_RESTART,
+        resume,
+      } as const;
+      deps.spawn.mockRejectedValueOnce(
+        Object.assign(new Error("no transcript"), {
+          code: "CLAUDE_CONVERSATION_NOT_FOUND",
+        })
+      );
+      await expect(start(request)).resolves.toEqual({
+        status: "refused",
+        reason: "conversation-missing",
+      });
+      expect(deps.revoke).toHaveBeenCalledExactlyOnceWith("session-1");
+
+      deps.spawn.mockRejectedValueOnce(new Error("bad shell"));
+      await expect(start(request)).resolves.toMatchObject({
+        reason: "launch-failed",
+      });
+    });
+
+    it("reads the CLI's own refusal off the screen, and ends the shell it left (#18552)", async () => {
+      const request = {
+        slot: 2,
+        agentId: "claude",
+        startedBy: UPDATE_RESTART,
+        resume,
+      } as const;
+      screens = ["No conversation found with session ID: conv-7\n$"];
+      await expect(start(request)).resolves.toEqual({
+        status: "refused",
+        reason: "conversation-missing",
+      });
+      expect(deps.revoke).toHaveBeenCalledExactlyOnceWith("session-1");
+
+      // On screen while the agent still runs, it is part of the conversation.
+      deps.runsAgent = async () => true;
+      await expect(start(request)).resolves.toMatchObject({
+        status: "started",
+        ready: false,
+      });
+
+      // Quoted further up a conversation that did reopen, it is no refusal.
+      deps.runsAgent = async () => false;
+      const later = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+      screens = [`No conversation found with session ID: x\n${later}`];
+      await expect(start(request)).resolves.toMatchObject({
+        status: "started",
+        ready: false,
+      });
+    });
+
     it("confirms a resumed run to its lane only once it reaches its prompt (#18358)", async () => {
       const confirmResume = vi.fn(async () => {});
       deps.confirmResume = confirmResume;

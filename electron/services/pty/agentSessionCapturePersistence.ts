@@ -196,29 +196,31 @@ function launchIdLeftByFarewell(
   return launch.agentSessionId !== claim.sessionId ? launch.agentSessionId : undefined;
 }
 
-/** Whether the pane's id was written by this run's own argv: the one thing a demotion may correct. */
-function argvClaimOfRun(
+/**
+ * Whether the pane's id was learned from this run while it went on, off its own
+ * argv or by a live attribution (#18552), so its farewell at a demotion may
+ * correct it. Only the run a generation launched is ever attributed live.
+ */
+function liveClaimOfRun(
   authored: AuthoredId | undefined,
   claim: PaneClaim
 ): authored is AuthoredId {
-  return (
-    authored?.source === "argv" &&
-    authored.generation === claim.generation &&
-    authored.incarnation === claim.incarnation
-  );
+  if (authored?.generation !== claim.generation) return false;
+  if (authored.source === "live") return claim.incarnation === 0;
+  return authored.source === "argv" && authored.incarnation === claim.incarnation;
 }
 
 function decidePaneWriteback(state: ProjectState | null, claim: PaneClaim): PaneWritebackOutcome {
   const { terminalId, agentId, sessionId, generation, projectId } = claim;
   const authored = authoredIds.get(terminalId);
   // A demotion leaves a live shell that can host another conversation, so its
-  // farewell never stands for the pane on its own. It only corrects an id the
-  // same run's argv wrote, or the one its launch handed it: `/resume` or `/new`
-  // inside the TUI switched conversations without touching argv. Read here,
-  // behind that argv write in the queue, never when the demotion arrived.
+  // farewell never stands for the pane on its own. It only corrects an id
+  // learned from the same run as it went on, or the one its launch handed it:
+  // `/resume` or `/new` inside the TUI switched conversations since. Read here,
+  // behind that earlier write in the queue, never when the demotion arrived.
   if (
     claim.source === "demotion" &&
-    !argvClaimOfRun(authored, claim) &&
+    !liveClaimOfRun(authored, claim) &&
     launchIdLeftByFarewell(claim, authored) === undefined
   ) {
     return "ineligible-boundary";
@@ -259,7 +261,7 @@ function decidePaneWriteback(state: ProjectState | null, claim: PaneClaim): Pane
       pane.agentSessionId = sessionId;
       return "superseded";
     }
-    if (!argvClaimOfRun(authored, claim)) return "ineligible-boundary";
+    if (!liveClaimOfRun(authored, claim)) return "ineligible-boundary";
     if (!claimCovers(authored, pane.agentSessionId)) return "conflict";
     pane.agentSessionId = sessionId;
     return "superseded";

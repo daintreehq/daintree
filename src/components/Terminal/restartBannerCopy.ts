@@ -16,6 +16,11 @@ export interface RestartBannerCopyMap {
     description: string;
     resumeLabel: string;
   };
+  "agent-resume-refused": (args: { agentName: string }) => {
+    title: string;
+    description: string;
+    startNewLabel: string;
+  };
   "exit-error": (args: { exitCode: number }) => { title: string };
 }
 
@@ -69,5 +74,12 @@ export const RESTART_BANNER_COPY: RestartBannerCopyMap = {
       : "Find the conversation to reopen it here, or carry on in the shell.",
     resumeLabel: "Resume conversation",
   }),
-  "exit-error": ({ exitCode }) => ({ title: `Session exited with code ${exitCode}` }),
+  "agent-resume-refused": ({ agentName }) => ({
+    title: "Conversation not found",
+    description: `${agentName} said it couldn't find a conversation, then quit. A new one keeps the panel's name and worktree.`,
+    startNewLabel: "Start new",
+  }),
+  "exit-error": ({ exitCode }) => ({
+    title: `Session exited with code ${exitCode}`,
+  }),
 };

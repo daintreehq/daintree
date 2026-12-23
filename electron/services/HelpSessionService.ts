@@ -699,6 +699,11 @@ export class HelpSessionService {
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
   // can't land on a conversation that replaced the one it was captured from.
   private readonly laneRevisionBySlotKey = new Map<string, number>();
+  /** The id a running lane had filled in while it ran, and the launch it belongs to. */
+  private readonly liveCaptureBySlotKey = new Map<
+    string,
+    { revision: number; agentSessionId: string }
+  >();
   // The latest launch into each lane that kept nothing, with the pointer it
   // wrote and the revision after it (#18497). Held apart from the session, so
   // a spawn proven never to have run can give the lane back after a view's
@@ -2791,9 +2796,17 @@ export class HelpSessionService {
     if (!agentSessionId || !this.pendingHibernationStore) return Promise.resolve();
     const entry = this.pendingHibernationStore.get(lane.slotKey);
     if (!entry) return Promise.resolve();
+    const revision = this.laneRevisionBySlotKey.get(lane.slotKey) ?? 0;
+    // An id noted live between the snapshot and the kill is the same run's, and
+    // the farewell is the later word on where that run ended (#18552).
+    const live = this.liveCaptureBySlotKey.get(lane.slotKey);
+    const filledSince =
+      lane.agentSessionId === "" &&
+      live?.revision === revision &&
+      live.agentSessionId === entry.agentSessionId;
     if (
-      entry.agentSessionId !== lane.agentSessionId ||
-      (this.laneRevisionBySlotKey.get(lane.slotKey) ?? 0) !== lane.revision
+      (entry.agentSessionId !== lane.agentSessionId && !filledSince) ||
+      revision !== lane.revision
     ) {
       return Promise.resolve();
     }
@@ -2819,6 +2832,65 @@ export class HelpSessionService {
     return running
       ? this.pendingHibernationStore.set(lane.slotKey, captured, true)
       : this.pendingHibernationStore.set(lane.slotKey, captured);
+  }
+
+  /**
+   * The lane a running assistant's conversation could still be recorded for
+   * (#18552): one whose launch named no id, so its pointer resumes nothing
+   * until one turns up. Null for any other terminal.
+   */
+  laneAwaitingSessionId(terminalId: string): AssistantLaneSnapshot | null {
+    const store = this.pendingHibernationStore;
+    if (!store) return null;
+    for (const [sessionId, bound] of this.terminalBySessionId) {
+      if (bound !== terminalId) continue;
+      const record = this.sessionsById.get(sessionId);
+      if (!record || record.revoked || record.ending || record.switchingTo !== undefined) continue;
+      const slotKey = assistantSlotKey(record.projectId, record.slot);
+      if (this.activeHelpTerminalBySlotKey.get(slotKey) !== terminalId) continue;
+      if (this.pendingCapturesBySlotKey.has(slotKey)) continue;
+      const entry = store.get(slotKey);
+      if (!entry || entry.agentId !== record.agentId) continue;
+      if (entry.agentSessionId !== "" || record.agentSessionId !== undefined) continue;
+      return {
+        slotKey,
+        agentSessionId: "",
+        revision: this.laneRevisionBySlotKey.get(slotKey) ?? 0,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Record the conversation a running assistant was seen in (#18552), so a
+   * crash or a quit whose capture fails can still resume it. Fills an absent id
+   * and nothing else, for the same run of the same lane `lane` was read from;
+   * the quit's own capture still replaces it after a `/new`. Resolves whether
+   * the lane took it; a write that fails is the store's to try again.
+   */
+  async noteLiveCapture(
+    terminalId: string,
+    lane: AssistantLaneSnapshot,
+    agentSessionId: string
+  ): Promise<boolean> {
+    const store = this.pendingHibernationStore;
+    const current = this.laneAwaitingSessionId(terminalId);
+    if (!store || !agentSessionId || !current) return false;
+    if (current.slotKey !== lane.slotKey || current.revision !== lane.revision) return false;
+    const entry = store.get(lane.slotKey);
+    const record = [...this.sessionsById.values()].find(
+      (session) =>
+        !session.revoked && this.terminalBySessionId.get(session.sessionId) === terminalId
+    );
+    if (!entry || !record) return false;
+    record.agentSessionId = agentSessionId;
+    this.liveCaptureBySlotKey.set(lane.slotKey, { revision: lane.revision, agentSessionId });
+    await store.set(lane.slotKey, {
+      ...entry,
+      agentSessionId,
+      capturedAt: Date.now(),
+    });
+    return true;
   }
 
   /**

@@ -49,6 +49,7 @@ const {
   resumeFromAgentEndOffer,
   dismissAgentResumeOffer,
   startNewAfterRefusedSwitch,
+  startNewAfterRefusedResume,
   returnAfterRefusedSwitch,
   dismissRefusedPresetSwitch,
   _resetAgentEndRecoveryForTests,
@@ -756,5 +757,46 @@ describe("an account switch that kept the conversation (#16135)", () => {
 
     expect(current().agentAccountId).toBe("company");
     expect(store.state.restartTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("a resume its CLI couldn't find (#18552)", () => {
+  it.each(["subcommand", "terminal"] as const)(
+    "offers a new conversation and never the refused id, on a %s end",
+    (exitKind) => {
+      handleAgentEnd(exited({ resumeRefused: true, resumeHintSeen: true }, { exitKind }), 0);
+      expect(current().agentResumeOffer).toEqual({
+        agentId: "codex",
+        refused: true,
+      });
+      expect(store.state.restartTerminal).not.toHaveBeenCalled();
+    }
+  );
+
+  it("never falls back to offering the refused id once the pane has relaunched", () => {
+    store.state.panelsById = { "pane-a": pane({ restartKey: 2 }) };
+    handleAgentEnd(exited({ resumeRefused: true, resumeHintSeen: false }), 1);
+    expect(current().agentResumeOffer).toBeUndefined();
+  });
+
+  it("offers nothing over a pane already relaunched, or carried on in", () => {
+    store.state.panelsById = { "pane-a": pane({ restartKey: 2 }) };
+    handleAgentEnd(exited({ resumeRefused: true }, { exitKind: "terminal" }), 1);
+    expect(current().agentResumeOffer).toBeUndefined();
+
+    store.state.panelsById = { "pane-a": pane({ detectedAgentId: "claude" }) };
+    handleAgentEnd(exited({ resumeRefused: true }), 0);
+    expect(current().agentResumeOffer).toBeUndefined();
+  });
+
+  it("starts new in the same pane, only while the offer stands", async () => {
+    await startNewAfterRefusedResume("pane-a");
+    expect(store.state.restartTerminal).not.toHaveBeenCalled();
+
+    handleAgentEnd(exited({ resumeRefused: true }), 0);
+    await startNewAfterRefusedResume("pane-a");
+    expect(store.state.restartTerminal).toHaveBeenCalledExactlyOnceWith("pane-a", {
+      startNewConversation: true,
+    });
   });
 });

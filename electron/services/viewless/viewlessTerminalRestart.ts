@@ -7,6 +7,7 @@ import {
   dropUnselectedAgentModel,
   reconcileInlineModeFlag,
   stripAssignedSessionIdArgs,
+  assignFreshSession,
   supportsSessionIdAssignment,
 } from "../../../shared/types/agentSettings.js";
 import { splitCallerLaunchFlags } from "../../../shared/utils/callerLaunchFlags.js";
@@ -127,6 +128,8 @@ export async function restartTerminalWithoutView(
   let command = snapshot.command;
   let sessionId: string | undefined;
   let resumedSessionId: string | undefined;
+  /** The id a start-over was given (#18552), on the spawn and the saved pane alike. */
+  let freshSessionId: string | undefined;
   let launchFlags = snapshot.agentLaunchFlags;
   if (agentId !== undefined) {
     // A snapshot saved while alt screen was a choice can hold the agent's
@@ -168,6 +171,9 @@ export async function restartTerminalWithoutView(
       if (registryCommand !== undefined && baseCommand !== undefined) {
         command = rebaseAgentLaunchCommand(command, registryCommand, baseCommand);
       }
+      const fresh = assignFreshSession(command, agentId, baseCommand);
+      command = fresh.command;
+      freshSessionId = fresh.sessionId;
     }
   }
   // The first prompt stays with the run it was handed to (#14592), as a view's
@@ -227,7 +233,7 @@ export async function restartTerminalWithoutView(
               agentSessionId:
                 resumedSessionId !== undefined && supportsSessionIdAssignment(agentId)
                   ? resumedSessionId
-                  : undefined,
+                  : freshSessionId,
               // Still in the account folder it was written under (#17087).
               conversationStore: conversationStoreFor(snapshot.conversationStore, resumedSessionId),
               agentPresetId: snapshot.agentPresetId,
@@ -265,7 +271,9 @@ export async function restartTerminalWithoutView(
     // What the pane's next restore resumes, as a view's restart leaves it: the
     // conversation just resumed for an agent whose id Daintree assigns, and
     // otherwise nothing until the next teardown captures one.
-    const nextSessionId = supportsSessionIdAssignment(agentId) ? resumedSessionId : undefined;
+    const nextSessionId = supportsSessionIdAssignment(agentId)
+      ? (resumedSessionId ?? freshSessionId)
+      : undefined;
     await recordAgentSession(deps, projectId, terminalId, nextSessionId, startsOver);
   }
   return "restarted";

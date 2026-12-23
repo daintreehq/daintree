@@ -107,6 +107,40 @@ beforeEach(() => {
 const current = { isCurrent: () => true };
 
 describe("resyncHostTerminals", () => {
+  it("settles a start-new whose agent came up while the view was away (#18552)", async () => {
+    const agentResumeOffer = { agentId: "codex", refused: true, starting: true };
+    panel("t1", { agentResumeOffer });
+    panel("t2", { agentResumeOffer });
+    getForProject.mockResolvedValue([
+      { id: "t1", cwd: "/repo", detectedAgentId: "codex" },
+      { id: "t2", cwd: "/repo" },
+    ]);
+
+    await resyncHostTerminals("p1", current);
+
+    expect(store.panelsById.t1!.agentResumeOffer).toBeUndefined();
+    expect(store.panelsById.t2!.agentResumeOffer).toEqual(agentResumeOffer);
+  });
+
+  it("leaves a start-new asked for after the host was, or not yet launched (#18552)", async () => {
+    const starting = { agentId: "codex", refused: true, starting: true };
+    const newer = { ...starting };
+    panel("t1", { agentResumeOffer: starting });
+    panel("t2", { agentResumeOffer: starting, isRestarting: true });
+    getForProject.mockImplementation(async () => {
+      store.panelsById = {
+        ...store.panelsById,
+        t1: { ...store.panelsById.t1, agentResumeOffer: newer },
+      };
+      return ["t1", "t2"].map((id) => ({ id, cwd: "/repo", detectedAgentId: "codex" }));
+    });
+
+    await resyncHostTerminals("p1", current);
+
+    expect(store.panelsById.t1!.agentResumeOffer).toBe(newer);
+    expect(store.panelsById.t2!.agentResumeOffer).toEqual(starting);
+  });
+
   describe("in a view whose terminal service hasn't loaded", () => {
     beforeEach(() => {
       terminalServiceTesting.reset();

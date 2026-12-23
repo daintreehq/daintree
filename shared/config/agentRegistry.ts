@@ -689,6 +689,8 @@ export type AgentResumeTemplate =
       /** Expands into {@link AgentResume} `assignSessionIdArgs` (#16470). */
       assignSessionIdArgs?: string[];
       sessionIdPattern?: string;
+      /** {@link AgentResume} `refusalPattern`, as the plugin declares it (#18552). */
+      refusalPattern?: string;
       quitCommand?: string;
       resumeLatestArgs?: string[];
     }
@@ -727,6 +729,7 @@ function expandResumeTemplate(template: AgentResumeTemplate): AgentResume {
         }
       : {}),
     ...(template.sessionIdPattern ? { sessionIdPattern: template.sessionIdPattern } : {}),
+    ...(template.refusalPattern ? { refusalPattern: template.refusalPattern } : {}),
     ...(resumeLatestArgs ? { resumeLatestArgs } : {}),
     // The type wants a quit command on every non-escalating `session-id`
     // resume. An empty one is the "nothing to send" case graceful shutdown

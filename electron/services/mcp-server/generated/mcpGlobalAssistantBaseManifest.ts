@@ -107,6 +107,9 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               type: "string",
               enum: ["coordinator", "conversation"],
             },
+            resumable: {
+              type: "boolean",
+            },
             usageLimitObservedAt: {
               type: "number",
             },
@@ -143,7 +146,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                     type: "null",
                   },
                 ],
-                description: "As last observed; not proof of what it is doing.",
+                description: "As last observed; not proof of what it does.",
               },
               waitingReason: {
                 anyOf: [
@@ -169,6 +172,10 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                 type: "string",
                 enum: ["coordinator", "conversation"],
               },
+              resumable: {
+                description: "False: resume fails.",
+                type: "boolean",
+              },
             },
             required: [
               "terminalId",
@@ -188,7 +195,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
           items: {
             type: "number",
           },
-          description: "Slots a start may use.",
+          description: "Slots to start in.",
         },
         keptSlots: {
           type: "array",
@@ -203,11 +210,11 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               capturedAt: {
                 type: "number",
-                description: "When its conversation was last recorded, epoch ms.",
+                description: "Last recorded, epoch ms.",
               },
               hasConversationId: {
                 type: "boolean",
-                description: "False: no id recorded, so resume is refused.",
+                description: "False: resume is refused.",
               },
             },
             required: ["slot", "agentId", "capturedAt", "hasConversationId"],
@@ -236,7 +243,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
                       type: "null",
                     },
                   ],
-                  description: "As last observed; not proof of what it is doing.",
+                  description: "As last observed; not proof of what it does.",
                 },
                 usageLimitObservedAt: {
                   type: "number",

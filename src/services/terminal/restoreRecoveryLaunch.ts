@@ -1,5 +1,10 @@
 import { usePanelStore } from "@/store/panelStore";
-import { buildResumeCommand } from "@shared/types";
+import {
+  assignFreshSession,
+  buildResumeCommand,
+  stripConversationSelectorArgs,
+  stripConversationSelectorFlags,
+} from "@shared/types";
 import { supportsCrossDirectoryResume } from "@shared/types/agentSettings";
 import { conversationStoreFor } from "@shared/utils/conversationStore";
 import type { AddPanelOptions } from "@shared/types/addPanelOptions";
@@ -74,10 +79,24 @@ export function buildRestoreRecoveryLaunchOptions(
   if (panel.location !== "grid" && panel.location !== "dock") return null;
 
   const resuming = choice.kind === "resume";
-  const command = resuming
-    ? buildResumeCommand(agentId, choice.sessionId, inputs.flags, inputs.baseCommand)
-    : panel.command;
-  if (!command) return null;
+  const launch = resuming
+    ? {
+        command: buildResumeCommand(agentId, choice.sessionId, inputs.flags, inputs.baseCommand),
+        sessionId: choice.sessionId,
+      }
+    : panel.command
+      ? // The held command assigns no id, since nothing had launched (#18552).
+        // A `--continue` among the pane's own flags would reopen one instead.
+        assignFreshSession(
+          stripConversationSelectorArgs(panel.command, agentId),
+          agentId,
+          inputs.baseCommand
+        )
+      : undefined;
+  if (!launch?.command) return null;
+  // Off the saved flags as well, or the next resume would name two conversations.
+  const keptFlags = (flags: string[] | undefined) =>
+    resuming || !flags ? flags : stripConversationSelectorFlags(flags, agentId);
 
   return {
     kind: "terminal",
@@ -95,8 +114,8 @@ export function buildRestoreRecoveryLaunchOptions(
         : panel.cwd,
     worktreeId: panel.worktreeId,
     location: panel.location,
-    command,
-    agentSessionId: resuming ? choice.sessionId : undefined,
+    command: launch.command,
+    agentSessionId: launch.sessionId,
     conversationCwd:
       resuming && supportsCrossDirectoryResume(agentId) ? panel.conversationCwd : undefined,
     // Reopened from the account folder it was written under (#17087).
@@ -104,8 +123,8 @@ export function buildRestoreRecoveryLaunchOptions(
       ? conversationStoreFor(panel.conversationStore, choice.sessionId)
       : undefined,
     isInputLocked: panel.isInputLocked,
-    agentLaunchFlags: panel.agentLaunchFlags,
-    callerLaunchFlags: panel.callerLaunchFlags,
+    agentLaunchFlags: keptFlags(panel.agentLaunchFlags),
+    callerLaunchFlags: keptFlags(panel.callerLaunchFlags),
     agentModelId: panel.agentModelId,
     agentPresetId: panel.agentPresetId,
     agentPresetColor: panel.agentPresetColor,

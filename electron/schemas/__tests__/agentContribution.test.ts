@@ -475,6 +475,17 @@ describe("AgentContributionSchema (issue #9560)", () => {
       expect(withPattern(`(${"a".repeat(255)})`)).toBe(false);
     });
 
+    it("takes a refusalPattern that compiles and matches some output (#18552)", () => {
+      const withRefusal = (refusalPattern: string) =>
+        parses({ kind: "session-id", args: ["{sessionId}"], refusalPattern });
+      expect(withRefusal("No session found with ID")).toBe(true);
+      expect(withRefusal("(")).toBe(false);
+      expect(withRefusal(".*")).toBe(false);
+      expect(parses({ kind: "project-scoped", args: ["--continue"], refusalPattern: "x" })).toBe(
+        false
+      );
+    });
+
     it("requires a quitCommand to provoke the hint a sessionIdPattern reads (#13687)", () => {
       expect(
         parses({ kind: "session-id", args: ["{sessionId}"], sessionIdPattern: "id: (\\S+)" })

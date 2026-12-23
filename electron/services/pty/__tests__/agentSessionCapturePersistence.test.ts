@@ -946,6 +946,27 @@ describe("captured agent session persistence (#12433)", () => {
       expect((await savedPane())?.agentSessionId).toBe(SESSION_ID);
     });
 
+    it("is corrected by a farewell its own run printed on a demotion (#18552)", async () => {
+      const generation = launch();
+      await seed([pane()]);
+      await acceptLiveSessionAttribution(live(generation));
+      const farewell = (agentIncarnation: number, sessionId: string) =>
+        capture(null, {
+          boundary: "demotion",
+          run: { launchGeneration: generation, agentIncarnation },
+          record: { sessionId },
+        });
+
+      // A Codex typed into the same shell later says nothing about this one.
+      await expect(writeBackCapturedSessionId(farewell(1, "another-run"))).resolves.toBe(
+        "ineligible-boundary"
+      );
+      await expect(writeBackCapturedSessionId(farewell(0, "after-new"))).resolves.toBe(
+        "superseded"
+      );
+      expect((await savedPane())?.agentSessionId).toBe("after-new");
+    });
+
     it("never replaces an id the pane already holds", async () => {
       const generation = launch();
       await seed([pane({ agentSessionId: "captured-at-exit" })]);

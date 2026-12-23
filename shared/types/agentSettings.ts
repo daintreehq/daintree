@@ -1705,11 +1705,27 @@ export function stripConversationSelectorFlags(
   ].filter((shape) => shape.some((token) => token !== SESSION_ID_SLOT));
   const kept: string[] = [];
   for (let i = 0; i < flags.length;) {
+    if (flags[i] === "--") {
+      kept.push(...flags.slice(i));
+      break;
+    }
     const shape = shapes.find((candidate) =>
-      candidate.every((token, offset) => shapeWordMatches(token, flags[i + offset] ?? ""))
+      candidate.every((token, offset) => {
+        const word = flags[i + offset] ?? "";
+        // A rebuilt command quotes a subcommand (`codex 'resume' --last`), but
+        // writes every option bare, so a quoted option is a prompt's text.
+        const subcommand = /^\w[\w-]*$/.test(token);
+        return shapeWordMatches(token, subcommand ? unquoteShellWord(word) : word);
+      })
     );
     if (shape) {
       i += shape.length;
+      continue;
+    }
+    if (agentId === "claude" && CLAUDE_CONVERSATION_SELECTOR.test(flags[i]!)) {
+      const value = CLAUDE_SELECTOR_WITH_VALUE.test(flags[i]!) ? flags[i + 1] : undefined;
+      // Several words are a prompt, never the id or number these take.
+      i += value !== undefined && !/^-|\s/.test(unquoteShellWord(value)) ? 2 : 1;
       continue;
     }
     kept.push(flags[i]!);
@@ -1717,6 +1733,11 @@ export function stripConversationSelectorFlags(
   }
   return kept;
 }
+
+/** Claude Code's other spellings of a selector, which no registry shape names (#18552). */
+const CLAUDE_CONVERSATION_SELECTOR =
+  /^(?:-c|-r|--continue|--fork-session|(?:--resume|--from-pr|--session-id)(?:=.*)?)$/s;
+const CLAUDE_SELECTOR_WITH_VALUE = /^(?:-r|--resume|--from-pr|--session-id)$/;
 
 /**
  * {@link stripConversationSelectorFlags} over a stored command, for a copy that
@@ -1960,6 +1981,76 @@ const ASSIGNABLE_SESSION_ID_PATTERN =
 /** Whether `sessionId` has the one shape an id-assigning CLI takes or mints: a UUID. */
 export function isAssignableSessionId(sessionId: string): boolean {
   return ASSIGNABLE_SESSION_ID_PATTERN.test(sessionId);
+}
+
+/**
+ * Words that pick or refuse a conversation in the CLIs' own spellings, which an
+ * assigned id would contradict: Claude Code refuses `--session-id` beside
+ * `--continue`, for one.
+ */
+const CONVERSATION_SELECTOR_WORD =
+  /^(?:-c|-r|--continue|--resume|--session|--session-id|--from-pr|--fork-session|--no-session-persistence)(?:=|$)/;
+
+export interface FreshSessionLaunch {
+  command: string;
+  /** The id the command assigns; absent when it assigns none. */
+  sessionId?: string;
+}
+
+/**
+ * A stored or rebuilt command made ready to start a new conversation under an
+ * id of its own (#18552): any id it already assigned goes, and a new one is put
+ * where {@link generateAgentCommand} puts it, after the agent's own leading
+ * arguments and ahead of everything else, prompt included.
+ *
+ * Only for the command about to be spawned, never the stored one, and the id
+ * belongs on the same launch's record. Assigns nothing, and says so by leaving
+ * `sessionId` out, when the agent takes no id, the command names a conversation
+ * some other way, or its executable isn't the `baseCommand` it was built from.
+ */
+export function assignFreshSession(
+  command: string,
+  agentId: string | undefined,
+  baseCommand?: string
+): FreshSessionLaunch {
+  const cleared = stripAssignedSessionIdArgs(command, agentId);
+  const sessionId = mintAssignedSessionId(agentId);
+  const agentConfig = agentId ? getEffectiveAgentConfig(agentId) : undefined;
+  if (!agentId || !agentConfig || !sessionId) return { command: cleared };
+  const assigning = buildAssignedSessionIdArgs(agentId, sessionId);
+  const { words, unterminated } = scanShellWords(cleared);
+  if (!assigning?.length || unterminated) return { command: cleared };
+
+  const wordsOf = (text: string) => scanShellWords(text).words;
+  const startsWith = (head: readonly string[]) =>
+    head.length > 0 && head.every((word, at) => words[at] === word);
+  const head = [baseCommand, agentConfig.command]
+    .filter((base): base is string => !!base)
+    .map((base) => wordsOf(commandHead(base, agentConfig).join(" ")))
+    .find(startsWith);
+  if (!head) return { command: cleared };
+
+  const plain = words.map(unquoteShellWord);
+  const terminator = plain.indexOf("--", head.length);
+  const options = plain.slice(head.length, terminator === -1 ? undefined : terminator);
+  if (
+    options.some((word) => CONVERSATION_SELECTOR_WORD.test(word)) ||
+    stripConversationSelectorArgs(cleared, agentId) !== cleared
+  ) {
+    return { command: cleared };
+  }
+
+  let at = head.length;
+  for (const arg of agentConfig.args ?? []) {
+    if (plain[at] !== arg) break;
+    at += 1;
+  }
+  words.splice(
+    at,
+    0,
+    ...assigning.map((arg) => (isSafeShellOption(arg) ? arg : quoteAgentArg(arg)))
+  );
+  return { command: words.join(" "), sessionId };
 }
 
 /** Drop one layer of matching quotes, the kind `escapeShellArg` wraps a word in. */

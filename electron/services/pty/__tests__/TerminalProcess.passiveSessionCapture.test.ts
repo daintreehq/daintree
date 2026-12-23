@@ -390,6 +390,17 @@ describe("passive agent session capture", () => {
       expect(captured[0].boundary).toBe("demotion");
     });
 
+    it("moves an id noted while the run went on to the one it ended in (#18552)", async () => {
+      const terminal = track(createTerminal({ launchAgentId: "codex" }));
+      promoteCodex(terminal);
+      terminal.getInfo().agentSessionId = "noted-live";
+      mockPty(terminal).__emitData(`${codexHint(SESSION_ID)}\n$ `);
+      demote(terminal);
+
+      await flushCapture();
+      expect(terminal.getInfo().agentSessionId).toBe(SESSION_ID);
+    });
+
     it("still clears the live identity and emits agent:exited", async () => {
       const exited: unknown[] = [];
       const off = events.on("agent:exited", (payload) => exited.push(payload));

@@ -125,6 +125,50 @@ function takeRefusedPresetSwitch(
 }
 
 /**
+ * Offer a new conversation in a pane whose CLI couldn't find the one it was
+ * relaunched into (#18552). Offering that id again, as any other end does,
+ * would only be refused again. The pane keeps its saved id: the conversation
+ * can still exist under another account.
+ */
+function offerNewAfterRefusal(
+  payload: AgentExitedPayload,
+  observedRestartKey: number | undefined
+): boolean {
+  const agentId = payload.agentType;
+  if (!payload.agentEnd?.launchedRun || !payload.agentEnd.resumeRefused || !agentId) return false;
+  let offered = false;
+  usePanelStore.setState((current) => {
+    const panel = current.panelsById[payload.terminalId];
+    if (!panel || !isPtyPanel(panel) || panel.launchAgentId !== agentId) return current;
+    if (panel.location !== "grid" && panel.location !== "dock") return current;
+    if (panel.restoreRecovery || panel.isRestarting || !isIdleShell(panel)) return current;
+    if (observedRestartKey !== undefined && (panel.restartKey ?? 0) !== observedRestartKey) {
+      return current;
+    }
+    offered = true;
+    return {
+      panelsById: {
+        ...current.panelsById,
+        [panel.id]: { ...panel, agentResumeOffer: { agentId, refused: true } },
+      },
+    };
+  });
+  return offered;
+}
+
+/**
+ * "Start new" after a refused resume (#18552): a new conversation in the same
+ * pane, which keeps its name, worktree and launch settings.
+ */
+export async function startNewAfterRefusedResume(panelId: string): Promise<void> {
+  const panel = usePanelStore.getState().panelsById[panelId];
+  if (!panel || !isPtyPanel(panel) || panel.isRestarting || !panel.agentResumeOffer?.refused) {
+    return;
+  }
+  await usePanelStore.getState().restartTerminal(panelId, { startNewConversation: true });
+}
+
+/**
  * React to the run Daintree launched in a pane quitting to its shell (#13226).
  *
  * A successful self-update is the user's own "Update now", and the CLI exits
@@ -136,9 +180,12 @@ function takeRefusedPresetSwitch(
  */
 export function handleAgentEnd(payload: AgentExitedPayload, observedRestartKey?: number): void {
   if (takeRefusedPresetSwitch(payload, observedRestartKey)) return;
+  if (offerNewAfterRefusal(payload, observedRestartKey)) return;
   const end = payload.agentEnd;
   const agentId = payload.agentType;
   if (!end?.launchedRun || payload.exitKind !== "subcommand" || !agentId) return;
+  // Not offered above because the pane has moved on; never the refused id again.
+  if (end.resumeRefused) return;
 
   const state = usePanelStore.getState();
   const panel = state.panelsById[payload.terminalId];
