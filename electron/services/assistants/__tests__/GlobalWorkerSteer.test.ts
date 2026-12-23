@@ -341,6 +341,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
       expect(await queueSend()).toMatchObject({ queued: true });
       fake.record = atPrompt({ waitingReason: "question" });
       await expect(atItsPrompt()).rejects.toThrow(/waits at a question/);
+      await expect(queueSend()).rejects.toThrow(/waits at a question/);
       fake.record = atPrompt();
       expect(submits).toEqual([]);
       holdsNow = false;

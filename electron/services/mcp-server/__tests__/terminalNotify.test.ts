@@ -1404,6 +1404,19 @@ describe("TerminalNotifyService", () => {
       expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(0);
     });
 
+    it("never gives back what a send its reply wait answered had replaced (#18554)", async () => {
+      const h = setup();
+      const wait = createNoticeHold();
+      const older = await h.service.prepareSend(PANE, "t-a");
+      const answered = await h.service.prepareSend(PANE, "t-a", { hold: wait });
+      const newer = await h.service.prepareSend(PANE, "t-a");
+      older.complete({ sent: true, submissionToken: "tok-1" });
+      answered.complete({ sent: true, submissionToken: "tok-2" });
+      h.service.releaseHold(PANE, wait, true);
+      newer.cancel();
+      expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(0);
+    });
+
     it("never starts a follow-up's stop over when a newer send is refused (#18554)", async () => {
       const h = setup();
       const pending = await h.service.prepareSend(PANE, "t-a", { handback: true });
@@ -1416,6 +1429,7 @@ describe("TerminalNotifyService", () => {
       (await h.service.prepareSend(PANE, "t-a")).cancel();
       await flushNotice();
       expect(h.client.submitted).toHaveLength(1);
+      expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(0);
     });
 
     it.each([
@@ -1431,6 +1445,7 @@ describe("TerminalNotifyService", () => {
         const newer = await h.service.prepareSend(PANE, "t-a");
         h.service.settleTargetHold(PANE, restart, replaced);
         newer.cancel();
+        expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(delivered);
 
         h.client.records.set("tok-1", { phase: "pty_written", at: Date.now() });
         held.complete({ sent: true, submissionToken: "tok-1" });

@@ -127,7 +127,7 @@ export function meetsHeld(
 }
 
 export const QUESTION_BEFORE_HELD =
-  "waits at a question, and held messages wait for its prompt after it. Nothing was sent. Answer it with `whenBusy` set to `refuse`, which drops what is held, or let it be answered.";
+  "waits at a question, and held messages wait for its prompt after it. Nothing was sent. Answer it with `whenBusy` set to `refuse`, which can drop what is held, or let it be answered.";
 
 function messages(tokens: readonly string[]): string {
   return `message${tokens.length === 1 ? "" : "s"} ${tokens.join(", ")}`;

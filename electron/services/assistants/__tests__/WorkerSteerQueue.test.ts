@@ -405,14 +405,16 @@ describe("WorkerSteerQueue (#16187)", () => {
       expect(deliver(lastWake()).steer?.text).toBe("first\n\nsecond");
     });
 
-    it.each([
+    it.each<[string, Partial<HoldSteerRequest>]>([
       ["incarnation", { run: { agentIncarnation: 3, agentSessionId: "sess-1" } }],
       ["session", { run: { agentIncarnation: 2, agentSessionId: "sess-2" } }],
       ["worktree", { run: { agentIncarnation: 2, agentSessionId: "sess-1", worktreeId: "wt-2" } }],
+      ["agent", { run: { agentIncarnation: 2, agentSessionId: "sess-1", agentId: "codex" } }],
       ["generation", { generation: 5 }],
     ])("joins and counts nothing held for another %s", (_what, moved) => {
+      const run = { agentIncarnation: 2, agentSessionId: "sess-1", agentId: "claude" };
       for (let n = 0; n < QUEUED_SEND_APPEND_MAX_PARTS; n += 1) {
-        queue.hold(request({ append: true }));
+        queue.hold(request({ run, append: true }));
       }
       generation = moved.generation ?? 4;
       const held = queue.hold(request({ ...moved, append: true }));

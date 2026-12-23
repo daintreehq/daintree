@@ -94,8 +94,14 @@ import {
 } from "./tierAuth.js";
 import { ACTIONS_LIST_WALK_LIMIT } from "../../../shared/config/mcpIntrospection.js";
 import { buildToolCallResult } from "./toolCallResult.js";
-import { buildImageToolCallResult, isImageResultTool } from "./imageToolResult.js";
-import { buildSurfaceManifest, MCP_SURFACE_TOOL_ID } from "./surfaceManifest.js";
+import {
+  buildImageToolCallResult,
+  isImageResultTool,
+} from "./imageToolResult.js";
+import {
+  buildSurfaceManifest,
+  MCP_SURFACE_TOOL_ID,
+} from "./surfaceManifest.js";
 import {
   viewlessStatusArgsAreAnswerable,
   refitStatusAnswer,
@@ -108,7 +114,10 @@ import {
   runLaunchInNewWorktree,
 } from "./launchInNewWorktree.js";
 import { parseLastMessageReadArgs } from "./lastMessageArgs.js";
-import { withClosedPanelProcesses, withWaitableProcesses } from "./closedPanelProcesses.js";
+import {
+  withClosedPanelProcesses,
+  withWaitableProcesses,
+} from "./closedPanelProcesses.js";
 import {
   closedPaneOf,
   readClosedPaneWorktrees,
@@ -141,8 +150,14 @@ import {
 import type { WorktreeGitObservation } from "./worktreeRetirementGit.js";
 import { WorktreeRetireOwnedArgsSchema } from "../../../shared/types/worktreeRetirement.js";
 import { LAST_MESSAGE_TEXT_MAX_BYTES } from "../../../shared/types/agentLastMessage.js";
-import { assistantPrincipalOf, type OwnedResourceRecord } from "./resourceOwnership.js";
-import { admitKeptWorktree, keptCreationHolderOf } from "./assistantPaneCreations.js";
+import {
+  assistantPrincipalOf,
+  type OwnedResourceRecord,
+} from "./resourceOwnership.js";
+import {
+  admitKeptWorktree,
+  keptCreationHolderOf,
+} from "./assistantPaneCreations.js";
 import { MCP_RESPONSE_TEXT_MAX_BYTES } from "../../../shared/config/mcpLimits.js";
 import { creationHolderOf, withCreationHolders } from "./creationHolder.js";
 import type { TerminalAdoptionRecord } from "./terminalAdoption.js";
@@ -168,7 +183,10 @@ import {
   NOTIFY_REPLY_LINES_DEFAULT,
   NotifyReplyLinesSchema,
 } from "../../../shared/types/terminalNotify.js";
-import { REPLY_WAIT_DEFAULT_SECONDS, WaitSecondsSchema } from "../../../shared/types/replyWait.js";
+import {
+  REPLY_WAIT_DEFAULT_SECONDS,
+  WaitSecondsSchema,
+} from "../../../shared/types/replyWait.js";
 import { KEPT_PREFERENCE_MAX_CHARS } from "../../../shared/types/assistantKeptPreferences.js";
 import type { ReplyWait } from "./replyWaiter.js";
 import {
@@ -196,7 +214,10 @@ import {
   HOST_START_AGENT_SIGN_IN_TOOL,
   HOST_STATUS_TOOL,
 } from "../../../shared/types/hostControl.js";
-import { auditCodeForHostControlRefusal, runHostControlTool } from "./hostControlTools.js";
+import {
+  auditCodeForHostControlRefusal,
+  runHostControlTool,
+} from "./hostControlTools.js";
 import {
   AssistantTargetError,
   type AssistantCaller,
@@ -237,7 +258,11 @@ import {
 import { ToolNameAliases } from "./toolNameAliases.js";
 import { registerResourceHandlers } from "./sessionResources.js";
 import { registerPromptHandlers } from "./sessionPrompts.js";
-import { SESSION_GONE_MESSAGE, bindingGoneCode, sessionGoneError } from "./sessionRouteErrors.js";
+import {
+  SESSION_GONE_MESSAGE,
+  bindingGoneCode,
+  sessionGoneError,
+} from "./sessionRouteErrors.js";
 
 export type {
   OwnedMainExecutors,
@@ -260,7 +285,11 @@ import {
   WORKTREE_RETIRE_OWNED_TOOL,
   AGENT_RESUME_OWNED_TOOL,
 } from "./sessionToolIds.js";
-import type { CallFacts, CallOutcome, CallerAdmission } from "./sessionCallFacts.js";
+import type {
+  CallFacts,
+  CallOutcome,
+  CallerAdmission,
+} from "./sessionCallFacts.js";
 import {
   ASSISTANT_CONTROL_REFUSAL,
   PROJECT_RUN_COMMAND_REFUSAL,
@@ -404,7 +433,10 @@ const CLOSE_TOOLS: ReadonlySet<string> = new Set([
   "terminal.closeAll",
 ]);
 /** The closes of one named panel whose answer says what its agent's worktree holds (#18173). */
-const SINGLE_CLOSE_TOOLS: ReadonlySet<string> = new Set(["terminal.close", "terminal.closeOwned"]);
+const SINGLE_CLOSE_TOOLS: ReadonlySet<string> = new Set([
+  "terminal.close",
+  "terminal.closeOwned",
+]);
 const ASSISTANT_SEND_TOOLS: ReadonlySet<string> = new Set([
   "terminal.sendCommand",
   "terminal.sendCommandOwned",
@@ -442,7 +474,7 @@ const ASSISTANT_WATCH_TOOLS: ReadonlySet<string> = new Set([
  */
 function globalTargetRefusal(
   actionId: string,
-  args: unknown
+  args: unknown,
 ): { code: string; message: string } | null {
   const record =
     typeof args === "object" && args !== null && !Array.isArray(args)
@@ -458,7 +490,8 @@ function globalTargetRefusal(
   }
   if (actionId === TERMINAL_GET_STATUS_TOOL) {
     const output = record.includeOutput;
-    if (output === undefined || output === null || output === false) return null;
+    if (output === undefined || output === null || output === false)
+      return null;
     return {
       code: ASSISTANT_TARGET_REFUSALS.globalSendOnly,
       message:
@@ -480,9 +513,13 @@ function globalTargetRefusal(
  * session's surface to collect it with.
  */
 function globalPeerSendRefusal(
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
 ): { code: string; message: string } | null {
-  if (args.notify !== true && args.waitForReply !== true && args.handback !== true) {
+  if (
+    args.notify !== true &&
+    args.waitForReply !== true &&
+    args.handback !== true
+  ) {
     return null;
   }
   return {
@@ -498,7 +535,7 @@ function globalPeerSendRefusal(
  * so it never names a terminal or quotes a screen. The refusal, or the token.
  */
 function globalPeerStatusArgs(
-  args: unknown
+  args: unknown,
 ): { ok: true; token: string } | { ok: false; message: string } {
   const record =
     typeof args === "object" && args !== null && !Array.isArray(args)
@@ -521,12 +558,14 @@ function globalPeerStatusArgs(
 
 /** Every terminal id a call's arguments name, by `terminalId` or `terminalIds`. */
 function namedTerminalIds(args: unknown): string[] {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return [];
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    return [];
   const record = args as Record<string, unknown>;
   const ids: string[] = [];
   if (typeof record.terminalId === "string") ids.push(record.terminalId);
   if (Array.isArray(record.terminalIds)) {
-    for (const id of record.terminalIds) if (typeof id === "string") ids.push(id);
+    for (const id of record.terminalIds)
+      if (typeof id === "string") ids.push(id);
   }
   return ids;
 }
@@ -561,12 +600,14 @@ const launchingRequestedIds = new Set<string>();
 const UNANSWERED_LAUNCH_ID_HOLD_MS = 60_000;
 
 function isForceDelete(args: unknown): boolean {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return false;
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    return false;
   return (args as Record<string, unknown>).force === true;
 }
 
 function readStringArg(args: unknown, key: string): string | undefined {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return undefined;
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    return undefined;
   const value = (args as Record<string, unknown>)[key];
   return typeof value === "string" ? value : undefined;
 }
@@ -574,7 +615,10 @@ function readStringArg(args: unknown, key: string): string | undefined {
 /** A send held for a worker's next prompt (#16187): nothing was written yet. */
 function isHeldReceipt(result: unknown): boolean {
   return (
-    typeof result === "object" && result !== null && "queued" in result && result.queued === true
+    typeof result === "object" &&
+    result !== null &&
+    "queued" in result &&
+    result.queued === true
   );
 }
 
@@ -584,17 +628,21 @@ function isHeldReceipt(result: unknown): boolean {
  */
 function readQueueTtlSeconds(args: Record<string, unknown>): number {
   const { whenBusy, queueTtlSeconds: ttl } = args;
-  if (whenBusy !== undefined && whenBusy !== "refuse" && !holdsWhenBusy(whenBusy)) {
+  if (
+    whenBusy !== undefined &&
+    whenBusy !== "refuse" &&
+    !holdsWhenBusy(whenBusy)
+  ) {
     throw new AssistantTargetError(
       "VALIDATION_ERROR",
-      "`whenBusy` is `refuse`, `queue` or `queue-append`. Nothing was sent."
+      "`whenBusy` is `refuse`, `queue` or `queue-append`. Nothing was sent.",
     );
   }
   if (ttl === undefined) return QUEUED_SEND_TTL_DEFAULT_SECONDS;
   if (!holdsWhenBusy(whenBusy)) {
     throw new AssistantTargetError(
       "VALIDATION_ERROR",
-      '`queueTtlSeconds` goes only with `whenBusy: "queue"` or `"queue-append"`. Nothing was sent.'
+      '`queueTtlSeconds` goes only with `whenBusy: "queue"` or `"queue-append"`. Nothing was sent.',
     );
   }
   if (
@@ -605,15 +653,21 @@ function readQueueTtlSeconds(args: Record<string, unknown>): number {
   ) {
     throw new AssistantTargetError(
       "VALIDATION_ERROR",
-      `\`queueTtlSeconds\` is a whole number of seconds from ${QUEUED_SEND_TTL_MIN_SECONDS} to ${QUEUED_SEND_TTL_MAX_SECONDS}. Nothing was sent.`
+      `\`queueTtlSeconds\` is a whole number of seconds from ${QUEUED_SEND_TTL_MIN_SECONDS} to ${QUEUED_SEND_TTL_MAX_SECONDS}. Nothing was sent.`,
     );
   }
   return ttl;
 }
 
 /** How a send that may be held waits, and whether it joins what its sender already holds (#18554). */
-function heldQueue(ttlSeconds: number, whenBusy: unknown): { ttlSeconds: number; append?: true } {
-  return { ttlSeconds, ...(whenBusy === "queue-append" ? { append: true as const } : {}) };
+function heldQueue(
+  ttlSeconds: number,
+  whenBusy: unknown,
+): { ttlSeconds: number; append?: true } {
+  return {
+    ttlSeconds,
+    ...(whenBusy === "queue-append" ? { append: true as const } : {}),
+  };
 }
 
 /**
@@ -624,7 +678,7 @@ function heldQueue(ttlSeconds: number, whenBusy: unknown): { ttlSeconds: number;
  */
 export function shortAgentTerminalId(
   agentId: string | undefined,
-  isInUse: (terminalId: string) => boolean
+  isInUse: (terminalId: string) => boolean,
 ): string {
   const slug =
     (agentId ?? "")
@@ -648,10 +702,13 @@ interface BatchItem {
 interface BatchTool<T> {
   schema: {
     safeParse(
-      value: unknown
+      value: unknown,
     ):
       | { success: true; data: T }
-      | { success: false; error: { issues: Array<{ message: string; path: PropertyKey[] }> } };
+      | {
+          success: false;
+          error: { issues: Array<{ message: string; path: PropertyKey[] }> };
+        };
   };
   expand: (args: T, rendererOwnedOrigin: boolean) => BatchItem[];
 }
@@ -660,7 +717,11 @@ function batchTool<T>(tool: BatchTool<T>): BatchTool<unknown> {
   return tool as unknown as BatchTool<unknown>;
 }
 
-function notifyArgs(args: { notify?: boolean; handback?: boolean; replyLines?: number }) {
+function notifyArgs(args: {
+  notify?: boolean;
+  handback?: boolean;
+  replyLines?: number;
+}) {
   return {
     ...(args.notify !== undefined ? { notify: args.notify } : {}),
     ...(args.handback !== undefined ? { handback: args.handback } : {}),
@@ -684,7 +745,9 @@ const BATCH_TOOLS: Record<string, BatchTool<unknown>> = {
           agentId,
           prompt: args.prompt,
           name: `${args.name ?? "Agent"}: ${agentId}`,
-          ...(args.worktreeId !== undefined ? { worktreeId: args.worktreeId } : {}),
+          ...(args.worktreeId !== undefined
+            ? { worktreeId: args.worktreeId }
+            : {}),
           ...notifyArgs(args),
         },
       })),
@@ -696,11 +759,15 @@ const BATCH_TOOLS: Record<string, BatchTool<unknown>> = {
     expand: (args, rendererOwnedOrigin) =>
       args.sends.map((send) => ({
         target: send.terminalId,
-        tool: rendererOwnedOrigin ? "terminal.sendCommand" : "terminal.sendCommandOwned",
+        tool: rendererOwnedOrigin
+          ? "terminal.sendCommand"
+          : "terminal.sendCommandOwned",
         args: {
           terminalId: send.terminalId,
           command: send.command,
-          ...(send.generation !== undefined ? { generation: send.generation } : {}),
+          ...(send.generation !== undefined
+            ? { generation: send.generation }
+            : {}),
           ...notifyArgs(args),
         },
       })),
@@ -724,8 +791,11 @@ const BATCH_TOOLS: Record<string, BatchTool<unknown>> = {
 function bindWait(result: CallToolResult, wait: ReplyWait): string | undefined {
   const parsed = resultValue(result);
   const value =
-    parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
-  const terminalId = typeof value?.terminalId === "string" ? value.terminalId : undefined;
+    parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  const terminalId =
+    typeof value?.terminalId === "string" ? value.terminalId : undefined;
   const failed =
     result.isError === true ||
     terminalId === undefined ||
@@ -735,7 +805,10 @@ function bindWait(result: CallToolResult, wait: ReplyWait): string | undefined {
     wait.cancel();
     return undefined;
   }
-  const token = typeof value?.submissionToken === "string" ? value.submissionToken : undefined;
+  const token =
+    typeof value?.submissionToken === "string"
+      ? value.submissionToken
+      : undefined;
   wait.bind(terminalId, token);
   return terminalId;
 }
@@ -752,8 +825,8 @@ function releaseNoticeAfter(wait: ReplyWait, release: ReleaseNotice): void {
   void wait.promise.then((reply) =>
     release(
       reply.outcome !== "timeout",
-      reply.outcome === "settled" && reply.handback === undefined
-    )
+      reply.outcome === "settled" && reply.handback === undefined,
+    ),
   );
 }
 
@@ -761,7 +834,7 @@ function releaseNoticeAfter(wait: ReplyWait, release: ReleaseNotice): void {
 async function attachReply(
   result: CallToolResult,
   wait: ReplyWait,
-  releaseNotice?: ReleaseNotice
+  releaseNotice?: ReleaseNotice,
 ): Promise<CallToolResult> {
   if (releaseNotice !== undefined) releaseNoticeAfter(wait, releaseNotice);
   // A failed dispatch is returned as it came, even when its wait had already
@@ -771,7 +844,9 @@ async function attachReply(
   if (reply.terminalId === "") return result;
   const base = resultValue(result);
   const value = {
-    ...(base !== null && typeof base === "object" ? (base as Record<string, unknown>) : {}),
+    ...(base !== null && typeof base === "object"
+      ? (base as Record<string, unknown>)
+      : {}),
     reply,
   };
   return buildToolCallResult(value, {
@@ -783,7 +858,8 @@ async function attachReply(
 function resultValue(result: CallToolResult): unknown {
   if (result.structuredContent !== undefined) return result.structuredContent;
   const first = result.content?.[0];
-  const text = first !== undefined && first.type === "text" ? first.text : undefined;
+  const text =
+    first !== undefined && first.type === "text" ? first.text : undefined;
   if (text === undefined) return null;
   try {
     return JSON.parse(text) as unknown;
@@ -793,7 +869,10 @@ function resultValue(result: CallToolResult): unknown {
 }
 
 /** One item's result, as structured content when the call carried it. */
-function batchItemOutcome(target: string, result: CallToolResult): BatchItemOutcome {
+function batchItemOutcome(
+  target: string,
+  result: CallToolResult,
+): BatchItemOutcome {
   const value = resultValue(result);
   return result.isError === true
     ? { target, ok: false, error: value }
@@ -812,7 +891,7 @@ function batchItemOutcome(target: string, result: CallToolResult): BatchItemOutc
  */
 function prepareNotifyDispatch(
   actionId: string,
-  args: unknown
+  args: unknown,
 ): {
   dispatchArgs: unknown;
   notify: boolean;
@@ -828,16 +907,15 @@ function prepareNotifyDispatch(
   ) {
     return { dispatchArgs: args, notify: false, waitForReply: false };
   }
-  const { notify, replyLines, waitForReply, waitSeconds, ...rest } = args as Record<
-    string,
-    unknown
-  >;
+  const { notify, replyLines, waitForReply, waitSeconds, ...rest } =
+    args as Record<string, unknown>;
   // A malformed argument stays in the forwarded arguments so the renderer's
   // schema rejects the call; a well-formed one is main's and goes no further.
   const parsedLines = NotifyReplyLinesSchema.safeParse(replyLines);
   const parsedWait = WaitSecondsSchema.safeParse(waitSeconds);
   const sendArgs: Record<string, unknown> = { ...rest };
-  if (notify !== undefined && typeof notify !== "boolean") sendArgs.notify = notify;
+  if (notify !== undefined && typeof notify !== "boolean")
+    sendArgs.notify = notify;
   if (!parsedLines.success) sendArgs.replyLines = replyLines;
   if (waitForReply !== undefined && typeof waitForReply !== "boolean") {
     sendArgs.waitForReply = waitForReply;
@@ -864,12 +942,13 @@ function prepareNotifyDispatch(
  * protocol failure (`new URL("data:...")` parses with `protocol === "data:"`).
  */
 export function validateDisplayImageUrl(
-  url: string
+  url: string,
 ): { valid: true } | { valid: false; message: string } {
   if (url.startsWith("data:") || url.startsWith("blob:")) {
     return {
       valid: false,
-      message: "data: and blob: URIs are not permitted; provide an https://daintree.org URL.",
+      message:
+        "data: and blob: URIs are not permitted; provide an https://daintree.org URL.",
     };
   }
   let parsed: URL;
@@ -909,7 +988,7 @@ export function validateDisplayImageUrl(
  * code goes to the caller, the shared vocabulary to the log.
  */
 function auditCodeForAssistantRefusal(
-  code: string
+  code: string,
 ): import("../../../shared/types/actions.js").ActionErrorCode {
   switch (code) {
     case "VALIDATION_ERROR":
@@ -935,7 +1014,11 @@ function auditCodeForAssistantRefusal(
  * `/restart` went in, and all of Claude's answer was read with no refusal in it.
  */
 function restartedWithoutRefusal(result: ApplyClaudeUpdateResult): boolean {
-  return result.status === "sent" && result.refusal === null && result.output === "read";
+  return (
+    result.status === "sent" &&
+    result.refusal === null &&
+    result.output === "read"
+  );
 }
 
 /** A relayed write refused at its last check, just before its side effect (#13493). */
@@ -946,7 +1029,10 @@ class RelayWriteRefused extends Error {
   }
 }
 
-export function createSessionServer(sessionId: string, deps: SessionServerDeps): Server {
+export function createSessionServer(
+  sessionId: string,
+  deps: SessionServerDeps,
+): Server {
   const {
     sessionStore,
     requestManifest,
@@ -989,7 +1075,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
   } = deps;
 
   const session = createSessionContext(sessionId, deps);
-  const { sessionSurface, isGlobalSession, hostCallOffered, assistantCallerNow } = session;
+  const {
+    sessionSurface,
+    isGlobalSession,
+    hostCallOffered,
+    assistantCallerNow,
+  } = session;
 
   const server = new Server(
     { name: "Daintree", version: app.getVersion() },
@@ -1025,13 +1116,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       instructions: sessionStore.isRendererOwnedOrigin(sessionId)
         ? MCP_ASSISTANT_SERVER_INSTRUCTIONS
         : MCP_SERVER_INSTRUCTIONS,
-    }
+    },
   );
 
   const resolveManifest = createManifestResolver(deps);
   // One table for the session's life, so a name it handed out keeps naming
   // the same tool (#18461).
-  const toolNames = deps.toolNameStyle === "underscore" ? new ToolNameAliases() : null;
+  const toolNames =
+    deps.toolNameStyle === "underscore" ? new ToolNameAliases() : null;
   registerListToolsHandler(server, session, deps, resolveManifest, toolNames);
 
   // Named so a batch tool can run each item through this same gate.
@@ -1061,7 +1153,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // run, so a worktree several share is read once. Apart from `batchItem`,
     // whose presence alone changes how an item asks. Never reachable from a
     // client either.
-    closedPanes?: Map<string, ClosingAgentPane>
+    closedPanes?: Map<string, ClosingAgentPane>,
   ): Promise<CallToolResult> => {
     const actionId = request.params.name;
     const { args, requestKey } = parseToolArguments(request.params.arguments);
@@ -1069,11 +1161,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const relayMeta = request.params._meta?.[RELAY_CALL_ID_META_KEY];
     const relayCallId =
       batchItem?.relayCallId ??
-      (deps.relay !== undefined && typeof relayMeta === "string" && relayMeta.length <= 256
+      (deps.relay !== undefined &&
+      typeof relayMeta === "string" &&
+      relayMeta.length <= 256
         ? relayMeta
         : undefined);
     const appendAuditRecord: SessionServerDeps["appendAuditRecord"] = (input) =>
-      appendSessionAuditRecord(relayCallId !== undefined ? { ...input, relayCallId } : input);
+      appendSessionAuditRecord(
+        relayCallId !== undefined ? { ...input, relayCallId } : input,
+      );
     // The caller's pane for its notices. A relayed call's go back to its
     // Shell, pinned there to the run that made this call (#13500).
     const ownPane = (): OwnPane | null => {
@@ -1094,7 +1190,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // honest tier to record it under), no denial counter, no tier-mismatch
     // banner, no grant lookup, no dedup entry, and no dispatch.
     if (tier === null) {
-      return buildToolError({ code: SESSION_GONE, message: SESSION_GONE_MESSAGE });
+      return buildToolError({
+        code: SESSION_GONE,
+        message: SESSION_GONE_MESSAGE,
+      });
     }
     // The global assistant (#14159) names no project, so it runs only its root
     // tools here (#14161), whichever handler would answer: a main-side tool
@@ -1141,11 +1240,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const assistantControlCaller = mayControlAssistants(tier, {
       assistantCaller: assistantCaller !== null,
     });
-    const callers: CallerAdmission = { commandRunnerCaller, assistantControlCaller };
+    const callers: CallerAdmission = {
+      commandRunnerCaller,
+      assistantControlCaller,
+    };
     // A change main makes itself for an assistant answers to the drive rule
     // (#13493): a relayed one as its Shell's view would, a host's own
     // assistant with no view as nobody's. Null while it may go ahead.
-    const assistantWriteRefusal = (projectId: string): { code: string; message: string } | null =>
+    const assistantWriteRefusal = (
+      projectId: string,
+    ): { code: string; message: string } | null =>
       deps.relay !== undefined
         ? deps.relay.refuseWrite(projectId)
         : (deps.refuseWrite?.(projectId) ?? null);
@@ -1154,11 +1258,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // were closed in (#13493, #15728): one principal can hold sessions in
     // several. Null while it may go ahead.
     const graceWriteRefusal = (
-      workspaceIds: Iterable<string | undefined>
+      workspaceIds: Iterable<string | undefined>,
     ): { code: string; message: string } | null => {
       const refuseWrite =
         deps.relay !== undefined
-          ? (projectId: string | undefined) => deps.relay!.refuseWrite(projectId)
+          ? (projectId: string | undefined) =>
+              deps.relay!.refuseWrite(projectId)
           : deps.refuseWrite;
       if (refuseWrite === undefined) return null;
       for (const workspaceId of workspaceIds) {
@@ -1172,7 +1277,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const runAssistantTarget = async (
       target: AssistantTarget,
       caller: AssistantCaller,
-      replyBy?: number
+      replyBy?: number,
     ): Promise<unknown> => {
       const control = assistantControl!;
       const record =
@@ -1181,27 +1286,44 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           : {};
       if (actionId === TERMINAL_READ_LAST_MESSAGE_OWNED_TOOL) {
         const read = parseLastMessageReadArgs(args);
-        if (!read.ok) throw new AssistantTargetError("VALIDATION_ERROR", read.message);
-        if (read.options.cursor !== undefined || (read.options.messageIndex ?? 0) > 0) {
+        if (!read.ok)
+          throw new AssistantTargetError("VALIDATION_ERROR", read.message);
+        if (
+          read.options.cursor !== undefined ||
+          (read.options.messageIndex ?? 0) > 0
+        ) {
           throw new AssistantTargetError(
             "VALIDATION_ERROR",
-            "An assistant's reply is read off its screen, latest only: it takes `maxBytes` alone."
+            "An assistant's reply is read off its screen, latest only: it takes `maxBytes` alone.",
           );
         }
-        return control.readReply(target, read.options.maxBytes ?? LAST_MESSAGE_TEXT_MAX_BYTES);
+        return control.readReply(
+          target,
+          read.options.maxBytes ?? LAST_MESSAGE_TEXT_MAX_BYTES,
+        );
       }
       // A send up to the global answers to the drive rule of the caller's own
       // project; one between the two global sessions changes no project (#18280).
-      const driveProjectId = target.scope === "global" ? caller.projectId : target.projectId;
-      const refusal = target.scope === "global-peer" ? null : assistantWriteRefusal(driveProjectId);
-      if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+      const driveProjectId =
+        target.scope === "global" ? caller.projectId : target.projectId;
+      const refusal =
+        target.scope === "global-peer"
+          ? null
+          : assistantWriteRefusal(driveProjectId);
+      if (refusal)
+        throw new AssistantTargetError(refusal.code, refusal.message);
       if (ASSISTANT_SEND_TOOLS.has(actionId)) {
-        const command = typeof record.command === "string" ? record.command : "";
+        const command =
+          typeof record.command === "string" ? record.command : "";
         if (command.trim().length === 0) {
-          throw new AssistantTargetError("VALIDATION_ERROR", "A send needs a non-empty `command`.");
+          throw new AssistantTargetError(
+            "VALIDATION_ERROR",
+            "A send needs a non-empty `command`.",
+          );
         }
         const generation =
-          typeof record.generation === "number" && Number.isInteger(record.generation)
+          typeof record.generation === "number" &&
+          Number.isInteger(record.generation)
             ? record.generation
             : undefined;
         // Only the owned send takes `whenBusy` (#16620), as it does for a
@@ -1216,14 +1338,18 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           generation,
           handback: record.handback === true,
           signal: extra.signal,
-          reauthorize: () => (peer ? null : assistantWriteRefusal(driveProjectId)),
+          reauthorize: () =>
+            peer ? null : assistantWriteRefusal(driveProjectId),
           ...(replyBy !== undefined ? { replyBy } : {}),
           ...(ttlSeconds !== undefined && holdsWhenBusy(record.whenBusy) && peer
             ? {
                 // No notice: it would quote the peer's screen. A peer changes
                 // no project, so no drive rule holds it; the control still
                 // drops it once either session is gone.
-                whenBusy: { queue: heldQueue(ttlSeconds, record.whenBusy), authorize: () => null },
+                whenBusy: {
+                  queue: heldQueue(ttlSeconds, record.whenBusy),
+                  authorize: () => null,
+                },
               }
             : ttlSeconds !== undefined && holdsWhenBusy(record.whenBusy)
               ? {
@@ -1237,7 +1363,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     },
                     onWritten: () => {
                       const pane = tier === "external" ? null : ownPane();
-                      if (pane !== null) terminalNotify?.supersede(pane, target.terminalId);
+                      if (pane !== null)
+                        terminalNotify?.supersede(pane, target.terminalId);
                     },
                     // A held send answers to the session that queued it through
                     // its principal, whose end drops it, not this MCP session.
@@ -1252,7 +1379,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (!parsed.success) {
           throw new AssistantTargetError(
             "VALIDATION_ERROR",
-            `Pressing keys needs \`keys\` or \`choose\`: ${parsed.error.issues[0]?.message ?? "invalid arguments"}`
+            `Pressing keys needs \`keys\` or \`choose\`: ${parsed.error.issues[0]?.message ?? "invalid arguments"}`,
           );
         }
         return control.sendKeys(caller, target, {
@@ -1261,7 +1388,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           generation: parsed.data.generation,
         });
       }
-      if (ASSISTANT_INTERRUPT_TOOLS.has(actionId)) return control.interrupt(caller, target);
+      if (ASSISTANT_INTERRUPT_TOOLS.has(actionId))
+        return control.interrupt(caller, target);
       return control.close(caller, target);
     };
     const callArgs =
@@ -1275,7 +1403,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       if (projectId === undefined) {
         throw new AssistantTargetError(
           WORKER_STEER_REFUSALS.notFound,
-          "This call isn't bound to a project, so it can't reach a terminal. Nothing was done."
+          "This call isn't bound to a project, so it can't reach a terminal. Nothing was done.",
         );
       }
       const generation =
@@ -1296,7 +1424,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             throw new AssistantTargetError(SESSION_GONE, SESSION_GONE_MESSAGE);
           }
           const refusal = assistantWriteRefusal(projectId);
-          if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+          if (refusal)
+            throw new AssistantTargetError(refusal.code, refusal.message);
         },
         // A held prompt answers to the session that queued it through its
         // principal, whose end drops it (#16187), not this MCP session, which
@@ -1311,9 +1440,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       const steer = deps.globalSteer!;
       const target = globalSteerTarget(terminalId);
       if (actionId === "terminal.sendCommandOwned") {
-        const command = typeof callArgs.command === "string" ? callArgs.command : "";
+        const command =
+          typeof callArgs.command === "string" ? callArgs.command : "";
         if (command.trim().length === 0) {
-          throw new AssistantTargetError("VALIDATION_ERROR", "A send needs a non-empty `command`.");
+          throw new AssistantTargetError(
+            "VALIDATION_ERROR",
+            "A send needs a non-empty `command`.",
+          );
         }
         const ttlSeconds = readQueueTtlSeconds(callArgs);
         return steer.prompt(target, {
@@ -1336,7 +1469,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   // earlier prompt goes stale once this one is written, not now.
                   onWritten: () => {
                     const pane = tier === "external" ? null : ownPane();
-                    if (pane !== null) terminalNotify?.supersede(pane, terminalId);
+                    if (pane !== null)
+                      terminalNotify?.supersede(pane, terminalId);
                   },
                 },
               }
@@ -1348,12 +1482,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (!parsed.success) {
           throw new AssistantTargetError(
             "VALIDATION_ERROR",
-            `Invalid keys: ${parsed.error.issues.map((issue) => issue.message).join("; ")}. Nothing was pressed.`
+            `Invalid keys: ${parsed.error.issues.map((issue) => issue.message).join("; ")}. Nothing was pressed.`,
           );
         }
         return steer.keys(target, {
           ...(parsed.data.keys !== undefined ? { keys: parsed.data.keys } : {}),
-          ...(parsed.data.choose !== undefined ? { choose: parsed.data.choose } : {}),
+          ...(parsed.data.choose !== undefined
+            ? { choose: parsed.data.choose }
+            : {}),
         });
       }
       return steer.interrupt(target);
@@ -1371,12 +1507,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       };
     } else if (sessionStore.getOrigin(sessionId) === "help") {
       try {
-        confirmationPolicy = readAssistantConfirmationPolicy?.() ?? ASKS_FOR_EVERYTHING;
+        confirmationPolicy =
+          readAssistantConfirmationPolicy?.() ?? ASKS_FOR_EVERYTHING;
       } catch (err) {
-        console.error("[MCP] Failed to read the assistant confirmation preference:", err);
+        console.error(
+          "[MCP] Failed to read the assistant confirmation preference:",
+          err,
+        );
       }
     }
-    const confirmationsSkipped = assistantPolicySkips(confirmationPolicy, actionId);
+    const confirmationsSkipped = assistantPolicySkips(
+      confirmationPolicy,
+      actionId,
+    );
     const itemsSkipConfirmations = confirmationPolicy.skipsAll;
     // "Don't ask again for this kind of action" on the dialog this call may
     // raise (#16752): settled on the id it called, for the assistant's own
@@ -1392,13 +1535,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       try {
         delegation = prepareAssistantDelegation(actionId);
       } catch (err) {
-        console.error("[MCP] Failed to prepare the assistant's confirmation hand-over:", err);
+        console.error(
+          "[MCP] Failed to prepare the assistant's confirmation hand-over:",
+          err,
+        );
       }
     }
     // A preset move the pane's own view may run unasked (#17917): offered on
     // its unconfirmed delegate, and believed as a skip only when that view
     // reports the move qualified.
-    const checksNextFallback = assistantPolicyChecksNextFallback(confirmationPolicy, actionId);
+    const checksNextFallback = assistantPolicyChecksNextFallback(
+      confirmationPolicy,
+      actionId,
+    );
     let nextFallbackOffered = false;
     // Whose ownership records this call reads and writes (#12487): the
     // bearer's principal for a pane session, else the session itself. Captured
@@ -1418,7 +1567,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // and pay no reply bytes for it.
     const statusRead = actionId === TERMINAL_GET_STATUS_TOOL;
     const listRead = actionId === TERMINAL_LIST_TOOL;
-    const queuedSendToken = statusRead ? readStringArg(args, "queuedSendToken") : undefined;
+    const queuedSendToken = statusRead
+      ? readStringArg(args, "queuedSendToken")
+      : undefined;
     const callerAssistant = assistantPrincipalOf(ownershipOwner);
     const namesCreationHolders =
       (statusRead || listRead) &&
@@ -1430,30 +1581,44 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // its record is of another project's pane under the same id, else a record
     // an earlier run kept that the project's hydrate would still give back,
     // which it never does over a pane handed to another (#12490).
-    const holderOf = (workspaceId: string | undefined) => (terminalId: string) => {
-      const ownership = sessionStore.resourceOwnership;
-      const live = ownership.creatorOf("terminal", terminalId);
-      if (live !== undefined) {
-        const where = ownership.recordOf("terminal", terminalId)?.workspaceId;
-        const elsewhere = workspaceId !== undefined && where !== undefined && where !== workspaceId;
-        return creationHolderOf(elsewhere ? undefined : live, assistantLanes);
-      }
-      if (sessionStore.terminalAdoption.holderOf(terminalId) !== undefined) {
-        return creationHolderOf(undefined, assistantLanes);
-      }
-      const kept = keptCreationHolderOf(
-        terminalId,
-        workspaceId,
-        (conversationId) => assistantLanes?.resumableAtBoot(conversationId) ?? false
-      );
-      return creationHolderOf(kept, assistantLanes);
-    };
+    const holderOf =
+      (workspaceId: string | undefined) => (terminalId: string) => {
+        const ownership = sessionStore.resourceOwnership;
+        const live = ownership.creatorOf("terminal", terminalId);
+        if (live !== undefined) {
+          const where = ownership.recordOf("terminal", terminalId)?.workspaceId;
+          const elsewhere =
+            workspaceId !== undefined &&
+            where !== undefined &&
+            where !== workspaceId;
+          return creationHolderOf(elsewhere ? undefined : live, assistantLanes);
+        }
+        if (sessionStore.terminalAdoption.holderOf(terminalId) !== undefined) {
+          return creationHolderOf(undefined, assistantLanes);
+        }
+        const kept = keptCreationHolderOf(
+          terminalId,
+          workspaceId,
+          (conversationId) =>
+            assistantLanes?.resumableAtBoot(conversationId) ?? false,
+        );
+        return creationHolderOf(kept, assistantLanes);
+      };
     // Holders are left off an answer they would push past the reply cap: the
     // tails are all a refit can cut, and a reply over it loses its structured half.
     const withinReplyCap = (answer: Record<string, unknown>): boolean =>
-      Buffer.byteLength(JSON.stringify(answer), "utf8") <= MCP_RESPONSE_TEXT_MAX_BYTES;
-    const finishTerminalRead = (result: unknown, workspaceId?: string): unknown => {
-      if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
+      Buffer.byteLength(JSON.stringify(answer), "utf8") <=
+      MCP_RESPONSE_TEXT_MAX_BYTES;
+    const finishTerminalRead = (
+      result: unknown,
+      workspaceId?: string,
+    ): unknown => {
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        Array.isArray(result)
+      )
+        return result;
       const answer = result as Record<string, unknown>;
       if (listRead) {
         if (!namesCreationHolders) return answer;
@@ -1468,12 +1633,18 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             ? read
             : {
                 ...read,
-                queuedSend: workerSteerQueue?.status(ownershipOwner, queuedSendToken) ?? null,
+                queuedSend:
+                  workerSteerQueue?.status(ownershipOwner, queuedSendToken) ??
+                  null,
               };
         return told === answer ? answer : refitStatusAnswer(told);
       };
       if (!namesCreationHolders) return tell(heard);
-      const named = withCreationHolders(heard, "terminalId", holderOf(workspaceId));
+      const named = withCreationHolders(
+        heard,
+        "terminalId",
+        holderOf(workspaceId),
+      );
       if (named === heard) return tell(heard);
       const fitted = tell(named);
       return withinReplyCap(fitted) ? fitted : tell(heard);
@@ -1481,18 +1652,25 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // An api-key client (#12987): no bearer bound it, so its records are held
     // by the session and die with it. Asked of the owner, not the origin — a
     // pane's session has an `external` origin too.
-    const sessionScopedOwner = !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner);
+    const sessionScopedOwner =
+      !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner);
     const boundWorkspaceId = sessionStore.sessionWorkspaceMap.get(sessionId);
-    const { ownedRecordFor, adoptedRecordFor, drivesTerminal, closeNeedsApproval } =
-      createOwnershipAccess(
-        sessionStore,
-        ownershipOwner,
-        boundWorkspaceId,
-        readTerminalCloseContext
-      );
+    const {
+      ownedRecordFor,
+      adoptedRecordFor,
+      drivesTerminal,
+      closeNeedsApproval,
+    } = createOwnershipAccess(
+      sessionStore,
+      ownershipOwner,
+      boundWorkspaceId,
+      readTerminalCloseContext,
+    );
 
-    const searchLimit = actionId === ACTIONS_SEARCH_TOOL_ID ? readSearchLimit(args) : null;
-    const listPaging = actionId === ACTIONS_LIST_TOOL_ID ? readListPaging(args) : null;
+    const searchLimit =
+      actionId === ACTIONS_SEARCH_TOOL_ID ? readSearchLimit(args) : null;
+    const listPaging =
+      actionId === ACTIONS_LIST_TOOL_ID ? readListPaging(args) : null;
     // Discovery must mirror dispatch authority (#11525). The introspection
     // tools enumerate the action registry from the renderer, which has no idea
     // which session called it, so main computes the effective surface here and
@@ -1518,7 +1696,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             searchLimit,
             listPaging,
             globalSession: isGlobalSession(),
-          }
+          },
         )
       : null;
     // `actions.search` ranks and slices in the renderer, before main can see
@@ -1531,8 +1709,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // so the renderer's own validation still rejects it rather than having the
     // over-fetch quietly rewrite it into a legal request.
     const searchDispatchArgs =
-      searchLimit !== null && args && typeof args === "object" && !Array.isArray(args)
-        ? { ...(args as Record<string, unknown>), limit: ACTIONS_SEARCH_MAX_LIMIT }
+      searchLimit !== null &&
+      args &&
+      typeof args === "object" &&
+      !Array.isArray(args)
+        ? {
+            ...(args as Record<string, unknown>),
+            limit: ACTIONS_SEARCH_MAX_LIMIT,
+          }
         : args;
     // `terminal.list`'s `owned` filter is decided here and taken off the
     // forwarded copy in the same call (#12308) — see
@@ -1540,16 +1724,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // off the search rewrite above rather than folded into it: the two tools
     // are disjoint, and one rewrite that handled both would have to be re-read
     // whenever either changed. `args` stays untouched for the audit record.
-    const { dispatchArgs: listDispatchArgs, ownedOnly } = prepareTerminalListDispatch(
-      actionId,
-      searchDispatchArgs
-    );
+    const { dispatchArgs: listDispatchArgs, ownedOnly } =
+      prepareTerminalListDispatch(actionId, searchDispatchArgs);
     // A send's or launch's `notify` is decided here and taken off the forwarded
     // copy the same way; see `prepareNotifyDispatch`.
-    const { dispatchArgs, notify, replyLines, waitForReply, waitSeconds } = prepareNotifyDispatch(
-      actionId,
-      listDispatchArgs
-    );
+    const { dispatchArgs, notify, replyLines, waitForReply, waitSeconds } =
+      prepareNotifyDispatch(actionId, listDispatchArgs);
     // Armed inside the dispatch, once the owned target is resolved, and read
     // after it: the reply joins whatever result the dispatch built.
     let replyWait: ReplyWait | undefined;
@@ -1628,13 +1808,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
     const dispatchOwnedResourceAction = (
       entry: RendererOwnedResourceTool,
-      resourceId: string
+      resourceId: string,
     ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> =>
       globalCloseDeadline !== undefined &&
       (Date.now() > globalCloseDeadline || extra.signal.aborted)
         ? Promise.resolve({
             envelope: {
-              result: { ok: false, error: globalCloseExpired(`'${resourceId}'`) },
+              result: {
+                ok: false,
+                error: globalCloseExpired(`'${resourceId}'`),
+              },
             },
             raised: true,
           })
@@ -1655,7 +1838,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 revealOwnedRun: deps.revealOwnedRun,
               },
               entry,
-              resourceId
+              resourceId,
             );
 
     // A Claude Code update an assistant asked to apply (#17908). The pane is
@@ -1665,27 +1848,31 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // prompt and type `/restart`, once. A worker the global Assistant didn't
     // launch passes the steer's gate first.
     const applyClaudeUpdate = async (
-      terminalId: string
+      terminalId: string,
     ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
       const service = deps.claudeUpdate;
       if (service === undefined) {
         throw new AssistantTargetError(
           EXECUTION_ERROR_CODE,
-          "This host can't apply agent updates right now. Nothing was sent."
+          "This host can't apply agent updates right now. Nothing was sent.",
         );
       }
       // A run the caller named holds it to that run; one it misspelled must
       // not quietly become the run that is there now.
-      const parsedGeneration = RunGenerationArgSchema.safeParse(callArgs.generation);
+      const parsedGeneration = RunGenerationArgSchema.safeParse(
+        callArgs.generation,
+      );
       if (!parsedGeneration.success) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          "`generation` must be the whole number the run was listed with. Nothing was sent."
+          "`generation` must be the whole number the run was listed with. Nothing was sent.",
         );
       }
       const generation = parsedGeneration.data;
       const steer =
-        globalUpdateTerminalId !== undefined ? globalSteerTarget(terminalId) : undefined;
+        globalUpdateTerminalId !== undefined
+          ? globalSteerTarget(terminalId)
+          : undefined;
       // Asked right before `/restart` is typed, long after the approval: the
       // session, the pane still being its own, and the drive rule.
       const authorize =
@@ -1693,31 +1880,36 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           ? () => steer.authorize()
           : () => {
               if (sessionStore.getTier(sessionId) === null) {
-                throw new AssistantTargetError(SESSION_GONE, SESSION_GONE_MESSAGE);
+                throw new AssistantTargetError(
+                  SESSION_GONE,
+                  SESSION_GONE_MESSAGE,
+                );
               }
               if (ownedRecordFor("terminal", terminalId) === undefined) {
                 throw new AssistantTargetError(
                   RESOURCE_NOT_OWNED_CODE,
-                  `Terminal '${terminalId}' is no longer this session's.`
+                  `Terminal '${terminalId}' is no longer this session's.`,
                 );
               }
               // As `agent.resumeOwned` asks it: a write main makes itself
               // answers to whoever drives the project now, a view of this
               // machine's included.
               const projectId =
-                ownedResourceRecord?.workspaceId ?? sessionStore.sessionWorkspaceMap.get(sessionId);
+                ownedResourceRecord?.workspaceId ??
+                sessionStore.sessionWorkspaceMap.get(sessionId);
               const refusal = deps.relay
                 ? deps.relay.refuseWrite(projectId)
                 : (deps.refuseWrite ?? deps.refuseViewWrite)?.(projectId);
-              if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+              if (refusal)
+                throw new AssistantTargetError(refusal.code, refusal.message);
             };
       const approveAndApply = async (
         pin: Awaited<ReturnType<typeof service.preflight>>,
-        settled: (result: ApplyClaudeUpdateResult) => void
+        settled: (result: ApplyClaudeUpdateResult) => void,
       ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
         const approval = await dispatchOwnedResourceAction(
           ownedResource as RendererOwnedResourceTool,
-          terminalId
+          terminalId,
         );
         if (!approval.envelope.result.ok) return approval;
         // A relayed call's caller stops waiting at its deadline (#15699):
@@ -1725,7 +1917,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // at all once it has been answered.
         let deadline: number | undefined;
         if (relayCallId !== undefined) {
-          const at = sessionStore.sessionRelayMap.get(sessionId)?.callDeadline?.(relayCallId);
+          const at = sessionStore.sessionRelayMap
+            .get(sessionId)
+            ?.callDeadline?.(relayCallId);
           deadline =
             at === undefined
               ? Date.now()
@@ -1755,14 +1949,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             envelope: DispatchEnvelope;
             raised: boolean;
           }> => {
-            const pin = await service.preflight(terminalId, generation, ownershipOwner);
+            const pin = await service.preflight(
+              terminalId,
+              generation,
+              ownershipOwner,
+            );
             // The pane's notice for the worker is held from here, as across a
             // preset move, and taken inside the lock so a second request for
             // the same worker can't take it over (#17908). `/restart` keeps
             // the run, so only evidence that Claude restarted drops it; a
             // refusal, nothing sent or an unread answer gives it back.
             const notePane = tier === "external" ? null : ownPane();
-            const hold = notePane !== null && terminalNotify ? createNoticeHold() : undefined;
+            const hold =
+              notePane !== null && terminalNotify
+                ? createNoticeHold()
+                : undefined;
             if (hold) terminalNotify!.holdTarget(notePane!, terminalId, hold);
             let restarted = false;
             try {
@@ -1770,53 +1971,62 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 restarted = restartedWithoutRefusal(result);
               });
             } finally {
-              if (hold) terminalNotify!.settleTargetHold(notePane!, hold, restarted);
+              if (hold)
+                terminalNotify!.settleTargetHold(notePane!, hold, restarted);
             }
-          }
+          },
         );
-      return steer !== undefined ? deps.globalSteer!.applyUpdate(steer, run) : run();
+      return steer !== undefined
+        ? deps.globalSteer!.applyUpdate(steer, run)
+        : run();
     };
 
     // A send to the caller's own worker that names `whenBusy` (#18172): the
     // renderer's send types into a turn, so main reads the worker and writes
     // at its prompt, refuses, or holds, under the gate's ownership as admitted.
     const sendOwnedWhenBusy = async (
-      terminalId: string
+      terminalId: string,
     ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
       const ttlSeconds = readQueueTtlSeconds(callArgs);
-      const command = typeof callArgs.command === "string" ? callArgs.command : "";
+      const command =
+        typeof callArgs.command === "string" ? callArgs.command : "";
       if (command.trim().length === 0) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          "A send needs a non-empty `command`. Nothing was sent."
+          "A send needs a non-empty `command`. Nothing was sent.",
         );
       }
-      const parsedGeneration = RunGenerationArgSchema.safeParse(callArgs.generation);
+      const parsedGeneration = RunGenerationArgSchema.safeParse(
+        callArgs.generation,
+      );
       if (!parsedGeneration.success) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          "`generation` must be the whole number the run was listed with. Nothing was sent."
+          "`generation` must be the whole number the run was listed with. Nothing was sent.",
         );
       }
       // What the renderer's schema would have refused, since this send never
       // reaches it: the receipt echoes the id, so an oversized one would lose it.
-      if (callArgs.handback !== undefined && typeof callArgs.handback !== "boolean") {
+      if (
+        callArgs.handback !== undefined &&
+        typeof callArgs.handback !== "boolean"
+      ) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          "`handback` is true or false. Nothing was sent."
+          "`handback` is true or false. Nothing was sent.",
         );
       }
       if (terminalId.length > 512) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          "`terminalId` is at most 512 characters. Nothing was sent."
+          "`terminalId` is at most 512 characters. Nothing was sent.",
         );
       }
       const service = deps.ownedSend;
       if (service === undefined) {
         throw new AssistantTargetError(
           EXECUTION_ERROR_CODE,
-          "This host can't read the terminal for `whenBusy` right now. Nothing was sent."
+          "This host can't read the terminal for `whenBusy` right now. Nothing was sent.",
         );
       }
       const queueing = holdsWhenBusy(callArgs.whenBusy);
@@ -1825,7 +2035,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       if (queueing && workerSteerQueue === undefined) {
         throw new AssistantTargetError(
           "VALIDATION_ERROR",
-          '`whenBusy` holds a message only for a connection that can read it back and withdraw it, and this one can\'t. Nothing was sent. Send with `whenBusy: "refuse"`, or without `whenBusy`.'
+          '`whenBusy` holds a message only for a connection that can read it back and withdraw it, and this one can\'t. Nothing was sent. Send with `whenBusy: "refuse"`, or without `whenBusy`.',
         );
       }
       // Checked by identity, so a release and re-creation, or a take-back and
@@ -1834,9 +2044,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       const creation = adoption === undefined ? ownedResourceRecord : undefined;
       const stillOwned = (): boolean =>
         adoption !== undefined
-          ? sessionStore.terminalAdoption.get(ownershipOwner, terminalId) === adoption
+          ? sessionStore.terminalAdoption.get(ownershipOwner, terminalId) ===
+            adoption
           : creation !== undefined &&
-            sessionStore.resourceOwnership.get(ownershipOwner, "terminal", terminalId) === creation;
+            sessionStore.resourceOwnership.get(
+              ownershipOwner,
+              "terminal",
+              terminalId,
+            ) === creation;
       const notOwned = {
         code: RESOURCE_NOT_OWNED_CODE,
         message: `Terminal '${terminalId}' stopped being this session's before the send reached it. Nothing was sent.`,
@@ -1846,9 +2061,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       // does, or for an unbound one the project its record was made in: a
       // relaunch under the id elsewhere is not the terminal it was given.
       const expectedProjectId =
-        sessionStore.sessionWorkspaceMap.get(sessionId) ?? ownedResourceRecord?.workspaceId;
-      const writeRefusal = (projectId: string): { code: string; message: string } | null => {
-        if (expectedProjectId !== undefined && projectId !== expectedProjectId) {
+        sessionStore.sessionWorkspaceMap.get(sessionId) ??
+        ownedResourceRecord?.workspaceId;
+      const writeRefusal = (
+        projectId: string,
+      ): { code: string; message: string } | null => {
+        if (
+          expectedProjectId !== undefined &&
+          projectId !== expectedProjectId
+        ) {
           return {
             code: WORKER_STEER_REFUSALS.notFound,
             message: `Terminal '${terminalId}' isn't in the project this session reaches it in. Nothing was sent.`,
@@ -1880,30 +2101,38 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           inputOwner: ownershipOwner,
           authorize: (projectId) => {
             if (sessionStore.getTier(sessionId) === null) {
-              throw new AssistantTargetError(SESSION_GONE, SESSION_GONE_MESSAGE);
+              throw new AssistantTargetError(
+                SESSION_GONE,
+                SESSION_GONE_MESSAGE,
+              );
             }
             // Its caller stopped waiting while the worker was read: nothing
             // goes out that it was never told of.
             if (extra.signal.aborted) {
               throw new AssistantTargetError(
                 EXECUTION_ERROR_CODE,
-                `The call was cancelled before the send to '${terminalId}' went out. Nothing was sent.`
+                `The call was cancelled before the send to '${terminalId}' went out. Nothing was sent.`,
               );
             }
-            if (!stillOwned()) throw new AssistantTargetError(notOwned.code, notOwned.message);
+            if (!stillOwned())
+              throw new AssistantTargetError(notOwned.code, notOwned.message);
             const refusal = writeRefusal(projectId);
-            if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+            if (refusal)
+              throw new AssistantTargetError(refusal.code, refusal.message);
           },
           // A held send answers to the principal that queued it, whose end
           // drops it, not this MCP session, which may close before the turn ends.
-          authorizeHeld: (projectId) => (stillOwned() ? writeRefusal(projectId) : notOwned),
+          authorizeHeld: (projectId) =>
+            stillOwned() ? writeRefusal(projectId) : notOwned,
         },
         {
           command,
           handback: callArgs.handback === true,
-          ...(parsedGeneration.data !== undefined ? { generation: parsedGeneration.data } : {}),
+          ...(parsedGeneration.data !== undefined
+            ? { generation: parsedGeneration.data }
+            : {}),
           whenBusy,
-        }
+        },
       );
       return { envelope: { result: { ok: true, result } }, raised: true };
     };
@@ -1911,12 +2140,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     /** The ids `terminal.waitForExit` takes for this run: none, save the narrow cases. */
     const settleGlobalCloseLedger = (
       envelope: DispatchEnvelope,
-      dispatchedGeneration: number | undefined
+      dispatchedGeneration: number | undefined,
     ): ReadonlySet<string> => {
       const none: ReadonlySet<string> = new Set();
       const terminalId = ownedResourceId;
       const generation = globalCloseGeneration;
-      if (terminalId === undefined || generation === undefined || !envelope.result.ok) return none;
+      if (
+        terminalId === undefined ||
+        generation === undefined ||
+        !envelope.result.ok
+      )
+        return none;
       // The run under the id when the close went out, as the owned close reads it.
       if (dispatchedGeneration !== generation) return none;
       if (!closedIdsInclude(envelope.result.result, terminalId)) return none;
@@ -1926,19 +2160,29 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         !isCreationOf(
           sessionStore.workerCreations.get(terminalId, generation),
           ownershipOwner,
-          record
+          record,
         )
       ) {
         // This caller's own earlier close of this very run, restored since,
         // left a receipt the wait still takes; one for another run doesn't count.
-        const held = sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId);
-        return held?.launchGeneration === generation ? new Set([terminalId]) : none;
+        const held = sessionStore.resourceOwnership.closedRecord(
+          ownershipOwner,
+          terminalId,
+        );
+        return held?.launchGeneration === generation
+          ? new Set([terminalId])
+          : none;
       }
-      sessionStore.resourceOwnership.release(ownershipOwner, "terminal", terminalId, record);
+      sessionStore.resourceOwnership.release(
+        ownershipOwner,
+        "terminal",
+        terminalId,
+        record,
+      );
       return noteClosedTerminals(
         { sessionId, sessionStore, ownershipOwner },
         envelope,
-        () => generation
+        () => generation,
       );
     };
     const askedAt = Date.now();
@@ -1946,7 +2190,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       recordOwnershipFromDispatch(
         { sessionId, actionId, sessionStore, ownershipOwner, args, askedAt },
         { ownedResource, ownedResourceId, ownedResourceRecord },
-        envelope
+        envelope,
       );
 
     const admission = admitToolCall(
@@ -1961,11 +2205,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       sessionSurface,
       facts,
       callers,
-      appendAuditRecord
+      appendAuditRecord,
     );
     if (admission.kind === "return") return admission.result;
-    const { paneApproval, grantIssuedAt, authorizedWithoutNativeGrant, approvalRequired } =
-      admission.value;
+    const {
+      paneApproval,
+      grantIssuedAt,
+      authorizedWithoutNativeGrant,
+      approvalRequired,
+    } = admission.value;
     let { nativeGrantId } = admission.value;
 
     // The workspace to answer `terminal.getStatus` for from the pty-host, set
@@ -2079,7 +2327,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             code: EXECUTION_ERROR_CODE,
             message: formatErrorMessage(
               err,
-              `Could not resolve the action surface for workspace-bound tool '${actionId}'`
+              `Could not resolve the action surface for workspace-bound tool '${actionId}'`,
             ),
           });
         }
@@ -2092,19 +2340,23 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         boundManifest,
         viewlessStatusWorkspaceId,
         introspectionSurface,
-        appendAuditRecord
+        appendAuditRecord,
       );
       if (boundRefusal !== undefined) return boundRefusal;
     }
 
-    const callerRefusal = refuseCallerOnlyTool(facts, callers, appendAuditRecord);
+    const callerRefusal = refuseCallerOnlyTool(
+      facts,
+      callers,
+      appendAuditRecord,
+    );
     if (callerRefusal !== undefined) return callerRefusal;
 
     const charge = chargeNativeGrant(
       sessionStore.grantCache,
       facts,
       nativeGrantId,
-      authorizedWithoutNativeGrant
+      authorizedWithoutNativeGrant,
     );
     if (charge.kind === "return") return charge.result;
     nativeGrantId = charge.value;
@@ -2135,10 +2387,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               tier,
               actionId,
               paneApproval,
-              sessionSurface.paneSkipConfirmations === true
+              sessionSurface.paneSkipConfirmations === true,
             )
           ? "project-setting"
-          : paneApproval && grantIssuedAt !== undefined && isGenericNativeGrantEligible(actionId)
+          : paneApproval &&
+              grantIssuedAt !== undefined &&
+              isGenericNativeGrantEligible(actionId)
             ? "session-grant"
             : undefined;
     let dispatchConfirmed = dispatchAuthorization !== undefined;
@@ -2150,7 +2404,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     let toolCallStartedDanger = false;
     let toolCallStartedAsks = false;
     const emitToolCallStarted = (danger: boolean, asks: boolean): void => {
-      if (!announceCallStarted(notifyToolCallStarted, facts, danger, asks)) return;
+      if (!announceCallStarted(notifyToolCallStarted, facts, danger, asks))
+        return;
       toolCallStartedEmitted = true;
       toolCallStartedDanger = danger;
       toolCallStartedAsks = asks;
@@ -2160,8 +2415,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // manifest entry is known, well after this is defined.
     // The hand-over is offered only on a dispatch that can still raise a
     // dialog: one already confirmed shows nobody anything to tick.
-    const dispatchToRenderer = (id: string, dispatchArgs: unknown): Promise<DispatchEnvelope> => {
-      if (checksNextFallback && !dispatchConfirmed && id === ASSISTANT_PRESET_MOVE_DELEGATE) {
+    const dispatchToRenderer = (
+      id: string,
+      dispatchArgs: unknown,
+    ): Promise<DispatchEnvelope> => {
+      if (
+        checksNextFallback &&
+        !dispatchConfirmed &&
+        id === ASSISTANT_PRESET_MOVE_DELEGATE
+      ) {
         nextFallbackOffered = true;
         return dispatchAction(id, dispatchArgs, false, undefined, relayCallId, {
           confirmationCondition: "next-own-fallback",
@@ -2172,41 +2434,59 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             id,
             dispatchArgs,
             dispatchConfirmed,
-            dispatchAuthorization === "skip-preference" ? dispatchAuthorization : undefined,
-            relayCallId
+            dispatchAuthorization === "skip-preference"
+              ? dispatchAuthorization
+              : undefined,
+            relayCallId,
           )
         : dispatchAuthorization === "skip-preference"
-          ? dispatchAction(id, dispatchArgs, dispatchConfirmed, dispatchAuthorization)
+          ? dispatchAction(
+              id,
+              dispatchArgs,
+              dispatchConfirmed,
+              dispatchAuthorization,
+            )
           : delegation !== null && !dispatchConfirmed
-            ? dispatchAction(id, dispatchArgs, dispatchConfirmed, undefined, undefined, {
-                delegationOffer: delegation.offer,
-                onDelegationApproved: delegation.approved,
-              })
+            ? dispatchAction(
+                id,
+                dispatchArgs,
+                dispatchConfirmed,
+                undefined,
+                undefined,
+                {
+                  delegationOffer: delegation.offer,
+                  onDelegationApproved: delegation.approved,
+                },
+              )
             : dispatchAction(id, dispatchArgs, dispatchConfirmed);
     };
 
-    const { askForApproval, askToClose, mintSessionApproval } = createCallApprovals(
-      { sessionStore, requestApproval, requestCloseApproval },
-      facts,
-      ownedResource,
-      {
-        recordOutcome: (next) => {
-          outcome = next;
+    const { askForApproval, askToClose, mintSessionApproval } =
+      createCallApprovals(
+        { sessionStore, requestApproval, requestCloseApproval },
+        facts,
+        ownedResource,
+        {
+          recordOutcome: (next) => {
+            outcome = next;
+          },
+          recordConfirmationDecision: (decision) => {
+            confirmationDecision = decision;
+          },
+          preconfirm: (authorization) => {
+            dispatchConfirmed = true;
+            dispatchAuthorization = authorization;
+          },
         },
-        recordConfirmationDecision: (decision) => {
-          confirmationDecision = decision;
-        },
-        preconfirm: (authorization) => {
-          dispatchConfirmed = true;
-          dispatchAuthorization = authorization;
-        },
-      }
-    );
+      );
 
     // The ledger's refusal of an id this session didn't create. The global
     // Assistant's says what else its close takes (#16750): a fact about the
     // caller, the same for every id.
-    const notOwnedMessage = (resourceKind: string, resourceId: string): string =>
+    const notOwnedMessage = (
+      resourceKind: string,
+      resourceId: string,
+    ): string =>
       `No ${resourceKind} with id '${resourceId}' was created by this session, so ` +
       `'${actionId}' will not act on it. This tool only acts on resources this ` +
       `connection created; ids from listings may belong to the user, another client, or a plugin.` +
@@ -2222,15 +2502,23 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       });
     };
     // A drive-rule refusal, which speaks its own code (#13493).
-    const refuseWrite = (refusal: { code: string; message: string }): CallToolResultLike =>
-      refuseCall({ code: refusal.code as ActionError["code"], message: refusal.message });
+    const refuseWrite = (refusal: {
+      code: string;
+      message: string;
+    }): CallToolResultLike =>
+      refuseCall({
+        code: refusal.code as ActionError["code"],
+        message: refusal.message,
+      });
     // Every way a global close can miss, refused exactly as the ledger
     // refuses an id it doesn't hold.
     const globalCloseMiss = (terminalId: string): ActionError => {
       const message = notOwnedMessage("terminal", terminalId);
       return {
         code: RESOURCE_NOT_OWNED_CODE,
-        message: sessionScopedOwner ? `${message} ${SESSION_OWNERSHIP_NOTE}` : message,
+        message: sessionScopedOwner
+          ? `${message} ${SESSION_OWNERSHIP_NOTE}`
+          : message,
       };
     };
     const refuseGlobalClose = (terminalId: string): CallToolResultLike =>
@@ -2240,27 +2528,33 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // nothing running under its id on this host before that read or after it.
     const readHeldCloseTarget = async (
       projectId: string,
-      terminalId: string
+      terminalId: string,
     ): Promise<GlobalHeldCloseTarget | null> => {
       const steer = deps.globalSteer!;
       if (!steer.noProcess(terminalId)) return null;
       let listed: DispatchEnvelope;
       try {
         // Every location: a held pane may sit in the background.
-        listed = await dispatchAction("terminal.list", { terminalId, location: "all" }, false);
+        listed = await dispatchAction(
+          "terminal.list",
+          { terminalId, location: "all" },
+          false,
+        );
       } catch {
         return null;
       }
       if (!listed.result.ok) return null;
       const held = heldCloseTargetOf(listed.result.result, terminalId);
       if (held === null || !steer.noProcess(terminalId)) return null;
-      return sessionStore.sessionWorkspaceMap.get(sessionId) === projectId ? held : null;
+      return sessionStore.sessionWorkspaceMap.get(sessionId) === projectId
+        ? held
+        : null;
     };
     // What a global close of `terminalId` is about: the live run the steer
     // reads, or failing that a held pane.
     const readGlobalCloseTarget = async (
       projectId: string,
-      terminalId: string
+      terminalId: string,
     ): Promise<GlobalCloseTarget | null> =>
       (await deps.globalSteer!.closeTarget(projectId, terminalId)) ??
       (await readHeldCloseTarget(projectId, terminalId));
@@ -2269,11 +2563,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // said; one that closed nothing found it changed, which is the uniform miss.
     const dispatchHeldClose = async (
       terminalId: string,
-      held: GlobalHeldCloseTarget
+      held: GlobalHeldCloseTarget,
     ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
       if (!deps.globalSteer!.noProcess(terminalId)) {
         return {
-          envelope: { result: { ok: false, error: globalCloseMiss(terminalId) } },
+          envelope: {
+            result: { ok: false, error: globalCloseMiss(terminalId) },
+          },
           raised: true,
         };
       }
@@ -2281,9 +2577,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         terminalId,
         held: { reason: held.heldReason, restoredAt: held.restoredAt },
       });
-      if (envelope.result.ok && !closedIdsInclude(envelope.result.result, terminalId)) {
+      if (
+        envelope.result.ok &&
+        !closedIdsInclude(envelope.result.result, terminalId)
+      ) {
         return {
-          envelope: { ...envelope, result: { ok: false, error: globalCloseMiss(terminalId) } },
+          envelope: {
+            ...envelope,
+            result: { ok: false, error: globalCloseMiss(terminalId) },
+          },
           raised: true,
         };
       }
@@ -2294,7 +2596,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // answer. A batch item carries its batch's question and answer.
     const admitGlobalClose = async (
       terminalId: string,
-      asked: GlobalCloseItem | null | undefined
+      asked: GlobalCloseItem | null | undefined,
     ): Promise<CallToolResultLike | undefined> => {
       if (asked === null) return refuseGlobalClose(terminalId);
       const projectId = sessionStore.sessionWorkspaceMap.get(sessionId);
@@ -2303,7 +2605,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       // the id, so it answers alike for every id.
       const standing = assistantWriteRefusal(projectId);
       if (standing) return refuseWrite(standing);
-      const first = asked?.target ?? (await readGlobalCloseTarget(projectId, terminalId));
+      const first =
+        asked?.target ?? (await readGlobalCloseTarget(projectId, terminalId));
       // What its worktree holds that exists only on this machine (#18151),
       // read once for the question: a batch item carries its batch's read.
       const worktree: WorktreeLocalWork | undefined =
@@ -2315,7 +2618,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 deps.readCloseWorktrees,
                 projectId,
                 [first],
-                extra.signal
+                extra.signal,
               )
             )[0]);
       // Asked again now, whatever the reads found: another machine may have
@@ -2342,10 +2645,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             closeClass: first.closeClass,
           }),
           first.closeClass === "requires-person",
-          `'${terminalId}'`
+          `'${terminalId}'`,
         );
         if (settled.kind === "refused") {
-          if (settled.decision !== undefined) confirmationDecision = settled.decision;
+          if (settled.decision !== undefined)
+            confirmationDecision = settled.decision;
           return refuseCall(settled.error);
         }
         answered = { settlement: settled.kind, deadline: settled.deadline };
@@ -2367,11 +2671,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           message: `The call was cancelled before closing '${terminalId}', so nothing was closed.`,
         });
       }
-      if (!sameGlobalCloseTarget(first, now)) return refuseGlobalClose(terminalId);
+      if (!sameGlobalCloseTarget(first, now))
+        return refuseGlobalClose(terminalId);
       // An answer covers the close only so long, whatever waited before it.
-      if (Date.now() > answered.deadline) return refuseCall(globalCloseExpired(`'${terminalId}'`));
+      if (Date.now() > answered.deadline)
+        return refuseCall(globalCloseExpired(`'${terminalId}'`));
       globalCloseDeadline = answered.deadline;
-      globalCloseGeneration = first.kind === "live" ? first.generation : undefined;
+      globalCloseGeneration =
+        first.kind === "live" ? first.generation : undefined;
       globalCloseHeld = first.kind === "held" ? first : undefined;
       globalCloseWorktree = worktree;
       return undefined;
@@ -2388,12 +2695,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           const read = globalPeerStatusArgs(args);
           if (!read.ok) {
-            const error = { code: "VALIDATION_ERROR" as const, message: read.message };
+            const error = {
+              code: "VALIDATION_ERROR" as const,
+              message: read.message,
+            };
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
           }
           const result = {
-            queuedSend: workerSteerQueue?.status(ownershipOwner, read.token) ?? null,
+            queuedSend:
+              workerSteerQueue?.status(ownershipOwner, read.token) ?? null,
           };
           outcome = { kind: "result", value: { ok: true, result } };
           return buildToolCallResult(result, {
@@ -2406,14 +2717,20 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // an id nothing here holds, and nothing reaches a view or a terminal.
         const assistantIds =
           assistantControl !== undefined &&
-          (ASSISTANT_TARGET_TOOLS.has(actionId) || ASSISTANT_WATCH_TOOLS.has(actionId))
-            ? namedTerminalIds(args).filter((id) => assistantControl.isAssistantTerminal(id))
+          (ASSISTANT_TARGET_TOOLS.has(actionId) ||
+            ASSISTANT_WATCH_TOOLS.has(actionId))
+            ? namedTerminalIds(args).filter((id) =>
+                assistantControl.isAssistantTerminal(id),
+              )
             : [];
         if (assistantIds.length > 0) {
           const unreachable =
             assistantCaller === null
               ? assistantIds[0]
-              : assistantIds.find((id) => assistantControl!.resolve(assistantCaller, id) === null);
+              : assistantIds.find(
+                  (id) =>
+                    assistantControl!.resolve(assistantCaller, id) === null,
+                );
           if (unreachable !== undefined) {
             const message =
               assistantCaller === null
@@ -2424,7 +2741,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               value: { ok: false, error: { code: "NOT_FOUND", message } },
             };
             return buildToolError({
-              code: assistantCaller === null ? "NOT_FOUND" : ASSISTANT_TARGET_REFUSALS.notFound,
+              code:
+                assistantCaller === null
+                  ? "NOT_FOUND"
+                  : ASSISTANT_TARGET_REFUSALS.notFound,
               message,
             });
           }
@@ -2436,8 +2756,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           assistantCaller === null
             ? []
             : assistantIds.filter(
-                (id) => assistantControl!.resolve(assistantCaller, id)?.scope === "global"
-              )
+                (id) =>
+                  assistantControl!.resolve(assistantCaller, id)?.scope ===
+                  "global",
+              ),
         );
         if (globalAssistantIds.size > 0) {
           const refusal = globalTargetRefusal(actionId, args);
@@ -2461,7 +2783,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (isGlobalSession() && ASSISTANT_SEND_TOOLS.has(actionId)) {
           const named = namedTerminalIds(args);
           const peer =
-            assistantCaller !== null && named.length === 1 && !("terminalIds" in callArgs)
+            assistantCaller !== null &&
+            named.length === 1 &&
+            !("terminalIds" in callArgs)
               ? assistantControl?.resolve(assistantCaller, named[0]!)
               : undefined;
           const refusal =
@@ -2490,7 +2814,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           assistantIds.length > 0 &&
           assistantCaller !== null &&
           ASSISTANT_TARGET_TOOLS.has(actionId)
-            ? (assistantControl!.resolve(assistantCaller, assistantIds[0]!) ?? undefined)
+            ? (assistantControl!.resolve(assistantCaller, assistantIds[0]!) ??
+              undefined)
             : undefined;
 
         // Status for named assistants is read off the pty-host (#13496): no
@@ -2508,9 +2833,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 args,
                 assistantCaller.projectId,
                 new Set(assistantIds),
-                globalAssistantIds.size > 0 ? globalAssistantIds : undefined
+                globalAssistantIds.size > 0 ? globalAssistantIds : undefined,
               ),
-              assistantCaller.projectId
+              assistantCaller.projectId,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -2550,19 +2875,27 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // since the owned form refuses a hand-over.
         const globalSteerTerminalId =
           steerTerminalId !== undefined &&
-          ownedRecordFor(ownedResource!.resourceKind, steerTerminalId) === undefined &&
+          ownedRecordFor(ownedResource!.resourceKind, steerTerminalId) ===
+            undefined &&
           (actionId === CLAUDE_UPDATE_TOOL ||
-            adoptedRecordFor(ownedResource!.resourceKind, steerTerminalId) === undefined)
+            adoptedRecordFor(ownedResource!.resourceKind, steerTerminalId) ===
+              undefined)
             ? steerTerminalId
             : undefined;
         // A reveal is no write: it goes out on the owned reveal's own dispatch
         // below, once the steer's gate has let it (#16096).
-        if (globalSteerTerminalId !== undefined && actionId === GLOBAL_REVEAL_TOOL) {
+        if (
+          globalSteerTerminalId !== undefined &&
+          actionId === GLOBAL_REVEAL_TOOL
+        ) {
           globalRevealTerminalId = globalSteerTerminalId;
           ownedResourceId = globalSteerTerminalId;
         }
         // So is an update's approval: the steer's gate runs around it below (#17908).
-        if (globalSteerTerminalId !== undefined && actionId === CLAUDE_UPDATE_TOOL) {
+        if (
+          globalSteerTerminalId !== undefined &&
+          actionId === CLAUDE_UPDATE_TOOL
+        ) {
           globalUpdateTerminalId = globalSteerTerminalId;
           ownedResourceId = globalSteerTerminalId;
         }
@@ -2604,7 +2937,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               `this session created.`;
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
+              value: {
+                ok: false,
+                error: { code: "VALIDATION_ERROR", message },
+              },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
@@ -2617,7 +2953,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // view is asked only about the rest. Every other `*Owned` tool keeps
           // its ledger and hand-over rules.
           const readsByPinnedView =
-            rendererOwnedOrigin && actionId === TERMINAL_READ_LAST_MESSAGE_OWNED_TOOL;
+            rendererOwnedOrigin &&
+            actionId === TERMINAL_READ_LAST_MESSAGE_OWNED_TOOL;
           // A hand-over is consulted only after the ownership ledger, and only
           // by the tools that declare it enough (#12490). The cleanup tools
           // never reach it, so an adopted terminal cannot be closed through
@@ -2630,7 +2967,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             ownedResource.resourceKind !== "worktree" ||
             (await admitKeptWorktree(
               sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
-              resourceId
+              resourceId,
             ));
           const createdRecord = worktreeConfirmed
             ? ownedRecordFor(ownedResource.resourceKind, resourceId)
@@ -2638,7 +2975,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const inPinnedView =
             readsByPinnedView &&
             createdRecord === undefined &&
-            (await deps.isTerminalInPinnedWorkspace?.(resourceId).catch(() => false)) === true;
+            (await deps
+              .isTerminalInPinnedWorkspace?.(resourceId)
+              .catch(() => false)) === true;
           const record =
             createdRecord ??
             (ownedResource.acceptsAdoption && !readsByPinnedView
@@ -2656,7 +2995,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               !readsByPinnedView &&
               !rendererOwnedOrigin &&
               sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner);
-            const sessionOwnershipNote = sessionScopedOwner && !readsByPinnedView;
+            const sessionOwnershipNote =
+              sessionScopedOwner && !readsByPinnedView;
             const refusal = readsByPinnedView
               ? `No agent ${ownedResource.resourceKind} with id '${resourceId}' is in the project this ` +
                 `assistant is open in, so '${actionId}' will not read it. Take the id from ` +
@@ -2667,16 +3007,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   `terminals this connection created or the user handed to this pane; ids from listings ` +
                   `may belong to the user, another client, or a plugin.`
                 : notOwnedMessage(ownedResource.resourceKind, resourceId);
-            const error: import("../../../shared/types/actions.js").ActionError = handOverHint
-              ? {
-                  code: RESOURCE_NOT_OWNED_CODE,
-                  message: `${refusal} ${HAND_OVER_HINT}`,
-                  details: { grantPath: HAND_OVER_GRANT_PATH },
-                }
-              : {
-                  code: RESOURCE_NOT_OWNED_CODE,
-                  message: sessionOwnershipNote ? `${refusal} ${SESSION_OWNERSHIP_NOTE}` : refusal,
-                };
+            const error: import("../../../shared/types/actions.js").ActionError =
+              handOverHint
+                ? {
+                    code: RESOURCE_NOT_OWNED_CODE,
+                    message: `${refusal} ${HAND_OVER_HINT}`,
+                    details: { grantPath: HAND_OVER_GRANT_PATH },
+                  }
+                : {
+                    code: RESOURCE_NOT_OWNED_CODE,
+                    message: sessionOwnershipNote
+                      ? `${refusal} ${SESSION_OWNERSHIP_NOTE}`
+                      : refusal,
+                  };
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
           }
@@ -2698,7 +3041,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // word. Nothing but that listing read reaches a renderer until all of
         // that has passed.
         if (globalCloseTerminalId !== undefined) {
-          const refusal = await admitGlobalClose(globalCloseTerminalId, batchItem?.globalClose);
+          const refusal = await admitGlobalClose(
+            globalCloseTerminalId,
+            batchItem?.globalClose,
+          );
           if (refusal !== undefined) return refusal;
           ownedResourceId = globalCloseTerminalId;
           ownedResourceRecord = undefined;
@@ -2729,7 +3075,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // the run now under the id, since a respawn is not what it closed.
         const attributeWorktreeTerminal = (
           terminalId: string,
-          launchGeneration: number | undefined
+          launchGeneration: number | undefined,
         ): RetirementAttribution => {
           const heldRecord = ownedRecordFor("terminal", terminalId);
           const ledgerRecord = heldRecord !== undefined;
@@ -2737,11 +3083,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             launchGeneration === undefined
               ? ledgerRecord
               : isCreationOf(
-                  sessionStore.workerCreations.get(terminalId, launchGeneration),
+                  sessionStore.workerCreations.get(
+                    terminalId,
+                    launchGeneration,
+                  ),
                   ownershipOwner,
-                  heldRecord
+                  heldRecord,
                 );
-          const closed = sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId);
+          const closed = sessionStore.resourceOwnership.closedRecord(
+            ownershipOwner,
+            terminalId,
+          );
           return {
             createdByThisSession,
             closableByThisSession: createdByThisSession && ledgerRecord,
@@ -2750,11 +3102,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               closed.launchGeneration === launchGeneration,
           };
         };
-        if (actionId === WORKTREE_DELETE_OWNED_TOOL && ownedResourceId !== undefined) {
+        if (
+          actionId === WORKTREE_DELETE_OWNED_TOOL &&
+          ownedResourceId !== undefined
+        ) {
           const refusal = await refuseWorktreeDeleteWhileRunning(
             ownedResourceId,
             deps.readTerminalProcesses,
-            attributeWorktreeTerminal
+            attributeWorktreeTerminal,
           );
           if (refusal !== undefined) {
             outcome = { kind: "result", value: { ok: false, error: refusal } };
@@ -2768,7 +3123,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // anything asks the user, so a dirty tree or someone else's process
         // never raises a question. Clean and pushed first, from git; then the
         // census, which also says what the teardown closes and waits for.
-        if (actionId === WORKTREE_RETIRE_OWNED_TOOL && ownedResourceId !== undefined) {
+        if (
+          actionId === WORKTREE_RETIRE_OWNED_TOOL &&
+          ownedResourceId !== undefined
+        ) {
           const parsed = WorktreeRetireOwnedArgsSchema.safeParse(args);
           if (!parsed.success) {
             const error: ActionError = {
@@ -2784,29 +3142,35 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           };
           let git: WorktreeGitObservation;
           try {
-            if (deps.readWorktreeGit === undefined) throw new Error("No git reader.");
+            if (deps.readWorktreeGit === undefined)
+              throw new Error("No git reader.");
             git = await deps.readWorktreeGit(ownedResourceId, extra.signal);
           } catch {
             return refuse(untouched(gitUnreadableRefusal(ownedResourceId)));
           }
           const unclean = refuseUnlessCleanAndPushed(ownedResourceId, git);
           if (unclean !== undefined || git.headOid === null) {
-            return refuse(untouched(unclean ?? gitUnreadableRefusal(ownedResourceId)));
+            return refuse(
+              untouched(unclean ?? gitUnreadableRefusal(ownedResourceId)),
+            );
           }
           const planned = await planWorktreeRetirement(
             ownedResourceId,
             deps.readTerminalProcesses,
-            attributeWorktreeTerminal
+            attributeWorktreeTerminal,
           );
           if ("refusal" in planned) return refuse(planned.refusal);
-          if (planned.plan.awaitExit.length > 0 && waitForClosedPanelExits === undefined) {
+          if (
+            planned.plan.awaitExit.length > 0 &&
+            waitForClosedPanelExits === undefined
+          ) {
             return refuse(
               untouched({
                 code: EXECUTION_ERROR_CODE,
                 message:
                   `Worktree '${ownedResourceId}' was not retired: the pty host is not available, ` +
                   `so no process exit can be observed.`,
-              })
+              }),
             );
           }
           retirement = {
@@ -2857,7 +3221,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 const message = `The user did not approve closing '${terminalId}'. Nothing was closed.`;
                 outcome = {
                   kind: "result",
-                  value: { ok: false, error: { code: USER_REJECTED_CODE, message } },
+                  value: {
+                    ok: false,
+                    error: { code: USER_REJECTED_CODE, message },
+                  },
                 };
                 return buildToolError({ code: USER_REJECTED_CODE, message });
               }
@@ -2872,21 +3239,30 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // the caller sent — the same rebuild the delegated tools get. Read-only
         // and never `danger: "confirm"`, so the strip shows a plain in-flight
         // row; audit and strip-settle unify via the shared `finally`.
-        if (ownedResource?.executor === "main" && ownedResourceId !== undefined) {
+        if (
+          ownedResource?.executor === "main" &&
+          ownedResourceId !== undefined
+        ) {
           const read = ownedResource.readOptions(args);
           if (!read.ok) {
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: "VALIDATION_ERROR", message: read.message } },
+              value: {
+                ok: false,
+                error: { code: "VALIDATION_ERROR", message: read.message },
+              },
             };
-            return buildToolError({ code: "VALIDATION_ERROR", message: read.message });
+            return buildToolError({
+              code: "VALIDATION_ERROR",
+              message: read.message,
+            });
           }
           emitToolCallStarted(false, false);
           try {
             const result = await deps[ownedResource.handler](
               ownedResourceId,
               read.options,
-              extra.signal
+              extra.signal,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             // The same success bookkeeping the delegated owned tools get on
@@ -2894,7 +3270,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // window, and the session's idle timer restarts.
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -2936,33 +3316,39 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         ) {
           (args as Record<string, unknown>).requestedId = shortAgentTerminalId(
             readStringArg(args, "agentId"),
-            deps.isTerminalIdInUse
+            deps.isTerminalIdInUse,
           );
         }
         if (AGENT_NAMING_LAUNCH_TOOLS.has(actionId)) {
           // Checked on the composite too, before it creates a worktree its
           // launch would then be refused into.
           const requestedId =
-            actionId === AGENT_LAUNCH_TOOL || actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL
+            actionId === AGENT_LAUNCH_TOOL ||
+            actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL
               ? readStringArg(args, "requestedId")
               : undefined;
           if (
             requestedId !== undefined &&
-            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+            (deps.isTerminalIdInUse(requestedId) ||
+              launchingRequestedIds.has(requestedId))
           ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
               `launch under it. Omit the requested id, or choose one no terminal is using.`;
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
+              value: {
+                ok: false,
+                error: { code: "VALIDATION_ERROR", message },
+              },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
           // The composite's own launch runs through here again and holds the id.
           if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
             launchingRequestedIds.add(requestedId);
-            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
+            releaseRequestedId = () =>
+              launchingRequestedIds.delete(requestedId);
           }
         }
 
@@ -2982,7 +3368,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const refuse = (code: string, message: string) => {
               outcome = {
                 kind: "result",
-                value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
+                value: {
+                  ok: false,
+                  error: { code: auditCodeForNotifyRefusal(code), message },
+                },
               };
               return buildToolError({ code, message });
             };
@@ -2990,19 +3379,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             if (pane === null || terminalNotify === undefined) {
               return refuse(
                 NOTIFY_NOT_ELIGIBLE,
-                "`notify` types into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for it. Nothing was created."
+                "`notify` types into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for it. Nothing was created.",
               );
             }
             if (pane.relay !== undefined && pane.relay.callId === undefined) {
               return refuse(
                 NOTIFY_NOT_ELIGIBLE,
-                "This relayed call carries no call id, so its notice could not reach the assistant that asked. Nothing was created."
+                "This relayed call carries no call id, so its notice could not reach the assistant that asked. Nothing was created.",
               );
             }
             if ((readStringArg(args, "prompt") ?? "").trim().length === 0) {
               return refuse(
                 NOTIFY_VALIDATION_ERROR,
-                "`notify` needs a `prompt`: there is no work to finish without one. Nothing was created."
+                "`notify` needs a `prompt`: there is no work to finish without one. Nothing was created.",
               );
             }
           }
@@ -3010,7 +3399,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const stepOptions =
             itemsSkipConfirmations || relayCallId !== undefined
               ? {
-                  ...(itemsSkipConfirmations ? { confirmationsSkipped: true } : {}),
+                  ...(itemsSkipConfirmations
+                    ? { confirmationsSkipped: true }
+                    : {}),
                   ...(relayCallId !== undefined ? { relayCallId } : {}),
                 }
               : undefined;
@@ -3018,9 +3409,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const answer = await runLaunchInNewWorktree(args, {
               callTool: (name, stepArgs) =>
                 handleCallTool(
-                  { method: "tools/call", params: { name, arguments: stepArgs } },
+                  {
+                    method: "tools/call",
+                    params: { name, arguments: stepArgs },
+                  },
                   extra,
-                  stepOptions
+                  stepOptions,
                 ),
               signal: extra.signal,
               ...(dedupKey !== undefined
@@ -3047,8 +3441,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             throw new McpError(
               ErrorCode.InvalidParams,
               `${actionId}: ${issue?.message ?? "invalid arguments"}${
-                issue && issue.path.length > 0 ? ` at '${issue.path.map(String).join(".")}'` : ""
-              }.`
+                issue && issue.path.length > 0
+                  ? ` at '${issue.path.map(String).join(".")}'`
+                  : ""
+              }.`,
             );
           }
           // One question for the whole set (#12881), asked before any item
@@ -3060,14 +3456,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // An assistant is never put to the person here: its own item
           // checks who started it, and one this caller can't reach is
           // answered as missing (#13496).
-          const isAssistantId = (id: string) => assistantControl?.isAssistantTerminal(id) === true;
+          const isAssistantId = (id: string) =>
+            assistantControl?.isAssistantTerminal(id) === true;
           const closeIds =
             actionId === "terminal.closeMany" && rendererOwnedOrigin
-              ? [...new Set((parsed.data as TerminalCloseManyArgs).terminalIds)].filter(
-                  (id) => !isAssistantId(id)
-                )
+              ? [
+                  ...new Set(
+                    (parsed.data as TerminalCloseManyArgs).terminalIds,
+                  ),
+                ].filter((id) => !isAssistantId(id))
               : [];
-          const closeWouldAsk = (await Promise.all(closeIds.map(closeNeedsApproval))).some(Boolean);
+          const closeWouldAsk = (
+            await Promise.all(closeIds.map(closeNeedsApproval))
+          ).some(Boolean);
           if (closeWouldAsk && confirmationsSkipped) {
             dispatchAuthorization = "skip-preference";
             dispatchConfirmed = true;
@@ -3098,11 +3499,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (globalBatchProject !== undefined) {
             const candidates: string[] = [];
             let assistants = 0;
-            for (const terminalId of new Set((parsed.data as TerminalCloseManyArgs).terminalIds)) {
+            for (const terminalId of new Set(
+              (parsed.data as TerminalCloseManyArgs).terminalIds,
+            )) {
               // An assistant closes only under its own starter's check, so it
               // counts with the call's own panels, as one it may close.
               if (isAssistantId(terminalId)) assistants += 1;
-              else if (ownedRecordFor("terminal", terminalId) !== undefined) ownCloses += 1;
+              else if (ownedRecordFor("terminal", terminalId) !== undefined)
+                ownCloses += 1;
               else candidates.push(terminalId);
             }
             ownCloses += assistants;
@@ -3112,9 +3516,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const standing = assistantWriteRefusal(globalBatchProject);
               if (standing) return refuseWrite(standing);
             }
-            const eligible: Array<{ terminalId: string; target: GlobalCloseTarget }> = [];
+            const eligible: Array<{
+              terminalId: string;
+              target: GlobalCloseTarget;
+            }> = [];
             for (const terminalId of candidates) {
-              const target = await readGlobalCloseTarget(globalBatchProject, terminalId);
+              const target = await readGlobalCloseTarget(
+                globalBatchProject,
+                terminalId,
+              );
               if (target === null) globalCloseItems.set(terminalId, null);
               else eligible.push({ terminalId, target });
             }
@@ -3124,10 +3534,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               deps.readCloseWorktrees,
               globalBatchProject,
               eligible.map(({ target }) => target),
-              extra.signal
+              extra.signal,
             );
             eligible.forEach((entry, index) =>
-              globalEligible.push({ ...entry, worktree: worktrees[index]! })
+              globalEligible.push({ ...entry, worktree: worktrees[index]! }),
             );
             // Asked again, whatever the reads found: the drive may have moved meanwhile.
             if (candidates.length > 0 || assistants > 0) {
@@ -3137,7 +3547,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           }
           const globalAsks = globalEligible.length > 0;
           if (globalAsks) globalCloseAudited = true;
-          emitToolCallStarted(closeNeedsAsking || globalAsks, closeNeedsAsking || globalAsks);
+          emitToolCallStarted(
+            closeNeedsAsking || globalAsks,
+            closeNeedsAsking || globalAsks,
+          );
           if (closeNeedsAsking) {
             const asked = await askToClose(closeIds);
             if ("refusal" in asked) return asked.refusal;
@@ -3146,9 +3559,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (globalAsks) {
             // One stopped on an error makes the whole question the person's.
             const personOnly = globalEligible.some(
-              ({ target }) => target.closeClass === "requires-person"
+              ({ target }) => target.closeClass === "requires-person",
             );
-            const question = globalCloseBatchQuestion(globalEligible, ownCloses);
+            const question = globalCloseBatchQuestion(
+              globalEligible,
+              ownCloses,
+            );
             const settled = settleGlobalCloseAnswer(
               await deps.relay!.askClose!(relayCallId!, {
                 actionId,
@@ -3158,10 +3574,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 closeClass: personOnly ? "requires-person" : "handback",
               }),
               personOnly,
-              globalEligible.length === 1 ? `'${globalEligible[0]!.terminalId}'` : "these panels"
+              globalEligible.length === 1
+                ? `'${globalEligible[0]!.terminalId}'`
+                : "these panels",
             );
             if (settled.kind === "refused") {
-              if (settled.decision !== undefined) confirmationDecision = settled.decision;
+              if (settled.decision !== undefined)
+                confirmationDecision = settled.decision;
               return refuseCall(settled.error);
             }
             if (settled.kind === "approved") confirmationDecision = "approved";
@@ -3184,11 +3603,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           };
           // Each item's notice holds while its reply wait runs.
           const noticePane =
-            batchArgs.notify === true && terminalNotify !== undefined && tier !== "external"
+            batchArgs.notify === true &&
+            terminalNotify !== undefined &&
+            tier !== "external"
               ? ownPane()
               : null;
           const batchClosedPanes =
-            actionId === "terminal.closeMany" && deps.readClosedPaneWorktrees !== undefined
+            actionId === "terminal.closeMany" &&
+            deps.readClosedPaneWorktrees !== undefined
               ? new Map<string, ClosingAgentPane>()
               : undefined;
           // Every item is sent first and waited on together, so the call lasts
@@ -3224,7 +3646,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const reached =
                 assistantCaller === null
                   ? null
-                  : (assistantControl?.resolve(assistantCaller, item.target) ?? null);
+                  : (assistantControl?.resolve(assistantCaller, item.target) ??
+                    null);
               const refusal =
                 reached?.scope === "global"
                   ? {
@@ -3245,11 +3668,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     : null;
               if (refusal !== null) {
                 waits.push(undefined);
-                results.push({ target: item.target, ok: false, error: refusal });
+                results.push({
+                  target: item.target,
+                  ok: false,
+                  error: refusal,
+                });
                 continue;
               }
             }
-            const replyWaitMs = (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000;
+            const replyWaitMs =
+              (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000;
             const since = Date.now();
             const wait =
               batchArgs.waitForReply === true && replyWaiter !== undefined
@@ -3258,24 +3686,40 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                       ? {}
                       : { terminalId: item.target, expectsToken: true }),
                     since,
-                    replyLines: batchArgs.replyLines ?? NOTIFY_REPLY_LINES_DEFAULT,
+                    replyLines:
+                      batchArgs.replyLines ?? NOTIFY_REPLY_LINES_DEFAULT,
                     timeoutMs: replyWaitMs,
                     signal: extra.signal,
                   })
                 : undefined;
             const noticeHold =
-              wait !== undefined && noticePane !== null ? createNoticeHold() : undefined;
+              wait !== undefined && noticePane !== null
+                ? createNoticeHold()
+                : undefined;
             // Settled once the item is back, so the launch's notice exists by then.
             const releaseItemNotice = () => {
-              if (wait === undefined || noticeHold === undefined || noticePane === null) return;
+              if (
+                wait === undefined ||
+                noticeHold === undefined ||
+                noticePane === null
+              )
+                return;
               releaseNoticeAfter(wait, (answered, stoppedWithoutMarker) =>
-                terminalNotify?.releaseHold(noticePane, noticeHold, answered, stoppedWithoutMarker)
+                terminalNotify?.releaseHold(
+                  noticePane,
+                  noticeHold,
+                  answered,
+                  stoppedWithoutMarker,
+                ),
               );
             };
             let itemResult: CallToolResult;
             try {
               itemResult = await handleCallTool(
-                { method: "tools/call", params: { name: item.tool, arguments: item.args } },
+                {
+                  method: "tools/call",
+                  params: { name: item.tool, arguments: item.args },
+                },
                 extra,
                 wait !== undefined ||
                   noticeHold !== undefined ||
@@ -3284,15 +3728,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   relayCallId !== undefined ||
                   globalClose !== undefined
                   ? {
-                      ...(wait !== undefined ? { replyBy: since + replyWaitMs } : {}),
+                      ...(wait !== undefined
+                        ? { replyBy: since + replyWaitMs }
+                        : {}),
                       ...(noticeHold !== undefined ? { noticeHold } : {}),
-                      ...(closeApproved !== undefined ? { closeApproved: true } : {}),
-                      ...(itemsSkipConfirmations ? { confirmationsSkipped: true } : {}),
+                      ...(closeApproved !== undefined
+                        ? { closeApproved: true }
+                        : {}),
+                      ...(itemsSkipConfirmations
+                        ? { confirmationsSkipped: true }
+                        : {}),
                       ...(relayCallId !== undefined ? { relayCallId } : {}),
                       ...(globalClose !== undefined ? { globalClose } : {}),
                     }
                   : undefined,
-                batchClosedPanes
+                batchClosedPanes,
               );
             } catch (error) {
               // One item's refusal is its own outcome, not the batch's.
@@ -3302,7 +3752,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               results.push({
                 target: item.target,
                 ok: false,
-                error: { message: error instanceof Error ? error.message : String(error) },
+                error: {
+                  message:
+                    error instanceof Error ? error.message : String(error),
+                },
               });
               continue;
             }
@@ -3314,7 +3767,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (batchClosedPanes !== undefined && batchClosedPanes.size > 0) {
             // A worktree the question already read stands for an own pane in
             // it too, so the call reads each worktree once and its items agree.
-            const worktreeKey = (projectId: string | undefined, worktreeId: string | undefined) =>
+            const worktreeKey = (
+              projectId: string | undefined,
+              worktreeId: string | undefined,
+            ) =>
               projectId === undefined || worktreeId === undefined
                 ? undefined
                 : `${projectId}\u0000${worktreeId}`;
@@ -3325,44 +3781,63 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             }
             const askedOf = (pane: ClosingAgentPane) => {
               const key =
-                pane.unread === true ? undefined : worktreeKey(pane.projectId, pane.worktreeId);
+                pane.unread === true
+                  ? undefined
+                  : worktreeKey(pane.projectId, pane.worktreeId);
               return key === undefined ? undefined : asked.get(key);
             };
             const unasked = [...batchClosedPanes.values()].filter(
-              (pane) => askedOf(pane) === undefined
+              (pane) => askedOf(pane) === undefined,
             );
             const worktrees = await readClosedPaneWorktrees(
               deps.readClosedPaneWorktrees,
               unasked,
-              extra.signal
+              extra.signal,
             );
             const worktreeOf = new Map(
               [...batchClosedPanes.values()].map((pane) => [
                 pane.terminalId,
                 askedOf(pane) ?? worktrees[unasked.indexOf(pane)],
-              ])
+              ]),
             );
             results.forEach((entry, index) => {
-              const worktree = entry.ok ? worktreeOf.get(entry.target) : undefined;
+              const worktree = entry.ok
+                ? worktreeOf.get(entry.target)
+                : undefined;
               const answer = entry.result;
-              if (worktree === undefined || answer === null || typeof answer !== "object") return;
+              if (
+                worktree === undefined ||
+                answer === null ||
+                typeof answer !== "object"
+              )
+                return;
               results[index] = { ...entry, result: { ...answer, worktree } };
             });
           }
           const replies = await Promise.all(waits.map((wait) => wait?.promise));
           // Share the response ceiling so every item's receipt survives:
           // replies are trimmed from their start, keeping their ends.
-          const replyBudget = Math.floor(BATCH_REPLY_TEXT_BUDGET / Math.max(1, replies.length));
+          const replyBudget = Math.floor(
+            BATCH_REPLY_TEXT_BUDGET / Math.max(1, replies.length),
+          );
           replies.forEach((reply, index) => {
             const entry = results[index];
             // A refused item's wait can have ended before the refusal; its read never goes out.
-            if (entry?.ok === true && reply !== undefined && reply.terminalId !== "") {
+            if (
+              entry?.ok === true &&
+              reply !== undefined &&
+              reply.terminalId !== ""
+            ) {
               const text = reply.reply?.text;
               entry.reply =
                 text !== undefined && text.length > replyBudget
                   ? {
                       ...reply,
-                      reply: { ...reply.reply!, text: text.slice(-replyBudget), truncated: true },
+                      reply: {
+                        ...reply.reply!,
+                        text: text.slice(-replyBudget),
+                        truncated: true,
+                      },
                     }
                   : reply;
             }
@@ -3399,7 +3874,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             ...(actionId === AGENT_LAUNCH_TOOL
               ? {}
               : {
-                  terminalId: ownedResourceId ?? readStringArg(args, "terminalId"),
+                  terminalId:
+                    ownedResourceId ?? readStringArg(args, "terminalId"),
                   expectsToken: true,
                 }),
             since,
@@ -3418,7 +3894,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const refuse = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
+              value: {
+                ok: false,
+                error: { code: auditCodeForNotifyRefusal(code), message },
+              },
             };
             return buildToolError({ code, message });
           };
@@ -3426,12 +3905,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (pane === null || terminalNotify === undefined) {
             return refuse(
               NOTIFY_NOT_ELIGIBLE,
-              "`notify` types into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for it. Nothing was sent."
+              "`notify` types into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for it. Nothing was sent.",
             );
           }
           const hold =
             batchItem?.noticeHold ??
-            (waitForReply && replyWaiter !== undefined ? createNoticeHold() : undefined);
+            (waitForReply && replyWaiter !== undefined
+              ? createNoticeHold()
+              : undefined);
           const handback =
             typeof args === "object" &&
             args !== null &&
@@ -3446,31 +3927,54 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               if ((readStringArg(args, "prompt") ?? "").trim().length === 0) {
                 return refuse(
                   NOTIFY_VALIDATION_ERROR,
-                  "`notify` needs a `prompt`: there is no work to finish without one. Nothing was launched."
+                  "`notify` needs a `prompt`: there is no work to finish without one. Nothing was launched.",
                 );
               }
-              pendingNotify = await terminalNotify.prepareLaunch(pane, noticeOptions);
+              pendingNotify = await terminalNotify.prepareLaunch(
+                pane,
+                noticeOptions,
+              );
             } else if (NOTIFY_KEY_TOOLS.has(actionId)) {
-              const targetId = ownedResourceId ?? readStringArg(args, "terminalId");
+              const targetId =
+                ownedResourceId ?? readStringArg(args, "terminalId");
               if (targetId === undefined || targetId.length === 0) {
-                return refuse(NOTIFY_VALIDATION_ERROR, "`notify` needs a `terminalId`.");
+                return refuse(
+                  NOTIFY_VALIDATION_ERROR,
+                  "`notify` needs a `terminalId`.",
+                );
               }
-              pendingNotify = await terminalNotify.prepareKeys(pane, targetId, { replyLines });
+              pendingNotify = await terminalNotify.prepareKeys(pane, targetId, {
+                replyLines,
+              });
             } else {
-              const targetId = ownedResourceId ?? readStringArg(args, "terminalId");
+              const targetId =
+                ownedResourceId ?? readStringArg(args, "terminalId");
               if (targetId === undefined || targetId.length === 0) {
-                return refuse(NOTIFY_VALIDATION_ERROR, "`notify` needs a `terminalId`.");
+                return refuse(
+                  NOTIFY_VALIDATION_ERROR,
+                  "`notify` needs a `terminalId`.",
+                );
               }
-              pendingNotify = await terminalNotify.prepareSend(pane, targetId, noticeOptions);
+              pendingNotify = await terminalNotify.prepareSend(
+                pane,
+                targetId,
+                noticeOptions,
+              );
             }
           } catch (err) {
-            if (err instanceof TerminalNotifyError) return refuse(err.code, err.message);
+            if (err instanceof TerminalNotifyError)
+              return refuse(err.code, err.message);
             throw err;
           }
           // A batch settles its items' holds itself, as each item's wait ends.
           if (hold !== undefined && batchItem?.noticeHold === undefined) {
             releaseNotice = (answered, stoppedWithoutMarker) =>
-              terminalNotify.releaseHold(pane, hold, answered, stoppedWithoutMarker);
+              terminalNotify.releaseHold(
+                pane,
+                hold,
+                answered,
+                stoppedWithoutMarker,
+              );
           }
         }
 
@@ -3478,7 +3982,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         if (NOTIFY_CLOSE_TOOLS.has(actionId) && terminalNotify !== undefined) {
           const pane = tier === "external" ? null : ownPane();
           const targetId = ownedResourceId ?? readStringArg(args, "terminalId");
-          if (pane !== null && targetId !== undefined) terminalNotify.forgetTarget(pane, targetId);
+          if (pane !== null && targetId !== undefined)
+            terminalNotify.forgetTarget(pane, targetId);
         }
         if (
           NOTIFY_RESTART_TOOLS.has(actionId) &&
@@ -3489,7 +3994,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (pane !== null) {
             const hold = createNoticeHold();
             terminalNotify.holdTarget(pane, ownedResourceId, hold);
-            settleRestartHold = (replaced) => terminalNotify.settleTargetHold(pane, hold, replaced);
+            settleRestartHold = (replaced) =>
+              terminalNotify.settleTargetHold(pane, hold, replaced);
           }
         }
 
@@ -3517,7 +4023,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // workspace (#12428); the wait itself is unchanged.
             const result = await waitUntilIdle(args, extra.signal, {
               maxTimeoutMs,
-              ...(workspaceBinding ? { workspaceId: workspaceBinding.workspaceId } : {}),
+              ...(workspaceBinding
+                ? { workspaceId: workspaceBinding.workspaceId }
+                : {}),
             });
             outcome = { kind: "result", value: { ok: true, result } };
             // Mirror the post-dispatch grant refresh in the main path:
@@ -3528,7 +4036,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // the grant from silently aging out during a long wait (#8442).
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -3566,12 +4078,18 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 : INTERACTIVE_WAIT_UNTIL_IDLE_TIMEOUT_CAP_MS;
             const result = await waitUntilIdleBatch(args, extra.signal, {
               maxTimeoutMs,
-              ...(workspaceBinding ? { workspaceId: workspaceBinding.workspaceId } : {}),
+              ...(workspaceBinding
+                ? { workspaceId: workspaceBinding.workspaceId }
+                : {}),
             });
             outcome = { kind: "result", value: { ok: true, result } };
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -3611,8 +4129,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           try {
             const result = finishTerminalRead(
-              await handleTerminalGetStatusViewless(args, viewlessStatusWorkspaceId),
-              viewlessStatusWorkspaceId
+              await handleTerminalGetStatusViewless(
+                args,
+                viewlessStatusWorkspaceId,
+              ),
+              viewlessStatusWorkspaceId,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -3638,7 +4159,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const refuse = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
+              value: {
+                ok: false,
+                error: { code: auditCodeForNotifyRefusal(code), message },
+              },
             };
             return buildToolError({ code, message });
           };
@@ -3648,17 +4172,22 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (pane === null || terminalNotify === undefined) {
             return refuse(
               NOTIFY_NOT_ELIGIBLE,
-              "Notices are typed into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for one."
+              "Notices are typed into the caller's own pane, and this connection has none: only an agent pane or an assistant session can ask for one.",
             );
           }
           try {
-            const result = await runNotifyWhenIdleTool(args, pane, terminalNotify);
+            const result = await runNotifyWhenIdleTool(
+              args,
+              pane,
+              terminalNotify,
+            );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
               structuredContent: result as unknown as Record<string, unknown>,
             });
           } catch (err) {
-            if (err instanceof TerminalNotifyError) return refuse(err.code, err.message);
+            if (err instanceof TerminalNotifyError)
+              return refuse(err.code, err.message);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) throw err;
             return buildToolError({
@@ -3676,24 +4205,34 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           const terminalId = readStringArg(args, "terminalId");
           const token = readStringArg(args, "queuedSendToken");
-          const refuse = (code: "VALIDATION_ERROR" | "NOT_FOUND", message: string) => {
-            outcome = { kind: "result", value: { ok: false, error: { code, message } } };
+          const refuse = (
+            code: "VALIDATION_ERROR" | "NOT_FOUND",
+            message: string,
+          ) => {
+            outcome = {
+              kind: "result",
+              value: { ok: false, error: { code, message } },
+            };
             return buildToolError({ code, message });
           };
           if (!terminalId || !token) {
             return refuse(
               "VALIDATION_ERROR",
-              "Pass the `terminalId` and the `queuedSendToken` a held send answered with."
+              "Pass the `terminalId` and the `queuedSendToken` a held send answered with.",
             );
           }
-          const answer = workerSteerQueue?.cancel(ownershipOwner, terminalId, token) ?? null;
+          const answer =
+            workerSteerQueue?.cancel(ownershipOwner, terminalId, token) ?? null;
           if (answer === null) {
             return refuse(
               "NOT_FOUND",
-              `This host holds no message of yours for terminal '${terminalId}' under that token. Held messages are kept in memory, so a restart forgets them.`
+              `This host holds no message of yours for terminal '${terminalId}' under that token. Held messages are kept in memory, so a restart forgets them.`,
             );
           }
-          const result = { cancelled: answer.cancelled, queuedSend: answer.record };
+          const result = {
+            cancelled: answer.cancelled,
+            queuedSend: answer.record,
+          };
           outcome = { kind: "result", value: { ok: true, result } };
           return buildToolCallResult(result, {
             structuredContent: result as unknown as Record<string, unknown>,
@@ -3724,7 +4263,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                       noteSkipPreference: () => {
                         dispatchAuthorization = "skip-preference";
                       },
-                      ...(actionId === HOST_CALL_TOOL ? { signal: extra.signal } : {}),
+                      ...(actionId === HOST_CALL_TOOL
+                        ? { signal: extra.signal }
+                        : {}),
                     }
                   : actionId === HOST_STATUS_TOOL
                     ? { tier }
@@ -3736,10 +4277,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const settled = await runHostControlTool(
               actionId,
               args,
-              hostControl !== undefined && sessionStore.sessionHelpIdMap.has(sessionId)
+              hostControl !== undefined &&
+                sessionStore.sessionHelpIdMap.has(sessionId)
                 ? hostControl
                 : undefined,
-              callContext
+              callContext,
             );
             if (!settled.ok) {
               outcome = {
@@ -3752,7 +4294,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   },
                 },
               };
-              return buildToolError({ code: settled.code, message: settled.message });
+              return buildToolError({
+                code: settled.code,
+                message: settled.message,
+              });
             }
             const result = settled.value;
             outcome = { kind: "result", value: { ok: true, result } };
@@ -3776,12 +4321,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // drive rule as a check does.
         if (ASSISTANT_CONTROL_TOOL_IDS.has(actionId)) {
           // A forget waits on the person's confirm (#18358) unless they skip them.
-          const asksPerson = actionId === ASSISTANT_FORGET_TOOL && !confirmationsSkipped;
+          const asksPerson =
+            actionId === ASSISTANT_FORGET_TOOL && !confirmationsSkipped;
           emitToolCallStarted(asksPerson, asksPerson);
           const refuseAssistant = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: { ok: false, error: { code: auditCodeForAssistantRefusal(code), message } },
+              value: {
+                ok: false,
+                error: { code: auditCodeForAssistantRefusal(code), message },
+              },
             };
             return buildToolError({ code, message });
           };
@@ -3797,29 +4346,44 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               if (!parsed.success) {
                 return refuseAssistant(
                   "VALIDATION_ERROR",
-                  "The arguments don't match this tool's schema."
+                  "The arguments don't match this tool's schema.",
                 );
               }
-              const startRefusal = assistantWriteRefusal(assistantCaller.projectId);
-              if (startRefusal) return refuseAssistant(startRefusal.code, startRefusal.message);
-              result = await assistantControl.start(assistantCaller, parsed.data);
+              const startRefusal = assistantWriteRefusal(
+                assistantCaller.projectId,
+              );
+              if (startRefusal)
+                return refuseAssistant(startRefusal.code, startRefusal.message);
+              result = await assistantControl.start(
+                assistantCaller,
+                parsed.data,
+              );
             } else if (actionId === ASSISTANT_RESUME_TOOL) {
               const parsed = AssistantResumeArgsSchema.safeParse(args ?? {});
               if (!parsed.success) {
                 return refuseAssistant(
                   "VALIDATION_ERROR",
-                  "The arguments don't match this tool's schema."
+                  "The arguments don't match this tool's schema.",
                 );
               }
-              const resumeRefusal = assistantWriteRefusal(assistantCaller.projectId);
-              if (resumeRefusal) return refuseAssistant(resumeRefusal.code, resumeRefusal.message);
-              result = await assistantControl.resume(assistantCaller, parsed.data);
+              const resumeRefusal = assistantWriteRefusal(
+                assistantCaller.projectId,
+              );
+              if (resumeRefusal)
+                return refuseAssistant(
+                  resumeRefusal.code,
+                  resumeRefusal.message,
+                );
+              result = await assistantControl.resume(
+                assistantCaller,
+                parsed.data,
+              );
             } else if (actionId === ASSISTANT_FORGET_TOOL) {
               const parsed = AssistantForgetArgsSchema.safeParse(args ?? {});
               if (!parsed.success) {
                 return refuseAssistant(
                   "VALIDATION_ERROR",
-                  "The arguments don't match this tool's schema."
+                  "The arguments don't match this tool's schema.",
                 );
               }
               // Answers to the drive rule as the dialog's own discard does: a
@@ -3829,27 +4393,35 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 (deps.relay === undefined
                   ? (deps.refuseViewWrite?.(assistantCaller.projectId) ?? null)
                   : null);
-              if (forgetRefusal) return refuseAssistant(forgetRefusal.code, forgetRefusal.message);
+              if (forgetRefusal)
+                return refuseAssistant(
+                  forgetRefusal.code,
+                  forgetRefusal.message,
+                );
               // Read before asking, so the person agrees to letting go of this
               // conversation, and only this one is forgotten (#18358).
               const { kept, preview } = assistantControl.keptSlotToForget(
                 assistantCaller,
-                parsed.data
+                parsed.data,
               );
               if (!confirmationsSkipped) {
                 if (requestAssistantApproval === undefined) {
                   return refuseAssistant(
                     CONFIRMATION_REQUIRED_CODE,
-                    "Forgetting a kept conversation needs the person's approval, and this session has no way to ask. Nothing was forgotten."
+                    "Forgetting a kept conversation needs the person's approval, and this session has no way to ask. Nothing was forgotten.",
                   );
                 }
                 let approval: DispatchEnvelope;
                 try {
-                  approval = await requestAssistantApproval(actionId, parsed.data, preview);
+                  approval = await requestAssistantApproval(
+                    actionId,
+                    parsed.data,
+                    preview,
+                  );
                 } catch (err) {
                   return refuseAssistant(
                     CONFIRMATION_REQUIRED_CODE,
-                    `${formatErrorMessage(err, "No Daintree window could ask the person")} Nothing was forgotten.`
+                    `${formatErrorMessage(err, "No Daintree window could ask the person")} Nothing was forgotten.`,
                   );
                 }
                 confirmationDecision = approval.confirmationDecision;
@@ -3860,34 +4432,41 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 ) {
                   return refuseAssistant(
                     CONFIRMATION_TIMEOUT_CODE,
-                    `Nobody answered the question about forgetting slot ${parsed.data.slot}'s conversation in time. Nothing was forgotten.`
+                    `Nobody answered the question about forgetting slot ${parsed.data.slot}'s conversation in time. Nothing was forgotten.`,
                   );
                 }
                 if (approval.confirmationDecision === undefined) {
                   // The view never put the question to the person.
                   return refuseAssistant(
                     CONFIRMATION_REQUIRED_CODE,
-                    "No Daintree window could ask the person. Nothing was forgotten."
+                    "No Daintree window could ask the person. Nothing was forgotten.",
                   );
                 }
                 if (approval.confirmationDecision !== "approved") {
                   return refuseAssistant(
                     USER_REJECTED_CODE,
-                    `The person did not approve forgetting slot ${parsed.data.slot}'s conversation. Nothing was forgotten.`
+                    `The person did not approve forgetting slot ${parsed.data.slot}'s conversation. Nothing was forgotten.`,
                   );
                 }
-                if (sessionStore.getTier(sessionId) === null) throw sessionGoneError();
+                if (sessionStore.getTier(sessionId) === null)
+                  throw sessionGoneError();
               } else {
                 // Recorded as the generic path records it: ran unasked by the person's choice.
                 dispatchAuthorization = "skip-preference";
               }
-              result = await assistantControl.forget(assistantCaller, parsed.data, kept);
+              result = await assistantControl.forget(
+                assistantCaller,
+                parsed.data,
+                kept,
+              );
             } else if (actionId === ASSISTANT_KEEP_PREFERENCE_TOOL) {
-              const parsed = AssistantKeepPreferenceArgsSchema.safeParse(args ?? {});
+              const parsed = AssistantKeepPreferenceArgsSchema.safeParse(
+                args ?? {},
+              );
               if (!parsed.success) {
                 return refuseAssistant(
                   "VALIDATION_ERROR",
-                  `A preference is 1 to ${KEPT_PREFERENCE_MAX_CHARS} characters of text. Nothing was kept.`
+                  `A preference is 1 to ${KEPT_PREFERENCE_MAX_CHARS} characters of text. Nothing was kept.`,
                 );
               }
               // Kept where this machine's own assistant reads it: another
@@ -3895,21 +4474,28 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               if (assistantCaller.kind !== "local") {
                 return refuseAssistant(
                   "RESTRICTED",
-                  "Only this machine's own Assistants keep preferences here. Nothing was kept."
+                  "Only this machine's own Assistants keep preferences here. Nothing was kept.",
                 );
               }
-              const { keepAssistantPreference } = await import("./assistantKeepPreference.js");
-              result = await keepAssistantPreference(assistantCaller.projectId, parsed.data.text);
+              const { keepAssistantPreference } =
+                await import("./assistantKeepPreference.js");
+              result = await keepAssistantPreference(
+                assistantCaller.projectId,
+                parsed.data.text,
+              );
             } else {
               const readQuota = deps.readCodexQuota;
               if (readQuota === undefined) {
                 return refuseAssistant(
                   EXECUTION_ERROR_CODE,
-                  "This machine can't read its Codex quota."
+                  "This machine can't read its Codex quota.",
                 );
               }
               const quota: AgentReadQuotaResult = {
-                claude: { source: "seen-in-panes", readings: deps.readClaudeUsage?.() ?? [] },
+                claude: {
+                  source: "seen-in-panes",
+                  readings: deps.readClaudeUsage?.() ?? [],
+                },
                 codex: await readQuota(),
               };
               result = quota;
@@ -3919,7 +4505,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               structuredContent: result as Record<string, unknown>,
             });
           } catch (err) {
-            if (err instanceof AssistantTargetError) return refuseAssistant(err.code, err.message);
+            if (err instanceof AssistantTargetError)
+              return refuseAssistant(err.code, err.message);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) throw err;
             return buildToolError({
@@ -3940,7 +4527,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           try {
             const result =
-              actionId === SKILLS_SEARCH_TOOL ? handleSkillsSearch(args) : handleSkillsLoad(args);
+              actionId === SKILLS_SEARCH_TOOL
+                ? handleSkillsSearch(args)
+                : handleSkillsLoad(args);
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
               structuredContent: result as unknown as Record<string, unknown>,
@@ -3976,11 +4565,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // listing does (#16765), whichever manifest answered.
             const manifest = isGlobalSession()
               ? resolved.filter((entry) =>
-                  globalAssistantListsTool(entry.id, assistantCaller !== null)
+                  globalAssistantListsTool(entry.id, assistantCaller !== null),
                 )
-              : resolved.filter((entry) => sessionListsGlobalOnlyTool(entry.id, false));
+              : resolved.filter((entry) =>
+                  sessionListsGlobalOnlyTool(entry.id, false),
+                );
             toolNames?.assign(
-              selectListedEntries(resolved, tier, session, deps).map((entry) => entry.id)
+              selectListedEntries(resolved, tier, session, deps).map(
+                (entry) => entry.id,
+              ),
             );
             // Build against the tier captured at dispatch start — the one the
             // permission gate above actually authorized this call at — rather
@@ -4008,7 +4601,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 assistantCaller: assistantCaller !== null,
               },
               // The report names tools as this session's listing does (#18461).
-              toolNames ? (id) => toolNames.aliasOf(id) : undefined
+              toolNames ? (id) => toolNames.aliasOf(id) : undefined,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             return buildToolCallResult(result, {
@@ -4028,10 +4621,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
 
         // A relayed write main makes itself answers with the drive rule's refusal (#13493).
         const refuseRelayed = (refusal: { code: string; message: string }) => {
-          const auditCode = refusal.code === "VALIDATION_ERROR" ? "VALIDATION_ERROR" : "RESTRICTED";
+          const auditCode =
+            refusal.code === "VALIDATION_ERROR"
+              ? "VALIDATION_ERROR"
+              : "RESTRICTED";
           outcome = {
             kind: "result",
-            value: { ok: false, error: { code: auditCode, message: refusal.message } },
+            value: {
+              ok: false,
+              error: { code: auditCode, message: refusal.message },
+            },
           };
           return buildToolError(refusal);
         };
@@ -4056,7 +4655,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const targets: ClosedPanelExitTarget[] = [];
           const closedIn = new Set<string | undefined>();
           for (const terminalId of new Set(parsed.data.terminalIds)) {
-            const closed = sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId);
+            const closed = sessionStore.resourceOwnership.closedRecord(
+              ownershipOwner,
+              terminalId,
+            );
             if (closed === undefined) {
               // One message for every miss, as for the owned tools: an id this
               // caller never closed reads the same whoever's it is.
@@ -4070,7 +4672,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               outcome = { kind: "result", value: { ok: false, error } };
               return buildToolError(error);
             }
-            targets.push({ terminalId, launchGeneration: closed.launchGeneration });
+            targets.push({
+              terminalId,
+              launchGeneration: closed.launchGeneration,
+            });
             closedIn.add(closed.workspaceId);
           }
           const endGrace = parsed.data.endGrace === true;
@@ -4083,7 +4688,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (waitForClosedPanelExits === undefined) {
             const error: ActionError = {
               code: EXECUTION_ERROR_CODE,
-              message: "The pty host is not available, so no exit can be observed.",
+              message:
+                "The pty host is not available, so no exit can be observed.",
             };
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
@@ -4103,7 +4709,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // admitted it as the other waits do (#8442).
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -4118,7 +4728,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               structuredContent: result as unknown as Record<string, unknown>,
             });
           } catch (err) {
-            if (err instanceof RelayWriteRefused) return refuseRelayed(err.refusal);
+            if (err instanceof RelayWriteRefused)
+              return refuseRelayed(err.refusal);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) throw err;
             return buildToolError({
@@ -4159,7 +4770,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     const late = refuseWrite(checkProjectId);
                     if (late) throw new RelayWriteRefused(late);
                   }
-                : undefined
+                : undefined,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             // A check can outlive the 15-min grant window, so mirror the main
@@ -4167,7 +4778,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // silently ages the grant out mid-run (same reasoning as #8442).
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -4182,7 +4797,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               structuredContent: result as unknown as Record<string, unknown>,
             });
           } catch (err) {
-            if (err instanceof RelayWriteRefused) return refuseRelayed(err.refusal);
+            if (err instanceof RelayWriteRefused)
+              return refuseRelayed(err.refusal);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) {
               throw err;
@@ -4221,13 +4837,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     const late = refuseWrite(projectId);
                     if (late) throw new RelayWriteRefused(late);
                   }
-                : undefined
+                : undefined,
             );
             recordDispatchOwnership(envelope);
             outcome = { kind: "result", value: envelope.result };
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -4239,10 +4859,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               }
             }
             return buildToolCallResult(envelope.result.result, {
-              structuredContent: envelope.result.result as unknown as Record<string, unknown>,
+              structuredContent: envelope.result.result as unknown as Record<
+                string,
+                unknown
+              >,
             });
           } catch (err) {
-            if (err instanceof RelayWriteRefused) return refuseRelayed(err.refusal);
+            if (err instanceof RelayWriteRefused)
+              return refuseRelayed(err.refusal);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) throw err;
             return buildToolError({
@@ -4273,7 +4897,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const message = PROJECT_RUN_COMMAND_REFUSAL;
               outcome = {
                 kind: "result",
-                value: { ok: false, error: { code: TIER_NOT_PERMITTED_CODE, message } },
+                value: {
+                  ok: false,
+                  error: { code: TIER_NOT_PERMITTED_CODE, message },
+                },
               };
               return buildToolError({ code: TIER_NOT_PERMITTED_CODE, message });
             }
@@ -4287,13 +4914,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     const late = refuseWrite(commandProjectId);
                     if (late) throw new RelayWriteRefused(late);
                   }
-                : undefined
+                : undefined,
             );
             outcome = { kind: "result", value: { ok: true, result } };
             // A command can outlive the grant window, as a check can.
             if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
               if (grantIssuedAt !== undefined) {
-                sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+                sessionStore.grantCache.refresh(
+                  sessionId,
+                  actionId,
+                  grantIssuedAt,
+                );
               }
               if (nativeGrantId !== undefined) {
                 sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -4308,7 +4939,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               structuredContent: result as unknown as Record<string, unknown>,
             });
           } catch (err) {
-            if (err instanceof RelayWriteRefused) return refuseRelayed(err.refusal);
+            if (err instanceof RelayWriteRefused)
+              return refuseRelayed(err.refusal);
             outcome = { kind: "throw", error: err };
             if (err instanceof McpError) {
               throw err;
@@ -4336,10 +4968,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // help-session id to key the counter, so reject it here.
             const helpSessionId = sessionStore.sessionHelpIdMap.get(sessionId);
             if (helpSessionId === undefined) {
-              const message = "help.displayImage is only available to help sessions.";
+              const message =
+                "help.displayImage is only available to help sessions.";
               outcome = {
                 kind: "result",
-                value: { ok: false, error: { code: TIER_NOT_PERMITTED_CODE, message } },
+                value: {
+                  ok: false,
+                  error: { code: TIER_NOT_PERMITTED_CODE, message },
+                },
               };
               return buildToolError({ code: TIER_NOT_PERMITTED_CODE, message });
             }
@@ -4349,9 +4985,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 "help.displayImage needs a Daintree window showing this assistant, and none does. Nothing was displayed.";
               outcome = {
                 kind: "result",
-                value: { ok: false, error: { code: NO_FRONTEND_ATTACHED_CODE, message } },
+                value: {
+                  ok: false,
+                  error: { code: NO_FRONTEND_ATTACHED_CODE, message },
+                },
               };
-              return buildToolError({ code: NO_FRONTEND_ATTACHED_CODE, message, retriable: true });
+              return buildToolError({
+                code: NO_FRONTEND_ATTACHED_CODE,
+                message,
+                retriable: true,
+              });
             }
             const params = (args ?? {}) as {
               url?: unknown;
@@ -4361,19 +5004,30 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const url = typeof params.url === "string" ? params.url : "";
             const validation = url
               ? validateDisplayImageUrl(url)
-              : { valid: false as const, message: "A non-empty `url` string is required." };
+              : {
+                  valid: false as const,
+                  message: "A non-empty `url` string is required.",
+                };
             if (!validation.valid) {
               outcome = {
                 kind: "result",
                 value: {
                   ok: false,
-                  error: { code: INVALID_URL_CODE, message: validation.message },
+                  error: {
+                    code: INVALID_URL_CODE,
+                    message: validation.message,
+                  },
                 },
               };
-              return buildToolError({ code: INVALID_URL_CODE, message: validation.message });
+              return buildToolError({
+                code: INVALID_URL_CODE,
+                message: validation.message,
+              });
             }
-            const caption = typeof params.caption === "string" ? params.caption : undefined;
-            const altText = typeof params.altText === "string" ? params.altText : undefined;
+            const caption =
+              typeof params.caption === "string" ? params.caption : undefined;
+            const altText =
+              typeof params.altText === "string" ? params.altText : undefined;
             const figureNumber = sessionStore.nextFigureNumber(helpSessionId);
             const figureLabel = `image #${figureNumber}`;
             const imageId = randomUUID();
@@ -4409,9 +5063,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           }
         }
 
-        let entry: import("../../../shared/types/actions.js").ActionManifestEntry | undefined;
+        let entry:
+          | import("../../../shared/types/actions.js").ActionManifestEntry
+          | undefined;
         try {
-          entry = await lookupManifestEntry(actionId, getCachedManifest, requestManifest);
+          entry = await lookupManifestEntry(
+            actionId,
+            getCachedManifest,
+            requestManifest,
+          );
         } catch (err) {
           if (!(err instanceof McpRouteBindingError)) throw err;
           // Narrow in practice — the bound guard above resolves a manifest
@@ -4433,7 +5093,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // so whatever is still running is renderer-bound by construction —
         // which beats maintaining a list of exempt tool ids that would silently
         // rot the next time a main-process tool is added.
-        if (sessionSurface.workspaceBound && tier === "external" && entry === undefined) {
+        if (
+          sessionSurface.workspaceBound &&
+          tier === "external" &&
+          entry === undefined
+        ) {
           const message =
             `Action '${actionId}' is not present in workspace '${workspaceBinding?.workspaceId}'s action surface, ` +
             `so this workspace-bound session cannot establish whether it needs confirmation. The action was not run.`;
@@ -4474,9 +5138,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         const declaredDanger = entry?.danger ?? viewlessActionDanger(actionId);
         const confirmGated =
           declaredDanger !== undefined &&
-          resolveEffectiveActionDanger(actionId, declaredDanger, "agent", args) === "confirm";
+          resolveEffectiveActionDanger(
+            actionId,
+            declaredDanger,
+            "agent",
+            args,
+          ) === "confirm";
         if (
-          (dispatchAuthorization === undefined || dispatchAuthorization === "native-grant") &&
+          (dispatchAuthorization === undefined ||
+            dispatchAuthorization === "native-grant") &&
           confirmationsSkipped &&
           confirmGated
         ) {
@@ -4490,12 +5160,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // demotes one whose live tier is D3 back to the typed-name dialog
         // (#12115), and only it can read that tier, so the wait is announced.
         if (!toolCallStartedEmitted) {
-          const danger = confirmGated && dispatchAuthorization !== "skip-preference";
+          const danger =
+            confirmGated && dispatchAuthorization !== "skip-preference";
           const mayDemoteToDialog =
             dispatchAuthorization !== "skip-preference" &&
             actionId === "worktree.delete" &&
             isForceDelete(args);
-          emitToolCallStarted(danger, confirmGated && (!dispatchConfirmed || mayDemoteToDialog));
+          emitToolCallStarted(
+            danger,
+            confirmGated && (!dispatchConfirmed || mayDemoteToDialog),
+          );
         }
 
         // The workspace the dispatch actually landed on, resolved renderer-side
@@ -4515,7 +5189,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
          * view pages at the public maximum.
          */
         const collectListPages = async (): Promise<DispatchEnvelope> => {
-          const base = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+          const base =
+            args && typeof args === "object" && !Array.isArray(args)
+              ? args
+              : {};
           const collected: unknown[] = [];
           let offset = 0;
           let confirmationDecision: DispatchEnvelope["confirmationDecision"];
@@ -4531,13 +5208,18 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           for (let page = 0; page < MAX_LIST_PAGE_WALK; page++) {
             const envelope = await dispatchAction(
               actionId,
-              { ...(base as Record<string, unknown>), offset, limit: ACTIONS_LIST_MAX_LIMIT },
+              {
+                ...(base as Record<string, unknown>),
+                offset,
+                limit: ACTIONS_LIST_MAX_LIMIT,
+              },
               dispatchConfirmed,
               undefined,
               undefined,
-              ACTIONS_LIST_WALK
+              ACTIONS_LIST_WALK,
             );
-            confirmationDecision = confirmationDecision ?? envelope.confirmationDecision;
+            confirmationDecision =
+              confirmationDecision ?? envelope.confirmationDecision;
             pagedWorkspace = pagedWorkspace ?? envelope.dispatchedWorkspace;
             if (!envelope.result.ok) return envelope;
             const payload = envelope.result.result as
@@ -4577,7 +5259,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               ? (deps.trackedTerminalIds?.() ?? [])
               : namedTerminalIds(args);
           for (const terminalId of named) {
-            closeGenerations.set(terminalId, deps.terminalGenerationOf?.(terminalId));
+            closeGenerations.set(
+              terminalId,
+              deps.terminalGenerationOf?.(terminalId),
+            );
           }
         }
         // The agent pane a close of one panel names, read as the close goes
@@ -4587,14 +5272,19 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // dispatch, so the close never waits on it. A global close carries
         // what its question read instead.
         const closingId =
-          SINGLE_CLOSE_TOOLS.has(actionId) && !globalCloseAdmitted && assistantTarget === undefined
+          SINGLE_CLOSE_TOOLS.has(actionId) &&
+          !globalCloseAdmitted &&
+          assistantTarget === undefined
             ? namedTerminalIds(args)[0]
             : undefined;
         const closingPane: Promise<ClosingAgentPane | null> | undefined =
           closingId !== undefined && deps.readClosingAgentPane !== undefined
             ? deps
                 .readClosingAgentPane(closingId)
-                .catch((): ClosingAgentPane => ({ terminalId: closingId, unread: true }))
+                .catch((): ClosingAgentPane => ({
+                  terminalId: closingId,
+                  unread: true,
+                }))
             : undefined;
 
         // An assistant target runs in main (#13496), with the notice and the
@@ -4604,7 +5294,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // up around it, and nothing it refuses falls back to the renderer.
         let assistantEnvelope: DispatchEnvelope | undefined;
         if (
-          (assistantTarget !== undefined && assistantCaller !== null && assistantControl) ||
+          (assistantTarget !== undefined &&
+            assistantCaller !== null &&
+            assistantControl) ||
           (globalSteerTerminalId !== undefined &&
             globalRevealTerminalId === undefined &&
             globalUpdateTerminalId === undefined)
@@ -4613,7 +5305,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const result =
               globalSteerTerminalId !== undefined
                 ? await runGlobalSteer(globalSteerTerminalId)
-                : await runAssistantTarget(assistantTarget!, assistantCaller!, replyBy);
+                : await runAssistantTarget(
+                    assistantTarget!,
+                    assistantCaller!,
+                    replyBy,
+                  );
             assistantEnvelope = { result: { ok: true, result } };
           } catch (err) {
             if (err instanceof AssistantTargetError) {
@@ -4621,7 +5317,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 kind: "result",
                 value: {
                   ok: false,
-                  error: { code: auditCodeForAssistantRefusal(err.code), message: err.message },
+                  error: {
+                    code: auditCodeForAssistantRefusal(err.code),
+                    message: err.message,
+                  },
                 },
               };
               return buildToolError({ code: err.code, message: err.message });
@@ -4648,156 +5347,189 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const closeEntry = OWNED_RESOURCE_TOOLS[
             "terminal.closeOwned"
           ] as RendererOwnedResourceTool;
-          const dispatchClose = (id: string, closeArgs: unknown): Promise<DispatchEnvelope> =>
+          const dispatchClose = (
+            id: string,
+            closeArgs: unknown,
+          ): Promise<DispatchEnvelope> =>
             relayCallId !== undefined
               ? dispatchAction(id, closeArgs, false, undefined, relayCallId)
               : dispatchAction(id, closeArgs, false);
-          const torn = await tearDownForRetirement(retiring.worktreeId, retiring.plan, {
-            signal: extra.signal,
-            closePane: async ({ terminalId, launchGeneration }) => {
-              const record = ownedRecordFor("terminal", terminalId);
-              if (record === undefined) {
-                return {
-                  code: RESOURCE_NOT_OWNED_CODE,
-                  message: `Pane '${terminalId}' is no longer this session's to close.`,
-                };
-              }
-              // The run the checks found, and no other: a pane restarted
-              // since then is a run they never looked at. Asked only when
-              // both runs are known; otherwise the ledger answers alone, as
-              // it does for `terminal.closeOwned`.
-              const generation = deps.terminalGenerationOf?.(terminalId);
-              if (
-                launchGeneration !== undefined &&
-                generation !== undefined &&
-                generation !== launchGeneration
-              ) {
-                return {
-                  code: "DISABLED",
-                  message: `Pane '${terminalId}' was restarted after the checks, so it was not closed.`,
-                };
-              }
-              const { envelope: dispatched } = await dispatchOwnedResource(
-                {
-                  sessionId,
-                  actionId: "terminal.closeOwned",
-                  args: { terminalId },
-                  sessionStore,
-                  ownershipOwner,
-                  adoptedRecordFor,
-                  admittedAdoption: undefined,
-                  admittedCreation: undefined,
-                  dispatchToRenderer: dispatchClose,
-                  dispatchConfirmed: false,
-                  revealOwnedRun: deps.revealOwnedRun,
-                },
-                closeEntry,
-                terminalId
-              );
-              const closed: DispatchEnvelope =
-                readClosedPanelProcess !== undefined
-                  ? {
-                      ...dispatched,
-                      result: await withClosedPanelProcesses(
-                        dispatched.result,
-                        readClosedPanelProcess
-                      ),
-                    }
-                  : dispatched;
-              recordOwnershipFromDispatch(
-                { sessionId, actionId: "terminal.closeOwned", sessionStore, ownershipOwner },
-                {
-                  ownedResource: closeEntry,
-                  ownedResourceId: terminalId,
-                  ownedResourceRecord: record,
-                },
-                closed
-              );
-              noteClosedTerminals(
-                { sessionId, sessionStore, ownershipOwner },
-                closed,
-                () => generation
-              );
-              if (!closed.result.ok) return closed.result.error;
-              if (!closedIdsInclude(closed.result.result, terminalId)) {
-                return {
-                  code: EXECUTION_ERROR_CODE,
-                  message: `Closing pane '${terminalId}' reported nothing closed.`,
-                };
-              }
-              return undefined;
-            },
-            waitForExits: async (terminalIds) => {
-              const closedRecords = terminalIds.map((terminalId) => ({
-                terminalId,
-                record: sessionStore.resourceOwnership.closedRecord(ownershipOwner, terminalId),
-              }));
-              const closedIn = new Set(closedRecords.map(({ record }) => record?.workspaceId));
-              const refusalOf = (refusal: { code: string; message: string }): ActionError => ({
-                code: refusal.code as ActionError["code"],
-                message: refusal.message,
-              });
-              const early = graceWriteRefusal(closedIn);
-              if (early) return { error: refusalOf(early) };
-              try {
-                const result = await waitForClosedPanelExits!(
-                  closedRecords.map(({ terminalId, record }) => ({
-                    terminalId,
-                    launchGeneration: record?.launchGeneration,
-                  })),
+          const torn = await tearDownForRetirement(
+            retiring.worktreeId,
+            retiring.plan,
+            {
+              signal: extra.signal,
+              closePane: async ({ terminalId, launchGeneration }) => {
+                const record = ownedRecordFor("terminal", terminalId);
+                if (record === undefined) {
+                  return {
+                    code: RESOURCE_NOT_OWNED_CODE,
+                    message: `Pane '${terminalId}' is no longer this session's to close.`,
+                  };
+                }
+                // The run the checks found, and no other: a pane restarted
+                // since then is a run they never looked at. Asked only when
+                // both runs are known; otherwise the ledger answers alone, as
+                // it does for `terminal.closeOwned`.
+                const generation = deps.terminalGenerationOf?.(terminalId);
+                if (
+                  launchGeneration !== undefined &&
+                  generation !== undefined &&
+                  generation !== launchGeneration
+                ) {
+                  return {
+                    code: "DISABLED",
+                    message: `Pane '${terminalId}' was restarted after the checks, so it was not closed.`,
+                  };
+                }
+                const { envelope: dispatched } = await dispatchOwnedResource(
                   {
-                    timeoutMs: retiring.timeoutMs,
-                    endGrace: true,
-                    signal: extra.signal,
-                    authorizeEndGrace: () => {
-                      const late = graceWriteRefusal(closedIn);
-                      if (late) throw new RelayWriteRefused(late);
-                    },
-                  }
+                    sessionId,
+                    actionId: "terminal.closeOwned",
+                    args: { terminalId },
+                    sessionStore,
+                    ownershipOwner,
+                    adoptedRecordFor,
+                    admittedAdoption: undefined,
+                    admittedCreation: undefined,
+                    dispatchToRenderer: dispatchClose,
+                    dispatchConfirmed: false,
+                    revealOwnedRun: deps.revealOwnedRun,
+                  },
+                  closeEntry,
+                  terminalId,
                 );
-                return { result };
-              } catch (err) {
-                if (err instanceof RelayWriteRefused) return { error: refusalOf(err.refusal) };
-                throw err;
-              }
+                const closed: DispatchEnvelope =
+                  readClosedPanelProcess !== undefined
+                    ? {
+                        ...dispatched,
+                        result: await withClosedPanelProcesses(
+                          dispatched.result,
+                          readClosedPanelProcess,
+                        ),
+                      }
+                    : dispatched;
+                recordOwnershipFromDispatch(
+                  {
+                    sessionId,
+                    actionId: "terminal.closeOwned",
+                    sessionStore,
+                    ownershipOwner,
+                  },
+                  {
+                    ownedResource: closeEntry,
+                    ownedResourceId: terminalId,
+                    ownedResourceRecord: record,
+                  },
+                  closed,
+                );
+                noteClosedTerminals(
+                  { sessionId, sessionStore, ownershipOwner },
+                  closed,
+                  () => generation,
+                );
+                if (!closed.result.ok) return closed.result.error;
+                if (!closedIdsInclude(closed.result.result, terminalId)) {
+                  return {
+                    code: EXECUTION_ERROR_CODE,
+                    message: `Closing pane '${terminalId}' reported nothing closed.`,
+                  };
+                }
+                return undefined;
+              },
+              waitForExits: async (terminalIds) => {
+                const closedRecords = terminalIds.map((terminalId) => ({
+                  terminalId,
+                  record: sessionStore.resourceOwnership.closedRecord(
+                    ownershipOwner,
+                    terminalId,
+                  ),
+                }));
+                const closedIn = new Set(
+                  closedRecords.map(({ record }) => record?.workspaceId),
+                );
+                const refusalOf = (refusal: {
+                  code: string;
+                  message: string;
+                }): ActionError => ({
+                  code: refusal.code as ActionError["code"],
+                  message: refusal.message,
+                });
+                const early = graceWriteRefusal(closedIn);
+                if (early) return { error: refusalOf(early) };
+                try {
+                  const result = await waitForClosedPanelExits!(
+                    closedRecords.map(({ terminalId, record }) => ({
+                      terminalId,
+                      launchGeneration: record?.launchGeneration,
+                    })),
+                    {
+                      timeoutMs: retiring.timeoutMs,
+                      endGrace: true,
+                      signal: extra.signal,
+                      authorizeEndGrace: () => {
+                        const late = graceWriteRefusal(closedIn);
+                        if (late) throw new RelayWriteRefused(late);
+                      },
+                    },
+                  );
+                  return { result };
+                } catch (err) {
+                  if (err instanceof RelayWriteRefused)
+                    return { error: refusalOf(err.refusal) };
+                  throw err;
+                }
+              },
+              recheck: async () => {
+                // The record the call was admitted on, by identity: a worktree
+                // deleted and recreated at the path since is another worktree,
+                // whether this ledger recorded it or the path says so (#18318).
+                const confirmed = await admitKeptWorktree(
+                  sessionStore.resourceOwnership.conversationHeldBy(
+                    ownershipOwner,
+                  ),
+                  retiring.worktreeId,
+                );
+                if (
+                  !confirmed ||
+                  ownedRecordFor("worktree", retiring.worktreeId) !==
+                    ownedResourceRecord
+                ) {
+                  return {
+                    code: RESOURCE_NOT_OWNED_CODE,
+                    message: `Worktree '${retiring.worktreeId}' is no longer this session's to delete.`,
+                  };
+                }
+                let git: WorktreeGitObservation;
+                try {
+                  git = await deps.readWorktreeGit!(
+                    retiring.worktreeId,
+                    extra.signal,
+                  );
+                } catch {
+                  return gitUnreadableRefusal(retiring.worktreeId);
+                }
+                const unclean = refuseUnlessCleanAndPushed(
+                  retiring.worktreeId,
+                  git,
+                );
+                if (unclean !== undefined || git.headOid === null) {
+                  return unclean ?? gitUnreadableRefusal(retiring.worktreeId);
+                }
+                retiring.git = { ...git, headOid: git.headOid };
+                return refuseWorktreeDeleteWhileRunning(
+                  retiring.worktreeId,
+                  deps.readTerminalProcesses,
+                  attributeWorktreeTerminal,
+                );
+              },
             },
-            recheck: async () => {
-              // The record the call was admitted on, by identity: a worktree
-              // deleted and recreated at the path since is another worktree,
-              // whether this ledger recorded it or the path says so (#18318).
-              const confirmed = await admitKeptWorktree(
-                sessionStore.resourceOwnership.conversationHeldBy(ownershipOwner),
-                retiring.worktreeId
-              );
-              if (
-                !confirmed ||
-                ownedRecordFor("worktree", retiring.worktreeId) !== ownedResourceRecord
-              ) {
-                return {
-                  code: RESOURCE_NOT_OWNED_CODE,
-                  message: `Worktree '${retiring.worktreeId}' is no longer this session's to delete.`,
-                };
-              }
-              let git: WorktreeGitObservation;
-              try {
-                git = await deps.readWorktreeGit!(retiring.worktreeId, extra.signal);
-              } catch {
-                return gitUnreadableRefusal(retiring.worktreeId);
-              }
-              const unclean = refuseUnlessCleanAndPushed(retiring.worktreeId, git);
-              if (unclean !== undefined || git.headOid === null) {
-                return unclean ?? gitUnreadableRefusal(retiring.worktreeId);
-              }
-              retiring.git = { ...git, headOid: git.headOid };
-              return refuseWorktreeDeleteWhileRunning(
-                retiring.worktreeId,
-                deps.readTerminalProcesses,
-                attributeWorktreeTerminal
-              );
-            },
-          });
+          );
           if (!torn.ok) {
-            outcome = { kind: "result", value: { ok: false, error: torn.error } };
+            outcome = {
+              kind: "result",
+              value: { ok: false, error: torn.error },
+            };
             return buildToolError(torn.error);
           }
           retiring.progress = torn.progress;
@@ -4806,8 +5538,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // The answer for a dispatch that threw, shared by the plain reply and
         // a retirement's cause so the two never classify one error apart.
         const dispatchFailure = (
-          err: unknown
-        ): { error: Parameters<typeof buildToolError>[0]; confirmationPending: boolean } => {
+          err: unknown,
+        ): {
+          error: Parameters<typeof buildToolError>[0];
+          confirmationPending: boolean;
+        } => {
           // Checked before the binding failure it extends: the workspace is
           // reachable in principle, it just has nothing attached that could run
           // this action, and the host has no form of it to run alone.
@@ -4826,7 +5561,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
           }
           if (err instanceof RelayDrivenElsewhereError) {
-            return { error: { code: err.code, message: err.message }, confirmationPending: false };
+            return {
+              error: { code: err.code, message: err.message },
+              confirmationPending: false,
+            };
           }
           // Never sent, so nothing ran: retrying with more time is safe (#18468).
           if (err instanceof DispatchNotSentError) {
@@ -4907,7 +5645,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           actionId === "terminal.sendCommandOwned" &&
           assistantEnvelope === undefined &&
           ownedResourceId !== undefined &&
-          (callArgs.whenBusy !== undefined || callArgs.queueTtlSeconds !== undefined);
+          (callArgs.whenBusy !== undefined ||
+            callArgs.queueTtlSeconds !== undefined);
 
         try {
           // An `*Owned` tool that cleared the gate above delegates to the real
@@ -4931,11 +5670,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               : actionId === CLAUDE_UPDATE_TOOL && ownedResourceId !== undefined
                 ? await applyClaudeUpdate(ownedResourceId)
                 : globalRevealTerminalId !== undefined
-                  ? await deps.globalSteer!.reveal(globalSteerTarget(globalRevealTerminalId), () =>
-                      dispatchOwnedResourceAction(
-                        ownedResource as RendererOwnedResourceTool,
-                        globalRevealTerminalId!
-                      )
+                  ? await deps.globalSteer!.reveal(
+                      globalSteerTarget(globalRevealTerminalId),
+                      () =>
+                        dispatchOwnedResourceAction(
+                          ownedResource as RendererOwnedResourceTool,
+                          globalRevealTerminalId!,
+                        ),
                     )
                   : listPaging ||
                       ownedResource?.executor !== "renderer" ||
@@ -4946,7 +5687,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                           : await dispatchToRenderer(actionId, dispatchArgs),
                         raised: true,
                       }
-                    : await dispatchOwnedResourceAction(ownedResource, ownedResourceId);
+                    : await dispatchOwnedResourceAction(
+                        ownedResource,
+                        ownedResourceId,
+                      );
           // A close trashes the panel and its process runs on through the
           // grace, so the answer says what the host saw of each one (#14474).
           // Every route a close takes ends here: renderer, viewless, owned,
@@ -4963,7 +5707,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // workspace isn't the one this view closed.
           const closedInWorkspace = dispatched.dispatchedWorkspace?.workspaceId;
           const readClosedPane = async (
-            capture: Promise<ClosingAgentPane | null>
+            capture: Promise<ClosingAgentPane | null>,
           ): Promise<WorktreeLocalWork | undefined> => {
             const pane = closedPaneOf(await capture, closedInWorkspace);
             if (pane === null) return undefined;
@@ -4974,23 +5718,37 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const [worktree] = await readClosedPaneWorktrees(
               deps.readClosedPaneWorktrees,
               [pane],
-              extra.signal
+              extra.signal,
             );
             return worktree;
           };
           const [withProcesses, closedPaneWorktree] = await Promise.all([
             readClosedPanelProcess !== undefined && CLOSE_TOOLS.has(actionId)
-              ? withClosedPanelProcesses(dispatched.result, readClosedPanelProcess).then(
-                  (result): DispatchEnvelope => ({ ...dispatched, result })
-                )
+              ? withClosedPanelProcesses(
+                  dispatched.result,
+                  readClosedPanelProcess,
+                ).then((result): DispatchEnvelope => ({
+                  ...dispatched,
+                  result,
+                }))
               : dispatched,
-            closingPane !== undefined && closedNamed ? readClosedPane(closingPane) : undefined,
+            closingPane !== undefined && closedNamed
+              ? readClosedPane(closingPane)
+              : undefined,
           ]);
           // A global close says what its question said of the worktree (#18151).
-          const closeWorktree = globalCloseAdmitted ? globalCloseWorktree : closedPaneWorktree;
+          const closeWorktree = globalCloseAdmitted
+            ? globalCloseWorktree
+            : closedPaneWorktree;
           const envelope: DispatchEnvelope =
             closeWorktree !== undefined
-              ? { ...withProcesses, result: withCloseWorktree(withProcesses.result, closeWorktree) }
+              ? {
+                  ...withProcesses,
+                  result: withCloseWorktree(
+                    withProcesses.result,
+                    closeWorktree,
+                  ),
+                }
               : withProcesses;
           // Narrow renderer-computed results against this session before
           // anything downstream reads them: the effective action surface for
@@ -5008,7 +5766,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   actionId,
                   envelope.result,
                   introspectionSurface.permittedActionIds,
-                  introspectionSurface
+                  introspectionSurface,
                 )
               : ownedOnly
                 ? filterTerminalListToOwned(envelope.result, drivesTerminal)
@@ -5030,10 +5788,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // What it closed, so it can wait for those processes to exit after
           // `terminal.closeOwned` released them (#15728).
           const notedForWait = globalCloseAdmitted
-            ? settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!))
+            ? settleGlobalCloseLedger(
+                envelope,
+                closeGenerations.get(ownedResourceId!),
+              )
             : CLOSE_TOOLS.has(actionId)
-              ? noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
-                  closeGenerations.get(id)
+              ? noteClosedTerminals(
+                  { sessionId, sessionStore, ownershipOwner },
+                  envelope,
+                  (id) => closeGenerations.get(id),
                 )
               : undefined;
           // Each process says whether that wait will take it (#18471).
@@ -5064,10 +5827,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             // notice about the target stale: typed after this prompt, it
             // would read as the answer to it.
             const pane = ownPane();
-            const targetId = ownedResourceId ?? readStringArg(args, "terminalId");
-            if (pane !== null && targetId !== undefined) terminalNotify.supersede(pane, targetId);
+            const targetId =
+              ownedResourceId ?? readStringArg(args, "terminalId");
+            if (pane !== null && targetId !== undefined)
+              terminalNotify.supersede(pane, targetId);
           }
-          confirmationDecision = confirmationDecision ?? envelope.confirmationDecision;
+          confirmationDecision =
+            confirmationDecision ?? envelope.confirmationDecision;
           // A relayed call the Shell ran under its own assistant's "Never ask"
           // (#15698): that, not an unasked run, is what its audit says. Only a
           // relayed session's: no other caller's view speaks for its preference.
@@ -5135,7 +5901,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               kind: "result",
               value: {
                 ok: false,
-                error: { code: auditCodeForAssistantRefusal(err.code), message: err.message },
+                error: {
+                  code: auditCodeForAssistantRefusal(err.code),
+                  message: err.message,
+                },
               },
             };
             return buildToolError({ code: err.code, message: err.message });
@@ -5149,11 +5918,18 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             retirement?.progress !== undefined &&
             retirementChangedSomething(retirement.progress)
           ) {
-            const error = retirementStopped(retirement.worktreeId, "delete", retirement.progress, {
-              code: failure.error.code as ActionError["code"],
-              message: failure.error.message,
-              ...(failure.error.details !== undefined ? { details: failure.error.details } : {}),
-            });
+            const error = retirementStopped(
+              retirement.worktreeId,
+              "delete",
+              retirement.progress,
+              {
+                code: failure.error.code as ActionError["code"],
+                message: failure.error.message,
+                ...(failure.error.details !== undefined
+                  ? { details: failure.error.details }
+                  : {}),
+              },
+            );
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
           }
@@ -5185,7 +5961,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   result: retirementResult(
                     retirement.worktreeId,
                     retirement.progress,
-                    retirement.git
+                    retirement.git,
                   ),
                 }
               : {
@@ -5194,7 +5970,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     retirement.worktreeId,
                     "delete",
                     retirement.progress,
-                    outcome.value.error
+                    outcome.value.error,
                   ),
                 },
           };
@@ -5210,7 +5986,11 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // replaced mid-dispatch, `refresh` is a silent no-op.
           if (grantIssuedAt !== undefined || nativeGrantId !== undefined) {
             if (grantIssuedAt !== undefined) {
-              sessionStore.grantCache.refresh(sessionId, actionId, grantIssuedAt);
+              sessionStore.grantCache.refresh(
+                sessionId,
+                actionId,
+                grantIssuedAt,
+              );
             }
             if (nativeGrantId !== undefined) {
               sessionStore.grantCache.refreshNativeGrant(nativeGrantId);
@@ -5224,12 +6004,12 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (isImageResultTool(actionId)) {
             return withResolvedWorkspace(
               buildImageToolCallResult(outcome.value.result),
-              dispatchedWorkspace
+              dispatchedWorkspace,
             );
           }
           const answered = finishTerminalRead(
             outcome.value.result,
-            dispatchedWorkspace?.workspaceId
+            dispatchedWorkspace?.workspaceId,
           );
           if (answered !== outcome.value.result) {
             outcome = { kind: "result", value: { ok: true, result: answered } };
@@ -5239,7 +6019,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             buildToolCallResult(answered, {
               ...(structuredContent ? { structuredContent } : {}),
             }),
-            dispatchedWorkspace
+            dispatchedWorkspace,
           );
         }
 
@@ -5253,7 +6033,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             message: outcome.value.error.message,
             details: outcome.value.error.details,
           }),
-          dispatchedWorkspace
+          dispatchedWorkspace,
         );
       } finally {
         pendingNotify?.cancel();
@@ -5287,7 +6067,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       replyWait === undefined
         ? dispatchPromise
         : dispatchPromise.then((result) =>
-            attachReply(result as CallToolResult, replyWait!, releaseNotice)
+            attachReply(result as CallToolResult, replyWait!, releaseNotice),
           );
     // An api-key client learns its ownership is session-scoped from what it
     // creates, before a refusal tells it (#12987). A trailing text block, so
@@ -5302,7 +6082,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         (actionId === "terminal.list" && ownedOnly));
     const answerPromise: Promise<CallToolResultLike> = notesOwnership
       ? repliedPromise.then((result) =>
-          result.isError === true || outcome?.kind !== "result" || !outcome.value.ok
+          result.isError === true ||
+          outcome?.kind !== "result" ||
+          !outcome.value.ok
             ? result
             : {
                 ...result,
@@ -5310,7 +6092,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   ...result.content,
                   { type: "text" as const, text: SESSION_OWNERSHIP_NOTE },
                 ],
-              }
+              },
         )
       : repliedPromise;
 
@@ -5327,7 +6109,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           outcome?.kind === "result" &&
           (outcome.value.ok ||
             (actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL &&
-              outcome.value.error.code === "PARTIAL_SUCCESS"))
+              outcome.value.error.code === "PARTIAL_SUCCESS")),
       );
     }
 
@@ -5342,7 +6124,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       toolNames,
       session,
       deps,
-      resolveManifest
+      resolveManifest,
     );
     // A lookup can wait on a manifest read; a caller that gave up meanwhile
     // gets nothing done on its behalf.
@@ -5352,7 +6134,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         message: `The call to '${request.params.name}' was cancelled before it ran, so nothing was done.`,
       });
     }
-    return handleCallTool({ ...request, params: { ...request.params, name } }, extra);
+    return handleCallTool(
+      { ...request, params: { ...request.params, name } },
+      extra,
+    );
   });
 
   registerResourceHandlers(server, session, deps);

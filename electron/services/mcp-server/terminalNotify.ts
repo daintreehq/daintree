@@ -852,6 +852,8 @@ export class TerminalNotifyService {
         if ((result as { handback?: unknown } | null)?.handback === true) {
           notice.handbackRequested = true;
         }
+        // Once a send is written, what it replaced never comes back.
+        if (token !== undefined) notice.displaced = undefined;
         if (!this.isCurrent(owner, notice)) {
           // Written while a newer send had its place, which may yet be withdrawn.
           if (token === undefined) notice.settled = true;
@@ -859,7 +861,6 @@ export class TerminalNotifyService {
           return;
         }
         notice.settled = true;
-        notice.displaced = undefined;
         // With no token there is no record of the prompt being written, and
         // counting from now could report the end of the previous task.
         if (token === undefined) {
@@ -873,14 +874,14 @@ export class TerminalNotifyService {
         answered = true;
         notice.settled = true;
         const displaced = unsettledSend(notice.displaced);
+        // Only what could come back is kept, however many sends are replaced in a row.
+        notice.displaced = displaced;
         if (this.isCurrent(owner, notice)) {
           this.removeNotice(owner, notice);
           if (displaced !== undefined) {
             this.trackNotice(owner, displaced);
-            // Written meanwhile: what it replaced in turn is moot, as in `complete`.
             if (displaced.submissionToken !== undefined) {
               displaced.settled = true;
-              displaced.displaced = undefined;
               this.startFollowing(owner, displaced, displaced.submissionToken);
             }
           }
