@@ -210,11 +210,11 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
               },
               capturedAt: {
                 type: "number",
-                description: "When last recorded, epoch ms.",
+                description: "Last recorded, epoch ms.",
               },
               hasConversationId: {
                 type: "boolean",
-                description: "False: no id, so resume is refused.",
+                description: "False: resume is refused.",
               },
             },
             required: ["slot", "agentId", "capturedAt", "hasConversationId"],

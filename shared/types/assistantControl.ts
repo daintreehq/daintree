@@ -117,8 +117,8 @@ export type GlobalAssistantEntry = z.infer<typeof GlobalAssistantEntrySchema>;
 export const KeptAssistantSlotSchema = z.object({
   slot: z.number(),
   agentId: z.string(),
-  capturedAt: z.number().describe("When last recorded, epoch ms."),
-  hasConversationId: z.boolean().describe("False: no id, so resume is refused."),
+  capturedAt: z.number().describe("Last recorded, epoch ms."),
+  hasConversationId: z.boolean().describe("False: resume is refused."),
 });
 export type KeptAssistantSlot = z.infer<typeof KeptAssistantSlotSchema>;
 
