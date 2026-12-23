@@ -62,6 +62,9 @@ const RETRY_COOLDOWN_MS = 5 * 60_000;
 /** How long one rollout observation may take before the run is left for a later attempt. */
 const ROLLOUT_DEADLINE_MS = 10_000;
 
+/** Observations left unanswered at once, each of which can hold a filesystem worker. */
+const MAX_UNANSWERED_PROBES = 2;
+
 /** Bound on remembered finished runs; one entry per pane. */
 const MAX_SETTLED_RUNS = 1_000;
 
@@ -305,7 +308,7 @@ export class CodexLiveSessionAttribution {
   /** Runs whose attempts found nothing, and when a turn may start them over. */
   private readonly exhausted = new Map<string, { generation: number; retryAt: number }>();
   private readonly due = new Set<string>();
-  /** Terminals whose rollout observation hasn't answered, past its deadline included. */
+  /** Runs whose rollout observation hasn't answered, past its deadline included. */
   private readonly probing = new Set<string>();
   /**
    * Folder resolutions still in flight, shared across passes. `realpath` can
@@ -737,7 +740,11 @@ export class CodexLiveSessionAttribution {
       }
       const sessionId = await this.rolloutOf(info);
       if (this.disposed || this.deps.isQuitting()) return withheld;
-      if (sessionId === null) continue;
+      if (sessionId === null) {
+        // Its row describes a run that has ended, which the prompt match would read.
+        if (!(await this.stillRuns(info))) withheld.add(info.id);
+        continue;
+      }
       // Seen writing one conversation, it must not be matched to another by prompt.
       withheld.add(info.id);
       observed.push({ info, generation, sessionId, lane });
@@ -746,8 +753,6 @@ export class CodexLiveSessionAttribution {
     for (const { info, generation, sessionId, lane } of observed) {
       if (claimed.has(sessionId)) continue;
       if (observed.some((other) => other.info !== info && other.sessionId === sessionId)) {
-        // Kept from a third run's prompt match too.
-        claimed.add(sessionId);
         continue;
       }
       // Another pane saved on it would be a second writer of one conversation.
@@ -786,6 +791,9 @@ export class CodexLiveSessionAttribution {
       }
       finished.add(info.id);
     }
+    // Recorded or not, each is spoken for: with its owner out of the prompt
+    // match, another pane sent the same prompt would look like the only fit.
+    for (const { sessionId } of observed) claimed.add(sessionId);
     logger.info("Live Codex rollout attribution pass", {
       observed: observed.length,
       recorded: observed.filter(({ info }) => finished.has(info.id)).length,
@@ -797,15 +805,16 @@ export class CodexLiveSessionAttribution {
   private async rolloutOf(info: TerminalRecord): Promise<string | null> {
     const { ptyClient } = this.deps;
     try {
+      const probe = `${info.id}:${info.launchGeneration}`;
       // One still unanswered since an earlier attempt would only be joined by another.
-      if (this.probing.has(info.id)) return null;
+      if (this.probing.has(probe) || this.probing.size >= MAX_UNANSWERED_PROBES) return null;
       // The process id is only on the diagnostic read.
       const process = await ptyClient.getTerminalInfo(info.id);
       if (process?.hasPty !== true || typeof process.ptyPid !== "number") return null;
       if (process.spawnedAt !== info.spawnedAt || process.agentIncarnation !== 0) return null;
       const observation = this.deps.observeRollout(process.ptyPid);
-      this.probing.add(info.id);
-      const settled = () => this.probing.delete(info.id);
+      this.probing.add(probe);
+      const settled = () => this.probing.delete(probe);
       observation.then(settled, settled);
       const sessionId = await this.withinDeadline(observation);
       return sessionId !== null && (await this.stillRuns(info)) ? sessionId : null;

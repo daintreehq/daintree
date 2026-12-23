@@ -86,6 +86,7 @@ export function getRestartBannerVariant(input: RestartBannerInput): RestartBanne
   // on with, whether or not a shell outlived it (#18552).
   if (
     input.agentResumeOffer?.refused &&
+    !input.agentResumeOffer.starting &&
     !input.isRestarting &&
     !input.isAutoRestarting &&
     !input.restartError &&
@@ -102,6 +103,7 @@ export function getRestartBannerVariant(input: RestartBannerInput): RestartBanne
   // the newer observation and the offer stops describing the pane.
   if (
     input.agentResumeOffer &&
+    !input.agentResumeOffer.refused &&
     !input.isExited &&
     !input.isRestarting &&
     !input.isAutoRestarting &&

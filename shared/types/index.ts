@@ -415,7 +415,6 @@ export {
   supportsExactSessionCapture,
   mintAssignedSessionId,
   assignFreshSession,
-  type FreshSessionLaunch,
   assignmentReopensSession,
   commandNamesSession,
   stripAssignedSessionIdArgs,

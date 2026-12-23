@@ -412,6 +412,8 @@ export interface AgentResumeOffer {
    * to reopen (#18552), so the pane offers a new one, never that id again.
    */
   refused?: true;
+  /** The user has taken a `refused` offer, and its agent hasn't been seen up yet. */
+  starting?: true;
 }
 
 /**

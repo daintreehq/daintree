@@ -367,6 +367,18 @@ describe("getRestartBannerVariant — session-resume-unavailable (issue #9802)",
       });
     });
 
+    it("asks about a refused conversation only until the answer is given (#18552)", () => {
+      const refused = { agentId: "codex", refused: true as const };
+      expect(getRestartBannerVariant({ ...shell, agentResumeOffer: refused })).toEqual({
+        type: "agent-resume-refused",
+        agentId: "codex",
+      });
+      const starting = { ...refused, starting: true as const };
+      expect(getRestartBannerVariant({ ...shell, agentResumeOffer: starting })).toEqual({
+        type: "none",
+      });
+    });
+
     it("gives way to the shell's own exit once that exits too", () => {
       expect(
         getRestartBannerVariant({ ...shell, agentResumeOffer: offer, isExited: true, exitCode: 1 })

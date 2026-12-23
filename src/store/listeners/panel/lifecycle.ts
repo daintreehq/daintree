@@ -1,4 +1,3 @@
-import { forgetFreshAttempt } from "@/store/slices/panelRegistry/freshAttempts";
 import type { TerminalStatusPayload } from "@shared/types";
 import {
   HIDDEN_VIEW_SKIP_REASON,
@@ -759,7 +758,6 @@ export function setupLifecycleListeners(): DisposableStore {
             });
           }
         } else {
-          forgetFreshAttempt(id);
           // Spawn succeeded - clear any previous spawn error
           const _spawnTerminal = usePanelStore.getState().panelsById[id];
           if (_spawnTerminal && isPtyPanel(_spawnTerminal) && _spawnTerminal.spawnError) {

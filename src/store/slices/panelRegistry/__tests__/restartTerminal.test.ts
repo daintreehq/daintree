@@ -1214,57 +1214,50 @@ describe("restartTerminal captured live-session resume", () => {
     expect(after.agentResumeOffer).toBeUndefined();
   });
 
-  it("keeps a failed start-new's intent for the retry, under no unstarted id (#18552)", async () => {
+  it("keeps the new id through a launch that may have started, for the retry (#18552)", async () => {
     const { buildResumeCommand, buildResumeLatestCommand } = await import("@shared/types");
-    const refused = {
-      ...agentPanelBase,
-      agentState: "exited" as const,
-      agentSessionId: "gone-abc",
-      agentResumeOffer: { agentId: "claude", refused: true as const },
-    };
-    usePanelStore.setState({ panelsById: { [refused.id]: refused }, panelIds: [refused.id] });
+    const shell = { ...agentPanelBase, agentState: "exited" as const, agentSessionId: "gone-abc" };
+    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
     mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
     const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
 
     await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    const minted = mockSpawn.mock.calls[0]![0].agentSessionId;
     expect(now().restartError).toBeDefined();
-    expect(now().agentSessionId).toBeUndefined();
+    expect(now().agentSessionId).toBe(minted);
 
-    mockSpawn.mockClear();
+    // Main starts it fresh under that id when nothing was written for it.
     await usePanelStore.getState().restartTerminal("test-1");
-    expect(buildResumeCommand).not.toHaveBeenCalled();
+    expect(buildResumeCommand).toHaveBeenCalledWith("claude", minted, expect.anything());
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
-    expectFreshLaunch(mockSpawn.mock.calls[0]![0], "claude --flag");
-    expect(now().agentResumeOffer).toBeUndefined();
   });
 
-  it("retries a spawn main refused after answering, until one starts (#18552)", async () => {
-    const { buildResumeCommand } = await import("@shared/types");
-    const { forgetFreshAttempt } = await import("../freshAttempts");
-    const shell = { ...agentPanelBase, agentState: "exited" as const, agentSessionId: "gone-abc" };
-    const relaunch = async () => {
-      mockSpawn.mockClear();
+  it("retries a start-new that has no id as another one, until its agent is up (#18552)", async () => {
+    const { buildResumeLatestCommand } = await import("@shared/types");
+    const shell = { ...agentPanelBase, launchAgentId: "codex", agentState: "exited" as const };
+    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
+    const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+    const retry = async () => {
+      // Refused after the spawn call had answered.
       usePanelStore.getState().setSpawnError("test-1", { code: "UNKNOWN", message: "refused" });
       await usePanelStore.getState().restartTerminal("test-1");
-      return mockSpawn.mock.calls[0]![0];
     };
-    usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
+
     await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
-    const first = mockSpawn.mock.calls[0]![0].agentSessionId;
+    expect(now().agentResumeOffer).toEqual({ agentId: "codex", refused: true, starting: true });
+    await retry();
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+    expect(now().agentResumeOffer).toMatchObject({ starting: true });
 
-    const second = await relaunch();
-    expect(buildResumeCommand).not.toHaveBeenCalled();
-    expectFreshLaunch(second, "claude --flag");
-    expect(second.agentSessionId).not.toBe(first);
-
-    // Once it has started, its id is a conversation again.
-    forgetFreshAttempt("test-1");
-    await relaunch();
-    expect(buildResumeCommand).toHaveBeenCalledWith(
-      "claude",
-      second.agentSessionId,
-      expect.anything()
-    );
+    // What the identity listener does once the agent is seen.
+    usePanelStore.setState((state) => ({
+      panelsById: {
+        ...state.panelsById,
+        "test-1": { ...now(), agentResumeOffer: undefined },
+      },
+    }));
+    await retry();
+    expect(buildResumeLatestCommand).toHaveBeenCalled();
   });
 
   it("leaves a pane the user has carried on in alone when asked to start new (#18552)", async () => {
@@ -2497,14 +2490,6 @@ describe("restartTerminalOnPreset", () => {
     } finally {
       approvals.forgetApprovedPresetLaunch("test-1");
     }
-  });
-
-  it("leaves no unstarted id on the preset a failed switch goes back to (#18552)", async () => {
-    seed({ agentSessionId: "old-1" });
-    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
-    const result = await usePanelStore.getState().restartTerminalOnPreset("test-1", "work");
-    expect(result).toMatchObject({ success: false });
-    expect(pane().agentSessionId).toBeUndefined();
   });
 
   it("starts a new conversation: no session id survives into the new home", async () => {
