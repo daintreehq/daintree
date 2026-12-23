@@ -3575,6 +3575,26 @@ describe("accounts on restart and switch (#16040)", () => {
     expect(pane().restartError?.context?.phase).toBe("account-switch");
   });
 
+  it("retries a failed switch under an id of its own, not one its launch still reports (#18552)", async () => {
+    const { buildResumeCommand } = await import("@shared/types");
+    seed();
+    mockSpawn.mockRejectedValueOnce(new Error("the answer was lost"));
+    await usePanelStore.getState().restartTerminalOnAccount("test-1", {
+      id: "personal",
+      envVar: "CLAUDE_CONFIG_DIR",
+      configDir: PERSONAL,
+    });
+    const destinationId = mockSpawn.mock.calls[0]![0].agentSessionId;
+    const ownId = pane().agentSessionId;
+    expect(ownId).toBeDefined();
+    expect(ownId).not.toBe(destinationId);
+
+    vi.mocked(buildResumeCommand).mockClear();
+    mockGracefulKill.mockResolvedValueOnce(destinationId);
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(vi.mocked(buildResumeCommand).mock.calls.map((call) => call[1])).toEqual([ownId]);
+  });
+
   describe("keeping the conversation (#16135)", () => {
     const toPersonal = { id: "personal", envVar: "CLAUDE_CONFIG_DIR", configDir: PERSONAL };
 

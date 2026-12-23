@@ -1040,7 +1040,7 @@ export const createRestartActions = (
       // is often another pane's session.
       if (isAgent && effectiveAgentId) {
         // Captured beats stored: a stored id dates from a resume launch and
-        // goes stale the moment the CLI rotates session ids mid-run. Two
+        // goes stale the moment the CLI rotates session ids mid-run. Three
         // gates on the capture:
         //   - identity: the graceful shutdown quits whatever agent is LIVE
         //     (detected), so a pane whose detected identity diverged from its
@@ -1051,8 +1051,11 @@ export const createRestartActions = (
         //     changed, and resuming a session scoped to the old one would mask
         //     that. A stored id still resumes in that case (pre-existing
         //     contract the update-cwd flow relies on).
+        //   - rolled-back switch: what still runs is the switch's own launch,
+        //     in another account's store (#18552).
         const captureTrusted =
           allowResumeLatest &&
+          terminal.restartError?.context?.rolledBackLaunch !== true &&
           (currentTerminal.detectedAgentId === undefined ||
             currentTerminal.detectedAgentId === effectiveAgentId);
         // A conversation reopens in another folder only for an agent that
@@ -2690,6 +2693,8 @@ async function respawnAgentOnPreset(
     // Persisted: the respawn already saved the destination, and a reload
     // must not bring the pane back on a preset it never started on.
     updateAndSaveTerminal(set, id, (t) => {
+      const rolledBackLaunch =
+        isPtyPanel(t) && freshSessionId !== undefined && t.agentSessionId === freshSessionId;
       const rolledBack = {
         ...t,
         isRestarting: false,
@@ -2710,7 +2715,7 @@ async function respawnAgentOnPreset(
         // was lost, so the old launch retries under one of its own (#18552).
         ...(resumedSessionId
           ? { agentSessionId: resumedSessionId }
-          : isPtyPanel(t) && freshSessionId !== undefined && t.agentSessionId === freshSessionId
+          : rolledBackLaunch
             ? { agentSessionId: mintAssignedSessionId(t.launchAgentId) }
             : {}),
         // Only the stamp this switch wrote: a rename since then, even one that
@@ -2732,6 +2737,7 @@ async function respawnAgentOnPreset(
           recoverable: false,
           context: {
             failedCwd: launchCwd,
+            ...(rolledBackLaunch && { rolledBackLaunch: true as const }),
             phase:
               mode.kind === "fallback"
                 ? "fallback-activation"

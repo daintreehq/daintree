@@ -741,7 +741,7 @@ export class CodexLiveSessionAttribution {
         if (!lane) continue;
         withheld.add(info.id);
       }
-      const sessionId = await this.rolloutOf(info, claimed);
+      const sessionId = await this.rolloutOf(info);
       if (this.disposed || this.deps.isQuitting()) return withheld;
       if (sessionId === null) {
         // Its row describes a run that has ended, which the prompt match would read.
@@ -804,10 +804,10 @@ export class CodexLiveSessionAttribution {
   }
 
   /**
-   * The conversation `info`'s run is writing, or null when it can't be told or
-   * the run moved on. One that moved on still wrote it, so it goes to `claimed`.
+   * The conversation `info`'s process was seen writing, or null when it can't be
+   * told. Whether that run goes on is the caller's to check before recording it.
    */
-  private async rolloutOf(info: TerminalRecord, claimed: Set<string>): Promise<string | null> {
+  private async rolloutOf(info: TerminalRecord): Promise<string | null> {
     const { ptyClient } = this.deps;
     try {
       const probe = `${info.id}:${info.launchGeneration}`;
@@ -821,10 +821,7 @@ export class CodexLiveSessionAttribution {
       this.probing.add(probe);
       const settled = () => this.probing.delete(probe);
       observation.then(settled, settled);
-      const sessionId = await this.withinDeadline(observation);
-      if (sessionId === null || (await this.stillRuns(info))) return sessionId;
-      claimed.add(sessionId);
-      return null;
+      return await this.withinDeadline(observation);
     } catch {
       return null;
     }

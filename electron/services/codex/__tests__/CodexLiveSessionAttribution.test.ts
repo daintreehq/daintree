@@ -1143,6 +1143,22 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist).not.toHaveBeenCalled();
     });
 
+    it("never matches a run seen writing one conversation to another, whatever its later checks say", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Other work")],
+          rollouts: { "pane-1": "session-x" },
+          threads: [thread("session-x", "Fix the tests"), thread("session-y", "Fix the tests")],
+        })
+      );
+      h.persist.mockResolvedValueOnce("conflict");
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist.mock.calls.map(([call]) => call.sessionId)).toEqual(["session-x"]);
+    });
+
     it("leaves a run that quit while it was read out of the prompt match", async () => {
       const h = track(harness());
       h.observeRollout.mockImplementationOnce(async () => {

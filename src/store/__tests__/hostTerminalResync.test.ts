@@ -122,6 +122,24 @@ describe("resyncHostTerminals", () => {
     expect(store.panelsById.t2!.agentResumeOffer).toEqual(agentResumeOffer);
   });
 
+  it("leaves a start-new asked for after the host was, or not yet launched (#18552)", async () => {
+    const starting = { agentId: "codex", refused: true, starting: true };
+    panel("t1", { agentResumeOffer: { agentId: "codex", refused: true } });
+    panel("t2", { agentResumeOffer: starting, isRestarting: true });
+    getForProject.mockImplementation(async () => {
+      store.panelsById = {
+        ...store.panelsById,
+        t1: { ...store.panelsById.t1, agentResumeOffer: starting },
+      };
+      return ["t1", "t2"].map((id) => ({ id, cwd: "/repo", detectedAgentId: "codex" }));
+    });
+
+    await resyncHostTerminals("p1", current);
+
+    expect(store.panelsById.t1!.agentResumeOffer).toEqual(starting);
+    expect(store.panelsById.t2!.agentResumeOffer).toEqual(starting);
+  });
+
   describe("in a view whose terminal service hasn't loaded", () => {
     beforeEach(() => {
       terminalServiceTesting.reset();

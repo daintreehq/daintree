@@ -1,4 +1,9 @@
-import { isPtyPanel, type PanelKind } from "@shared/types/panel";
+import {
+  isPtyPanel,
+  type AgentResumeOffer,
+  type PanelInstance,
+  type PanelKind,
+} from "@shared/types/panel";
 import type { AgentState } from "@shared/types/agent";
 import type { BackendTerminalInfo, TerminalReconnectResult } from "@shared/types/ipc/terminal";
 import { getWorktreePathIndex, getWorktreeSelectionSnapshot } from "@/store/storeAccessors";
@@ -71,6 +76,7 @@ async function resyncWithHost(
   const terminalInstanceService = await terminalServiceForResync(usePanelStore.getState());
   const knownBefore = new Set(usePanelStore.getState().panelIds);
   const before = usePanelStore.getState();
+  const panelsBefore = before.panelsById;
   const exitedBefore = new Set(
     options.follow ? [...knownBefore].filter((id) => showsExited(before, id)) : []
   );
@@ -93,7 +99,9 @@ async function resyncWithHost(
       store.updateLastObservedTitle(info.id, info.lastObservedTitle);
     }
     takeHostAgentState(info.id, info, store, terminalInstanceService);
-    if (info.detectedAgentId) settleStartingOffer(info.id, usePanelStore);
+    if (info.detectedAgentId) {
+      settleStartingOffer(info.id, startingOffer(panelsBefore[info.id]), usePanelStore);
+    }
   }
 
   adoptAwaitedTerminals(infos, usePanelStore, terminalInstanceService);
@@ -122,12 +130,25 @@ async function resyncWithHost(
   replayWatchedPanels(usePanelStore.getState());
 }
 
-/** The agent a "Start new" was waiting for came up while this view was away (#18552). */
-function settleStartingOffer(id: string, panelStore: PanelStore): void {
+function startingOffer(panel: PanelInstance | undefined): AgentResumeOffer | undefined {
+  if (!panel || !isPtyPanel(panel) || panel.isRestarting) return undefined;
+  return panel.agentResumeOffer?.starting ? panel.agentResumeOffer : undefined;
+}
+
+/**
+ * The agent a "Start new" was waiting for came up while this view was away
+ * (#18552). Only the offer standing when the host was asked is settled: one made
+ * since is about a launch its answer predates.
+ */
+function settleStartingOffer(
+  id: string,
+  asked: AgentResumeOffer | undefined,
+  panelStore: PanelStore
+): void {
+  if (!asked) return;
   panelStore.setState((state) => {
     const panel = state.panelsById[id];
-    if (!panel || !isPtyPanel(panel) || panel.isRestarting) return state;
-    if (!panel.agentResumeOffer?.starting) return state;
+    if (!panel || startingOffer(panel) !== asked) return state;
     return {
       panelsById: { ...state.panelsById, [id]: { ...panel, agentResumeOffer: undefined } },
     };
