@@ -124,19 +124,20 @@ describe("resyncHostTerminals", () => {
 
   it("leaves a start-new asked for after the host was, or not yet launched (#18552)", async () => {
     const starting = { agentId: "codex", refused: true, starting: true };
-    panel("t1", { agentResumeOffer: { agentId: "codex", refused: true } });
+    const newer = { ...starting };
+    panel("t1", { agentResumeOffer: starting });
     panel("t2", { agentResumeOffer: starting, isRestarting: true });
     getForProject.mockImplementation(async () => {
       store.panelsById = {
         ...store.panelsById,
-        t1: { ...store.panelsById.t1, agentResumeOffer: starting },
+        t1: { ...store.panelsById.t1, agentResumeOffer: newer },
       };
       return ["t1", "t2"].map((id) => ({ id, cwd: "/repo", detectedAgentId: "codex" }));
     });
 
     await resyncHostTerminals("p1", current);
 
-    expect(store.panelsById.t1!.agentResumeOffer).toEqual(starting);
+    expect(store.panelsById.t1!.agentResumeOffer).toBe(newer);
     expect(store.panelsById.t2!.agentResumeOffer).toEqual(starting);
   });
 

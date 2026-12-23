@@ -2187,6 +2187,7 @@ async function respawnAgentOnPreset(
   // teardown may have captured a newer id than the pane held.
   let resumedSessionId: string | undefined;
   let freshSessionId: string | undefined;
+  let tornDown = true;
 
   try {
     // An assistant's hop already read these before its claim (#17917), and
@@ -2384,6 +2385,7 @@ async function respawnAgentOnPreset(
         id,
         error,
       });
+      tornDown = false;
       if (keepConversation) {
         await terminalClient.kill(id, { forRestart: true }).catch(() => {});
       }
@@ -2737,7 +2739,8 @@ async function respawnAgentOnPreset(
           recoverable: false,
           context: {
             failedCwd: launchCwd,
-            ...(rolledBackLaunch && { rolledBackLaunch: true as const }),
+            // Without a confirmed teardown it may still be the pane's own run.
+            ...(rolledBackLaunch && tornDown && { rolledBackLaunch: true as const }),
             phase:
               mode.kind === "fallback"
                 ? "fallback-activation"

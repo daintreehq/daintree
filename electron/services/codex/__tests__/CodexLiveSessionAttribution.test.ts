@@ -1111,7 +1111,8 @@ describe("CodexLiveSessionAttribution", () => {
       const h = track(
         harness({
           terminals: [terminal("pane-1"), terminal("pane-2")],
-          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Fix the tests")],
+          // With no prompt on record, only its reading speaks for pane-1.
+          panes: [saved("pane-1"), saved("pane-2", "Fix the tests")],
           rollouts: { "pane-1": "session-x" },
           threads: [thread("session-x", "Fix the tests")],
         })
@@ -1135,7 +1136,7 @@ describe("CodexLiveSessionAttribution", () => {
         h.world.terminals = h.world.terminals.map((row) =>
           row.id === "pane-1" ? { ...row, agentState: "exited" as const } : row
         );
-        return "session-x";
+        return null;
       });
       working("pane-1");
       working("pane-2");
