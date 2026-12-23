@@ -1227,8 +1227,11 @@ describe("restartTerminal captured live-session resume", () => {
     expect(now().agentSessionId).toBe(minted);
 
     // Main starts it fresh under that id when nothing was written for it.
+    vi.mocked(buildResumeCommand).mockReturnValueOnce("claude --resume that-one");
+    mockSpawn.mockClear();
     await usePanelStore.getState().restartTerminal("test-1");
     expect(buildResumeCommand).toHaveBeenCalledWith("claude", minted, expect.anything());
+    expect(mockSpawn.mock.calls[0]![0].command).toBe("claude --resume that-one");
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
   });
 
@@ -1237,6 +1240,8 @@ describe("restartTerminal captured live-session resume", () => {
     const shell = { ...agentPanelBase, launchAgentId: "codex", agentState: "exited" as const };
     usePanelStore.setState({ panelsById: { [shell.id]: shell }, panelIds: [shell.id] });
     const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+    // Refused by the spawn call itself.
+    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
     const retry = async () => {
       // Refused after the spawn call had answered.
       usePanelStore.getState().setSpawnError("test-1", { code: "UNKNOWN", message: "refused" });
@@ -1244,7 +1249,10 @@ describe("restartTerminal captured live-session resume", () => {
     };
 
     await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    expect(now().restartError).toBeDefined();
     expect(now().agentResumeOffer).toEqual({ agentId: "codex", refused: true, starting: true });
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
     await retry();
     expect(buildResumeLatestCommand).not.toHaveBeenCalled();
     expect(now().agentResumeOffer).toMatchObject({ starting: true });
@@ -2841,6 +2849,11 @@ describe("restartTerminalOnPreset", () => {
     expect(pane().title).toBe("Claude [Personal]");
     expect(pane().isRestarting).toBe(false);
     expect(pane().restartError?.context?.phase).toBe("preset-switch");
+    // The destination's id may be in use there, if only the answer was lost.
+    const destinationId = mockSpawn.mock.calls[0]![0].agentSessionId;
+    expect(destinationId).toBeDefined();
+    expect(pane().agentSessionId).toBeDefined();
+    expect(pane().agentSessionId).not.toBe(destinationId);
   });
 
   it("refuses an unknown preset without touching the process", async () => {

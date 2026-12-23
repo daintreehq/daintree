@@ -1123,6 +1123,26 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist.mock.calls.map(([call]) => call.terminalId)).toEqual(["pane-1"]);
     });
 
+    it("keeps a run that quit while it was read as another pane's rival", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1", "Fix the tests"), saved("pane-2", "Fix the tests")],
+          threads: [thread("session-x", "Fix the tests")],
+        })
+      );
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) =>
+          row.id === "pane-1" ? { ...row, agentState: "exited" as const } : row
+        );
+        return "session-x";
+      });
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
     it("leaves a run that quit while it was read out of the prompt match", async () => {
       const h = track(harness());
       h.observeRollout.mockImplementationOnce(async () => {

@@ -564,7 +564,9 @@ export class CodexLiveSessionAttribution {
     const groups = new Map<string, AttemptGroup>();
     for (const info of inventory.terminals) {
       const dueGeneration = due.get(info.id);
-      if (finished.has(info.id) || withheld.has(info.id)) continue;
+      if (finished.has(info.id)) continue;
+      // One still waiting on an id is this pass's to try again, never a rival.
+      if (info.isAssistantTerminal === true && withheld.has(info.id)) continue;
       if (!isLaunchedCodexRun(info) || info.agentSessionId) {
         if (dueGeneration !== undefined) finished.add(info.id);
         continue;
@@ -628,7 +630,7 @@ export class CodexLiveSessionAttribution {
         profileKey,
       });
       if (observed !== undefined && profileKey === null) finished.add(info.id);
-      if (observed !== undefined && profileKey !== null) {
+      if (observed !== undefined && profileKey !== null && !withheld.has(info.id)) {
         const spawnedAt = Math.floor(info.spawnedAt / 1000);
         const existing = group.profiles.get(profileKey);
         group.profiles.set(profileKey, {
@@ -667,7 +669,7 @@ export class CodexLiveSessionAttribution {
           matched: matches.size,
         });
         for (const pane of group.panes) {
-          if (pane.profileKey !== profileKey) continue;
+          if (pane.profileKey !== profileKey || withheld.has(pane.terminalId)) continue;
           const sessionId = matches.get(pane.terminalId);
           if (sessionId === undefined || claimed.has(sessionId)) continue;
           if (Math.floor(pane.spawnedAtMs / 1000) < since) continue;
@@ -705,8 +707,9 @@ export class CodexLiveSessionAttribution {
    * (#18552). The process is the evidence, so nothing is weighed against a
    * sibling; only an id another terminal holds, or two runs reading the same
    * one, is refused. Adds what it settles to `finished` and `claimed`, and
-   * returns the runs the prompt match must leave alone: every assistant, and
-   * any run whose rollout was seen, recorded or not.
+   * returns the runs the prompt match must not record: every assistant still
+   * waiting on an id, and any run whose rollout was seen or that has ended,
+   * which still count there as rivals.
    */
   private async attemptByRollout(
     due: ReadonlyMap<string, number>,
@@ -738,7 +741,7 @@ export class CodexLiveSessionAttribution {
         if (!lane) continue;
         withheld.add(info.id);
       }
-      const sessionId = await this.rolloutOf(info);
+      const sessionId = await this.rolloutOf(info, claimed);
       if (this.disposed || this.deps.isQuitting()) return withheld;
       if (sessionId === null) {
         // Its row describes a run that has ended, which the prompt match would read.
@@ -791,8 +794,7 @@ export class CodexLiveSessionAttribution {
       }
       finished.add(info.id);
     }
-    // Recorded or not, each is spoken for: with its owner out of the prompt
-    // match, another pane sent the same prompt would look like the only fit.
+    // Recorded or not, each is spoken for, whatever the prompt match makes of it.
     for (const { sessionId } of observed) claimed.add(sessionId);
     logger.info("Live Codex rollout attribution pass", {
       observed: observed.length,
@@ -801,8 +803,11 @@ export class CodexLiveSessionAttribution {
     return withheld;
   }
 
-  /** The conversation `info`'s run is writing, or null when it can't be told or the run moved on. */
-  private async rolloutOf(info: TerminalRecord): Promise<string | null> {
+  /**
+   * The conversation `info`'s run is writing, or null when it can't be told or
+   * the run moved on. One that moved on still wrote it, so it goes to `claimed`.
+   */
+  private async rolloutOf(info: TerminalRecord, claimed: Set<string>): Promise<string | null> {
     const { ptyClient } = this.deps;
     try {
       const probe = `${info.id}:${info.launchGeneration}`;
@@ -817,7 +822,9 @@ export class CodexLiveSessionAttribution {
       const settled = () => this.probing.delete(probe);
       observation.then(settled, settled);
       const sessionId = await this.withinDeadline(observation);
-      return sessionId !== null && (await this.stillRuns(info)) ? sessionId : null;
+      if (sessionId === null || (await this.stillRuns(info))) return sessionId;
+      claimed.add(sessionId);
+      return null;
     } catch {
       return null;
     }

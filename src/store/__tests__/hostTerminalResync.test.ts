@@ -107,6 +107,21 @@ beforeEach(() => {
 const current = { isCurrent: () => true };
 
 describe("resyncHostTerminals", () => {
+  it("settles a start-new whose agent came up while the view was away (#18552)", async () => {
+    const agentResumeOffer = { agentId: "codex", refused: true, starting: true };
+    panel("t1", { agentResumeOffer });
+    panel("t2", { agentResumeOffer });
+    getForProject.mockResolvedValue([
+      { id: "t1", cwd: "/repo", detectedAgentId: "codex" },
+      { id: "t2", cwd: "/repo" },
+    ]);
+
+    await resyncHostTerminals("p1", current);
+
+    expect(store.panelsById.t1!.agentResumeOffer).toBeUndefined();
+    expect(store.panelsById.t2!.agentResumeOffer).toEqual(agentResumeOffer);
+  });
+
   describe("in a view whose terminal service hasn't loaded", () => {
     beforeEach(() => {
       terminalServiceTesting.reset();

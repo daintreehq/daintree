@@ -23,6 +23,7 @@ import {
   stripConversationSelectorFlags,
   supportsSessionIdAssignment,
   assignFreshSession,
+  mintAssignedSessionId,
   stripConversationSelectorArgs,
   getPluginBypassArgHistory,
   reconcilePermissionFlags,
@@ -2182,6 +2183,7 @@ async function respawnAgentOnPreset(
   // The conversation a keeping switch resolved, kept through a rollback: the
   // teardown may have captured a newer id than the pane held.
   let resumedSessionId: string | undefined;
+  let freshSessionId: string | undefined;
 
   try {
     // An assistant's hop already read these before its claim (#17917), and
@@ -2430,6 +2432,7 @@ async function respawnAgentOnPreset(
       ? undefined
       : assignFreshSession(commandToRun, effectiveAgentId, baseCommand);
     if (fresh) spawnCommand = fresh.command;
+    freshSessionId = fresh?.sessionId;
     // Where the kept conversation is written, which the switch leaves behind:
     // a folder an earlier switch already carried it from, or the one the run
     // just stopped wrote it to. A newer conversation the run moved on to was
@@ -2703,7 +2706,13 @@ async function respawnAgentOnPreset(
           : { cwd: terminal.cwd }),
         // Nothing runs to watch, and the conversation stays reachable.
         presetSwitchResume: undefined,
-        ...(resumedSessionId ? { agentSessionId: resumedSessionId } : {}),
+        // The id made for the destination may be in use there if only its answer
+        // was lost, so the old launch retries under one of its own (#18552).
+        ...(resumedSessionId
+          ? { agentSessionId: resumedSessionId }
+          : isPtyPanel(t) && freshSessionId !== undefined && t.agentSessionId === freshSessionId
+            ? { agentSessionId: mintAssignedSessionId(t.launchAgentId) }
+            : {}),
         // Only the stamp this switch wrote: a rename since then, even one that
         // happens to spell the same title, now belongs to the user.
         ...(switchedTitle &&

@@ -16,11 +16,14 @@ function makeTerminal(overrides: Partial<PtyPanelData> = {}): PtyPanelData {
 }
 
 describe("reduceAgentDetected", () => {
-  it("answers a pending resume offer when a new agent run starts (#13226)", () => {
+  it.each([
+    ["pending resume offer (#13226)", { agentId: "codex", sessionId: "s1" }],
+    ["start-new in progress (#18552)", { agentId: "codex", refused: true, starting: true }],
+  ] as const)("answers a %s when a new agent run starts", (_label, agentResumeOffer) => {
     const terminal = makeTerminal({
       launchAgentId: "codex",
       agentState: "exited",
-      agentResumeOffer: { agentId: "codex", sessionId: "s1" },
+      agentResumeOffer,
     });
     const result = reduceAgentDetected(terminal, {
       nextDetectedAgentId: "codex",

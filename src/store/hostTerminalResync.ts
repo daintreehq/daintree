@@ -93,6 +93,7 @@ async function resyncWithHost(
       store.updateLastObservedTitle(info.id, info.lastObservedTitle);
     }
     takeHostAgentState(info.id, info, store, terminalInstanceService);
+    if (info.detectedAgentId) settleStartingOffer(info.id, usePanelStore);
   }
 
   adoptAwaitedTerminals(infos, usePanelStore, terminalInstanceService);
@@ -119,6 +120,18 @@ async function resyncWithHost(
   if (!options.isCurrent()) return;
 
   replayWatchedPanels(usePanelStore.getState());
+}
+
+/** The agent a "Start new" was waiting for came up while this view was away (#18552). */
+function settleStartingOffer(id: string, panelStore: PanelStore): void {
+  panelStore.setState((state) => {
+    const panel = state.panelsById[id];
+    if (!panel || !isPtyPanel(panel) || panel.isRestarting) return state;
+    if (!panel.agentResumeOffer?.starting) return state;
+    return {
+      panelsById: { ...state.panelsById, [id]: { ...panel, agentResumeOffer: undefined } },
+    };
+  });
 }
 
 type ResyncTerminalService = Pick<TerminalPaintPlane, "setAgentState" | "fetchAndRestore">;
