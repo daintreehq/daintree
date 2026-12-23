@@ -1076,7 +1076,10 @@ export class HelpSessionService {
     this.terminalBySessionId.set(record.sessionId, terminalId);
     // The same bearer now drives a different PTY: whatever reached the old run
     // must not carry over to this one.
-    if (priorTerminal && priorTerminal !== terminalId) this.emitSessionEnded(record, "relaunched");
+    if (priorTerminal && priorTerminal !== terminalId) {
+      mcpServerService.restartHelpTools(record.token, record.sessionId);
+      this.emitSessionEnded(record, "relaunched");
+    }
     if (record.detachedAt !== undefined) this.emitLaneDetached(record.projectId);
     return true;
   }
@@ -2896,8 +2899,14 @@ export class HelpSessionService {
       if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
       this.noteStandingRunEnded(terminalId, { neverRan: true });
     };
-    const onIncarnationLost = (fact: { terminalId: string }) =>
+    const onIncarnationLost = (fact: { terminalId: string }) => {
       this.noteStandingRunUnsettled(fact.terminalId);
+      // The same launch is about to run again, as a CLI with no tools yet (#18553).
+      for (const [sessionId, bound] of this.terminalBySessionId) {
+        const record = bound === fact.terminalId ? this.sessionsById.get(sessionId) : undefined;
+        if (record && !record.revoked) mcpServerService.restartHelpTools(record.token, sessionId);
+      }
+    };
     pty.on("exit", onExit);
     pty.on("spawn-result", onSpawnResult);
     pty.on("incarnation-lost", onIncarnationLost);
@@ -4050,9 +4059,6 @@ export class HelpSessionService {
       }),
       sessionProject: (sessionId) => this.getSessionLane(sessionId)?.projectId ?? null,
       sessionAgent: (sessionId) => this.getSessionAgent(sessionId),
-    });
-    this.addSessionEndedListener(({ sessionId, reason }) => {
-      if (reason === "relaunched") mcpServerService.restartHelpTools(sessionId);
     });
     this.assistantControlWired = true;
   }

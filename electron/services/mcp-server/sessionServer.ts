@@ -1042,6 +1042,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       closeApproved?: boolean;
       confirmationsSkipped?: boolean;
       relayCallId?: string;
+      /** How long the batch waits for this item's reply, counting already. */
+      replyWaitMs?: number;
       // The global Assistant's batch close (#16750): the run its one question
       // was about, and how it was answered, so the item asks nothing again
       // and closes only that run.
@@ -1163,7 +1165,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // a send, an interrupt, a close or a read, with only what that tool takes.
     const runAssistantTarget = async (
       target: AssistantTarget,
-      caller: AssistantCaller
+      caller: AssistantCaller,
+      replyWaitMs?: number
     ): Promise<unknown> => {
       const control = assistantControl!;
       const record =
@@ -1208,6 +1211,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           handback: record.handback === true,
           signal: extra.signal,
           reauthorize: () => (peer ? null : assistantWriteRefusal(driveProjectId)),
+          // The reply wait is already counting: a prompt typed once it ran out
+          // would be answered with whatever the screen showed before it.
+          ...(replyWaitMs !== undefined ? { toolsWaitMs: replyWaitMs / 2 } : {}),
           ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
             ? {
                 // No notice: it would quote the peer's screen. A peer changes
@@ -3238,6 +3244,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 continue;
               }
             }
+            const replyWaitMs = (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000;
             const wait =
               batchArgs.waitForReply === true && replyWaiter !== undefined
                 ? replyWaiter.wait({
@@ -3246,7 +3253,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                       : { terminalId: item.target, expectsToken: true }),
                     since: Date.now(),
                     replyLines: batchArgs.replyLines ?? NOTIFY_REPLY_LINES_DEFAULT,
-                    timeoutMs: (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000,
+                    timeoutMs: replyWaitMs,
                     signal: extra.signal,
                   })
                 : undefined;
@@ -3264,12 +3271,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               itemResult = await handleCallTool(
                 { method: "tools/call", params: { name: item.tool, arguments: item.args } },
                 extra,
-                noticeHold !== undefined ||
+                wait !== undefined ||
+                  noticeHold !== undefined ||
                   closeApproved !== undefined ||
                   itemsSkipConfirmations ||
                   relayCallId !== undefined ||
                   globalClose !== undefined
                   ? {
+                      ...(wait !== undefined ? { replyWaitMs } : {}),
                       ...(noticeHold !== undefined ? { noticeHold } : {}),
                       ...(closeApproved !== undefined ? { closeApproved: true } : {}),
                       ...(itemsSkipConfirmations ? { confirmationsSkipped: true } : {}),
@@ -4595,7 +4604,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const result =
               globalSteerTerminalId !== undefined
                 ? await runGlobalSteer(globalSteerTerminalId)
-                : await runAssistantTarget(assistantTarget!, assistantCaller!);
+                : await runAssistantTarget(
+                    assistantTarget!,
+                    assistantCaller!,
+                    waitForReply
+                      ? (waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000
+                      : batchItem?.replyWaitMs
+                  );
             assistantEnvelope = { result: { ok: true, result } };
           } catch (err) {
             if (err instanceof AssistantTargetError) {

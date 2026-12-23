@@ -262,7 +262,13 @@ describe("the global assistant's send to its other session (#18280)", () => {
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "local", projectId: GLOBAL_ASSISTANT_ID }),
       expect.objectContaining({ scope: "global-peer", terminalId: "t-peer" }),
-      { command: "The person wants X.", generation: 4, handback: false }
+      {
+        command: "The person wants X.",
+        generation: 4,
+        handback: false,
+        signal: expect.any(AbortSignal),
+        reauthorize: expect.any(Function),
+      }
     );
     expect(source.dispatchAction).not.toHaveBeenCalled();
     expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
@@ -442,6 +448,8 @@ describe("a send held for another global session mid-turn (#18509)", () => {
       command: "x",
       generation: 4,
       handback: false,
+      signal: expect.any(AbortSignal),
+      reauthorize: expect.any(Function),
     });
   });
 

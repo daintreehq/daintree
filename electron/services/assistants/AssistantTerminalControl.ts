@@ -248,7 +248,7 @@ const START_SETTLE_POLL_MS = 250;
 const TOOLS_WAIT_MS = 10_000;
 const TOOLS_POLL_MS = 250;
 const TOOLS_NOT_READY_MESSAGE =
-  "The assistant hasn't connected to its Daintree tools yet, so it would answer without them. Nothing was sent; send again shortly.";
+  "The assistant hasn't connected to its Daintree tools yet, so it would answer without them. Nothing was sent; send again shortly. If it keeps being refused, its connection isn't coming back: restart that assistant.";
 /** What a started assistant's screen can show that no amount of waiting clears. */
 const WAITING_WONT_CLEAR: ReadonlySet<WakeBlockReason> = new Set(["approval", "error"]);
 
@@ -914,7 +914,8 @@ export class AssistantTerminalControl {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const deadline = now() + START_SETTLE_WAIT_MS;
     let onlyTools = false;
-    const expired = () => (onlyTools ? "tools-not-ready" : "timed-out");
+    const expired = () =>
+      onlyTools && this.awaitsTools(sessionId) ? "tools-not-ready" : "timed-out";
     for (;;) {
       const left = deadline - now();
       if (left <= 0) return expired();
@@ -954,8 +955,10 @@ export class AssistantTerminalControl {
       whenBusy?: AssistantWhenBusy;
       /** The call's own cancellation: a send given up on is never typed later. */
       signal?: AbortSignal;
-      /** Asked again after a wait for the assistant's tools; null while the send may go ahead. */
+      /** Asked again right before anything is typed; null while the send may go ahead. */
       reauthorize?: () => { code: string; message: string } | null;
+      /** The longest this send may wait for tools, when its caller has less time than usual. */
+      toolsWaitMs?: number;
     }
   ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
     // A held plain send is typed only at the peer's own settled prompt (#18509),
@@ -967,14 +970,20 @@ export class AssistantTerminalControl {
       );
     }
     this.requireGeneration(caller, target, request.generation);
+    const requireWanted = () => {
+      if (request.signal?.aborted !== true) return;
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.busy,
+        "The call was cancelled before anything was typed. Nothing was sent."
+      );
+    };
     let { record, verdict } = await this.readForSend(target);
+    requireWanted();
     if (verdict.kind === "ready" && this.awaitsTools(target.sessionId)) {
       if (request.whenBusy) {
         return this.hold(caller, target, record, request, request.whenBusy, "tools-not-ready");
       }
-      await this.untilToolsServed(target.sessionId, request.signal);
-      const refusal = request.reauthorize?.() ?? null;
-      if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
+      await this.untilToolsServed(target.sessionId, request);
       ({ record, verdict } = await this.readForSend(target));
     }
     // Only a turn still running is waited out; every other refusal stands.
@@ -997,12 +1006,16 @@ export class AssistantTerminalControl {
     // one it still reaches, since a handover moves which global session that is.
     this.requireGeneration(caller, target, request.generation);
     // A view taking the assistant over in that time cut its connection again.
-    if (this.awaitsTools(target.sessionId) || request.signal?.aborted === true) {
+    if (this.awaitsTools(target.sessionId)) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.toolsNotReady,
         TOOLS_NOT_READY_MESSAGE
       );
     }
+    requireWanted();
+    // Who may change the project can move while the terminal is being read.
+    const refusal = request.reauthorize?.() ?? null;
+    if (refusal) throw new AssistantTargetError(refusal.code, refusal.message);
     const { text, handbackCode } = this.prepareLine(caller, target, request);
     const submissionToken = randomUUID();
     this.deps.submit(
@@ -1033,13 +1046,19 @@ export class AssistantTerminalControl {
     return this.deps.awaitsTools?.(sessionId) === true;
   }
 
-  /** Waits, bounded, until the run has been served its tools; throws when it hasn't been. */
-  private async untilToolsServed(sessionId: string, signal?: AbortSignal): Promise<void> {
+  /**
+   * Waits, bounded, until the run has been served its tools; throws when it
+   * hasn't been. A cancelled call stops waiting, and is refused by its caller.
+   */
+  private async untilToolsServed(
+    sessionId: string,
+    { signal, toolsWaitMs }: { signal?: AbortSignal; toolsWaitMs?: number }
+  ): Promise<void> {
     const now = this.deps.now ?? Date.now;
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    const deadline = now() + TOOLS_WAIT_MS;
-    while (this.awaitsTools(sessionId)) {
-      if (signal?.aborted === true || now() >= deadline) {
+    const deadline = now() + Math.min(TOOLS_WAIT_MS, toolsWaitMs ?? TOOLS_WAIT_MS);
+    while (this.awaitsTools(sessionId) && signal?.aborted !== true) {
+      if (now() >= deadline) {
         throw new AssistantTargetError(
           ASSISTANT_TARGET_REFUSALS.toolsNotReady,
           TOOLS_NOT_READY_MESSAGE

@@ -1233,7 +1233,9 @@ function localViewIsUp(handle: number): boolean {
  */
 function installDetachedAssistantAdoption(): () => void {
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let uninstalled = false;
   const retryLater = (): void => {
+    if (uninstalled) return;
     retry ??= setTimeout(() => {
       retry = undefined;
       loadedHelpSessionService()?.noteViewReady();
@@ -1270,6 +1272,7 @@ function installDetachedAssistantAdoption(): () => void {
         }
         // Asking took time: the view may have closed, moved or stopped driving.
         if (
+          uninstalled ||
           endpoint.isClosed() ||
           endpoint.projectId !== projectId ||
           detachedAdoptionDriver(resolveMcpDriveTarget(projectId), endpointsFor(projectId)) !==
@@ -1339,6 +1342,7 @@ function installDetachedAssistantAdoption(): () => void {
     },
   });
   return () => {
+    uninstalled = true;
     clearTimeout(retry);
     uninstall();
   };

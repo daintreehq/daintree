@@ -1147,8 +1147,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         ready: {
           type: "boolean",
-          description:
-            "At its prompt with its Daintree tools. False: it runs but isn't there yet; don't start another.",
+          description: "At its prompt, tools connected. False: it runs; don't start another.",
         },
         notReadyReason: {
           anyOf: [
@@ -1271,8 +1270,7 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         ready: {
           type: "boolean",
-          description:
-            "At its prompt with its Daintree tools. False: it runs but isn't there yet; don't start another.",
+          description: "At its prompt, tools connected. False: it runs; don't start another.",
         },
         notReadyReason: {
           anyOf: [

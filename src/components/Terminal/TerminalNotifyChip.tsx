@@ -83,6 +83,9 @@ function describeDelivery(delivery: TerminalNotifyDelivery): { text: string; ton
       if (delivery.reason === "interval") {
         return { text: "Held briefly to keep notices spaced out.", tone: "quiet" };
       }
+      if (delivery.reason === "tools-not-ready") {
+        return { text: "Held until this assistant connects to its Daintree tools.", tone: "quiet" };
+      }
       return { text: "Held until this terminal finishes its turn.", tone: "quiet" };
     case "blocked":
       if (delivery.reason === "approval") {

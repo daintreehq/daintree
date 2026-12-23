@@ -3423,21 +3423,45 @@ describe("HelpSessionService", () => {
       expect(events).toEqual([expect.objectContaining({ slot: 0, reason: "probe-failed" })]);
     });
 
-    it("waits for the CLI's own tool listing, asked for once the probes are done, and again in a new PTY (#18553)", async () => {
+    it("waits for the CLI's own tool listing only once the readiness probe is done (#18553)", async () => {
       mockMcpServerService.expectHelpTools.mockClear();
-      mockMcpServerService.restartHelpTools.mockClear();
-      const probed = mockProbeMcpSseServer.mock.calls.length;
+      let answer!: () => void;
+      mockProbeMcpSseServer.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve)) as never
+      );
+      const provisioning = service.provisionSession(provisionInput());
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(mockMcpServerService.expectHelpTools).not.toHaveBeenCalled();
+      answer();
+      const result = await provisioning;
+      expect(mockMcpServerService.expectHelpTools.mock.calls).toEqual([[result!.sessionId]]);
+    });
+
+    it("waits for no tools with Daintree control off (#18553)", async () => {
+      mockMcpServerService.expectHelpTools.mockClear();
+      mockStoreGet.mockReturnValue({ daintreeControl: false });
+      await expect(service.provisionSession(provisionInput())).resolves.not.toBeNull();
+      expect(mockMcpServerService.expectHelpTools).not.toHaveBeenCalled();
+    });
+
+    it("waits again for a CLI started over the same session, in a new PTY or one respawned after a crash (#18553)", async () => {
       const result = await service.provisionSession(provisionInput());
       if (!result) throw new Error("expected result");
-      expect(mockMcpServerService.expectHelpTools.mock.calls).toEqual([[result.sessionId]]);
-      expect(mockProbeMcpSseServer.mock.invocationCallOrder[probed]!).toBeLessThan(
-        mockMcpServerService.expectHelpTools.mock.invocationCallOrder[0]!
-      );
+      const pty = new EventEmitter();
+      service.watchStandingRuns(pty as never);
+      const restarted = mockMcpServerService.restartHelpTools;
+      restarted.mockClear();
 
       service.markTerminalForToken(result.token, "term-1");
-      expect(mockMcpServerService.restartHelpTools).not.toHaveBeenCalled();
+      service.markTerminalForToken(result.token, "term-1");
+      pty.emit("incarnation-lost", { terminalId: "term-elsewhere", launchGeneration: 1 });
+      expect(restarted).not.toHaveBeenCalled();
+
+      pty.emit("incarnation-lost", { terminalId: "term-1", launchGeneration: 1 });
+      expect(restarted.mock.calls).toEqual([[result.token, result.sessionId]]);
       service.markTerminalForToken(result.token, "term-2");
-      expect(mockMcpServerService.restartHelpTools.mock.calls).toEqual([[result.sessionId]]);
+      expect(restarted).toHaveBeenCalledTimes(2);
     });
 
     it("ends the run when the same session is bound to a new PTY, not when it is re-bound to its own", async () => {

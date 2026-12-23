@@ -173,15 +173,16 @@ describe("AssistantTerminalControl (#13496)", () => {
         if (clock < toolsAt) expect(mocks.submit).not.toHaveBeenCalled();
       };
       await expect(send()).resolves.toMatchObject({ terminalId: "t-one" });
-      expect(clock).toBeGreaterThanOrEqual(toolsAt);
+      expect(clock).toBe(toolsAt);
       expect(mocks.submit).toHaveBeenCalledTimes(1);
     });
 
     it("tells the sender the tools aren't ready rather than hold the call open, and sends nothing later", async () => {
       await expect(send()).rejects.toMatchObject({
-        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+        code: "ASSISTANT_TOOLS_NOT_READY",
       });
-      // Inside the time a relayed call or a reply wait leaves the send.
+      // Inside the time a relayed call leaves the send.
+      expect(clock).toBe(10_000);
       expect(clock).toBeLessThan(MCP_DISPATCH_TIMEOUT_MS / 2);
       toolsAt = 0;
       expect(mocks.submit).not.toHaveBeenCalled();
@@ -205,18 +206,70 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
-    it("sends nothing once the call is cancelled, or no longer allowed to change the project", async () => {
+    it("stops waiting once the call is cancelled, and sends nothing", async () => {
+      const abort = new AbortController();
+      onSleep = () => {
+        if (clock >= 1_000) abort.abort();
+      };
+      await expect(send({ signal: abort.signal })).rejects.toBeInstanceOf(AssistantTargetError);
+      expect(clock).toBeLessThan(2_000);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    /** Runs `during` inside the nth read of the terminal. */
+    const duringRead = (nth: number, during: () => void) => {
+      const read = deps.getTerminal;
+      let reads = 0;
+      deps.getTerminal = async (terminalId) => {
+        const record = await read(terminalId);
+        if (++reads === nth) during();
+        return record;
+      };
+      control = new AssistantTerminalControl(deps);
+    };
+
+    it("sends nothing when the call is cancelled as the terminal is read the last time", async () => {
       toolsAt = 1_000;
       const abort = new AbortController();
-      onSleep = () => abort.abort();
+      duringRead(2, () => abort.abort());
       await expect(send({ signal: abort.signal })).rejects.toBeInstanceOf(AssistantTargetError);
-
-      clock = 0;
-      onSleep = () => {};
-      await expect(
-        send({ reauthorize: () => ({ code: "DRIVEN_ELSEWHERE", message: "no" }) })
-      ).rejects.toMatchObject({ code: "DRIVEN_ELSEWHERE" });
+      expect(clock).toBeGreaterThanOrEqual(toolsAt);
       expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when another machine takes the project as the terminal is read", async () => {
+      toolsAt = 1_000;
+      let refusal: { code: string; message: string } | null = null;
+      duringRead(2, () => {
+        refusal = { code: "DRIVEN_ELSEWHERE", message: "no" };
+      });
+      await expect(send({ reauthorize: () => refusal })).rejects.toMatchObject({
+        code: "DRIVEN_ELSEWHERE",
+      });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("waits no longer than its caller has", async () => {
+      toolsAt = 3_000;
+      await expect(send({ toolsWaitMs: 500 })).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+      });
+      expect(clock).toBeLessThan(1_000);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("queues nothing for a call cancelled while the terminal was read", async () => {
+      const hold = vi.fn();
+      deps.queue = () => ({ hold });
+      const abort = new AbortController();
+      duringRead(1, () => abort.abort());
+      await expect(
+        send({
+          signal: abort.signal,
+          whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null },
+        })
+      ).rejects.toBeInstanceOf(AssistantTargetError);
+      expect(hold).not.toHaveBeenCalled();
     });
 
     it("refuses when a view takes it over, cutting its connection, as the terminal is read", async () => {
@@ -244,6 +297,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         send({ whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null } })
       ).resolves.toMatchObject({ queued: true, queuedSendToken: "held-1" });
       expect(clock).toBe(0);
+      expect(mocks.submit).not.toHaveBeenCalled();
       expect(hold.mock.calls[0]![0].waitingOn).toBe("tools-not-ready");
     });
 
@@ -2444,6 +2498,46 @@ describe("liveAssistantTerminalControl (#15521)", () => {
       undefined,
       LOCAL_OWNER
     );
+  });
+
+  it("asks the live server whether a run still waits for its tools (#18553)", async () => {
+    const asked: string[] = [];
+    const pty = {
+      getTerminalAsync: async () => atPrompt(),
+      getLiveGeneration: () => 3,
+      submit: vi.fn(),
+    };
+    const control = liveAssistantTerminalControl({
+      awaitsTools: (sessionId) => {
+        asked.push(sessionId);
+        return true;
+      },
+      help: {
+        listRunningLanes: () => [{ projectId: PROJECT, slot: 1, agentId: "codex", attached: true }],
+        getRunningLaneSession: () => ({
+          sessionId: "session-1",
+          terminalId: "t-one",
+          projectViewWebContentsId: 7,
+        }),
+        revokeSession: async () => {},
+        listKeptLanes: () => [],
+        claimLaneResume: async () => ({ status: "none" }),
+        forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
+      },
+      pty: () => pty as never,
+      extractReply: () => ({ reply: null, reachedHandback: false }),
+      projectName: () => null,
+    });
+    await expect(
+      control.submit(LOCAL, control.require(LOCAL, "t-one"), {
+        command: "Hello",
+        generation: 3,
+        handback: false,
+        toolsWaitMs: 0,
+      })
+    ).rejects.toMatchObject({ code: "ASSISTANT_TOOLS_NOT_READY" });
+    expect(new Set(asked)).toEqual(new Set(["session-1"]));
+    expect(pty.submit).not.toHaveBeenCalled();
   });
 
   it("files its keys and its double Escape under the caller (#16094)", async () => {

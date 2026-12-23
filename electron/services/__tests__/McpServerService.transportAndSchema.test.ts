@@ -963,7 +963,7 @@ describe("McpServerService", () => {
     await sse.listTools();
     expect(service.helpAwaitsTools("help-sse")).toBe(true);
     answers = true;
-    await sse.listTools();
+    expect((await sse.listTools()).tools.map((tool) => tool.name)).toContain("terminal.list");
     expect(service.helpAwaitsTools("help-sse")).toBe(false);
     expect(service.helpAwaitsTools("help-http")).toBe(true);
     await http.listTools();
@@ -980,14 +980,40 @@ describe("McpServerService", () => {
     expect(service.helpAwaitsTools("help-sse")).toBe(false);
 
     // The same bearer in another terminal is another CLI.
-    service.restartHelpTools("help-http");
+    const old = await overHttp();
+    service.restartHelpTools("tok-http", "help-http");
     expect(service.helpAwaitsTools("help-http")).toBe(true);
+    // The one before it is cut off, so nothing it asks for counts for this one.
+    await expect(old.listTools()).rejects.toThrow();
+    expect(service.helpAwaitsTools("help-http")).toBe(true);
+    // Its pane is held on the same answer.
+    service.setSessionIdResolver((terminalId) => (terminalId === "t-http" ? "help-http" : null));
+    const { awaitsTools } = (
+      service as unknown as {
+        terminalNotify: { deps: { awaitsTools: (terminalId: string) => boolean } };
+      }
+    ).terminalNotify.deps;
+    expect(awaitsTools("t-http")).toBe(true);
+    expect(awaitsTools("t-worker")).toBe(false);
     // One that never waited isn't made to by starting again.
-    service.restartHelpTools("help-off");
+    service.restartHelpTools("tok-off", "help-off");
     expect(service.helpAwaitsTools("help-off")).toBe(false);
 
     service.disconnectHelpBearer("tok-http", "help-http");
     expect(service.helpAwaitsTools("help-http")).toBe(false);
+  });
+
+  it("says a view lists its actions only once it answers with some (#18553)", async () => {
+    let manifest: () => ActionManifestEntry[] = () => [];
+    const { window, webContents } = createMockWindow({ getManifest: () => manifest() });
+    await service.start(window);
+    expect(await service.viewListsActions(webContents.id)).toBe(false);
+    // Gone, its request is refused rather than answered.
+    expect(await service.viewListsActions(987_654)).toBe(false);
+    manifest = () => [
+      createManifestEntry({ id: "terminal.list", title: "List", description: "List" }),
+    ];
+    expect(await service.viewListsActions(webContents.id)).toBe(true);
   });
 
   it("asks a viewless assistant's close question in the window that took it over (#18176)", async () => {

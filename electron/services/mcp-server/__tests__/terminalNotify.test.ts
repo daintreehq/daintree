@@ -785,6 +785,23 @@ describe("TerminalNotifyService", () => {
       expect(h.client.submitted[0].text).toContain("Fact: the Pig War of 1859.");
     });
 
+    it("holds a fired notice for an Assistant without its tools, saying so, and types it soon after they come (#18553)", async () => {
+      let connecting = true;
+      const h = setup({ awaitsTools: (terminalId) => connecting && terminalId === OWN });
+      await h.service.whenIdle(PANE, { terminalId: "t-a" });
+      h.settle("t-a");
+      await vi.advanceTimersByTimeAsync(NOTIFY_TARGET_SETTLE_MS + NOTIFY_COALESCE_MS + 1_000);
+      expect(h.client.submitted).toEqual([]);
+      expect(h.published.at(-1)?.state.delivery).toMatchObject({
+        status: "held",
+        reason: "tools-not-ready",
+      });
+
+      connecting = false;
+      await vi.advanceTimersByTimeAsync(NOTIFY_TOOLS_RECHECK_MS + 100);
+      expect(h.client.submitted).toHaveLength(1);
+    });
+
     it("keeps its first quote when the target starts another turn before delivery", async () => {
       const h = setup();
       h.client.screens.set("t-a", "Answer to A.");

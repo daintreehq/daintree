@@ -215,9 +215,7 @@ export const AssistantStartResultSchema = z.object({
   assistant: AssistantEntrySchema,
   ready: z
     .boolean()
-    .describe(
-      "At its prompt with its Daintree tools. False: it runs but isn't there yet; don't start another."
-    ),
+    .describe("At its prompt, tools connected. False: it runs; don't start another."),
   notReadyReason: z.enum(ASSISTANT_NOT_READY_REASONS).nullable(),
 });
 export type AssistantStartResult = z.infer<typeof AssistantStartResultSchema>;

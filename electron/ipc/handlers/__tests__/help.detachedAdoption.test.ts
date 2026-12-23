@@ -205,13 +205,41 @@ describe("a window here taking over its project's assistant left with no view (#
       expect(lanes.adopt).not.toHaveBeenCalled();
 
       listsActions.mockResolvedValue(true);
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(lanes.adopt).toHaveBeenCalled();
+      lanes.adopt.mockImplementation(async () => {
+        lanes.detached.clear();
+        return adoptedLane("s-1");
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(listsActions).toHaveBeenLastCalledWith(42);
+      expect(lanes.adopt).toHaveBeenCalledTimes(1);
       expect(lanes.adopt.mock.calls[0]!.slice(0, 3)).toEqual(["proj", 0, 42]);
     } finally {
       vi.useRealTimers();
     }
   });
+
+  it.each([true, false])(
+    "does nothing more once unregistered while the view was being asked, answering %s (#18553)",
+    async (answer) => {
+      vi.useFakeTimers();
+      try {
+        let reply!: (lists: boolean) => void;
+        listsActions.mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+        getEndpointRegistry().add(localView(42, "proj").endpoint);
+        const unregister = registerHelpHandlers();
+        laneDetached("proj", [0]);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.waitFor(() => expect(listsActions).toHaveBeenCalled());
+        unregister();
+        reply(answer);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(lanes.adopt).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it("doesn't hand it to a view that closed while it was being asked (#18553)", async () => {
     const view = localView(42, "proj");

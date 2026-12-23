@@ -69,6 +69,16 @@ describe("TerminalNotifyChip", () => {
     expect(screen.queryByTestId("terminal-notify-chip")).toBeNull();
   });
 
+  it("says a held notice waits for the assistant's tools, not for its turn (#18553)", async () => {
+    getPaneNotifyState.mockResolvedValue(
+      paneState({ delivery: { status: "held", reason: "tools-not-ready" } })
+    );
+    render(<TerminalNotifyChip terminalId="t1" />);
+    expect(
+      await screen.findByText("Held until this assistant connects to its Daintree tools.")
+    ).toBeTruthy();
+  });
+
   it("appears once main reports pending notices, and disappears when they end", async () => {
     getPaneNotifyState.mockResolvedValue(paneState());
     render(<TerminalNotifyChip terminalId="t1" />);

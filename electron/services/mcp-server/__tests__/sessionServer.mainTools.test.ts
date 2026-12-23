@@ -1343,6 +1343,8 @@ describe("one assistant addressing another (#13496)", () => {
       command: "Run the suite",
       generation: 4,
       handback: true,
+      signal: expect.any(AbortSignal),
+      reauthorize: expect.any(Function),
     });
     expect(deps.dispatchAction).not.toHaveBeenCalled();
   });
@@ -1746,6 +1748,8 @@ describe("one assistant addressing another (#13496)", () => {
         command: "Raise",
         generation: 2,
         handback: true,
+        signal: expect.any(AbortSignal),
+        reauthorize: expect.any(Function),
       });
       expect(deps.dispatchAction).not.toHaveBeenCalled();
     });
@@ -1882,8 +1886,11 @@ describe("one assistant addressing another (#13496)", () => {
             { terminalId: ASSISTANT_TERMINAL, command: "y", generation: 4 },
           ],
           waitForReply: true,
+          waitSeconds: 4,
         },
       });
+      // Its reply wait is already counting, so it may spend only half on tools (#18553).
+      expect(control.submit.mock.calls[0]![2]).toMatchObject({ toolsWaitMs: 2_000 });
       const waited = wait.mock.calls.map(([options]) => options.terminalId);
       expect(waited).toEqual([ASSISTANT_TERMINAL]);
       const results = (result.structuredContent as { results: Array<Record<string, unknown>> })

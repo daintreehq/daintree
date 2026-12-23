@@ -1857,8 +1857,14 @@ export class McpServerService {
     this.sessionStore.helpToolReadiness.expect(helpSessionId);
   }
 
-  /** The same bearer now drives another terminal, whose CLI has listed nothing yet. */
-  restartHelpTools(helpSessionId: string): void {
+  /**
+   * The same bearer is about to drive a new CLI, in another terminal or in one
+   * respawned after its host crashed, which has listed nothing yet. The old
+   * CLI's transports go first, so a listing it still has out can't count for
+   * the new one.
+   */
+  restartHelpTools(rawToken: string, helpSessionId: string): void {
+    this.closeHelpTransports(rawToken);
     this.sessionStore.helpToolReadiness.restart(helpSessionId);
   }
 
