@@ -76,6 +76,50 @@ describe("ProjectStateManager clone isolation", () => {
     expect(second!.focusPanelState!.sidebarWidth).toBe(300);
   });
 
+  it("remembers a panel saved out since launch, until released", async () => {
+    await manager.saveProjectState(projectId, makeState());
+    const reopened = new ProjectStateManager(tempDir);
+    const seen = reopened.getSavedPanelIdsSeen()!;
+    expect([...seen]).toEqual([]);
+
+    await reopened.getProjectState(projectId);
+    const [first] = makeState().terminals;
+    await reopened.saveProjectState(
+      projectId,
+      makeState({ terminals: [{ ...first!, id: "preview", kind: "dev-preview" }] })
+    );
+
+    // The set handed out earlier keeps up, as a sweep holding it needs.
+    expect([...seen].sort()).toEqual(["preview", "t1", "t2"]);
+
+    reopened.releaseSavedPanelIdsSeen();
+    await reopened.saveProjectState(projectId, makeState());
+    // Not an empty set, which would read as "no panel is saved".
+    expect(reopened.getSavedPanelIdsSeen()).toBeNull();
+  });
+
+  it("reports unlisted panels while a state file moved aside on an earlier launch is kept", async () => {
+    await manager.saveProjectState(projectId, makeState());
+    expect(await manager.mayHaveUnlistedPanels(projectId)).toBe(false);
+    expect(await manager.mayHaveUnlistedPanels(generateProjectId("/never/saved"))).toBe(false);
+
+    for (const [root, suffix] of [
+      ["/corrupt", "corrupted.1766000000000"],
+      ["/newer", "future-v99"],
+    ] as const) {
+      const id = generateProjectId(root);
+      await fs.mkdir(path.join(tempDir, id), { recursive: true });
+      await fs.writeFile(`${stateFilePath(tempDir, id)}.${suffix}`, "{}");
+      expect(await manager.mayHaveUnlistedPanels(id)).toBe(true);
+    }
+  });
+
+  it("reports unlisted panels for a state file it can't list the panels of", async () => {
+    await fs.writeFile(stateFilePath(tempDir, projectId)!, JSON.stringify({ terminals: {} }));
+    await manager.getProjectState(projectId);
+    expect(await manager.mayHaveUnlistedPanels(projectId)).toBe(true);
+  });
+
   it("save-path isolation — mutating state after save does not corrupt the cache", async () => {
     const state = makeState();
     await manager.saveProjectState(projectId, state);

@@ -38,6 +38,7 @@ import {
   _resetSessionCacheCleanerForTesting,
   clearAllSessionCaches,
   clearHostPartitions,
+  clearOrphanedDevPreviewPartitions,
   clearRetiredPortalPartitions,
   isHostPartitionDirName,
   isRetiredPortalPartitionDirName,
@@ -682,5 +683,143 @@ describe("clearRetiredPortalPartitions", () => {
     expect(live.clearData).toHaveBeenCalledTimes(1);
     expect(live.clearData).toHaveBeenCalledWith();
     expect(fs.existsSync(dir)).toBe(true);
+  });
+});
+
+describe("clearOrphanedDevPreviewPartitions", () => {
+  const PROJECT = "a".repeat(64);
+  const SCRATCH = "0b9d3a52-6a3e-4f0e-9d0b-6f1f0c2f7a11";
+  const LEFTOVER = ".daintree-clearing-0123456789ab";
+  const previewOf = (panelId: string, worktreeId = "main", projectId = PROJECT) =>
+    dirName(buildDevPreviewPartition(projectId, worktreeId, panelId));
+  const names = () => fs.readdirSync(partitionsRoot).sort();
+  const sweep = (panelIds: string[] = [], projectIds: string[] = []) =>
+    clearOrphanedDevPreviewPartitions({ panelIds: () => panelIds, projectIds });
+  const openSession = (dir: string) => {
+    const live = { storagePath: dir, clearData: vi.fn(() => Promise.resolve()) };
+    trackSession(live as unknown as Electron.Session);
+    return live;
+  };
+
+  it("removes the storage of panels that are gone and keeps every saved panel's", async () => {
+    seedPartition(previewOf("panel-gone"));
+    // A worktree named after a kept panel doesn't make the panel its own.
+    seedPartition(previewOf("panel-gone-too", "/repo/panel-2"));
+    const kept = [
+      previewOf("Panel #1"),
+      // The panel's worktree has moved since this was made.
+      previewOf("Panel #1", "/old/place"),
+      previewOf("panel-2", "main", SCRATCH),
+    ];
+    for (const name of kept) seedPartition(name);
+
+    expect(await sweep(["Panel #1", "panel-2"])).toEqual({ cleared: 2, failed: 0 });
+    expect(names()).toEqual([...kept].sort());
+    for (const name of kept) expectPreserved(partitionDir(name));
+  });
+
+  it("keeps everything of a workspace whose panels can't all be listed, and only that", async () => {
+    const damaged = "b".repeat(64);
+    seedPartition(previewOf("panel-gone"));
+    const kept = seedPartition(previewOf("panel-unlisted", "main", damaged));
+
+    expect(await sweep([], [damaged])).toEqual({ cleared: 1, failed: 0 });
+    expect(names()).toEqual([path.basename(kept)]);
+    expectPreserved(kept);
+  });
+
+  it("leaves everything that isn't a local dev-preview partition", async () => {
+    const others = [
+      "daintree",
+      "browser",
+      "dev-preview",
+      dirName(buildBrowserPartition(PROJECT)),
+      browserOf("studio", "proj-1"),
+      devPreviewOf("studio", "proj-1"),
+      devPreviewOf(`h${"-".repeat(30)}`, "proj-1"),
+      dirName(buildDevPreviewPartition(undefined, "main", "panel-1")),
+    ];
+    for (const name of others) seedPartition(name);
+    seedPartition(previewOf("panel-gone"));
+
+    expect(await sweep()).toEqual({ cleared: 1, failed: 0 });
+    expect(names()).toEqual([...others].sort());
+  });
+
+  it("leaves an open session alone, even for a panel no layout has saved yet", async () => {
+    const dir = seedPartition(previewOf("panel-new"));
+    seedPartition(previewOf("panel-gone"));
+    const live = openSession(dir);
+
+    expect(await sweep()).toEqual({ cleared: 1, failed: 0 });
+    expect(live.clearData).not.toHaveBeenCalled();
+    expect(names()).toEqual([path.basename(dir)]);
+    expectPreserved(dir);
+  });
+
+  it.each(["saved", "opened"])(
+    "keeps a panel %s while an earlier directory is being removed",
+    async (how) => {
+      // Listing order isn't fixed, so whichever goes first saves the other's panel.
+      const dirs = new Map(["panel-a", "panel-b"].map((id) => [id, seedPartition(previewOf(id))]));
+      const kept: string[] = [];
+      let survivor = "";
+      const realRm = fs.promises.rm;
+      vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+        // Detached before the wait, so no session can open on it meanwhile.
+        const left = [...dirs].filter(([, dir]) => fs.existsSync(dir));
+        expect(left).toHaveLength(1);
+        const [id, dir] = left[0]!;
+        survivor = path.basename(dir);
+        if (how === "saved") kept.push(id);
+        else openSession(dir);
+        await realRm(target, options);
+      });
+
+      expect(await sweep(kept)).toEqual({ cleared: 1, failed: 0 });
+      expect(names()).toEqual([survivor]);
+    }
+  );
+
+  it("removes a directory whose name leaves no room for a longer one", async () => {
+    const worktree = "w".repeat(255 - previewOf("panel-gone", "").length + "default".length);
+    const name = previewOf("panel-gone", worktree);
+    expect(name).toHaveLength(255);
+    seedPartition(name);
+
+    expect(await sweep()).toEqual({ cleared: 1, failed: 0 });
+    expect(names()).toEqual([]);
+  });
+
+  it("finishes on the next launch what it detached but couldn't remove", async () => {
+    seedPartition(previewOf("panel-gone"));
+    vi.spyOn(fs.promises, "rm").mockRejectedValueOnce(
+      Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" })
+    );
+    expect(await sweep()).toEqual({ cleared: 0, failed: 1 });
+    expect(names()).toHaveLength(1);
+
+    expect(await sweep()).toEqual({ cleared: 1, failed: 0 });
+    expect(names()).toEqual([]);
+  });
+
+  it("finishes detached leftovers, a kept panel's and a remote host's included", async () => {
+    seedPartition(`${previewOf("panel-1")}${LEFTOVER}`);
+    seedPartition(`${devPreviewOf("studio", "proj-1")}${LEFTOVER}`);
+    const browserLeftover = `${browserOf("studio", "proj-1")}${LEFTOVER}`;
+    seedPartition(browserLeftover);
+
+    expect(await sweep(["panel-1"], [PROJECT])).toEqual({ cleared: 2, failed: 0 });
+    expect(names()).toEqual([browserLeftover]);
+  });
+
+  it("never follows a symlinked partition to its target", async () => {
+    const target = seedPartition("daintree");
+    const link = partitionDir(previewOf("panel-gone"));
+    fs.symlinkSync(target, link, "dir");
+
+    expect(await sweep()).toEqual({ cleared: 0, failed: 1 });
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expectPreserved(target);
   });
 });

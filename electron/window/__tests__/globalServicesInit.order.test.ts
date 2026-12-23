@@ -291,7 +291,31 @@ vi.mock("../../services/GpuCrashMonitorService.js", () => ({
 }));
 
 vi.mock("../../services/CrashRecoveryService.js", () => ({
-  getCrashRecoveryService: () => ({ startBackupTimer: vi.fn(), stopBackupTimer: vi.fn() }),
+  getCrashRecoveryService: () => ({
+    startBackupTimer: vi.fn(),
+    stopBackupTimer: vi.fn(),
+    getPendingCrash: recoveryMock.getPendingCrash,
+  }),
+}));
+
+const recoveryMock = vi.hoisted(() => ({
+  getPendingCrash: vi.fn<() => object | null>(() => null),
+  isSafeMode: vi.fn(() => false),
+}));
+vi.mock("../../services/CrashLoopGuardService.js", () => ({
+  getCrashLoopGuard: () => ({ isSafeMode: recoveryMock.isSafeMode }),
+}));
+
+const clearOrphanedDevPreviewPartitionsMock = vi.hoisted(() =>
+  vi.fn<
+    (kept: {
+      panelIds: () => Iterable<string>;
+      projectIds: readonly string[];
+    }) => Promise<{ cleared: number; failed: number }>
+  >(async () => ({ cleared: 0, failed: 0 }))
+);
+vi.mock("../../services/sessionCacheCleaner.js", () => ({
+  clearOrphanedDevPreviewPartitions: clearOrphanedDevPreviewPartitionsMock,
 }));
 
 vi.mock("../../services/ProcessMemoryMonitor.js", () => ({
@@ -361,6 +385,9 @@ const projectStoreMock = vi.hoisted(() => ({
     async () => null
   ),
   wasStateUnreadableThisSession: vi.fn<(id: string) => boolean>(() => false),
+  getSavedPanelIdsSeen: vi.fn<() => ReadonlySet<string> | null>(() => new Set()),
+  releaseSavedPanelIdsSeen: vi.fn(),
+  mayHaveUnlistedPanels: vi.fn<(id: string) => Promise<boolean>>(async () => false),
   reconcileResumableAgentCount: vi.fn<
     (id: string, previous: number | null, count: number | null) => unknown
   >(() => null),
@@ -381,10 +408,11 @@ vi.mock("../../services/ScratchStore.js", () => ({
   scratchStore: scratchStoreMock,
 }));
 
-vi.mock("../../setup/environment.js", () => ({
+const environmentMock = vi.hoisted(() => ({
   exposeGc: vi.fn(),
   isSmokeTest: false,
 }));
+vi.mock("../../setup/environment.js", () => environmentMock);
 
 vi.mock("../../services/HelpSessionService.js", () => ({
   helpSessionService: {
@@ -548,6 +576,19 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     scratchStoreMock.reconcileResumableAgentCount.mockReset();
     scratchStoreMock.reconcileResumableAgentCount.mockReturnValue(null);
     broadcastToRendererMock.mockReset();
+    projectStoreMock.getSavedPanelIdsSeen.mockReset();
+    projectStoreMock.getSavedPanelIdsSeen.mockReturnValue(new Set());
+    projectStoreMock.releaseSavedPanelIdsSeen.mockReset();
+    projectStoreMock.mayHaveUnlistedPanels.mockReset();
+    projectStoreMock.mayHaveUnlistedPanels.mockResolvedValue(false);
+    clearOrphanedDevPreviewPartitionsMock.mockReset();
+    clearOrphanedDevPreviewPartitionsMock.mockResolvedValue({
+      cleared: 0,
+      failed: 0,
+    });
+    recoveryMock.getPendingCrash.mockReturnValue(null);
+    recoveryMock.isSafeMode.mockReturnValue(false);
+    environmentMock.isSmokeTest = false;
   }
 
   beforeEach(resetSweepMocks);
@@ -623,6 +664,135 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
 
     expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
     expect(evictSessionFilesMock.mock.calls[0][0].knownIds).toBeUndefined();
+  });
+
+  describe("orphaned Dev Preview partitions (#18556)", () => {
+    const savedPanel = { terminals: [{ id: "saved-panel" }] };
+    const releasedRecord = () => projectStoreMock.releaseSavedPanelIdsSeen;
+
+    beforeEach(() => {
+      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
+      projectStoreMock.getProjectState.mockResolvedValue(savedPanel);
+    });
+
+    it("keeps saved, legacy global and since-trashed panels", async () => {
+      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
+      projectStoreMock.getProjectState.mockImplementation(async (id: string) => ({
+        terminals: [{ id: `${id}-panel` }],
+      }));
+      // Restored and then trashed before the sweep read the layout: undo still
+      // brings it back.
+      const seen = new Set(["trashed-panel"]);
+      projectStoreMock.getSavedPanelIdsSeen.mockReturnValue(seen);
+      const storeGet = vi.mocked(store.get);
+      const realGet = storeGet.getMockImplementation()!;
+      storeGet.mockImplementation(((key: string) =>
+        key === "appState"
+          ? { terminals: [{ id: "legacy-panel" }] }
+          : (realGet as (k: string) => unknown)(key)) as never);
+      let kept: string[] = [];
+      clearOrphanedDevPreviewPartitionsMock.mockImplementation(async ({ panelIds }) => {
+        seen.add("saved-meanwhile");
+        kept = [...panelIds()];
+        return { cleared: 0, failed: 0 };
+      });
+
+      try {
+        await __test__.evictStaleSessionFiles();
+      } finally {
+        storeGet.mockImplementation(realGet);
+      }
+
+      expect(kept.sort()).toEqual([
+        "legacy-panel",
+        "proj-a-panel",
+        "saved-meanwhile",
+        "scratch-a-panel",
+        "trashed-panel",
+      ]);
+    });
+
+    it("sweeps when no workspace has a panel left", async () => {
+      projectStoreMock.getAllProjects.mockReturnValue([]);
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds back only the workspace whose panels can't be listed", async () => {
+      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-damaged" }]);
+      projectStoreMock.wasStateUnreadableThisSession.mockImplementation(
+        (id: string) => id === "proj-damaged"
+      );
+      projectStoreMock.mayHaveUnlistedPanels.mockImplementation(
+        async (id: string) => id === "proj-damaged"
+      );
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(clearOrphanedDevPreviewPartitionsMock.mock.calls[0]![0].projectIds).toEqual([
+        "proj-damaged",
+      ]);
+    });
+
+    it("keeps the record of seen panels until the sweep has finished", async () => {
+      let finish!: () => void;
+      clearOrphanedDevPreviewPartitionsMock.mockReturnValue(
+        new Promise((resolve) => (finish = () => resolve({ cleared: 1, failed: 0 })))
+      );
+
+      const run = __test__.evictStaleSessionFiles();
+      await vi.waitFor(() => expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalled());
+      expect(releasedRecord()).not.toHaveBeenCalled();
+      finish();
+      await run;
+
+      expect(releasedRecord()).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, () => void]>([
+      ["a crash awaits recovery", () => recoveryMock.getPendingCrash.mockReturnValue({})],
+      ["in safe mode", () => recoveryMock.isSafeMode.mockReturnValue(true)],
+      ["in a smoke run", () => void (environmentMock.isSmokeTest = true)],
+      [
+        "the record of seen panels is already released",
+        () => projectStoreMock.getSavedPanelIdsSeen.mockReturnValue(null),
+      ],
+      [
+        "a workspace's state can't be read at all",
+        () => projectStoreMock.getProjectState.mockRejectedValue(new Error("kept changing")),
+      ],
+    ])("removes nothing when %s", async (_when, arrange) => {
+      arrange();
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(clearOrphanedDevPreviewPartitionsMock).not.toHaveBeenCalled();
+      expect(releasedRecord()).toHaveBeenCalledTimes(1);
+    });
+
+    it("removes nothing when a crash is recovered while the sweep runs", async () => {
+      // The restored panels were written after this sweep listed the saved ones.
+      recoveryMock.getPendingCrash.mockReturnValue({});
+      evictSessionFilesMock.mockImplementation(async () => {
+        recoveryMock.getPendingCrash.mockReturnValue(null);
+        return { deleted: 0, bytesFreed: 0 };
+      });
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
+      expect(clearOrphanedDevPreviewPartitionsMock).not.toHaveBeenCalled();
+    });
+
+    it("still sweeps when scrollback eviction fails", async () => {
+      evictSessionFilesMock.mockRejectedValue(new Error("EIO"));
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   /**

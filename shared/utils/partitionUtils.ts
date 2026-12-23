@@ -56,9 +56,12 @@ function partitionPart(value: string): string {
   return escaped.length <= MAX_ESCAPED_PART ? escaped : `-${shortHash(value)}`;
 }
 
+/** The start every remote host's partition key shares; no local id begins with it. */
+const REMOTE_PARTITION_KEY_START = "remote__";
+
 /** The start every partition key for `hostId`'s projects shares. */
 export function remotePartitionKeyPrefix(hostId: string): string {
-  return `remote__${partitionPart(hostId)}__`;
+  return `${REMOTE_PARTITION_KEY_START}${partitionPart(hostId)}__`;
 }
 
 /**
@@ -90,6 +93,36 @@ export function buildDevPreviewPartition(
   const worktreeToken = sanitizePartitionToken(worktreeId ?? "main");
   const panelToken = sanitizePartitionToken(panelId);
   return `persist:dev-preview-${projectToken}-${worktreeToken}-${panelToken}`;
+}
+
+/**
+ * True when `dirName` is the directory of a dev-preview partition whose panel
+ * this machine's own saved layouts can account for. A remote host's panels are
+ * saved on that host, and a `default` project part names no workspace, so
+ * neither can be called orphaned from here.
+ */
+export function isLocalDevPreviewPartitionDirName(dirName: string): boolean {
+  const prefix = "dev-preview-";
+  if (!dirName.startsWith(prefix)) return false;
+  const key = dirName.slice(prefix.length);
+  return (
+    !key.startsWith(REMOTE_PARTITION_KEY_START) &&
+    !key.startsWith(`${sanitizePartitionToken(undefined)}-`)
+  );
+}
+
+/** The start of every partition directory name a project's dev-preview panels use. */
+export function devPreviewPartitionDirPrefix(projectId: string): string {
+  return `dev-preview-${sanitizePartitionToken(projectId)}-`;
+}
+
+/**
+ * The end of every partition directory name the dev-preview panel `panelId`
+ * uses, whichever project or worktree it was made under: a panel keeps its id
+ * when its worktree moves, so the panel part alone says who owns the storage.
+ */
+export function devPreviewPartitionDirSuffix(panelId: string): string {
+  return `-${sanitizePartitionToken(panelId)}`;
 }
 
 /**

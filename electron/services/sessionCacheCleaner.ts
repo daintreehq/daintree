@@ -4,7 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { app, session } from "electron";
 import { classifyPartition } from "../utils/webviewCsp.js";
-import { remotePartitionKeyPrefix } from "../../shared/utils/partitionUtils.js";
+import {
+  devPreviewPartitionDirPrefix,
+  devPreviewPartitionDirSuffix,
+  isLocalDevPreviewPartitionDirName,
+  remotePartitionKeyPrefix,
+} from "../../shared/utils/partitionUtils.js";
 
 /** Chromium's HTTP disk cache and V8 code cache, relative to a session's storage dir. */
 const CACHE_DIR_NAMES = ["Cache", "Code Cache"] as const;
@@ -257,8 +262,59 @@ export function clearRetiredPortalPartitions(): Promise<ClearSessionCachesResult
   return wipePartitionDirs(isRetiredPortalPartitionDirName);
 }
 
+/** What {@link clearOrphanedDevPreviewPartitions} must not touch. */
+export interface KeptDevPreviewPanels {
+  /** Read again right before each removal, so a panel saved mid-sweep counts. */
+  panelIds: () => Iterable<string>;
+  /** Workspaces whose saved panels can't all be listed: everything they have stays. */
+  projectIds: readonly string[];
+}
+
+/** The name an orphaned dev-preview directory is detached to, before its marker. */
+const DETACHED_DEV_PREVIEW_BASE = "dev-preview";
+
+/**
+ * Remove the dev-preview partitions whose panel is gone (#18556), as whole
+ * directories. An open session belongs to a panel in use, saved yet or not,
+ * and is left alone: Electron can't close it, so its directory goes on a later
+ * launch if the panel does. A directory an earlier wipe detached is nobody's,
+ * whichever panel or host it was.
+ */
+export function clearOrphanedDevPreviewPartitions(
+  kept: KeptDevPreviewPanels
+): Promise<ClearSessionCachesResult> {
+  const keptPrefixes = kept.projectIds.map(devPreviewPartitionDirPrefix);
+  const suffixes = new Map<string, string>();
+  const belongsToKeptPanel = (name: string): boolean => {
+    for (const panelId of kept.panelIds()) {
+      let suffix = suffixes.get(panelId);
+      if (suffix === undefined) {
+        suffix = devPreviewPartitionDirSuffix(panelId);
+        suffixes.set(panelId, suffix);
+      }
+      if (name.endsWith(suffix)) return true;
+    }
+    return false;
+  };
+  return wipePartitionDirs(
+    (name) => {
+      if (DETACHED_PARTITION_SUFFIX.test(name)) return /^dev-preview[-.]/.test(name);
+      if (!isLocalDevPreviewPartitionDirName(name)) return false;
+      if (keptPrefixes.some((prefix) => name.startsWith(prefix))) return false;
+      return !belongsToKeptPanel(name);
+    },
+    // The worktree part is a whole path, so a name can be too near the
+    // filesystem's limit to take the marker as well.
+    { openSessions: "skip", detachedBase: DETACHED_DEV_PREVIEW_BASE }
+  );
+}
+
 async function wipePartitionDirs(
-  matches: (dirName: string) => boolean
+  matches: (dirName: string) => boolean,
+  {
+    openSessions = "clear",
+    detachedBase,
+  }: { openSessions?: "clear" | "skip"; detachedBase?: string } = {}
 ): Promise<ClearSessionCachesResult> {
   const result: ClearSessionCachesResult = { cleared: 0, failed: 0 };
   const partitionsRoot = path.join(app.getPath("sessionData"), "Partitions");
@@ -278,6 +334,7 @@ async function wipePartitionDirs(
     if (!matches(entry.name)) continue;
     const partitionDir = path.join(partitionsRoot, entry.name);
     const live = findLiveSession(partitionDir);
+    if (live && openSessions === "skip") continue;
     if (!live && isSymlink) {
       // Never traverse an unopened symlinked partition; report it instead.
       console.warn(`[SessionCacheCleaner] Skipped symlinked partition ${partitionDir}`);
@@ -299,7 +356,7 @@ async function wipePartitionDirs(
     // that keeps failing never grows its name past what the filesystem allows.
     const detached = DETACHED_PARTITION_SUFFIX.test(entry.name)
       ? partitionDir
-      : `${partitionDir}${DETACHED_MARKER}${randomBytes(6).toString("hex")}`;
+      : `${detachedBase ? path.join(partitionsRoot, detachedBase) : partitionDir}${DETACHED_MARKER}${randomBytes(6).toString("hex")}`;
     try {
       if (detached !== partitionDir) fs.renameSync(partitionDir, detached);
       await fs.promises.rm(detached, {

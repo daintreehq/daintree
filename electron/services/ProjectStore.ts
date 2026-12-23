@@ -2156,6 +2156,18 @@ export class ProjectStore {
     return this.stateManager.wasStateUnreadableThisSession(projectId);
   }
 
+  async mayHaveUnlistedPanels(projectId: string): Promise<boolean> {
+    return this.stateManager.mayHaveUnlistedPanels(projectId);
+  }
+
+  getSavedPanelIdsSeen(): ReadonlySet<string> | null {
+    return this.stateManager.getSavedPanelIdsSeen();
+  }
+
+  releaseSavedPanelIdsSeen(): void {
+    this.stateManager.releaseSavedPanelIdsSeen();
+  }
+
   async clearProjectState(projectId: string): Promise<void> {
     return this.stateManager.clearProjectState(projectId);
   }

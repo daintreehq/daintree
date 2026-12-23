@@ -84,6 +84,8 @@ type UpdateOutcome =
 
 export class ProjectStateManager {
   private projectStateCache = new Map<string, ProjectStateCacheEntry>();
+  /** See {@link getSavedPanelIdsSeen}; null once released. */
+  private savedPanelIdsSeen: Set<string> | null = new Set();
   /**
    * Bumped by every save, clear and invalidation of a project, so a disk read
    * that started before one of them can tell its bytes are no longer the
@@ -233,10 +235,28 @@ export class ProjectStateManager {
    * copies.
    */
   private cacheUnsharedProjectState(projectId: string, state: ProjectState | null): void {
+    if (this.savedPanelIdsSeen && state) {
+      for (const panel of state.terminals) this.savedPanelIdsSeen.add(panel.id);
+    }
     this.projectStateCache.set(projectId, {
       expiresAt: Date.now() + PROJECT_STATE_CACHE_TTL_MS,
       value: state,
     });
+  }
+
+  /**
+   * Every panel id a saved state has held since launch, in any workspace,
+   * including panels saved out since: one restored and then trashed is no
+   * longer saved, but undo brings it back under the same id. Null once
+   * {@link releaseSavedPanelIdsSeen} has run, which is not the same as empty.
+   */
+  getSavedPanelIdsSeen(): ReadonlySet<string> | null {
+    return this.savedPanelIdsSeen;
+  }
+
+  /** Stop collecting ids: only the startup sweep of panel storage needs them. */
+  releaseSavedPanelIdsSeen(): void {
+    this.savedPanelIdsSeen = null;
   }
 
   invalidateProjectStateCache(projectId?: string): void {
@@ -856,6 +876,24 @@ export class ProjectStateManager {
    */
   wasStateUnreadableThisSession(projectId: string): boolean {
     return this.unreadableProjectIds.has(projectId);
+  }
+
+  /**
+   * Whether this workspace may have panels its state can't list: the file was
+   * unreadable this session, or one moved aside on any launch is still kept.
+   * Those are held for a while so a layout can be repaired and put back, and
+   * what its panels stored has to be there when it is.
+   */
+  async mayHaveUnlistedPanels(projectId: string): Promise<boolean> {
+    if (this.unreadableProjectIds.has(projectId)) return true;
+    const stateDir = getProjectStateDir(this.projectsConfigDir, projectId);
+    if (!stateDir) return false;
+    try {
+      const names = await fs.readdir(stateDir);
+      return names.some((name) => /^state\.json\.(?:corrupted\.|future-v)/.test(name));
+    } catch (error) {
+      return errnoCode(error) !== "ENOENT";
+    }
   }
 
   async clearProjectState(projectId: string): Promise<void> {
