@@ -43,7 +43,7 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
           .enum(WHEN_BUSY_VALUES)
           .optional()
           .describe(
-            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it."
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it, as one prompt."
           ),
         queueTtlSeconds: QueueTtlSecondsArgSchema,
       }),

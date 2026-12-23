@@ -103,7 +103,7 @@ export function describeEarlierHeld(held: HoldSteerResult): string {
     return ` It joins your earlier held ${messages(joined)}, typed after ${joined.length === 1 ? "it" : "them"} as one prompt.`;
   }
   if (replaced.length > 0) {
-    return ` It replaces your earlier held ${messages(replaced)}, which won't be sent; \`whenBusy: "queue-append"\` would have kept ${replaced.length === 1 ? "it" : "them"} and added this.`;
+    return ` It replaces your earlier held ${messages(replaced)}, which won't be sent. To add to what is held instead, send with \`whenBusy: "queue-append"\`.`;
   }
   return "";
 }
@@ -132,6 +132,7 @@ export class HoldRefusedError extends Error {
 }
 
 interface Entry {
+  readonly group: Group;
   readonly token: string;
   readonly terminalId: string;
   readonly record: QueuedSendRecord;
@@ -143,9 +144,8 @@ interface Entry {
   readonly authorize: HoldSteerRequest["authorize"];
   readonly isWriting: HoldSteerRequest["isWriting"];
   readonly onWritten: HoldSteerRequest["onWritten"];
-  /** Forgotten once it ends: only its record is read from then. */
-  text: string;
-  promptAsWritten: string;
+  readonly text: string;
+  readonly promptAsWritten: string;
   readonly handbackCode: string | undefined;
   notice?: PendingNotify;
   /** Taken onto a line: from here only the host's record says what became of it. */
@@ -158,7 +158,10 @@ interface Group {
   readonly terminalId: string;
   readonly projectId: string;
   readonly principal: string;
+  /** Those not yet ended, in the order they were held. */
   readonly entries: Entry[];
+  /** What the last to end came to, for the line's own record once none is left. */
+  endedAs: string;
   /** The one wake that may type it: an earlier one it outgrew no longer can. */
   wake: LaneWake | undefined;
   /** When `wake` ends on the line, whatever it still holds. */
@@ -191,17 +194,20 @@ function byteLength(text: string): number {
  * one handback instruction for them all, since the agent ends its turn once.
  */
 function lineOf(entries: readonly Entry[]): NonNullable<LaneWake["steer"]> {
-  const { principal } = entries[0]!;
   const handbackCode = entries
     .map((entry) => entry.handbackCode)
     .filter(Boolean)
     .at(-1);
+  // Trailing line breaks would each be typed as an Enter, ending the one prompt early.
   const text =
     entries.length === 1
       ? entries[0]!.text
       : entries
           .map(({ text, handbackCode: own }) =>
-            own === undefined ? text : withoutHandbackInstruction(text, own)
+            (own === undefined ? text : withoutHandbackInstruction(text, own)).replace(
+              /[\r\n]+$/,
+              ""
+            )
           )
           .join("\n\n");
   return {
@@ -211,7 +217,7 @@ function lineOf(entries: readonly Entry[]): NonNullable<LaneWake["steer"]> {
         : text,
     promptAsWritten: entries.map((entry) => entry.promptAsWritten).join("\n\n"),
     ...(handbackCode !== undefined ? { handbackCode } : {}),
-    principal,
+    principal: entries[0]!.principal,
   };
 }
 
@@ -244,8 +250,26 @@ export class WorkerSteerQueue {
     const now = this.now();
     const token = this.deps.newToken?.() ?? randomUUID();
     const expiresAt = now + clampTtlSeconds(request.ttlSeconds) * 1_000;
+    const key = pendingKey(request.principal, request.terminalId);
+    const previous = this.pending.get(key);
+    if (previous !== undefined) this.endOvertaken(previous, request);
+    const earlier = previous === undefined ? [] : this.waitingIn(previous);
+    const joins = request.append === true && earlier.length > 0;
+    const group: Group = joins
+      ? previous!
+      : {
+          key,
+          terminalId: request.terminalId,
+          projectId: request.projectId,
+          principal: request.principal,
+          entries: [],
+          endedAs: "stopped",
+          wake: undefined,
+          wakeEndsAt: 0,
+        };
     const entry: Entry = {
       token,
+      group,
       text: request.text,
       promptAsWritten: request.promptAsWritten,
       handbackCode: request.handbackCode,
@@ -266,34 +290,18 @@ export class WorkerSteerQueue {
       onWritten: request.onWritten,
       reserved: false,
     };
-    this.entries.set(token, entry);
-    const key = pendingKey(request.principal, request.terminalId);
-    const previous = this.pending.get(key);
-    if (previous !== undefined) this.endOvertaken(previous, request.run);
-    const earlier = previous === undefined ? [] : this.waitingIn(previous);
-    const joins = request.append === true && earlier.length > 0;
-    const group: Group = joins
-      ? previous!
-      : {
-          key,
-          terminalId: request.terminalId,
-          projectId: request.projectId,
-          principal: request.principal,
-          entries: [],
-          wake: undefined,
-          wakeEndsAt: 0,
-        };
     if (joins) this.requireRoom(earlier, entry);
+    this.entries.set(token, entry);
     group.entries.push(entry);
-    // Another prompt can outlast the wake it joins, which then gives way to one that lasts.
+    // One wake lasts as long as a prompt may, so joining it keeps the place its first one
+    // took in line. Only a prompt that would still outlast it needs another.
     const taken =
       group.wakeEndsAt >= expiresAt
         ? this.recheck(group).kind !== "unavailable"
-        : this.offer(group, token, expiresAt);
+        : this.offer(group, token, now + QUEUED_SEND_TTL_MAX_SECONDS * 1_000);
     if (!taken || entry.record.status !== "queued") {
       // Ended before it is forgotten, so a wake the engine kept anyway never types it.
       this.end(entry, "dropped", { reason: "stopped" });
-      group.entries.splice(group.entries.indexOf(entry), 1);
       const reason = entry.record.reason;
       this.entries.delete(token);
       throw new HoldRefusedError(
@@ -317,10 +325,15 @@ export class WorkerSteerQueue {
       : answer;
   }
 
-  /** Whether `principal` holds a prompt for the worker that hasn't gone to its line. */
-  holds(principal: string, terminalId: string): boolean {
-    const group = this.pending.get(pendingKey(principal, terminalId));
-    return group !== undefined && this.waitingIn(group).length > 0;
+  /**
+   * Whether anyone holds a prompt for the worker that hasn't gone to its line.
+   * A send that may be held then is, even at the worker's prompt: written at
+   * once it would go ahead of its own sender's, and drop another's.
+   */
+  holds(terminalId: string): boolean {
+    return [...this.pending.values()].some(
+      (group) => group.terminalId === terminalId && this.waitingIn(group).length > 0
+    );
   }
 
   /** What became of `token`, for the principal that queued it; null when this host holds no record. */
@@ -384,13 +397,20 @@ export class WorkerSteerQueue {
   /** What of `group` still waits: not ended, and not already on a line. */
   private waitingIn(group: Group): Entry[] {
     for (const entry of [...group.entries]) this.expireIfDue(entry);
-    return group.entries.filter((entry) => entry.record.status === "queued" && !entry.reserved);
+    return group.entries.filter((entry) => !entry.reserved);
   }
 
   /** End what the reading behind a newer send already shows won't be typed, so its answer never counts on it. */
-  private endOvertaken(group: Group, run: HeldRunIdentity): void {
+  private endOvertaken(group: Group, { generation, run }: HoldSteerRequest): void {
     for (const entry of this.waitingIn(group)) {
-      if (entry.run.agentIncarnation !== run.agentIncarnation) {
+      const held = entry.run;
+      if (
+        entry.generation !== generation ||
+        held.agentIncarnation !== run.agentIncarnation ||
+        (held.agentSessionId !== undefined && held.agentSessionId !== run.agentSessionId) ||
+        (held.agentId !== undefined && held.agentId !== run.agentId) ||
+        (held.worktreeId ?? "") !== (run.worktreeId ?? "")
+      ) {
         this.end(entry, "dropped", { reason: "restarted" });
       } else if (foreignPromptInputMoved(run, entry.principal, entry.promptBaseline)) {
         this.end(entry, "dropped", { reason: "typed" });
@@ -406,7 +426,6 @@ export class WorkerSteerQueue {
           ? `joined to what you already hold it would pass ${QUEUED_SEND_APPEND_MAX_BYTES / 1024} KB`
           : null;
     if (full === null) return;
-    this.entries.delete(entry.token);
     throw new HoldRefusedError(
       `${full}, and what is held stays (${earlier.map((held) => held.token).join(", ")})`
     );
@@ -424,7 +443,7 @@ export class WorkerSteerQueue {
     const wake: LaneWake = {
       id,
       kind: "steer",
-      steer: lineOf(group.entries.filter((entry) => entry.record.status === "queued")),
+      steer: lineOf(group.entries),
       maxPendingMs: until - this.now(),
       recheck: (info) =>
         current() ? this.recheck(group, info) : { kind: "unavailable", reason: "superseded" },
@@ -450,12 +469,8 @@ export class WorkerSteerQueue {
 
   /** Each prompt answers for itself, so one that can't go leaves the rest waiting. */
   private recheck(group: Group, info?: NotifyTerminalInfo): LaneWakeCheck {
-    let verdict: LaneWakeCheck = {
-      kind: "unavailable",
-      reason: group.entries.at(-1)?.record.status ?? "stopped",
-    };
+    let verdict: LaneWakeCheck = { kind: "unavailable", reason: group.endedAs };
     for (const entry of [...group.entries]) {
-      if (entry.record.status !== "queued") continue;
       const check = this.recheckEntry(entry, info);
       if (verdict.kind === "held" || (verdict.kind === "ready" && check.kind !== "held")) continue;
       verdict = check;
@@ -516,7 +531,6 @@ export class WorkerSteerQueue {
 
   private beforeType(group: Group, wake: LaneWake): boolean {
     for (const entry of [...group.entries]) {
-      if (entry.record.status !== "queued") continue;
       let refusal: { code: string; message: string } | null;
       try {
         refusal = entry.authorize();
@@ -525,18 +539,17 @@ export class WorkerSteerQueue {
       }
       if (refusal !== null) this.end(entry, "dropped", { reason: "not-allowed" });
     }
-    const going = group.entries.filter((entry) => entry.record.status === "queued");
-    if (going.length === 0) return false;
-    for (const entry of going) {
+    if (group.entries.length === 0) return false;
+    for (const entry of group.entries) {
       entry.reserved = true;
       delete entry.record.waitingOn;
     }
-    wake.steer = lineOf(going);
+    wake.steer = lineOf(group.entries);
     return true;
   }
 
   private report(group: Group, outcome: LaneWakeOutcome, evidence?: LaneWakeEvidence): void {
-    const entries = group.entries.filter((entry) => entry.record.status === "queued");
+    const entries = [...group.entries];
     if (outcome.kind === "held") {
       for (const entry of entries) entry.record.waitingOn = outcome.reason;
       return;
@@ -546,13 +559,16 @@ export class WorkerSteerQueue {
       evidence?.phase === "pty_written" ? evidence.submissionToken : undefined;
     if (outcome.kind === "delivered" && reserved && submissionToken !== undefined) {
       const notices: PendingNotify[] = [];
+      const handback = entries.some((entry) => entry.handbackCode !== undefined);
       for (const entry of entries) {
         if (entry.notice !== undefined) notices.push(entry.notice);
         entry.notice = undefined;
         this.end(entry, "delivered", { submissionToken });
       }
       // The pane keeps one notice per worker, so all but the last to ask are already moot.
-      for (const notice of notices) notice.complete({ submissionToken });
+      for (const notice of notices) {
+        notice.complete({ submissionToken, ...(handback ? { handback } : {}) });
+      }
       if (notices.length === 0) this.safely(entries.at(-1)?.onWritten);
       return;
     }
@@ -586,15 +602,11 @@ export class WorkerSteerQueue {
     if (entry.record.status !== "queued") return;
     Object.assign(entry.record, fields, { status, endedAt: this.now() });
     delete entry.record.waitingOn;
-    entry.text = "";
-    entry.promptAsWritten = "";
-    const key = pendingKey(entry.principal, entry.terminalId);
-    const group = this.pending.get(key);
-    if (
-      group?.entries.includes(entry) &&
-      group.entries.every((held) => held.record.status !== "queued")
-    ) {
-      this.pending.delete(key);
+    const { group } = entry;
+    group.entries.splice(group.entries.indexOf(entry), 1);
+    group.endedAs = status;
+    if (group.entries.length === 0 && this.pending.get(group.key) === group) {
+      this.pending.delete(group.key);
     }
     // The notice follows the line, so one with no line written has nothing to follow.
     if (status !== "delivered") {

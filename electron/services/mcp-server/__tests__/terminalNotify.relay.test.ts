@@ -283,6 +283,19 @@ describe("relayed notices (#13500)", () => {
     expect(delivered.sort()).toEqual(["call-1", "call-2"]);
   });
 
+  it("names every call a withdrawn send could still give a notice back to (#18554)", async () => {
+    const h = setup();
+    const key = relayNotifyKey(PRINCIPAL);
+    const sends = [];
+    for (const callId of ["call-1", "call-2", "call-3"]) {
+      sends.push(await h.service.prepareSend(h.pane({ callId }), "t-a"));
+    }
+    expect([...h.service.relayCallsWatching(key)].sort()).toEqual(["call-1", "call-2", "call-3"]);
+    sends[1]!.cancel();
+    sends[2]!.cancel();
+    expect([...h.service.relayCallsWatching(key)]).toEqual(["call-1"]);
+  });
+
   it("names the calls a relay principal still has notices armed or waiting for (#13930)", async () => {
     const h = setup();
     const key = relayNotifyKey(PRINCIPAL);

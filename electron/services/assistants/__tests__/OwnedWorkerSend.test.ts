@@ -102,16 +102,18 @@ describe("OwnedWorkerSend (#18172)", () => {
     });
   });
 
-  it("joins an append to what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
+  it("holds a queued send behind what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
     const append: OwnedWhenBusy = { ...QUEUE, append: true };
     expect(await prompt(append)).toMatchObject({ sent: true });
     expect(submit).toHaveBeenCalledOnce();
 
     holdsNow = true;
-    expect(await prompt(QUEUE)).toMatchObject({ sent: true });
+    expect(await prompt(QUEUE)).toMatchObject({ queued: true });
     expect(await prompt(append)).toMatchObject({ queued: true });
-    expect(submit).toHaveBeenCalledTimes(2);
-    expect(holds.map((request) => request.append)).toEqual([true]);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(holds.map((request) => request.append)).toEqual([undefined, true]);
+    holdError = new HoldRefusedError("full");
+    expect((await refusal(prompt(append))).message).toMatch(/has held messages waiting/);
   });
 
   it("holds a send for a working worker until its next prompt, writing nothing", async () => {

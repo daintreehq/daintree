@@ -313,13 +313,11 @@ export class GlobalWorkerSteer {
       }
       const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
       // Only a turn still running is waited out; every other refusal stands.
-      // An append to what is still held joins it, never jumping ahead (#18554).
+      // At its prompt with something still held there, it waits its turn too (#18554).
       if (
         request.whenBusy !== undefined &&
         ((verdict.kind === "hold" && verdict.reason === "working") ||
-          (verdict.kind === "ready" &&
-            request.whenBusy.queue.append === true &&
-            this.deps.queue?.()?.holds(target.inputOwner, target.terminalId) === true))
+          (verdict.kind === "ready" && this.deps.queue?.()?.holds(target.terminalId) === true))
       ) {
         return this.hold(target, record, slash.kind === "slash", request, request.whenBusy);
       }
@@ -397,7 +395,10 @@ export class GlobalWorkerSteer {
     whenBusy: WhenBusy
   ): QueuedSendReceipt {
     const { terminalId } = target;
-    const busy = `Terminal '${terminalId}' isn't waiting at its agent's prompt (state: ${record.agentState ?? "unknown"}).`;
+    const busy =
+      evaluateWakeGate(record, ASSISTANT_SEND_GATE).kind === "ready"
+        ? `Terminal '${terminalId}' has held messages waiting to be typed first.`
+        : `Terminal '${terminalId}' isn't waiting at its agent's prompt (state: ${record.agentState ?? "unknown"}).`;
     // A command landing at a moment nobody saw is another risk from prose.
     if (slash) {
       refuse(

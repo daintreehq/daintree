@@ -802,7 +802,10 @@ describe.each(LANES)(
 
       expect(wakes[0]!.beforeType()).toBe(true);
       wakes[0]!.report({ kind: "delivered" }, { phase: "pty_written", submissionToken: "line-7" });
-      expect(pending.complete).toHaveBeenCalledWith({ submissionToken: "line-7" });
+      expect(pending.complete).toHaveBeenCalledWith({
+        submissionToken: "line-7",
+        handback: true,
+      });
       expect(handlers.supersede).not.toHaveBeenCalled();
     });
 

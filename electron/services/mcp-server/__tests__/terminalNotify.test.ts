@@ -1374,6 +1374,21 @@ describe("TerminalNotifyService", () => {
       expect(h.client.submitted[0].text).toContain("t-a printed its done marker");
     });
 
+    it("follows a send written while a newer one had its place, once that one is withdrawn (#18554)", async () => {
+      const h = setup();
+      const held = await h.service.prepareSend(PANE, "t-a");
+      const newer = await h.service.prepareSend(PANE, "t-a");
+      h.client.records.set("tok-1", { phase: "pty_written", at: Date.now() });
+      held.complete({ sent: true, submissionToken: "tok-1" });
+      newer.cancel();
+      await vi.advanceTimersByTimeAsync(60);
+      h.handbackObserved("t-a", "tok-1", "the held answer");
+      await flushNotice();
+
+      expect(h.client.submitted).toHaveLength(1);
+      expect(h.client.submitted[0].text).toContain("t-a printed its done marker");
+    });
+
     it("never gives back a notice whose own send ended first", async () => {
       const h = setup();
       const replaced = await h.service.prepareSend(PANE, "t-a");

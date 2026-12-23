@@ -1002,13 +1002,11 @@ export class AssistantTerminalControl {
       ({ record, verdict } = await this.readForSend(target));
     }
     // Only a turn still running is waited out; every other refusal stands.
-    // An append to what is still held joins it, never jumping ahead (#18554).
+    // At its prompt with something still held there, it waits its turn too (#18554).
     if (
       request.whenBusy &&
       ((verdict.kind === "hold" && verdict.reason === "working") ||
-        (verdict.kind === "ready" &&
-          request.whenBusy.queue.append === true &&
-          this.deps.queue?.()?.holds(inputOwnerOf(caller), target.terminalId) === true))
+        (verdict.kind === "ready" && this.deps.queue?.()?.holds(target.terminalId) === true))
     ) {
       return this.hold(caller, target, record, request, request.whenBusy);
     }
@@ -1251,7 +1249,11 @@ export class AssistantTerminalControl {
       });
     } catch (error) {
       if (!(error instanceof HoldRefusedError)) throw error;
-      busy(`${state}. ${error.message} Nothing was sent.`);
+      const why =
+        !forTools && evaluateWakeGate(record, ASSISTANT_SEND_GATE).kind === "ready"
+          ? "Held messages are waiting to be typed to the assistant first"
+          : state;
+      busy(`${why}. ${error.message} Nothing was sent.`);
     }
     return {
       sent: false,

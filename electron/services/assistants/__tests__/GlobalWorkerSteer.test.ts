@@ -295,6 +295,8 @@ describe("GlobalWorkerSteer (#14551)", () => {
     it("carries the run's prompt-capable input as the baseline someone else's must move past", async () => {
       fake.record = working();
       recordPromptInput(fake.record, 1_500);
+      // Another sender's held line, which the queue never counts (#18554).
+      recordPromptInput(fake.record, 1_600, "another-sender", true);
 
       await queueSend();
 
@@ -314,7 +316,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
       expect(receipt.message).toContain("q-1");
     });
 
-    it("asks for an append only when told to, and joins what is held even at the prompt (#18554)", async () => {
+    it("asks for an append only when told to, and holds either behind what is held even at the prompt (#18554)", async () => {
       const append = { queue: { ttlSeconds: 600, append: true as const } };
       await queueSend();
       await steer.prompt(heldTarget(), {
@@ -335,6 +337,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
         });
       holdsNow = true;
       expect(await atItsPrompt()).toMatchObject({ queued: true });
+      expect(await queueSend()).toMatchObject({ queued: true });
       expect(submits).toEqual([]);
       holdsNow = false;
       expect(await atItsPrompt()).toMatchObject({ sent: true });

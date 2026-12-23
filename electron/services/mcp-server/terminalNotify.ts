@@ -564,7 +564,7 @@ interface Notice {
    * the events left over, in order.
    */
   replayOf?: Notice;
-  /** Its call was answered or dropped: `complete` or `cancel` has run. */
+  /** Its send was withdrawn, or written while this was the pane's notice: never brought back. */
   settled?: true;
   /**
    * The notice for the same target this one replaced while that one's prompt
@@ -827,7 +827,9 @@ export class TerminalNotifyService {
     const replyLines = options.replyLines;
     const { owner, notice } = await this.admit(pane, targetId, (owner) => {
       this.dropUndelivered(owner, targetId);
-      const displaced = unsettledSend(owner.notices.get(targetId));
+      const previous = owner.notices.get(targetId);
+      // One a wait still holds is that wait's to settle, and it looks only at the current one.
+      const displaced = previous?.heldBy === undefined ? unsettledSend(previous) : undefined;
       const notice = this.addNotice(
         owner,
         targetId,
@@ -842,37 +844,58 @@ export class TerminalNotifyService {
       this.publish(owner);
       return { owner, notice };
     });
+    let answered = false;
     return {
       complete: (result) => {
-        if (notice.settled) return;
-        notice.settled = true;
-        const current = this.isCurrent(owner, notice);
-        notice.displaced = undefined;
-        if (!current) return;
+        if (answered) return;
+        answered = true;
         const token = readString(result, "submissionToken");
+        // A line of several held prompts asks for the handback any of them did (#18554).
+        if ((result as { handback?: unknown } | null)?.handback === true) {
+          notice.handbackRequested = true;
+        }
+        if (!this.isCurrent(owner, notice)) {
+          // Written while a newer send had its place, which may yet be withdrawn.
+          if (token === undefined) notice.settled = true;
+          else notice.submissionToken = token;
+          return;
+        }
+        notice.settled = true;
+        notice.displaced = undefined;
         // With no token there is no record of the prompt being written, and
         // counting from now could report the end of the previous task.
         if (token === undefined) {
           this.resolveUnwritten(owner, notice, "unconfirmed");
           return;
         }
-        notice.submissionToken = token;
-        this.followSend(owner, notice, token).catch((err: unknown) => {
-          console.error("[MCP] terminal notify: following a send failed:", err);
-        });
+        this.startFollowing(owner, notice, token);
       },
       cancel: () => {
-        if (notice.settled) return;
+        if (answered) return;
+        answered = true;
         notice.settled = true;
         const displaced = unsettledSend(notice.displaced);
         notice.displaced = displaced;
         if (this.isCurrent(owner, notice)) {
           this.removeNotice(owner, notice);
-          if (displaced !== undefined) this.restoreNotice(owner, displaced);
+          if (displaced !== undefined) {
+            this.trackNotice(owner, displaced);
+            if (displaced.submissionToken !== undefined) {
+              displaced.settled = true;
+              this.startFollowing(owner, displaced, displaced.submissionToken);
+            }
+          }
         }
         this.maybeDispose(owner);
       },
     };
+  }
+
+  private startFollowing(owner: PaneOwner, notice: Notice, token: string): void {
+    notice.submissionToken = token;
+    this.followSend(owner, notice, token).catch((err: unknown) => {
+      console.error("[MCP] terminal notify: following a send failed:", err);
+    });
   }
 
   /**
@@ -1315,8 +1338,13 @@ export class TerminalNotifyService {
     if (owner === undefined || owner.disposed || owner.relay === undefined) return calls;
     for (const notice of owner.notices.values()) {
       if (notice.relay !== undefined) calls.add(notice.relay.callId);
-      const displaced = unsettledSend(notice.displaced)?.relay;
-      if (displaced !== undefined) calls.add(displaced.callId);
+      for (
+        let displaced = unsettledSend(notice.displaced);
+        displaced !== undefined;
+        displaced = unsettledSend(displaced.displaced)
+      ) {
+        if (displaced.relay !== undefined) calls.add(displaced.relay.callId);
+      }
     }
     for (const entry of owner.fired) {
       if (entry.relay !== undefined) calls.add(entry.relay.callId);
@@ -1726,11 +1754,11 @@ export class TerminalNotifyService {
       handbackSeen: false,
       ...(relay !== undefined ? { relay } : {}),
     };
-    this.restoreNotice(owner, notice);
+    this.trackNotice(owner, notice);
     return notice;
   }
 
-  private restoreNotice(owner: PaneOwner, notice: Notice): void {
+  private trackNotice(owner: PaneOwner, notice: Notice): void {
     const { targetId } = notice;
     owner.notices.set(targetId, notice);
     let watchers = this.watchersByTarget.get(targetId);

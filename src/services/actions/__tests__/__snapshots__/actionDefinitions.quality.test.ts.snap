@@ -5421,7 +5421,7 @@ exports[`ActionService.list() snapshot > produces a stable, sorted manifest snap
     "category": "terminal",
     "danger": "safe",
     "dangerRationale": undefined,
-    "description": "Withdraw text held for a busy agent with \`whenBusy: "queue"\` before it is typed. Text already going in stays; the answer says which.",
+    "description": "Withdraw text a send with \`whenBusy\` held for a busy agent, before it is typed. Text already going in stays; the answer says which.",
     "examples": undefined,
     "id": "terminal.cancelQueuedSend",
     "keywords": [

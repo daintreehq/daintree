@@ -3326,7 +3326,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
         },
         whenBusy: {
           description:
-            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it.",
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it, as one prompt.",
           type: "string",
           enum: ["refuse", "queue", "queue-append"],
         },

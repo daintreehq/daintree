@@ -97,7 +97,8 @@ describe("WorkerSteerQueue (#16187)", () => {
         handbackCode: "hb-1",
         principal: OWNER,
       },
-      maxPendingMs: 600_000,
+      // The line may hold it as long as any prompt may wait; its own time is `expiresAt`.
+      maxPendingMs: 3_600_000,
     });
     expect(queue.status(OWNER, "tok-1")).toMatchObject({
       status: "queued",
@@ -315,24 +316,30 @@ describe("WorkerSteerQueue (#16187)", () => {
     recordPromptInput(info, 1_100, OWNER, true);
     expect(second.recheck(info)).toEqual({ kind: "ready" });
 
+    expect(second.beforeType()).toBe(true);
+    second.report({ kind: "delivered" }, { phase: "pty_written", submissionToken: "line-2" });
+    expect(queue.status(OWNER, "tok-1")).toMatchObject({ submissionToken: "line-1" });
+    expect(queue.status(OTHER, "tok-2")).toMatchObject({ submissionToken: "line-2" });
+
     // A person's prompt between the two, even one that hides behind the next held line.
+    queue.hold(request({ principal: OTHER }));
+    const third = lastWake();
     recordPromptInput(info, 1_200);
     recordPromptInput(info, 1_300, OWNER, true);
-    expect(second.recheck(info)).toEqual({ kind: "unavailable", reason: "typed" });
-    expect(queue.status(OTHER, "tok-2")).toMatchObject({ status: "dropped", reason: "typed" });
+    expect(third.recheck(info)).toEqual({ kind: "unavailable", reason: "typed" });
+    expect(queue.status(OTHER, "tok-3")).toMatchObject({ status: "dropped", reason: "typed" });
   });
 
   describe("an append (#18554)", () => {
     const deliver = (wake: LaneWake, submissionToken = "line-1") => {
-      const typed = wake.beforeType();
+      expect(wake.beforeType()).toBe(true);
       const steer = wake.steer;
       wake.report({ kind: "delivered" }, { phase: "pty_written", submissionToken });
-      return { typed, steer };
+      return { steer };
     };
 
     it("types both in order as one prompt, and tells each token", () => {
-      queue.hold(request({ text: "[a] first", promptAsWritten: "first" }));
-      const firstWake = lastWake();
+      queue.hold(request({ text: "[a] first", promptAsWritten: "first", ttlSeconds: 60 }));
       now = 2_000;
       const second = queue.hold(
         request({ text: "[a] second", promptAsWritten: "second", append: true })
@@ -341,10 +348,10 @@ describe("WorkerSteerQueue (#16187)", () => {
       expect(second).toMatchObject({ queuedSendToken: "tok-2", appendedToTokens: ["tok-1"] });
       expect(second.supersededTokens).toBeUndefined();
       expect(queue.status(OWNER, "tok-1")?.status).toBe("queued");
-      // Only one wake may type them, so neither text can land twice.
-      expect(firstWake.recheck(atPrompt()).kind).toBe("unavailable");
-      expect(firstWake.beforeType()).toBe(false);
-
+      // One wake types them, so neither lands twice and they keep the first one's place in
+      // line; it lasts as long as any prompt may, each ending at its own time before that.
+      expect(wakes).toHaveLength(1);
+      expect(lastWake().maxPendingMs).toBeGreaterThanOrEqual(second.expiresAt - 2_000);
       expect(lastWake().recheck(atPrompt())).toEqual({ kind: "ready" });
       expect(deliver(lastWake()).steer).toEqual({
         text: "[a] first\n\n[a] second",
@@ -359,12 +366,70 @@ describe("WorkerSteerQueue (#16187)", () => {
       }
     });
 
-    it("joins a wake that already lasts long enough rather than queueing another", () => {
-      queue.hold(request({ ttlSeconds: 1_800 }));
-      queue.hold(request({ text: "second", ttlSeconds: 60, append: true }));
+    it("moves to a wake that lasts when the new one would outlast it, whatever the old one reports", () => {
+      queue.hold(request({ text: "first" }));
+      const old = lastWake();
+      now += 600_000;
+      queue.hold(request({ text: "second", ttlSeconds: 3_600, append: true }));
 
-      expect(wakes).toHaveLength(1);
-      expect(deliver(lastWake()).steer?.text).toBe("[stamped] Rebase onto develop\n\nsecond");
+      expect(wakes).toHaveLength(2);
+      expect(old.recheck(atPrompt()).kind).toBe("unavailable");
+      expect(old.beforeType()).toBe(false);
+      old.report({ kind: "unavailable", reason: "superseded" });
+      expect(queue.status(OWNER, "tok-1")?.status).toBe("queued");
+
+      now += 1_250_000;
+      expect(lastWake().recheck(atPrompt())).toEqual({ kind: "ready" });
+      expect(deliver(lastWake()).steer?.text).toBe("second");
+      expect(queue.status(OWNER, "tok-1")).toMatchObject({ reason: "expired" });
+    });
+
+    it("types one prompt whatever line breaks a part ends in", () => {
+      queue.hold(request({ text: "first\n\n" }));
+      queue.hold(request({ text: "second\r\n\n", append: true }));
+      expect(deliver(lastWake()).steer?.text).toBe("first\n\nsecond");
+    });
+
+    it("joins and counts nothing held for a run that is gone", () => {
+      for (let n = 0; n < QUEUED_SEND_APPEND_MAX_PARTS; n += 1) {
+        queue.hold(request({ append: true }));
+      }
+      const held = queue.hold(
+        request({ run: { agentIncarnation: 3, agentSessionId: "sess-2" }, append: true })
+      );
+      expect(held.appendedToTokens).toBeUndefined();
+      expect(queue.status(OWNER, "tok-1")).toMatchObject({ reason: "restarted" });
+      expect(queue.status(OWNER, "tok-9")?.status).toBe("queued");
+    });
+
+    it("keeps nothing of a prompt that ended, however many come and go", () => {
+      queue.hold(request({ text: "first" }));
+      for (let n = 0; n < 3 * QUEUED_SEND_APPEND_MAX_PARTS; n += 1) {
+        const { queuedSendToken } = queue.hold(request({ text: "gone", append: true }));
+        queue.cancel(OWNER, WORKER, queuedSendToken);
+      }
+      const last = queue.hold(request({ text: "last", append: true }));
+      expect(last.appendedToTokens).toEqual(["tok-1"]);
+      expect(deliver(lastWake()).steer?.text).toBe("first\n\nlast");
+    });
+
+    it("tells every notice of the line, and that it asks for a handback", () => {
+      const notices = [0, 1].map((): PendingNotify => ({ complete: vi.fn(), cancel: vi.fn() }));
+      queue.hold(
+        request({
+          text: appendHandbackInstruction("first", "aaaaaa", "run"),
+          handbackCode: "aaaaaa",
+          takeNotice: () => notices[0]!,
+        })
+      );
+      queue.hold(request({ text: "second", append: true, takeNotice: () => notices[1]! }));
+      deliver(lastWake());
+      for (const notice of notices) {
+        expect(notice.complete).toHaveBeenCalledExactlyOnceWith({
+          submissionToken: "line-1",
+          handback: true,
+        });
+      }
     });
 
     it("holds it alone when its sender holds nothing there", () => {
@@ -419,8 +484,14 @@ describe("WorkerSteerQueue (#16187)", () => {
       const third = queue.hold(request({ text: "third" }));
 
       expect(third.supersededTokens).toEqual(["tok-1", "tok-2"]);
-      expect(queue.status(OWNER, "tok-1")).toMatchObject({ supersededBy: "tok-3" });
-      expect(queue.status(OWNER, "tok-2")).toMatchObject({ supersededBy: "tok-3" });
+      expect(queue.status(OWNER, "tok-1")).toMatchObject({
+        status: "superseded",
+        supersededBy: "tok-3",
+      });
+      expect(queue.status(OWNER, "tok-2")).toMatchObject({
+        status: "superseded",
+        supersededBy: "tok-3",
+      });
       expect(deliver(lastWake()).steer?.text).toBe("third");
     });
 
@@ -428,14 +499,14 @@ describe("WorkerSteerQueue (#16187)", () => {
       queue.hold(request());
       const first = lastWake();
       expect(first.beforeType()).toBe(true);
-      expect(queue.holds(OWNER, WORKER)).toBe(false);
+      expect(queue.holds(WORKER)).toBe(false);
 
       const second = queue.hold(request({ text: "second", append: true }));
       expect(second.appendedToTokens).toBeUndefined();
       first.report({ kind: "delivered" }, { phase: "pty_written", submissionToken: "line-1" });
 
       expect(queue.status(OWNER, "tok-1")?.status).toBe("delivered");
-      expect(queue.holds(OWNER, WORKER)).toBe(true);
+      expect(queue.holds(WORKER)).toBe(true);
       expect(deliver(lastWake(), "line-2").steer?.text).toBe("second");
     });
 
@@ -454,17 +525,18 @@ describe("WorkerSteerQueue (#16187)", () => {
       const notice: PendingNotify = { complete: vi.fn(), cancel: vi.fn() };
       queue.hold(request({ text: "first", takeNotice: () => notice }));
       const wake = lastWake();
-      now = 2_000;
+      now += 600_000;
       const take = vi.fn();
 
       const accept = enqueue;
       enqueue = (_pane, _projectId, refused) =>
         refused.report({ kind: "unavailable", reason: "capacity" });
-      expect(() => queue.hold(request({ append: true, takeNotice: take }))).toThrow(
-        HoldRefusedError
-      );
+      expect(() =>
+        queue.hold(request({ ttlSeconds: 3_600, append: true, takeNotice: take }))
+      ).toThrow(HoldRefusedError);
       enqueue = accept;
-      const big = "x".repeat(QUEUED_SEND_APPEND_MAX_BYTES);
+      // Bytes, not characters: half as many of these pass the cap.
+      const big = "é".repeat(QUEUED_SEND_APPEND_MAX_BYTES / 2);
       expect(() => queue.hold(request({ text: big, append: true, takeNotice: take }))).toThrow(
         /64 KB.*tok-1/
       );
@@ -508,8 +580,14 @@ describe("WorkerSteerQueue (#16187)", () => {
       queue.hold(request());
       queue.hold(request({ append: true }));
       queue.revokePrincipal(OWNER);
-      expect(queue.status(OWNER, "tok-3")).toMatchObject({ reason: "session-gone" });
-      expect(queue.status(OWNER, "tok-4")).toMatchObject({ reason: "session-gone" });
+      expect(queue.status(OWNER, "tok-3")).toMatchObject({
+        status: "dropped",
+        reason: "session-gone",
+      });
+      expect(queue.status(OWNER, "tok-4")).toMatchObject({
+        status: "dropped",
+        reason: "session-gone",
+      });
       expect(lastWake().beforeType()).toBe(false);
     });
   });

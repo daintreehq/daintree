@@ -104,6 +104,13 @@ describe("mapTerminalInfo", () => {
     ).toMatchObject({ waitingReason: "approval", approvalKind: "trust" });
   });
 
+  it("reports prompt input apart from held lines back to main (#18554)", () => {
+    const unheldPromptInput = { lastForeignPromptInputAt: 1_500 };
+    expect(mapTerminalInfo(makeTerminal({ unheldPromptInput }), createCtx())).toMatchObject({
+      unheldPromptInput,
+    });
+  });
+
   it("reports the assistant stamp back to main", () => {
     // #10927: a spawn-time field present in four of five layers still vanishes
     // silently. Main's teardown and hydration paths only ever see the record

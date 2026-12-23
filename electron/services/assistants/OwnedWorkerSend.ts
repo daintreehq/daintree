@@ -173,12 +173,9 @@ export class OwnedWorkerSend {
     // still its prompt, and never mid-turn.
     const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
     const { whenBusy } = request;
-    // An append to what is still held joins it, never jumping ahead (#18554).
-    const joinsHeld =
-      whenBusy.kind === "queue" &&
-      whenBusy.append === true &&
-      this.deps.queue()?.holds(target.inputOwner, terminalId) === true;
-    if (verdict.kind === "ready" && !joinsHeld) {
+    // At its prompt with something still held there, it waits its turn too (#18554).
+    const waitsTurn = whenBusy.kind === "queue" && this.deps.queue()?.holds(terminalId) === true;
+    if (verdict.kind === "ready" && !waitsTurn) {
       if (record.hasPendingSubmission === true) {
         refuse(
           WORKER_STEER_REFUSALS.typing,
@@ -349,7 +346,11 @@ export class OwnedWorkerSend {
       if (!(error instanceof HoldRefusedError)) throw error;
       refuse(
         WORKER_STEER_REFUSALS.busy,
-        `Terminal '${terminalId}' isn't waiting at its agent's prompt. ${error.message} ${NOTHING_SENT}`
+        `${
+          whenBusy.waitingOn === "scheduled"
+            ? `Terminal '${terminalId}' has held messages waiting to be typed first.`
+            : `Terminal '${terminalId}' isn't waiting at its agent's prompt.`
+        } ${error.message} ${NOTHING_SENT}`
       );
     }
     return {

@@ -753,7 +753,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         whenBusy,
       });
 
-    it("joins an append to what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
+    it("holds a queued send behind what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
       byTerminal("t-one")!.record = atPrompt();
       const append = () =>
         control.submit(LOCAL, control.require(LOCAL, "t-one"), {
@@ -765,10 +765,15 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(await append()).toMatchObject({ sent: true });
       expect(hold).not.toHaveBeenCalled();
 
-      holds.mockReturnValueOnce(true);
-      expect(await append()).toMatchObject({ queued: true });
-      expect(holds).toHaveBeenLastCalledWith(LOCAL_OWNER, "t-one");
-      expect(hold.mock.calls[0]![0].append).toBe(true);
+      holds.mockReturnValue(true);
+      try {
+        expect(await append()).toMatchObject({ queued: true });
+        expect(await send()).toMatchObject({ queued: true });
+      } finally {
+        holds.mockReturnValue(false);
+      }
+      expect(holds).toHaveBeenLastCalledWith("t-one");
+      expect(hold.mock.calls.map(([request]) => request.append)).toEqual([true, undefined]);
       expect(mocks.submit).toHaveBeenCalledOnce();
     });
 

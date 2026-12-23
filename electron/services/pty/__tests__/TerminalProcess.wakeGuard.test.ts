@@ -317,6 +317,10 @@ describe("TerminalProcess typed-input stamp and settled-prompt guard (#12491)", 
     const at = Date.now();
     terminal.submit("a person's prompt");
     expect(t.unheldPromptInput?.lastForeignPromptInputAt).toBe(at);
+    expect(terminal.getPublicState().unheldPromptInput?.lastForeignPromptInputAt).toBe(at);
+    vi.setSystemTime(at + 5_000);
+    terminal.write("typed by a person");
+    expect(t.unheldPromptInput?.lastForeignPromptInputAt).toBe(at + 5_000);
   });
 
   it("still holds a strict submission after an assistant's own keys (#16094)", async () => {
