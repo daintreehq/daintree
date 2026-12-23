@@ -4,6 +4,7 @@ import {
   stripAnsi,
   type PatternDetectionConfig,
   type PatternDetectionResult,
+  type PatternScanRow,
 } from "./pty/AgentPatternDetector.js";
 import { PatternBuffer } from "./pty/PatternBuffer.js";
 import { InputTracker } from "./pty/InputTracker.js";
@@ -176,7 +177,7 @@ export interface ActivityMonitorOptions {
   // The last n non-empty viewport rows. `getVisibleLines` reads the bottom n
   // physical rows, which are blank below an inline TUI that hasn't reached the
   // bottom of a tall pane, so a working pattern is read here when given.
-  getLastTextLines?: (n: number) => string[];
+  getLastTextRows?: (n: number) => PatternScanRow[];
   getVisibleContentSnapshot?: (n: number) => VisibleContentSnapshot | undefined;
   getCursorLine?: () => string | null;
   initialState?: "busy" | "idle";
@@ -457,7 +458,7 @@ export class ActivityMonitor {
   private patternDetector?: AgentPatternDetector;
   private lastPatternResult?: PatternDetectionResult;
   private readonly getVisibleLines?: (n: number) => string[];
-  private readonly getLastTextLines?: (n: number) => string[];
+  private readonly getLastTextRows?: (n: number) => PatternScanRow[];
   private readonly getVisibleContentSnapshot?: (n: number) => VisibleContentSnapshot | undefined;
   private readonly getCursorLine?: () => string | null;
   private pollingInterval?: ReturnType<typeof setInterval>;
@@ -583,7 +584,7 @@ export class ActivityMonitor {
     }
     this.agentId = options?.agentId;
     this.getVisibleLines = options?.getVisibleLines;
-    this.getLastTextLines = options?.getLastTextLines;
+    this.getLastTextRows = options?.getLastTextRows;
     this.getVisibleContentSnapshot = options?.getVisibleContentSnapshot;
     this.getCursorLine = options?.getCursorLine;
 
@@ -1400,8 +1401,7 @@ export class ActivityMonitor {
   // that move nothing visible, is not work. The sustain spans the freshness
   // window, so it takes at least two visible changes, never one repaint.
   private recoverFromVisibleWorking(now: number): void {
-    const readLines = this.getLastTextLines ?? this.getVisibleLines;
-    if (!this.patternDetector || !readLines) return;
+    if (!this.patternDetector || (!this.getLastTextRows && !this.getVisibleLines)) return;
     const live =
       this.lastVisibleChangeAt > 0 &&
       now - this.lastVisibleChangeAt < SPINNER_ACTIVE_MS &&
@@ -1416,9 +1416,13 @@ export class ActivityMonitor {
     // mirror may not have parsed the latest chunk yet, and the next scan will.
     if (now - this.visibleWorkingScannedAt >= SIMPLE_SNAPSHOT_MIN_INTERVAL_MS) {
       this.visibleWorkingScannedAt = now;
-      this.visibleWorkingMatch = this.patternDetector.detectFromLines(
-        readLines(AGENT_OUTPUT_ACTIVITY_LINE_COUNT)
-      );
+      this.visibleWorkingMatch = this.getLastTextRows
+        ? this.patternDetector.detectFromRows(
+            this.getLastTextRows(AGENT_OUTPUT_ACTIVITY_LINE_COUNT)
+          )
+        : this.patternDetector.detectFromLines(
+            this.getVisibleLines?.(AGENT_OUTPUT_ACTIVITY_LINE_COUNT) ?? []
+          );
     }
     const match = this.visibleWorkingMatch;
     if (

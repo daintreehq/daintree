@@ -2,7 +2,7 @@ import {
   getEffectiveAgentConfig,
   type AgentDetectionConfig,
 } from "../../../shared/config/agentRegistry.js";
-import type { PatternDetectionConfig } from "./AgentPatternDetector.js";
+import type { PatternDetectionConfig, PatternScanRow } from "./AgentPatternDetector.js";
 import type { ActivityMonitorOptions, ProcessStateValidator } from "../ActivityMonitor.js";
 import type { ProcessTreeCache } from "../ProcessTreeCache.js";
 import type { VisibleContentSnapshot } from "./SustainedChangeTracker.js";
@@ -173,7 +173,7 @@ export function buildActivityMonitorOptions(
   effectiveAgentId: string | undefined,
   deps: {
     getVisibleLines?: (n: number) => string[];
-    getLastTextLines?: (n: number) => string[];
+    getLastTextRows?: (n: number) => PatternScanRow[];
     getVisibleContentSnapshot?: (n: number) => VisibleContentSnapshot | undefined;
     getCursorLine?: () => string | null;
   }
@@ -224,7 +224,7 @@ export function buildActivityMonitorOptions(
   };
 
   const getVisibleLines = effectiveAgentId ? deps.getVisibleLines : undefined;
-  const getLastTextLines = effectiveAgentId ? deps.getLastTextLines : undefined;
+  const getLastTextRows = effectiveAgentId ? deps.getLastTextRows : undefined;
   const getVisibleContentSnapshot = effectiveAgentId ? deps.getVisibleContentSnapshot : undefined;
   const getCursorLine = effectiveAgentId ? deps.getCursorLine : undefined;
   let idleDebounceMs: number | undefined;
@@ -245,7 +245,7 @@ export function buildActivityMonitorOptions(
     agentId: effectiveAgentId,
     outputActivityDetection,
     getVisibleLines,
-    getLastTextLines,
+    getLastTextRows,
     getVisibleContentSnapshot,
     getCursorLine,
     patternConfig,

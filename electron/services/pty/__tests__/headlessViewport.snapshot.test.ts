@@ -20,9 +20,11 @@ const { Unicode11Addon } = unicode11;
 
 import {
   readCursorLine,
+  readLastTextRows,
   readVisibleActivitySnapshot,
   ViewportSnapshotCache,
 } from "../analysis/headlessViewport.js";
+import { createPatternDetector } from "../AgentPatternDetector.js";
 import {
   createVisibleCellContentSnapshot,
   measureVisibleContentDelta,
@@ -473,5 +475,134 @@ describe("readCursorLine", () => {
     const line = readCursorLine(term) ?? "";
     expect(line.length).toBeLessThanOrEqual(10 * 33);
     expect(line.length).toBeGreaterThan(10);
+  });
+});
+
+describe("readLastTextRows", () => {
+  const STATUS = "[build] Verifying package checksums and running integration tests";
+  const HEAD = STATUS.slice(0, 44);
+  const TAIL = STATUS.slice(44);
+  const detects = (term: HeadlessTerminalType, pattern: RegExp, scanLineCount = 10) =>
+    createPatternDetector("wrapfixture", {
+      primaryPatterns: [pattern],
+      scanLineCount,
+    }).detectFromRows(readLastTextRows(term, 15)).isWorking;
+  const wholeStatus = /^\[build\] Verifying package checksums and running integration tests$/im;
+
+  async function terminalWith(cols: number, rows: number, data: string) {
+    const term = createTerminal(cols, rows);
+    await write(term, data);
+    return term;
+  }
+
+  it("rejoins a soft-wrapped status between other rows (#18566)", async () => {
+    const term = await terminalWith(44, 8, `older\r\n${STATUS}\r\nnext`);
+    expect(readLastTextRows(term, 15)).toEqual([
+      { text: "older", line: "older" },
+      { text: HEAD },
+      { text: TAIL, line: STATUS },
+      { text: "next", line: "next" },
+    ]);
+    expect(detects(term, wholeStatus)).toBe(true);
+    term.dispose();
+  });
+
+  it("keeps rows the program broke itself separate", async () => {
+    const term = await terminalWith(44, 8, `older\r\n${HEAD}\r\n${TAIL}\r\nnext`);
+    expect(readLastTextRows(term, 15)).toEqual(
+      ["older", HEAD, TAIL, "next"].map((text) => ({ text, line: text }))
+    );
+    expect(detects(term, wholeStatus)).toBe(false);
+    term.dispose();
+  });
+
+  it("rejoins a line exactly when a space or a wide character sits at the wrap", async () => {
+    const term = await terminalWith(5, 8, "abcd efg\r\nabcd界x");
+    expect(readLastTextRows(term, 15)).toEqual([
+      { text: "abcd " },
+      { text: "efg", line: "abcd efg" },
+      { text: "abcd" },
+      { text: "界x", line: "abcd界x" },
+    ]);
+    expect(detects(term, /^abcd efg$/m)).toBe(true);
+    term.dispose();
+  });
+
+  it("keeps the gap of a blank row inside a line", async () => {
+    const gap = " ".repeat(26);
+    const term = await terminalWith(20, 8, `[build] Verifying${gap}checksums\r\nnext`);
+    expect(readLastTextRows(term, 15).map((row) => row.line)).toEqual([
+      undefined,
+      `[build] Verifying${gap}checksums`,
+      "next",
+    ]);
+    term.dispose();
+  });
+
+  it("does not read a status after a blank row of its own line as a whole line", async () => {
+    const term = await terminalWith(10, 8, `quoted:${" ".repeat(13)}[build] Working`);
+    expect(detects(term, /^\[build\] Working$/im)).toBe(false);
+    term.dispose();
+  });
+
+  it("keeps the gap left by cells erased before the wrap", async () => {
+    const term = await terminalWith(20, 8, `${" ".repeat(17)}⣷  Working\r\nnext\x1b[1;19H\x1b[2X`);
+    expect(readLastTextRows(term, 15)[1]).toEqual({
+      text: "Working",
+      line: `${" ".repeat(17)}⣷  Working`,
+    });
+    term.dispose();
+  });
+
+  it("reads a line that starts above the viewport or the requested rows whole", async () => {
+    const term = await terminalWith(5, 3, "older\r\nabcdefghijk\r\nnext");
+    expect(term.buffer.active.baseY).toBeGreaterThan(0);
+    expect(readLastTextRows(term, 15)).toEqual([
+      { text: "fghij" },
+      { text: "k", line: "abcdefghijk" },
+      { text: "next", line: "next" },
+    ]);
+    expect(readLastTextRows(term, 2)).toEqual([
+      { text: "k", line: "abcdefghijk" },
+      { text: "next", line: "next" },
+    ]);
+    term.dispose();
+  });
+
+  it("follows a line several rows above the viewport to its start", async () => {
+    const term = await terminalWith(5, 3, "abcdefghijk\r\nnext\r\nlast");
+    expect(term.buffer.active.baseY).toBe(2);
+    expect(readLastTextRows(term, 15)[0]).toEqual({ text: "k", line: "abcdefghijk" });
+    term.dispose();
+  });
+
+  it.each([10, 20])("keeps a written trailing space at %i columns", async (cols) => {
+    const term = await terminalWith(cols, 8, "[build] Working ");
+    expect(detects(term, /^\[build\] Working $/im)).toBe(true);
+    expect(detects(term, /^\[build\] Working$/im)).toBe(false);
+    term.dispose();
+  });
+
+  it("keeps a written space before a wide character that wrapped", async () => {
+    const term = await terminalWith(5, 8, "abcd 界x");
+    expect(readLastTextRows(term, 15)[1]).toEqual({ text: "界x", line: "abcd 界x" });
+    term.dispose();
+  });
+
+  it("gives no line for one whose start is out of reach", async () => {
+    const term = await terminalWith(5, 3, `${"x".repeat(5 * 40)}\r\nnext`);
+    expect(readLastTextRows(term, 15)).toEqual([
+      { text: "xxxxx" },
+      { text: "xxxxx" },
+      { text: "next", line: "next" },
+    ]);
+    term.dispose();
+  });
+
+  it("returns the last n rows with text", async () => {
+    const term = await terminalWith(20, 8, "one\r\n\r\ntwo\r\nthree\r\n");
+    expect(readLastTextRows(term, 2).map((row) => row.text)).toEqual(["two", "three"]);
+    expect(readLastTextRows(undefined, 2)).toEqual([]);
+    term.dispose();
   });
 });

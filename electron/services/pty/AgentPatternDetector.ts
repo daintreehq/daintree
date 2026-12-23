@@ -43,6 +43,17 @@ export interface PatternDetectionConfig {
   fallbackConfidence?: number;
 }
 
+/** A terminal row and, on the last row of a line, the line it completes. */
+export interface PatternScanRow {
+  text: string;
+  /**
+   * The whole line ending on this row, rejoined across the terminal's own soft
+   * wraps. Absent on a row whose line goes on below it, and on a line whose
+   * start is no longer in the buffer.
+   */
+  line?: string;
+}
+
 export interface PatternDetectionResult {
   /**
    * Whether a working pattern was detected.
@@ -292,7 +303,8 @@ export class AgentPatternDetector {
 
   /**
    * Detect working state from semantic buffer lines.
-   * More efficient when lines are already split and cleaned.
+   * More efficient when lines are already split and cleaned. Plain strings
+   * can't say which rows soft-wrapped: use `detectFromRows` when that is known.
    *
    * @param lines Array of terminal output lines
    * @returns Detection result with working state and confidence
@@ -324,6 +336,32 @@ export class AgentPatternDetector {
     // wrap produces a cross-row phrase, so the false-positive surface is
     // negligible.
     return this.matchPatterns(cleanedLines.join(""));
+  }
+
+  /**
+   * Detect working state from terminal rows that know the line they belong to,
+   * so a status split across rows is read as the one line it is, whatever sits
+   * next to it, and rows the program broke itself stay separate.
+   */
+  detectFromRows(rows: readonly PatternScanRow[]): PatternDetectionResult {
+    const scanned = rows.slice(-this.scanLineCount);
+
+    // Rows as drawn come first: a TUI repainting in place can leave a stale
+    // wrap flag behind, which would glue a status to an unrelated row.
+    const drawn = this.matchPatterns(scanned.map((row) => stripAnsi(row.text)).join("\n"));
+    if (drawn.matchTier === "primary") return drawn;
+
+    const lines: string[] = [];
+    let rejoined = false;
+    for (const { text, line } of scanned) {
+      if (line === undefined) continue;
+      lines.push(stripAnsi(line));
+      if (line !== text) rejoined = true;
+    }
+    if (!rejoined) return drawn;
+
+    const logical = this.matchPatterns(lines.join("\n"));
+    return logical.matchTier === "primary" || !drawn.isWorking ? logical : drawn;
   }
 }
 

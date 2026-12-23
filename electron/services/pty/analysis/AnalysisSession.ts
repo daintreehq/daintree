@@ -39,7 +39,7 @@ import {
 } from "../AgentActivityTemperature.js";
 import {
   readCursorLine,
-  readLastNLines,
+  readLastTextRows,
   readVisibleActivityLines,
   readViewportNonEmptyLines,
   ViewportSnapshotCache,
@@ -374,7 +374,7 @@ export class AnalysisSession {
       {
         ...buildActivityMonitorOptions(spec.agentId, {
           getVisibleLines: (n) => readVisibleActivityLines(this.headlessTerminal ?? undefined, n),
-          getLastTextLines: (n) => readLastNLines(this.headlessTerminal ?? undefined, n),
+          getLastTextRows: (n) => readLastTextRows(this.headlessTerminal ?? undefined, n),
           getVisibleContentSnapshot: (n) =>
             this.viewportSnapshotCache.read(this.headlessTerminal ?? undefined, n),
           getCursorLine: () => readCursorLine(this.headlessTerminal ?? undefined),

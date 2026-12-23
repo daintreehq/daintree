@@ -1,4 +1,5 @@
-import type { IBufferCell, Terminal as HeadlessTerminal } from "@xterm/headless";
+import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from "@xterm/headless";
+import type { PatternScanRow } from "../AgentPatternDetector.js";
 import { isCosmeticParticleCell, MIN_PARTICLE_CELLS } from "../CosmeticParticleFilter.js";
 import {
   createVisibleContentSnapshot,
@@ -61,6 +62,64 @@ export function readLastNLines(terminal: HeadlessTerminal | undefined, n: number
     }
   }
   return lines.slice(-n);
+}
+
+// A line is followed at most this far above the viewport to find its start.
+const MAX_WRAPPED_ROWS_ABOVE_VIEWPORT = 32;
+
+/**
+ * The rows `readLastNLines` reads, the last row of each line also carrying that
+ * whole line. Lines are rejoined here because only the buffer still has the
+ * blank rows and unwritten cells inside them.
+ */
+export function readLastTextRows(
+  terminal: HeadlessTerminal | undefined,
+  n: number
+): PatternScanRow[] {
+  if (!terminal) return [];
+
+  const buffer = terminal.buffer.active;
+  if (!buffer) return [];
+
+  const viewportTop = buffer.baseY;
+  const viewportBottom = buffer.baseY + terminal.rows;
+  const earliest = Math.max(0, viewportTop - MAX_WRAPPED_ROWS_ABOVE_VIEWPORT);
+  let start = viewportTop;
+  while (start > earliest && buffer.getLine(start)?.isWrapped) start -= 1;
+
+  const rows: PatternScanRow[] = [];
+  let head: string | undefined;
+  let lastTextRow: PatternScanRow | undefined;
+  for (let i = start; i < viewportBottom; i++) {
+    const row = buffer.getLine(i);
+    if (!row) continue;
+    if (!row.isWrapped) {
+      head = "";
+      lastTextRow = undefined;
+    }
+    const text = row.translateToString(true);
+    if (i >= viewportTop && text.trim().length > 0) {
+      lastTextRow = { text };
+      rows.push(lastTextRow);
+    }
+    const next = i + 1 < viewportBottom ? buffer.getLine(i + 1) : undefined;
+    if (next?.isWrapped) {
+      if (head !== undefined) head += wrappedRowText(row, next);
+    } else if (head !== undefined && lastTextRow) {
+      lastTextRow.line = head + text;
+    }
+  }
+  return rows.slice(-n);
+}
+
+/** A row that wrapped, at full width: its blank cells are inside the line. */
+function wrappedRowText(row: IBufferLine, next: IBufferLine): string {
+  const text = row.translateToString(false);
+  // Except the cell a wide character left unused when it didn't fit.
+  const unused = row.getCell(row.length - 1);
+  return unused?.getCode() === 0 && unused.getWidth() === 1 && next.getCell(0)?.getWidth() === 2
+    ? text.slice(0, -1)
+    : text;
 }
 
 export function readVisibleActivityLines(

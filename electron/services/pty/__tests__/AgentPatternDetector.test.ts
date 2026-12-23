@@ -709,6 +709,87 @@ wraps to the next line where the escape hint appears: esc to interrupt)`;
     });
   });
 
+  describe("detectFromRows", () => {
+    const STATUS = "[build] Verifying package checksums and running integration tests";
+    const HEAD = STATUS.slice(0, 44);
+    const TAIL = STATUS.slice(44);
+    const pattern = /^\[build\] Verifying package checksums and running integration tests$/im;
+    const row = (text: string) => ({ text, line: text });
+    const wrapped = (line: string, ...texts: string[]) =>
+      texts.map((text, i) => (i === texts.length - 1 ? { text, line } : { text }));
+    const detectorFor = (scanLineCount = 10) =>
+      createPatternDetector("wrapfixture", { primaryPatterns: [pattern], scanLineCount });
+
+    it.each([
+      ["on one row", [row("older"), row(STATUS), row("next")]],
+      ["wrapped alone", wrapped(STATUS, HEAD, TAIL)],
+      ["wrapped below another row", [row("older"), ...wrapped(STATUS, HEAD, TAIL)]],
+      ["wrapped above another row", [...wrapped(STATUS, HEAD, TAIL), row("next")]],
+      ["wrapped between rows", [row("older"), ...wrapped(STATUS, HEAD, TAIL), row("next")]],
+    ])("matches a whole-line status %s", (_name, rows) => {
+      expect(detectorFor().detectFromRows(rows).matchTier).toBe("primary");
+    });
+
+    it.each([
+      ["split over two hard lines", [row(HEAD), row(TAIL)]],
+      [
+        "quoted in a wrapped line",
+        wrapped(`The log said: ${STATUS}`, `The log said: ${HEAD}`, TAIL),
+      ],
+      ["followed by more text on its line", wrapped(`${STATUS} passed`, HEAD, `${TAIL} passed`)],
+      ["whose line has no start", [{ text: HEAD }, { text: TAIL }]],
+    ])("ignores a status %s", (_name, rows) => {
+      expect(detectorFor().detectFromRows(rows).isWorking).toBe(false);
+    });
+
+    it("reads a line that ends in the scan window whole", () => {
+      const rows = wrapped(STATUS, STATUS.slice(0, 20), STATUS.slice(20, 44), TAIL);
+      expect(detectorFor(1).detectFromRows(rows).isWorking).toBe(true);
+    });
+
+    it("does not scan lines above the window", () => {
+      const below = [row("a"), row("b")];
+      expect(
+        detectorFor(2).detectFromRows([...wrapped(STATUS, HEAD, TAIL), ...below]).isWorking
+      ).toBe(false);
+      expect(detectorFor(2).detectFromRows([row(STATUS), ...below]).isWorking).toBe(false);
+    });
+
+    it("keeps a match on one row whose wrap flag is stale", () => {
+      const rows = wrapped(`older${STATUS}next`, "older", STATUS, "next");
+      expect(detectorFor().detectFromRows(rows).isWorking).toBe(true);
+    });
+
+    it("prefers a primary match on the joined line to a fallback match on a row", () => {
+      const detector = createPatternDetector(undefined, {
+        primaryPatterns: [pattern],
+        fallbackPatterns: [/Verifying/],
+      });
+      expect(detector.detectFromRows([row(HEAD), row(TAIL)]).matchTier).toBe("fallback");
+      expect(detector.detectFromRows(wrapped(STATUS, HEAD, TAIL)).matchTier).toBe("primary");
+    });
+
+    it.each([
+      ["only on the row as drawn", /runn$/m],
+      ["only on the joined line", /running/],
+    ])("reports a fallback match found %s", (_name, fallback) => {
+      const detector = createPatternDetector(undefined, {
+        primaryPatterns: [/never/],
+        fallbackPatterns: [fallback],
+      });
+      expect(detector.detectFromRows(wrapped(STATUS, HEAD, TAIL)).matchTier).toBe("fallback");
+    });
+
+    it("does not rescan when no line was rejoined", () => {
+      const detector = createPatternDetector(undefined, { primaryPatterns: [/^only line$/] });
+      expect(detector.detectFromRows([{ text: "tail" }, row("only line")]).isWorking).toBe(false);
+    });
+
+    it("reports nothing for no rows", () => {
+      expect(detectorFor().detectFromRows([]).matchTier).toBe("none");
+    });
+  });
+
   describe("working signal beats a visible prompt", () => {
     it("still reports working when a prompt row sits under the status line", () => {
       // Agents redraw their input prompt while background work continues; the
