@@ -212,8 +212,10 @@ describe("resumeAgentSessionAsPane", () => {
     await resumeAgentSessionAsPane({ ...REQUEST, agentId: "mistral" }, deps, makeRuntime());
 
     const [payload] = spawns(invoke);
-    expect(payload!.command).toContain(` --trust --resume ${SESSION}`);
-    expect(savedPane(store.read(), payload!.id)?.agentLaunchFlags).toBeUndefined();
+    expect(payload!.command).toMatch(new RegExp(`^\\S+ --trust --resume ${SESSION}$`));
+    const saved = savedPane(store.read(), payload!.id);
+    expect(saved?.command).toBe(payload!.command);
+    expect(saved?.agentLaunchFlags).toBeUndefined();
   });
 
   it.each([

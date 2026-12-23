@@ -1355,36 +1355,6 @@ function containsTokenRun(tokens: readonly string[], run: readonly string[]): bo
   return false;
 }
 
-/**
- * The registry's default args a resume has to add itself. They ride every
- * launch (Aider's `--no-auto-commits` keeps it off the user's history), but a
- * pane whose captured flags were voided — a deleted preset, a snapshot from
- * before flags were kept — hands over none, or only what reconciling an empty
- * snapshot added.
- *
- * Permission args among them are left out: the permission level decides those,
- * and by here it has already put them in `launchFlags` or taken them out.
- *
- * Matched an option with its value, never token by token: a plugin's
- * `--profile latest` would otherwise lose its value to resume args that also
- * say `latest`. Only the missing ones are added, so a default the registry
- * gained since the snapshot doesn't repeat those it holds.
- */
-function missingRegistryArgs(
-  agentId: string,
-  agentConfig: AgentConfig,
-  resumeArgs: readonly string[],
-  launchFlags: readonly string[]
-): string[] {
-  const defaults = replayableLaunchFlags(agentConfig.args, agentId) ?? [];
-  const restorable = reconcilePermissionFlags(defaults, agentId, "cli-default");
-  // Goose's resume args open with its default `session`.
-  if (containsTokenRun(resumeArgs, restorable)) return [];
-  return optionGroups(restorable)
-    .filter((group) => !containsTokenRun(launchFlags, group))
-    .flat();
-}
-
 /** The command line every resume shares: head, registry defaults, launch flags, resume args. */
 function assembleResumeCommand(
   agentId: string,
@@ -1397,9 +1367,17 @@ function assembleResumeCommand(
   const word = (arg: string) => (isSafeShellOption(arg) ? arg : quoteAgentArg(arg));
 
   const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
-  // Defaults go ahead of the launch flags, as in a fresh launch, so a flag that
-  // overrides one still comes after it.
-  parts.push(...missingRegistryArgs(agentId, agentConfig, resumeArgs, flags).map(word));
+  // Registry defaults ride every launch (Aider's `--no-auto-commits` keeps it
+  // off the user's history), but a pane whose captured flags were voided — a
+  // deleted preset, a snapshot from before flags were kept — hands over none.
+  // A fresh launch builds them in, so the resume standing in for one must too,
+  // ahead of the launch flags so one that overrides a default still wins.
+  // Matched as one run, never token by token: a plugin's `--profile latest`
+  // would otherwise lose its value to resume args that also say `latest`.
+  const defaults = agentConfig.args ?? [];
+  if (!containsTokenRun(flags, defaults) && !containsTokenRun(resumeArgs, defaults)) {
+    parts.push(...defaults.map(word));
+  }
   parts.push(...flags.map(word));
   dropRepeatedSubcommand(parts, agentConfig);
 

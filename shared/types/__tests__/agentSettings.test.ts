@@ -321,10 +321,7 @@ describe("buildResumeLatestCommand", () => {
 
 describe("registry default args on a resume (#18565)", () => {
   forcePosixPlatform();
-  afterEach(() => {
-    setUserRegistry({});
-    clearPluginAgentRegistryForTests();
-  });
+  afterEach(() => setUserRegistry({}));
 
   const id = "resumefixture";
 
@@ -368,10 +365,15 @@ describe("registry default args on a resume (#18565)", () => {
     );
   });
 
-  it("adds only the ones a snapshot from an older plugin version is missing", () => {
-    register({ args: ["--plain", "--profile", "work", "--no-banner"] });
-    expect(buildResumeCommand(id, "abc-123", ["--plain", "--profile", "work"])).toBe(
-      `${id} --no-banner --plain --profile 'work' --session abc-123`
+  it.each([
+    ["an option whose value looks like one", ["--limit", "-1"], ["--limit", "5"]],
+    ["a subcommand another option's value repeats", ["chat", "--plain"], ["--profile", "chat"]],
+  ])("adds %s whole", (_, args, flags) => {
+    register({ args });
+    const words = (tokens: string[]) =>
+      tokens.map((token) => (token.startsWith("-") ? token : `'${token}'`)).join(" ");
+    expect(buildResumeCommand(id, "abc-123", flags)).toBe(
+      `${id} ${words(args)} ${words(flags)} --session abc-123`
     );
   });
 
@@ -395,33 +397,6 @@ describe("registry default args on a resume (#18565)", () => {
     expect(buildResumeCommand("goose", "abc-123")).toBe(
       "goose session --resume --session-id abc-123"
     );
-  });
-
-  it("leaves permission args among them to the permission level", () => {
-    registerPluginAgents("me.extra-agents", [
-      {
-        id: "hermes",
-        name: "Hermes",
-        command: "hermes",
-        color: "#3366ff",
-        iconId: "terminal",
-        args: ["--plain", "--approval", "never"],
-        permissionBypassArgs: ["--approval", "never"],
-        resume: { kind: "session-id", args: ["--session", "{sessionId}"] },
-      },
-    ]);
-    const resume = (flags: string[] | undefined, level: PermissionLevel) =>
-      buildResumeCommand(
-        "hermes",
-        "abc-123",
-        reconcilePermissionFlags(flags ?? [], "hermes", level)
-      );
-    const captured = ["--plain", "--approval", "never"];
-
-    expect(resume(captured, "cli-default")).toBe("hermes --plain --session abc-123");
-    expect(resume(undefined, "cli-default")).toBe("hermes --plain --session abc-123");
-    expect(resume(captured, "skip")).toBe("hermes --plain --approval 'never' --session abc-123");
-    expect(resume(undefined, "skip")).toBe("hermes --plain --approval 'never' --session abc-123");
   });
 });
 
