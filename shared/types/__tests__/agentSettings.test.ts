@@ -319,6 +319,87 @@ describe("buildResumeLatestCommand", () => {
   });
 });
 
+describe("registry default args on a resume (#18565)", () => {
+  forcePosixPlatform();
+  afterEach(() => setUserRegistry({}));
+
+  const id = "resumefixture";
+
+  function register(overrides: Partial<AgentConfig> = {}) {
+    setUserRegistry({
+      [id]: {
+        id,
+        name: "Resume Fixture",
+        command: id,
+        args: ["--plain"],
+        color: "#3366AA",
+        iconId: "custom",
+        supportsContextInjection: false,
+        resume: {
+          kind: "session-id",
+          quitCommand: "/exit",
+          args: (sessionId) => ["--session", sessionId],
+          resumeLatestArgs: ["--continue"],
+        },
+        ...overrides,
+      },
+    });
+  }
+
+  it.each([
+    ["no snapshot", undefined, "--plain"],
+    ["an empty snapshot", [], "--plain"],
+    ["a snapshot holding them", ["--plain"], "--plain"],
+    ["a snapshot without them", ["--quiet"], "--plain --quiet"],
+    ["a snapshot holding them among others", ["--plain", "--quiet"], "--plain --quiet"],
+  ])("keeps them exactly once with %s, by id and latest", (_, flags, expected) => {
+    register();
+    expect(buildResumeCommand(id, "abc-123", flags)).toBe(`${id} ${expected} --session abc-123`);
+    expect(buildResumeLatestCommand(id, flags)).toBe(`${id} ${expected} --continue`);
+  });
+
+  it("puts them ahead of a saved flag that overrides one", () => {
+    register({ args: ["--theme", "dark"] });
+    expect(buildResumeCommand(id, "abc-123", ["--theme", "light"])).toBe(
+      `${id} --theme 'dark' --theme 'light' --session abc-123`
+    );
+  });
+
+  it.each([
+    ["an option whose value looks like one", ["--limit", "-1"], ["--limit", "5"]],
+    ["a subcommand another option's value repeats", ["chat", "--plain"], ["--profile", "chat"]],
+  ])("adds %s whole", (_, args, flags) => {
+    register({ args });
+    const words = (tokens: string[]) =>
+      tokens.map((token) => (token.startsWith("-") ? token : `'${token}'`)).join(" ");
+    expect(buildResumeCommand(id, "abc-123", flags)).toBe(
+      `${id} ${words(args)} ${words(flags)} --session abc-123`
+    );
+  });
+
+  it("adds nothing for an agent that declares none", () => {
+    register({ args: undefined });
+    expect(buildResumeCommand(id, "abc-123")).toBe(`${id} --session abc-123`);
+  });
+
+  it("keeps the launch subcommand first and single", () => {
+    const expected = `${id} chat --plain --quiet --session abc-123`;
+    register({ launchSubcommand: "chat" });
+    expect(buildResumeCommand(id, "abc-123", ["--quiet"])).toBe(expected);
+    register({ launchSubcommand: "chat", args: ["chat", "--plain"] });
+    expect(buildResumeCommand(id, "abc-123", ["--quiet"])).toBe(expected);
+  });
+
+  it("covers the built-in agents, whatever their resume kind", () => {
+    expect(buildResumeCommand("mistral", "abc-123")).toBe("vibe --trust --resume abc-123");
+    expect(buildResumeCommand("aider", "")).toBe("aider --no-auto-commits --restore-chat-history");
+    // Goose's resume args already open with its default `session`.
+    expect(buildResumeCommand("goose", "abc-123")).toBe(
+      "goose session --resume --session-id abc-123"
+    );
+  });
+});
+
 describe("buildAgentLaunchFlags", () => {
   it("returns empty array for default settings with no dangerous mode", () => {
     const flags = buildAgentLaunchFlags({}, "claude");
@@ -2615,7 +2696,7 @@ describe("a plugin agent's assigned session id (#16470)", () => {
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(first).not.toBe(second);
     expect(buildAssignedSessionIdArgs("pi", SESSION)).toEqual(["--session-id", SESSION]);
-    expect(buildResumeCommand("pi", SESSION)).toBe(`pi --session ${SESSION}`);
+    expect(buildResumeCommand("pi", SESSION)).toBe(`pi --no-banner --session ${SESSION}`);
   });
 
   it("leaves a plugin agent that declares no assignment as it was", () => {

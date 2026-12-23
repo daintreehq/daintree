@@ -1302,7 +1302,8 @@ export function buildAgentLaunchFlags(
 /**
  * Builds a resume command for an agent using a previously captured session ID.
  * When launchFlags are provided, they are prepended before the resume args
- * to restore the original process-level configuration.
+ * to restore the original process-level configuration. Registry default args
+ * they don't hold are added ahead of them.
  *
  * Dispatches on `resume.kind` (see {@link AgentResume}). The `sessionId`
  * parameter is passed verbatim — for `named-target` it is reinterpreted as
@@ -1320,21 +1321,6 @@ export function buildResumeCommand(
   const agentConfig = getEffectiveAgentConfig(agentId);
   const resume = agentConfig?.resume;
   if (!agentConfig || !resume) return undefined;
-  launchFlags = replayableLaunchFlags(launchFlags, agentId);
-
-  const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
-
-  // Prepend persisted launch flags (original process-level flags)
-  if (launchFlags?.length) {
-    for (const flag of launchFlags) {
-      if (isSafeShellOption(flag)) {
-        parts.push(flag);
-      } else {
-        parts.push(quoteAgentArg(flag));
-      }
-    }
-  }
-  dropRepeatedSubcommand(parts, agentConfig);
 
   let args: string[];
   switch (resume.kind) {
@@ -1357,24 +1343,48 @@ export function buildResumeCommand(
     }
   }
 
-  for (const arg of args) {
-    if (isSafeShellOption(arg)) {
-      parts.push(arg);
-    } else {
-      parts.push(quoteAgentArgOptional(arg));
-    }
-  }
-  return parts.join(" ");
+  return assembleResumeCommand(agentId, agentConfig, args, launchFlags, baseCommand);
 }
 
 /** Whether `run` appears in `tokens` as one contiguous sequence. Empty is always present. */
-function containsTokenRun(tokens: readonly string[] | undefined, run: readonly string[]): boolean {
+function containsTokenRun(tokens: readonly string[], run: readonly string[]): boolean {
   if (run.length === 0) return true;
-  if (!tokens) return false;
   for (let i = 0; i + run.length <= tokens.length; i++) {
     if (run.every((token, offset) => tokens[i + offset] === token)) return true;
   }
   return false;
+}
+
+/** The command line every resume shares: head, registry defaults, launch flags, resume args. */
+function assembleResumeCommand(
+  agentId: string,
+  agentConfig: AgentConfig,
+  resumeArgs: readonly string[],
+  launchFlags: readonly string[] | undefined,
+  baseCommand: string | undefined
+): string {
+  const flags = replayableLaunchFlags(launchFlags, agentId) ?? [];
+  const word = (arg: string) => (isSafeShellOption(arg) ? arg : quoteAgentArg(arg));
+
+  const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
+  // Registry defaults ride every launch (Aider's `--no-auto-commits` keeps it
+  // off the user's history), but a pane whose captured flags were voided — a
+  // deleted preset, a snapshot from before flags were kept — hands over none.
+  // A fresh launch builds them in, so the resume standing in for one must too,
+  // ahead of the launch flags so one that overrides a default still wins.
+  // Matched as one run, never token by token: a plugin's `--profile latest`
+  // would otherwise lose its value to resume args that also say `latest`.
+  const defaults = agentConfig.args ?? [];
+  if (!containsTokenRun(flags, defaults) && !containsTokenRun(resumeArgs, defaults)) {
+    parts.push(...defaults.map(word));
+  }
+  parts.push(...flags.map(word));
+  dropRepeatedSubcommand(parts, agentConfig);
+
+  for (const arg of resumeArgs) {
+    parts.push(isSafeShellOption(arg) ? arg : quoteAgentArgOptional(arg));
+  }
+  return parts.join(" ");
 }
 
 /**
@@ -1417,42 +1427,7 @@ export function buildResumeLatestCommand(
         ? resume.args()
         : undefined;
   if (!fallbackArgs || fallbackArgs.length === 0) return undefined;
-  launchFlags = replayableLaunchFlags(launchFlags, agentId);
-
-  const parts = commandHead(baseCommand ?? agentConfig.command, agentConfig);
-
-  // Registry defaults ride every launch (Aider's `--no-auto-commits` keeps it
-  // off the user's history), but a pane whose captured flags were voided — a
-  // deleted preset, a snapshot from before flags were kept — hands over none.
-  // A fresh launch builds them in, so the resume standing in for one must too.
-  // Matched as one run, never token by token: a plugin's `--profile latest`
-  // would otherwise lose its value to a fallback that also says `latest`.
-  const defaults = agentConfig.args ?? [];
-  if (!containsTokenRun(launchFlags, defaults) && !containsTokenRun(fallbackArgs, defaults)) {
-    for (const arg of defaults) {
-      parts.push(isSafeShellOption(arg) ? arg : quoteAgentArg(arg));
-    }
-  }
-
-  if (launchFlags?.length) {
-    for (const flag of launchFlags) {
-      if (isSafeShellOption(flag)) {
-        parts.push(flag);
-      } else {
-        parts.push(quoteAgentArg(flag));
-      }
-    }
-  }
-  dropRepeatedSubcommand(parts, agentConfig);
-
-  for (const arg of fallbackArgs) {
-    if (isSafeShellOption(arg)) {
-      parts.push(arg);
-    } else {
-      parts.push(quoteAgentArgOptional(arg));
-    }
-  }
-  return parts.join(" ");
+  return assembleResumeCommand(agentId, agentConfig, fallbackArgs, launchFlags, baseCommand);
 }
 
 /**

@@ -206,6 +206,18 @@ describe("resumeAgentSessionAsPane", () => {
     expect(savedPane(store.read(), payload!.id)?.agentLaunchFlags).toBeUndefined();
   });
 
+  it("launches with the agent's fixed args for a session the journal holds no flags for (#18565)", async () => {
+    const { deps, invoke, store } = resumeDeps();
+
+    await resumeAgentSessionAsPane({ ...REQUEST, agentId: "mistral" }, deps, makeRuntime());
+
+    const [payload] = spawns(invoke);
+    expect(payload!.command).toMatch(new RegExp(`^\\S+ --trust --resume ${SESSION}$`));
+    const saved = savedPane(store.read(), payload!.id);
+    expect(saved?.command).toBe(payload!.command);
+    expect(saved?.agentLaunchFlags).toBeUndefined();
+  });
+
   it.each([
     ["absent", undefined],
     ["blank", "   "],
