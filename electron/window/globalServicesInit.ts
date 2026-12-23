@@ -22,6 +22,8 @@ import { initializeOsDndService } from "../services/OsDndService.js";
 import { getDatabaseMaintenanceService } from "../services/DatabaseMaintenanceService.js";
 import { installDatabaseBackupNotice } from "../services/databaseBackupNotice.js";
 import { getCrashRecoveryService } from "../services/CrashRecoveryService.js";
+import { getCrashLoopGuard } from "../services/CrashLoopGuardService.js";
+import { clearOrphanedDevPreviewPartitions } from "../services/sessionCacheCleaner.js";
 import { whenHelpSessionServiceLoads } from "../services/helpSessionRuntime.js";
 import {
   markPerformance,
@@ -277,7 +279,46 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+/**
+ * Remove the storage of Dev Preview panels no workspace has any more (#18556).
+ * Runs once every workspace's state has been read, `savedIds` being the panels
+ * those states and the legacy global list hold.
+ */
+async function evictOrphanedDevPreviewPartitions(
+  workspaceIds: string[],
+  savedIds: ReadonlySet<string>
+): Promise<void> {
+  const seenIds = projectStore.getSavedPanelIdsSeen();
+  if (seenIds === null) return;
+  const unlisted = await mapWithConcurrency(workspaceIds, STATE_READ_CONCURRENCY, (id) =>
+    projectStore.mayHaveUnlistedPanels(id)
+  );
+  // Their layouts were never read, so nothing here says which panels they have.
+  const registered = new Set(workspaceIds);
+  const unregistered = (await projectStore.listWorkspaceIdsOnDisk()).filter(
+    (id) => !registered.has(id)
+  );
+
+  const { cleared, failed } = await clearOrphanedDevPreviewPartitions({
+    panelIds: function* () {
+      yield* savedIds;
+      yield* seenIds;
+    },
+    projectIds: [...workspaceIds.filter((_id, i) => unlisted[i]), ...unregistered],
+  });
+  if (cleared > 0 || failed > 0) {
+    console.log(`[MAIN] Orphaned Dev Preview partitions: ${cleared} removed, ${failed} failed`);
+  }
+}
+
 async function evictStaleSessionFiles(): Promise<void> {
+  // Recovery can bring back panels no saved state lists, and can be answered
+  // while this runs, so it is asked before any panel is read. A smoke run holds
+  // no single-instance lock, so another Daintree may have the sessions open.
+  const devPreviewSweepSafe =
+    !isSmokeTest &&
+    !getCrashLoopGuard().isSafeMode() &&
+    getCrashRecoveryService().getPendingCrash() === null;
   try {
     const allProjects = projectStore.getAllProjects();
     const allScratches = scratchStore.getAllScratches();
@@ -335,19 +376,27 @@ async function evictStaleSessionFiles(): Promise<void> {
       );
     }
 
-    const result = await evictSessionFiles({
-      ttlMs: SESSION_EVICTION_TTL_MS,
-      maxBytes: SESSION_EVICTION_MAX_BYTES,
-      knownIds: orphanSweepUnsafe ? undefined : knownIds,
-    });
+    try {
+      const result = await evictSessionFiles({
+        ttlMs: SESSION_EVICTION_TTL_MS,
+        maxBytes: SESSION_EVICTION_MAX_BYTES,
+        knownIds: orphanSweepUnsafe ? undefined : knownIds,
+      });
 
-    if (result.deleted > 0) {
-      console.log(
-        `[MAIN] Session eviction: deleted ${result.deleted} file(s), freed ${(result.bytesFreed / 1024 / 1024).toFixed(1)} MB`
-      );
+      if (result.deleted > 0) {
+        console.log(
+          `[MAIN] Session eviction: deleted ${result.deleted} file(s), freed ${(result.bytesFreed / 1024 / 1024).toFixed(1)} MB`
+        );
+      }
+    } catch (err) {
+      console.warn("[MAIN] Session eviction failed:", err);
     }
+
+    if (devPreviewSweepSafe) await evictOrphanedDevPreviewPartitions(workspaceIds, knownIds);
   } catch (err) {
-    console.warn("[MAIN] Session eviction failed:", err);
+    console.warn("[MAIN] Session eviction sweep failed:", err);
+  } finally {
+    projectStore.releaseSavedPanelIdsSeen();
   }
 }
 
