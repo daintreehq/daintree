@@ -910,7 +910,11 @@ async function scanSessionFiles(dir: string): Promise<SessionFileInfo[]> {
   return results;
 }
 
-type EvictionOutcome = "deleted" | "gone" | "kept" | "failed";
+interface EvictionOutcome {
+  status: "deleted" | "gone" | "kept" | "failed";
+  /** What the file still takes up on disk. */
+  remainingBytes: number;
+}
 
 /**
  * The pty-host can replace a snapshot between the scan and its turn here, and
@@ -920,15 +924,18 @@ type EvictionOutcome = "deleted" | "gone" | "kept" | "failed";
 async function evictSessionFile(file: SessionFileInfo): Promise<EvictionOutcome> {
   try {
     const current = await stat(file.filePath);
-    if (current.mtimeMs !== file.mtimeMs || current.size !== file.size) return "kept";
+    if (current.mtimeMs !== file.mtimeMs || current.size !== file.size) {
+      return { status: "kept", remainingBytes: current.size };
+    }
     await unlink(file.filePath);
   } catch (e: unknown) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "gone";
+    if ((e as NodeJS.ErrnoException).code === "ENOENT")
+      return { status: "gone", remainingBytes: 0 };
     console.warn(`[sessionEviction] Failed to delete ${file.filePath}:`, e);
-    return "failed";
+    return { status: "failed", remainingBytes: file.size };
   }
   await unlink(file.filePath.replace(/\.restore$/, ".hibernated")).catch(() => {});
-  return "deleted";
+  return { status: "deleted", remainingBytes: 0 };
 }
 
 /**
@@ -1010,28 +1017,30 @@ export async function evictSessionFiles(opts: {
       totalSize += file.size;
       continue;
     }
-    const outcome = await evictSessionFile(file);
-    if (outcome === "deleted") {
+    const { status, remainingBytes } = await evictSessionFile(file);
+    if (status === "deleted") {
       deleted++;
       bytesFreed += file.size;
-    } else if (outcome === "failed") {
+    } else if (status === "failed") {
+      // Left out of the total, so a file nothing can delete never costs a
+      // recent snapshot its place under the cap.
       failed++;
-    } else if (outcome === "kept") {
-      totalSize += file.size;
+    } else {
+      totalSize += remainingBytes;
     }
   }
 
   survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
   for (const file of survivors) {
     if (totalSize <= opts.maxBytes) break;
-    const outcome = await evictSessionFile(file);
-    if (outcome === "deleted") {
+    const { status, remainingBytes } = await evictSessionFile(file);
+    if (status === "deleted") {
       deleted++;
       bytesFreed += file.size;
-    } else if (outcome === "failed") {
+    } else if (status === "failed") {
       failed++;
     }
-    if (outcome === "deleted" || outcome === "gone") totalSize -= file.size;
+    totalSize += remainingBytes - file.size;
   }
 
   return { deleted, bytesFreed, failed };

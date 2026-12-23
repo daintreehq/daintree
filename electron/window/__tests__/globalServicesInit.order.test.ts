@@ -610,6 +610,23 @@ describe("evictStaleSessionFiles in main's own environment (#18555)", () => {
       bytesFreed: 10,
       failed: 0,
     });
+    expect(projectStoreMock.getProjectState).not.toHaveBeenCalled();
+  });
+
+  it("logs a sweep whose only result is a file it could not delete", async () => {
+    // unlink refuses a directory on every platform, whoever runs the test.
+    const stuck = path.join(sessionDir, "t.restore.1700000000000-abc123.tmp");
+    await fsp.mkdir(stuck);
+    const old = new Date(Date.now() - DAY_MS);
+    await fsp.utimes(stuck, old, old);
+
+    await __test__.evictStaleSessionFiles();
+
+    expect(logInfo).toHaveBeenCalledWith("session-eviction", {
+      deleted: 0,
+      bytesFreed: 0,
+      failed: 1,
+    });
   });
 
   it("logs a sweep that could not read the directory, without failing the task", async () => {
@@ -1034,9 +1051,13 @@ describe("backfillResumableAgentCounts", () => {
       projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-b" }]);
       scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
       const counts: Record<string, number> = { "proj-a": 1, "proj-b": 2, "scratch-a": 3 };
-      projectStoreMock.getProjectState.mockImplementation(async (id: string) => ({
-        terminals: Array.from({ length: counts[id]! }, (_, i) => agentPanel(`${id}-${i}`)),
-      }));
+      projectStoreMock.getProjectState.mockImplementation(async (id: string) => {
+        // The first read finishes last, so results can't be paired by completion.
+        if (id === "proj-a") await new Promise((resolve) => setTimeout(resolve, 10));
+        return {
+          terminals: Array.from({ length: counts[id]! }, (_, i) => agentPanel(`${id}-${i}`)),
+        };
+      });
 
       await __test__.backfillResumableAgentCounts();
 
@@ -1052,6 +1073,9 @@ describe("backfillResumableAgentCounts", () => {
     it("sees a state found unreadable only while it was being read", async () => {
       const unreadable = new Set<string>();
       projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a", resumableAgentCount: 2 }]);
+      scratchStoreMock.getAllScratches.mockReturnValue([
+        { id: "scratch-a", resumableAgentCount: 3 },
+      ]);
       projectStoreMock.getProjectState.mockImplementation(async (id: string) => {
         await Promise.resolve();
         unreadable.add(id);
@@ -1064,6 +1088,11 @@ describe("backfillResumableAgentCounts", () => {
       await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", 2, null);
+      expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
+        "scratch-a",
+        3,
+        null
+      );
     });
 
     it("reads workspace states with a bounded fan-out", async () => {
@@ -1106,6 +1135,9 @@ describe("backfillResumableAgentCounts", () => {
       // collapsed to serial, fails here instead of passing a range check that
       // the item count would have satisfied at any limit.
       expect(peak).toBe(__test__.STATE_READ_CONCURRENCY);
+      const read = projectStoreMock.getProjectState.mock.calls.map(([id]) => id);
+      expect(read).toHaveLength(80);
+      expect(new Set(read).size).toBe(80);
     });
   });
 });
@@ -1232,6 +1264,10 @@ describe("initGlobalServices task ordering", () => {
       expect(idx, `${name} should be registered`).toBeGreaterThanOrEqual(0);
       expect(idx, `${name} should register after telemetry`).toBeGreaterThan(telemetryIdx);
     }
+    // A first sweep over a large backlog must not hold up the resume dots.
+    expect(registeredTaskNames.indexOf("resume-count-backfill")).toBeLessThan(
+      registeredTaskNames.indexOf("session-eviction")
+    );
   });
 
   it("registers no built-in commands task (#15759)", async () => {

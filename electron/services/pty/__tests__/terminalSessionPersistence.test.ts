@@ -1243,23 +1243,40 @@ describe("terminalSessionPersistence", () => {
       expect(await fsp.readFile(filePath, "utf8")).toBe(content);
     });
 
-    it("counts a kept expired snapshot towards the size cap", async () => {
-      const ttlMs = 60_000;
-      await createFile("rewritten.restore", "x".repeat(100), ttlMs + 60_000);
+    it.each([
+      { pass: "TTL", ageMs: 120_000, newSize: 100, left: ["newer", "rewritten"] },
+      { pass: "TTL", ageMs: 120_000, newSize: 10, left: ["newer", "older", "rewritten"] },
+      { pass: "size cap", ageMs: 3000, newSize: 100, left: ["newer", "rewritten"] },
+      { pass: "size cap", ageMs: 3000, newSize: 10, left: ["newer", "older", "rewritten"] },
+    ])(
+      "charges a snapshot the $pass pass kept at its new size ($newSize bytes)",
+      async ({ ageMs, newSize, left }) => {
+        await createFile("rewritten.restore", "x".repeat(100), ageMs);
+        await createFile("older.restore", "x".repeat(100), 2000);
+        await createFile("newer.restore", "x".repeat(100), 1000);
+        const filePath = path.join(sessionDir, "rewritten.restore");
+        sessionReads.afterStat = {
+          path: filePath,
+          run: () => fsp.writeFile(filePath, "y".repeat(newSize), "utf8"),
+        };
+
+        await evictSessionFiles({ ttlMs: 60_000, maxBytes: 210 });
+
+        expect((await fsp.readdir(sessionDir)).sort()).toEqual(left.map((id) => `${id}.restore`));
+      }
+    );
+
+    it("frees the room of a snapshot its terminal deleted after the scan", async () => {
+      await createFile("closed.restore", "x".repeat(100), 3000);
       await createFile("older.restore", "x".repeat(100), 2000);
       await createFile("newer.restore", "x".repeat(100), 1000);
-      const filePath = path.join(sessionDir, "rewritten.restore");
-      sessionReads.afterStat = {
-        path: filePath,
-        run: () => fsp.writeFile(filePath, "y".repeat(100), "utf8"),
-      };
+      const filePath = path.join(sessionDir, "closed.restore");
+      sessionReads.afterStat = { path: filePath, run: () => fsp.rm(filePath) };
 
-      await evictSessionFiles({ ttlMs, maxBytes: 200 });
+      const result = await evictSessionFiles({ ttlMs: 60_000, maxBytes: 200 });
 
-      expect((await fsp.readdir(sessionDir)).sort()).toEqual([
-        "newer.restore",
-        "rewritten.restore",
-      ]);
+      expect(result).toEqual({ deleted: 0, bytesFreed: 0, failed: 0 });
+      expect((await fsp.readdir(sessionDir)).sort()).toEqual(["newer.restore", "older.restore"]);
     });
 
     it.each([
