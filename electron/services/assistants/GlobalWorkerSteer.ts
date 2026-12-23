@@ -31,6 +31,7 @@ import {
   foreignInputMoved,
   foreignTypedInputAt,
   typedSinceSettle,
+  type PromptInputProvenance,
 } from "../../../shared/utils/terminalInputProvenance.js";
 import {
   ASSISTANT_SEND_GATE,
@@ -41,7 +42,14 @@ import {
 import type { PendingNotify } from "../mcp-server/terminalNotify.js";
 import type { PtyClient } from "../PtyClient.js";
 import { AssistantTargetError } from "./AssistantTerminalControl.js";
-import { HoldRefusedError, type WorkerSteerQueue } from "./WorkerSteerQueue.js";
+import {
+  describeEarlierHeld,
+  HoldRefusedError,
+  meetsHeld,
+  QUESTION_BEFORE_HELD,
+  type HeldSendQueue,
+  type WorkerSteerQueue,
+} from "./WorkerSteerQueue.js";
 
 /**
  * A finished agent the global Assistant may close though it didn't launch it
@@ -86,6 +94,8 @@ export interface WorkerSteerRecord {
   worktreeId?: string;
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
 }
 
 export interface GlobalWorkerSteerDeps {
@@ -127,7 +137,7 @@ export interface GlobalWorkerSteerDeps {
   /** The pair's gap is scheduled in the pty-host, where IPC can't collapse it. */
   doubleEscape(terminalId: string, inputOwner: string): void;
   /** Where a prompt for a busy worker is held (#16187); absent or null, none is. */
-  queue?: () => Pick<WorkerSteerQueue, "hold"> | null;
+  queue?: () => HeldSendQueue | null;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -161,8 +171,11 @@ export interface WorkerSteerTarget {
 
 /** What a send asks of a worker that isn't waiting at its prompt (#16187). */
 export interface WhenBusy {
-  /** Hold it for the worker's next prompt, for up to this long. */
-  queue: { ttlSeconds: number };
+  /**
+   * Hold it for the worker's next prompt, for up to this long; with `append`,
+   * after what the caller already holds there rather than in its place (#18554).
+   */
+  queue: { ttlSeconds: number; append?: true };
   /** Takes the call's armed `notify` once the prompt is held, for the line to complete. */
   takeNotice?: () => PendingNotify | undefined;
   /** Told once the held line is written, when no notice follows it. */
@@ -302,10 +315,19 @@ export class GlobalWorkerSteer {
       }
       const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
       // Only a turn still running is waited out; every other refusal stands.
+      const held =
+        request.whenBusy !== undefined && verdict.kind === "ready"
+          ? meetsHeld(this.deps.queue?.(), target.terminalId, record)
+          : null;
+      if (held === "question") {
+        refuse(
+          WORKER_STEER_REFUSALS.busy,
+          `Terminal '${target.terminalId}' ${QUESTION_BEFORE_HELD}`
+        );
+      }
       if (
-        verdict.kind === "hold" &&
-        verdict.reason === "working" &&
-        request.whenBusy !== undefined
+        request.whenBusy !== undefined &&
+        ((verdict.kind === "hold" && verdict.reason === "working") || held === "turn")
       ) {
         return this.hold(target, record, slash.kind === "slash", request, request.whenBusy);
       }
@@ -383,7 +405,10 @@ export class GlobalWorkerSteer {
     whenBusy: WhenBusy
   ): QueuedSendReceipt {
     const { terminalId } = target;
-    const busy = `Terminal '${terminalId}' isn't waiting at its agent's prompt (state: ${record.agentState ?? "unknown"}).`;
+    const busy =
+      evaluateWakeGate(record, ASSISTANT_SEND_GATE).kind === "ready"
+        ? `Terminal '${terminalId}' has held messages waiting to be typed first.`
+        : `Terminal '${terminalId}' isn't waiting at its agent's prompt (state: ${record.agentState ?? "unknown"}).`;
     // A command landing at a moment nobody saw is another risk from prose.
     if (slash) {
       refuse(
@@ -428,18 +453,14 @@ export class GlobalWorkerSteer {
           ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
           // Detection can hand the PTY to another agent without a respawn (#18172).
           ...(record.detectedAgentId !== undefined ? { agentId: record.detectedAgentId } : {}),
-          ...(record.lastOwnedPromptInput !== undefined
-            ? { lastOwnedPromptInput: record.lastOwnedPromptInput }
-            : {}),
-          ...(record.lastForeignPromptInputAt !== undefined
-            ? { lastForeignPromptInputAt: record.lastForeignPromptInputAt }
-            : {}),
+          ...record.unheldPromptInput,
         },
         // The same instruction an immediate send's handback carries.
         text: handbackCode ? appendHandbackInstruction(stamped, handbackCode, "run") : stamped,
         promptAsWritten: request.command,
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.queue.ttlSeconds,
+        ...(whenBusy.queue.append === true ? { append: true } : {}),
         authorize: authorizeHeld,
         isWriting: () => this.writing.has(terminalId),
         ...(whenBusy.takeNotice !== undefined ? { takeNotice: whenBusy.takeNotice } : {}),
@@ -449,9 +470,6 @@ export class GlobalWorkerSteer {
       if (!(error instanceof HoldRefusedError)) throw error;
       refuse(WORKER_STEER_REFUSALS.busy, `${busy} ${error.message} ${NOTHING_SENT}`);
     }
-    const superseded = held.supersededToken
-      ? ` It replaces your earlier held message ${held.supersededToken}, which won't be sent.`
-      : "";
     return {
       sent: false,
       queued: true,
@@ -459,8 +477,8 @@ export class GlobalWorkerSteer {
       command: request.command.slice(0, MAX_ECHOED_COMMAND_CHARS),
       queuedSendToken: held.queuedSendToken,
       expiresAt: held.expiresAt,
-      ...(held.supersededToken ? { supersededToken: held.supersededToken } : {}),
-      message: `Held, not sent: it is typed the next time the agent waits at its own prompt with nothing typed there, and dropped if someone else sends it input or the run changes first.${superseded} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
+      ...(held.supersededTokens ? { supersededToken: held.supersededTokens.at(-1) } : {}),
+      message: `Held, not sent: it is typed the next time the agent waits at its own prompt with nothing typed there, and dropped if someone else sends it input or the run changes first.${describeEarlierHeld(held)} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
     };
   }
 
@@ -814,7 +832,7 @@ export class GlobalWorkerSteer {
 export function liveGlobalWorkerSteer(deps: {
   pty: () => PtyClient | null;
   isAssistantTerminal(terminalId: string): boolean;
-  queue?: () => Pick<WorkerSteerQueue, "hold"> | null;
+  queue?: () => HeldSendQueue | null;
 }): GlobalWorkerSteer {
   return new GlobalWorkerSteer({
     ...(deps.queue !== undefined ? { queue: deps.queue } : {}),

@@ -279,7 +279,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
     it("queues nothing for a call cancelled while the terminal was read", async () => {
       const hold = vi.fn();
-      deps.queue = () => ({ hold });
+      deps.queue = () => ({ hold, holds: () => false });
       const abort = new AbortController();
       duringRead(1, () => abort.abort());
       await expect(
@@ -311,7 +311,10 @@ describe("AssistantTerminalControl (#13496)", () => {
         queuedSendToken: "held-1",
         expiresAt: 9_000,
       }));
-      control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+      control = new AssistantTerminalControl({
+        ...deps,
+        queue: () => ({ hold, holds: () => false }),
+      });
       await expect(
         send({ whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null } })
       ).resolves.toMatchObject({ queued: true, queuedSendToken: "held-1" });
@@ -725,6 +728,7 @@ describe("AssistantTerminalControl (#13496)", () => {
   });
 
   describe("a send held for an assistant mid-turn (#16620)", () => {
+    const holds = vi.fn(() => false);
     type HoldRequest = Parameters<WorkerSteerQueue["hold"]>[0];
     let hold: Mock<(request: HoldRequest) => ReturnType<WorkerSteerQueue["hold"]>>;
     const authorize = vi.fn(() => null as { code: string; message: string } | null);
@@ -734,14 +738,17 @@ describe("AssistantTerminalControl (#13496)", () => {
         agentState: "working",
         agentIncarnation: 2,
         agentSessionId: "agent-session",
-        lastForeignPromptInputAt: 500,
+        unheldPromptInput: { lastForeignPromptInputAt: 500 },
         ...extra,
       });
 
     beforeEach(() => {
       hold = vi.fn(() => ({ queuedSendToken: "held-1", expiresAt: 9_000 }));
       authorize.mockClear();
-      control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+      control = new AssistantTerminalControl({
+        ...deps,
+        queue: () => ({ hold, holds }),
+      });
       addLane(1, "t-one", { record: busyRun() });
     });
     const send = (caller: AssistantCaller = LOCAL, terminalId = "t-one") =>
@@ -751,6 +758,32 @@ describe("AssistantTerminalControl (#13496)", () => {
         handback: true,
         whenBusy,
       });
+
+    it("holds a queued send behind what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
+      byTerminal("t-one")!.record = atPrompt();
+      const append = () =>
+        control.submit(LOCAL, control.require(LOCAL, "t-one"), {
+          command: "And this.",
+          generation: 3,
+          handback: false,
+          whenBusy: { queue: { ttlSeconds: 600, append: true }, authorize },
+        });
+      expect(await append()).toMatchObject({ sent: true });
+      expect(hold).not.toHaveBeenCalled();
+
+      holds.mockReturnValue(true);
+      try {
+        expect(await append()).toMatchObject({ queued: true });
+        expect(await send()).toMatchObject({ queued: true });
+        byTerminal("t-one")!.record = atPrompt({ waitingReason: "question" });
+        await expect(append()).rejects.toThrow(/waits at a question/);
+      } finally {
+        holds.mockReturnValue(false);
+      }
+      expect(holds).toHaveBeenLastCalledWith("t-one");
+      expect(hold.mock.calls.map(([request]) => request.append)).toEqual([true, undefined]);
+      expect(mocks.submit).toHaveBeenCalledOnce();
+    });
 
     it("holds it for the run it named, under the sender, stamped as an immediate send is", async () => {
       addLane(2, "t-hub", { sessionId: "hub-session" });
@@ -839,7 +872,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       const read = deps.getTerminal;
       control = new AssistantTerminalControl({
         ...deps,
-        queue: () => ({ hold }),
+        queue: () => ({ hold, holds }),
         getTerminal: async (terminalId) => {
           const record = await read(terminalId);
           byTerminal(terminalId)!.generation = 4;
@@ -866,7 +899,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       let releaseRead: (() => void) | undefined;
       control = new AssistantTerminalControl({
         ...deps,
-        queue: () => ({ hold }),
+        queue: () => ({ hold, holds }),
         serializedState: async () => {
           duringRead ??= isWriting();
           if (releaseRead === undefined) return { data: "screen" };
@@ -2222,7 +2255,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         control = new AssistantTerminalControl({
           ...deps,
           globalCoordinatorSlot: () => coordinator,
-          queue: () => ({ hold }),
+          queue: () => ({ hold, holds: () => false }),
         });
         byTerminal("t-global")!.record = atPrompt({
           agentState: "working",
@@ -2297,7 +2330,10 @@ describe("AssistantTerminalControl (#13496)", () => {
 
       it("refuses a handback, held or not, sending and holding nothing", async () => {
         const hold = vi.fn();
-        control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+        control = new AssistantTerminalControl({
+          ...deps,
+          queue: () => ({ hold, holds: () => false }),
+        });
         byTerminal("t-global-2")!.record = atPrompt({ agentState: "working" });
         const target = control.require(GLOBAL_CALLER, "t-global-2");
         const refused = { code: "ASSISTANT_GLOBAL_SEND_ONLY" };
@@ -2317,6 +2353,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
 
       describe("a plain send held for a peer mid-turn (#18509)", () => {
+        const holds = vi.fn(() => false);
         type HoldRequest = Parameters<WorkerSteerQueue["hold"]>[0];
         let hold: Mock<(request: HoldRequest) => ReturnType<WorkerSteerQueue["hold"]>>;
         const whenBusy = { queue: { ttlSeconds: 600 }, authorize: () => null };
@@ -2326,11 +2363,11 @@ describe("AssistantTerminalControl (#13496)", () => {
           control = new AssistantTerminalControl({
             ...deps,
             globalCoordinatorSlot: () => coordinator,
-            queue: () => ({ hold }),
+            queue: () => ({ hold, holds }),
           });
           byTerminal("t-global")!.record = atPrompt({
             agentState: "working",
-            lastForeignPromptInputAt: 500,
+            unheldPromptInput: { lastForeignPromptInputAt: 500 },
           });
         });
         const sendUp = () =>

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { holdsWhenBusy } from "../../../shared/types/queuedSend.js";
 import {
   GLOBAL_STANDBY_TOOLS,
   globalAssistantMayRelay,
@@ -2251,7 +2252,7 @@ export class HostCallRuntime implements HostControlRuntimeHandle {
       // is noted before the send, so an answer lost on the way still leaves it told.
       if (
         !local &&
-        ((args.tool === "terminal.sendCommandOwned" && toolArgs.whenBusy === "queue") ||
+        ((args.tool === "terminal.sendCommandOwned" && holdsWhenBusy(toolArgs.whenBusy)) ||
           isGlobalPluginToolOperation(args.tool))
       ) {
         let hosts = this.sessionEndHosts.get(helpSessionId);

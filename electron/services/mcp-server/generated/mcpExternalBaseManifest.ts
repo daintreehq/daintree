@@ -2917,12 +2917,12 @@ export const MCP_EXTERNAL_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         whenBusy: {
           description:
-            "Busy agent: `refuse` sends nothing; `queue` holds it for its next prompt. Omitted: `refuse`, but your own worker takes it mid-turn.",
+            "Busy: `queue` holds it for its next prompt, replacing your held one; `queue-append` adds to it. Omitted: `refuse`, but your worker takes it mid-turn.",
           type: "string",
-          enum: ["refuse", "queue"],
+          enum: ["refuse", "queue", "queue-append"],
         },
         queueTtlSeconds: {
-          description: "Seconds held text waits before it is dropped (60-3600, default 1800).",
+          description: "Seconds held text waits (default 1800).",
           type: "integer",
           minimum: 60,
           maximum: 3600,

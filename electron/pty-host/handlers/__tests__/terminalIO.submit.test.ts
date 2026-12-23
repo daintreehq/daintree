@@ -177,6 +177,9 @@ describe("submit guards (#16015)", () => {
     send({ kind: "settled-prompt-exact", agentId: "" });
     send({ kind: "settled-prompt-exact", agentId: 7 });
     send({ kind: "settled-prompt-exact", agentId: null });
+    // That the line was held (#18554) crosses only as `true`.
+    send({ kind: "settled-prompt-exact", heldPrompt: true });
+    send({ kind: "settled-prompt-exact", heldPrompt: 1 });
 
     const refusing = { kind: "settled-prompt-exact", agentIncarnation: -1 };
     expect(ptyManager.submit.mock.calls.map((call) => call[4])).toEqual([
@@ -199,6 +202,8 @@ describe("submit guards (#16015)", () => {
       { kind: "settled-prompt-exact", agentId: "acme-agent" },
       refusing,
       refusing,
+      refusing,
+      { kind: "settled-prompt-exact", heldPrompt: true },
       refusing,
     ]);
   });

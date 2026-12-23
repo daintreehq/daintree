@@ -432,6 +432,23 @@ describe("a send held for another global session mid-turn (#18509)", () => {
     expect(source.dispatchActionWithoutView).not.toHaveBeenCalled();
   });
 
+  it("passes an append on to the control as one (#18554)", async () => {
+    installHostRuntime(true);
+    const { control, submit } = peerControl();
+    submit.mockResolvedValueOnce(HELD as never);
+    const { server } = await serverFor(GLOBAL_ASSISTANT_ID, "core", control);
+
+    const result = await callTool(server, {
+      name: "terminal.sendCommand",
+      arguments: { terminalId: "t-peer", generation: 4, command: "x", whenBusy: "queue-append" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect((submit.mock.calls[0] as unknown[])[2]).toMatchObject({
+      whenBusy: { queue: { append: true } },
+    });
+  });
+
   it('sends at once, holding nothing, with `whenBusy: "refuse"`', async () => {
     installHostRuntime(true);
     const { control, submit } = peerControl();

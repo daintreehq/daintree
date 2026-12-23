@@ -1,3 +1,4 @@
+import type { PromptInputProvenance } from "../../../shared/utils/terminalInputProvenance.js";
 import type * as pty from "node-pty";
 import type { Terminal as HeadlessTerminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
@@ -141,6 +142,8 @@ export interface TerminalPublicState {
   lastOwnedPromptInput?: OwnedTypedInput;
   /** The last of that input anyone but `lastOwnedPromptInput`'s owner wrote. */
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
   lastOutputTime: number;
   lastCheckTime: number;
   /**

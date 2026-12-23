@@ -51,6 +51,7 @@ describe("OwnedWorkerSend (#18172)", () => {
   let authorize: ReturnType<typeof vi.fn>;
   let authorizeHeld: ReturnType<typeof vi.fn>;
   let queueAvailable: boolean;
+  let holdsNow: boolean;
   let send: OwnedWorkerSend;
 
   const target = (): OwnedSendTarget => ({
@@ -78,6 +79,7 @@ describe("OwnedWorkerSend (#18172)", () => {
     holds = [];
     holdError = null;
     queueAvailable = true;
+    holdsNow = false;
     submit = vi.fn<OwnedWorkerSendDeps["submit"]>();
     authorize = vi.fn();
     authorizeHeld = vi.fn(() => null);
@@ -89,6 +91,7 @@ describe("OwnedWorkerSend (#18172)", () => {
       queue: () =>
         queueAvailable
           ? {
+              holds: () => holdsNow,
               hold: (request) => {
                 if (holdError) throw holdError;
                 holds.push(request);
@@ -97,6 +100,26 @@ describe("OwnedWorkerSend (#18172)", () => {
             }
           : null,
     });
+  });
+
+  it("holds a queued send behind what is held even at the prompt, and sends it at once when nothing is (#18554)", async () => {
+    const append: OwnedWhenBusy = { ...QUEUE, append: true };
+    expect(await prompt(append)).toMatchObject({ sent: true });
+    expect(submit).toHaveBeenCalledOnce();
+
+    holdsNow = true;
+    expect(await prompt(QUEUE)).toMatchObject({ queued: true });
+    expect(await prompt(append)).toMatchObject({ queued: true });
+    expect(submit).toHaveBeenCalledOnce();
+    expect(holds.map((request) => request.append)).toEqual([undefined, true]);
+    // At a question the held ones never answer, so neither would this one.
+    record = atPrompt({ waitingReason: "question" });
+    expect((await refusal(prompt(QUEUE))).message).toMatch(/waits at a question/);
+    expect(submit).toHaveBeenCalledOnce();
+    expect(holds).toHaveLength(2);
+    record = atPrompt();
+    holdError = new HoldRefusedError("full");
+    expect((await refusal(prompt(append))).message).toMatch(/has held messages waiting/);
   });
 
   it("holds a send for a working worker until its next prompt, writing nothing", async () => {

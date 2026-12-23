@@ -26,7 +26,10 @@ import {
   type TerminalNotifyWhenIdleResult,
 } from "../../../shared/types/terminalNotify.js";
 import { readTailSnapshot } from "../../../shared/utils/artifactParser.js";
-import { COMPOSER_PROMPT_OWNER } from "../../../shared/utils/terminalInputProvenance.js";
+import {
+  COMPOSER_PROMPT_OWNER,
+  type PromptInputProvenance,
+} from "../../../shared/utils/terminalInputProvenance.js";
 import { evaluateWakeGate, wakeGateOptionsFor } from "../../../shared/utils/terminalWakeGate.js";
 import { createLogger } from "../../utils/logger.js";
 import {
@@ -181,6 +184,8 @@ export interface NotifyTerminalInfo {
   /** Input it could have taken as a prompt, and whose (#16187): a held prompt drops on someone else's. */
   lastOwnedPromptInput?: { owner: string; at: number };
   lastForeignPromptInputAt?: number;
+  /** The same two, leaving out prompts an assistant had held for the agent (#18554). */
+  unheldPromptInput?: PromptInputProvenance;
 }
 
 export interface TerminalNotifyPtyClient {
@@ -559,6 +564,13 @@ interface Notice {
    * the events left over, in order.
    */
   replayOf?: Notice;
+  /** Its send was withdrawn, or written while this was the pane's notice: never brought back. */
+  settled?: true;
+  /**
+   * The notice for the same target this one replaced while that one's prompt
+   * was still held (#18554): it comes back if this one's never goes out.
+   */
+  displaced?: Notice;
   /** The latest marker seen for this notice's prompt. */
   handback?: TerminalHandback;
   /** Its code, when the observation named it. */
@@ -815,6 +827,7 @@ export class TerminalNotifyService {
     const replyLines = options.replyLines;
     const { owner, notice } = await this.admit(pane, targetId, (owner) => {
       this.dropUndelivered(owner, targetId);
+      const displaced = unsettledSend(owner.notices.get(targetId));
       const notice = this.addNotice(
         owner,
         targetId,
@@ -823,36 +836,66 @@ export class TerminalNotifyService {
         replyLines,
         relayTagOf(pane)
       );
+      if (displaced !== undefined) notice.displaced = displaced;
       if (options.hold !== undefined && options.hold.settled !== true) notice.heldBy = options.hold;
       if (options.handback === true) notice.handbackRequested = true;
       this.publish(owner);
       return { owner, notice };
     });
-    let settled = false;
+    let answered = false;
     return {
       complete: (result) => {
-        if (settled) return;
-        settled = true;
-        if (!this.isCurrent(owner, notice)) return;
+        if (answered) return;
+        answered = true;
         const token = readString(result, "submissionToken");
+        // A line of several held prompts asks for the handback any of them did (#18554).
+        if ((result as { handback?: unknown } | null)?.handback === true) {
+          notice.handbackRequested = true;
+        }
+        // Once a send is written, what it replaced never comes back.
+        if (token !== undefined) notice.displaced = undefined;
+        if (!this.isCurrent(owner, notice)) {
+          // Written while a newer send had its place, which may yet be withdrawn.
+          if (token === undefined) notice.settled = true;
+          else notice.submissionToken = token;
+          return;
+        }
+        notice.settled = true;
         // With no token there is no record of the prompt being written, and
         // counting from now could report the end of the previous task.
         if (token === undefined) {
           this.resolveUnwritten(owner, notice, "unconfirmed");
           return;
         }
-        notice.submissionToken = token;
-        this.followSend(owner, notice, token).catch((err: unknown) => {
-          console.error("[MCP] terminal notify: following a send failed:", err);
-        });
+        this.startFollowing(owner, notice, token);
       },
       cancel: () => {
-        if (settled) return;
-        settled = true;
-        if (this.isCurrent(owner, notice)) this.removeNotice(owner, notice);
+        if (answered) return;
+        answered = true;
+        notice.settled = true;
+        const displaced = unsettledSend(notice.displaced);
+        // Only what could come back is kept, however many sends are replaced in a row.
+        notice.displaced = displaced;
+        if (this.isCurrent(owner, notice)) {
+          this.removeNotice(owner, notice);
+          if (displaced !== undefined) {
+            this.trackNotice(owner, displaced);
+            if (displaced.submissionToken !== undefined) {
+              displaced.settled = true;
+              this.startFollowing(owner, displaced, displaced.submissionToken);
+            }
+          }
+        }
         this.maybeDispose(owner);
       },
     };
+  }
+
+  private startFollowing(owner: PaneOwner, notice: Notice, token: string): void {
+    notice.submissionToken = token;
+    this.followSend(owner, notice, token).catch((err: unknown) => {
+      console.error("[MCP] terminal notify: following a send failed:", err);
+    });
   }
 
   /**
@@ -1016,6 +1059,11 @@ export class TerminalNotifyService {
     hold.settled = true;
     const owner = this.existingOwner(pane);
     if (owner === undefined) return;
+    for (const notice of displacedIn(owner)) {
+      if (notice.heldBy !== hold) continue;
+      notice.heldBy = undefined;
+      if (answered) notice.settled = true;
+    }
     for (const notice of [...owner.notices.values()]) {
       if (notice.heldBy !== hold) continue;
       // A follow-up waits on what comes after the stop the wait answered with,
@@ -1093,10 +1141,11 @@ export class TerminalNotifyService {
       for (const notice of [...owner.notices.values()]) {
         if (notice.heldBy === hold) this.removeNotice(owner, notice);
       }
+      for (const notice of displacedIn(owner)) if (notice.heldBy === hold) notice.settled = true;
       owner.fired = owner.fired.filter((entry) => entry.heldBy !== hold);
     } else {
       const restored = previous !== undefined && previous.settled !== true ? previous : undefined;
-      for (const notice of owner.notices.values()) {
+      for (const notice of [...owner.notices.values(), ...displacedIn(owner)]) {
         if (notice.heldBy === hold) notice.heldBy = restored;
       }
       for (const entry of owner.fired) if (entry.heldBy === hold) entry.heldBy = restored;
@@ -1294,6 +1343,10 @@ export class TerminalNotifyService {
     const owner = this.ownersByKey.get(key);
     if (owner === undefined || owner.disposed || owner.relay === undefined) return calls;
     for (const notice of owner.notices.values()) {
+      if (notice.relay !== undefined) calls.add(notice.relay.callId);
+    }
+    // One a withdrawn send would give back still needs its call's connection.
+    for (const notice of displacedIn(owner)) {
       if (notice.relay !== undefined) calls.add(notice.relay.callId);
     }
     for (const entry of owner.fired) {
@@ -1704,6 +1757,12 @@ export class TerminalNotifyService {
       handbackSeen: false,
       ...(relay !== undefined ? { relay } : {}),
     };
+    this.trackNotice(owner, notice);
+    return notice;
+  }
+
+  private trackNotice(owner: PaneOwner, notice: Notice): void {
+    const { targetId } = notice;
     owner.notices.set(targetId, notice);
     let watchers = this.watchersByTarget.get(targetId);
     if (watchers === undefined) {
@@ -1711,7 +1770,6 @@ export class TerminalNotifyService {
       this.watchersByTarget.set(targetId, watchers);
     }
     watchers.add(owner);
-    return notice;
   }
 
   /**
@@ -2355,6 +2413,8 @@ export class TerminalNotifyService {
     );
     next.handbackRequested = true;
     next.followUp = true;
+    // Already past its send: a newer one that never goes out doesn't start it over.
+    next.settled = true;
     if (fired.submissionToken !== undefined) next.submissionToken = fired.submissionToken;
     if (fired.heldBy !== undefined && fired.heldBy.settled !== true) next.heldBy = fired.heldBy;
     const since = stoppedAt !== undefined ? stoppedAt + 1 : this.now();
@@ -2809,6 +2869,7 @@ export class TerminalNotifyService {
               ? {}
               : { acceptWorking: true as const }),
             ...(decisionsOnly ? { acceptQuestion: true as const } : {}),
+            ...(steerOnLine ? { heldPrompt: true as const } : {}),
           }
         : "settled-prompt-notice";
     // The host re-checks the gate when the line reaches the lane, and drops
@@ -3228,6 +3289,26 @@ function clearSettling(notice: Notice): void {
 function handbackMatches(notice: Notice, handback: TerminalHandback): boolean {
   if (notice.source === "when-idle") return true;
   return handback.submissionToken === notice.submissionToken;
+}
+
+/** `notice`, or the nearest it displaced, whose prompt is still on its way out. */
+function unsettledSend(notice: Notice | undefined): Notice | undefined {
+  let candidate = notice;
+  while (candidate?.settled) candidate = candidate.displaced;
+  return candidate?.source === "send" ? candidate : undefined;
+}
+
+/** Every notice of `owner` a newer send replaced that could still come back, should that send never go out. */
+function displacedIn(owner: PaneOwner): Notice[] {
+  const displaced: Notice[] = [];
+  for (const current of owner.notices.values()) {
+    let next = unsettledSend(current.displaced);
+    while (next !== undefined) {
+      displaced.push(next);
+      next = unsettledSend(next.displaced);
+    }
+  }
+  return displaced;
 }
 
 /** A notice reporting `terminalId` waiting, entered at or after `since`. */

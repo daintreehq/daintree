@@ -18,7 +18,14 @@ import type { PendingNotify } from "../mcp-server/terminalNotify.js";
 import type { PtyClient } from "../PtyClient.js";
 import { AssistantTargetError } from "./AssistantTerminalControl.js";
 import type { WorkerSteerRecord } from "./GlobalWorkerSteer.js";
-import { HoldRefusedError, type WorkerSteerQueue } from "./WorkerSteerQueue.js";
+import {
+  describeEarlierHeld,
+  HoldRefusedError,
+  meetsHeld,
+  QUESTION_BEFORE_HELD,
+  type HeldSendQueue,
+  type WorkerSteerQueue,
+} from "./WorkerSteerQueue.js";
 
 export interface OwnedWorkerSendDeps {
   getTerminalProjectId(terminalId: string): string | null;
@@ -38,13 +45,13 @@ export interface OwnedWorkerSendDeps {
     promptOwner: string
   ): void;
   /** Where a send for a busy worker is held; null, none is. */
-  queue(): Pick<WorkerSteerQueue, "hold"> | null;
+  queue(): HeldSendQueue | null;
 }
 
 /** A terminal the call launched or was handed, as the ownership gate admitted it. */
 export interface OwnedSendTarget {
   terminalId: string;
-  /** The caller's ownership principal: one held send per principal and worker. */
+  /** The caller's ownership principal: what it holds for a worker is typed as one prompt. */
   inputOwner: string;
   /**
    * Throws while the call may no longer write to the terminal, in the project
@@ -71,6 +78,8 @@ export type OwnedWhenBusy =
   | {
       kind: "queue";
       ttlSeconds: number;
+      /** After what the caller already holds there, rather than in its place (#18554). */
+      append?: true;
       /** Takes the call's armed `notify` once the send is held, for the line to complete. */
       takeNotice?: () => PendingNotify | undefined;
       /** Told once the held line is written, when no notice follows it. */
@@ -165,7 +174,15 @@ export class OwnedWorkerSend {
     // The gate a send to any other worker asks: a question asked in prose is
     // still its prompt, and never mid-turn.
     const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
-    if (verdict.kind === "ready") {
+    const { whenBusy } = request;
+    const held =
+      whenBusy.kind === "queue" && verdict.kind === "ready"
+        ? meetsHeld(this.deps.queue(), terminalId, record)
+        : null;
+    if (held === "question") {
+      refuse(WORKER_STEER_REFUSALS.busy, `Terminal '${terminalId}' ${QUESTION_BEFORE_HELD}`);
+    }
+    if (verdict.kind === "ready" && held === null) {
       if (record.hasPendingSubmission === true) {
         refuse(
           WORKER_STEER_REFUSALS.typing,
@@ -195,10 +212,10 @@ export class OwnedWorkerSend {
       );
       return buildTerminalSendCommandReceipt(terminalId, request.command, submissionToken);
     }
-    const { whenBusy } = request;
     if (
       whenBusy.kind === "queue" &&
-      ((verdict.kind === "hold" && verdict.reason === "working") ||
+      (verdict.kind === "ready" ||
+        (verdict.kind === "hold" && verdict.reason === "working") ||
         (verdict.kind === "blocked" && verdict.reason === "approval"))
     ) {
       return this.hold(
@@ -209,8 +226,14 @@ export class OwnedWorkerSend {
         request.handback,
         {
           ...whenBusy,
-          waitingOn: verdict.reason,
+          waitingOn: verdict.kind === "ready" ? "scheduled" : verdict.reason,
         }
+      );
+    }
+    if (verdict.kind === "ready") {
+      refuse(
+        WORKER_STEER_REFUSALS.busy,
+        `This host can't hold a message right now. ${NOTHING_SENT}`
       );
     }
     if (verdict.kind === "hold" && verdict.reason === "typing") {
@@ -312,18 +335,14 @@ export class OwnedWorkerSend {
           ...(record.agentSessionId !== undefined ? { agentSessionId: record.agentSessionId } : {}),
           ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
           ...(record.detectedAgentId !== undefined ? { agentId: record.detectedAgentId } : {}),
-          ...(record.lastOwnedPromptInput !== undefined
-            ? { lastOwnedPromptInput: record.lastOwnedPromptInput }
-            : {}),
-          ...(record.lastForeignPromptInputAt !== undefined
-            ? { lastForeignPromptInputAt: record.lastForeignPromptInputAt }
-            : {}),
+          ...record.unheldPromptInput,
         },
         // The caller's own text, unstamped, as its immediate send would type it.
         text: handbackCode ? appendHandbackInstruction(command, handbackCode, "run") : command,
         promptAsWritten: command,
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ttlSeconds: whenBusy.ttlSeconds,
+        ...(whenBusy.append === true ? { append: true } : {}),
         waitingOn: whenBusy.waitingOn,
         authorize: () => target.authorizeHeld(run.projectId),
         isWriting: () => this.writing.has(terminalId),
@@ -334,12 +353,13 @@ export class OwnedWorkerSend {
       if (!(error instanceof HoldRefusedError)) throw error;
       refuse(
         WORKER_STEER_REFUSALS.busy,
-        `Terminal '${terminalId}' isn't waiting at its agent's prompt. ${error.message} ${NOTHING_SENT}`
+        `${
+          whenBusy.waitingOn === "scheduled"
+            ? `Terminal '${terminalId}' has held messages waiting to be typed first.`
+            : `Terminal '${terminalId}' isn't waiting at its agent's prompt.`
+        } ${error.message} ${NOTHING_SENT}`
       );
     }
-    const superseded = held.supersededToken
-      ? ` It replaces your earlier held message ${held.supersededToken}, which won't be sent.`
-      : "";
     return {
       sent: false,
       queued: true,
@@ -347,8 +367,8 @@ export class OwnedWorkerSend {
       command: command.slice(0, MAX_ECHOED_COMMAND_CHARS),
       queuedSendToken: held.queuedSendToken,
       expiresAt: held.expiresAt,
-      ...(held.supersededToken ? { supersededToken: held.supersededToken } : {}),
-      message: `Held, not sent: it is typed the next time the agent waits at its own prompt with nothing typed there, and dropped if it gets other input first (your own send without \`whenBusy\` too) or the run changes.${superseded} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
+      ...(held.supersededTokens ? { supersededToken: held.supersededTokens.at(-1) } : {}),
+      message: `Held, not sent: it is typed the next time the agent waits at its own prompt with nothing typed there, and dropped if it gets other input first (your own send without \`whenBusy\` too) or the run changes.${describeEarlierHeld(held)} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
     };
   }
 }
@@ -356,7 +376,7 @@ export class OwnedWorkerSend {
 /** The owned send as the app runs it, over the pty-host. */
 export function liveOwnedWorkerSend(deps: {
   pty: () => PtyClient | null;
-  queue: () => Pick<WorkerSteerQueue, "hold"> | null;
+  queue: () => HeldSendQueue | null;
 }): OwnedWorkerSend {
   return new OwnedWorkerSend({
     getTerminalProjectId: (terminalId) => deps.pty()?.getTerminalProjectId(terminalId) ?? null,

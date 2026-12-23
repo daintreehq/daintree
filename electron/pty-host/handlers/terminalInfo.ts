@@ -91,6 +91,7 @@ export function mapTerminalInfo(
     lastForeignInputAt: t.lastForeignInputAt,
     lastOwnedPromptInput: t.lastOwnedPromptInput,
     lastForeignPromptInputAt: t.lastForeignPromptInputAt,
+    unheldPromptInput: t.unheldPromptInput,
     lastOutputTime: t.lastOutputTime,
     hasPendingSubmission: ctx.ptyManager.hasPendingSubmission(t.id),
     outputObservedSince,

@@ -4,6 +4,7 @@ import {
   QueueTtlSecondsArgSchema,
   QueuedSendRecordSchema,
   QueuedSendTokenArgSchema,
+  WHEN_BUSY_VALUES,
 } from "@shared/types/queuedSend";
 import type { AnyActionDefinition } from "./actionTypes";
 import { TerminalSendCommandOwnedResultSchema } from "./definitions/schemas";
@@ -27,7 +28,7 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
     return {
       ...definition,
       description:
-        'Send a message to another global session in `assistant.list`\'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or with `whenBusy: "queue"` held for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.',
+        "Send a message to another global session in `assistant.list`'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or `whenBusy` holds it for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.",
       // Only what the send between sessions takes: no notice, reply wait or
       // handback, and always the run it names.
       argsSchema: z.object({
@@ -39,10 +40,10 @@ export const GLOBAL_ASSISTANT_TOOL_VARIANTS: Readonly<Record<string, Variant>> =
           .min(0)
           .describe("The session's `generation` from `assistant.list`'s `assistants`."),
         whenBusy: z
-          .enum(["refuse", "queue"])
+          .enum(WHEN_BUSY_VALUES)
           .optional()
           .describe(
-            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed."
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it, as one prompt."
           ),
         queueTtlSeconds: QueueTtlSecondsArgSchema,
       }),

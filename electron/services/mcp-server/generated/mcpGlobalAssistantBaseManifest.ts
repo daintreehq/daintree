@@ -3113,7 +3113,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "terminal",
     danger: "safe",
     description:
-      'Withdraw text held for a busy agent with `whenBusy: "queue"` before it is typed. Text already going in stays; the answer says which.',
+      "Withdraw text a send with `whenBusy` held for a busy agent, before it is typed. Text already going in stays; the answer says which.",
     enabled: true,
     id: "terminal.cancelQueuedSend",
     inputSchema: {
@@ -3299,7 +3299,7 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
     category: "terminal",
     danger: "safe",
     description:
-      'Send a message to another global session in `assistant.list`\'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or with `whenBusy: "queue"` held for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.',
+      "Send a message to another global session in `assistant.list`'s `assistants`. Returns once accepted, not delivered. Mid-turn it is refused, or `whenBusy` holds it for its next prompt: read what became of it with `terminal.getStatus` and its `queuedSendToken`, or withdraw it with `terminal.cancelQueuedSend`.",
     enabled: true,
     id: "terminal.sendCommand",
     inputSchema: {
@@ -3326,12 +3326,12 @@ export const MCP_GLOBAL_ASSISTANT_BASE_MANIFEST: readonly ActionManifestEntry[] 
         },
         whenBusy: {
           description:
-            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed.",
+            "Session mid-turn: `refuse` (default) sends nothing; `queue` holds it until it waits at its prompt with nothing typed, replacing your held one; `queue-append` adds to it, as one prompt.",
           type: "string",
-          enum: ["refuse", "queue"],
+          enum: ["refuse", "queue", "queue-append"],
         },
         queueTtlSeconds: {
-          description: "Seconds held text waits before it is dropped (60-3600, default 1800).",
+          description: "Seconds held text waits (default 1800).",
           type: "integer",
           minimum: 60,
           maximum: 3600,
