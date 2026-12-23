@@ -1731,11 +1731,11 @@ export async function initGlobalServices(
 }
 
 /**
- * Exported only for unit tests so they can verify session eviction logic
+ * Exported only for unit tests so they can verify these startup tasks
  * without driving the full deferred queue. Not part of the public surface.
  */
 // `STATE_READ_CONCURRENCY` rides the test seam rather than becoming a module
-// export: nothing in production reads it, and the sweep's ceiling test has to
+// export: nothing in production reads it, and the backfill's ceiling test has to
 // compare against the real value instead of restating a literal.
 export const __test__ = {
   backfillResumableAgentCounts,
