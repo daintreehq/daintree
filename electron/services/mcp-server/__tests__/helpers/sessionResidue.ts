@@ -8,6 +8,8 @@ import type { SessionStore } from "../../sessionStore.js";
  * is per-session state that retirement must clear.
  */
 export const RETAINED_COLLECTIONS: Readonly<Record<string, string>> = {
+  "helpToolReadiness.expected":
+    "help-session keys: what a CLI was served outlives its transport, dropped with the bearer (#18553)",
   "resourceOwnership.livePrincipals":
     "principal keys: a bearer's authority outlives its sessions (#12487)",
   "resourceOwnership.conversationByPrincipal":
@@ -171,6 +173,8 @@ export function seedSessionState(
   }
   store.sessionHelpIdMap.set(sessionId, helpSessionId);
   store.nextFigureNumber(helpSessionId);
+  store.helpToolReadiness.expect(helpSessionId);
+  store.helpToolReadiness.noteListed(helpSessionId, sessionId, "sse");
   store.registerClientMetadata(sessionId, "seeded-agent/1.0", "streamable-http");
   store.sessionTierMap.set(sessionId, "full");
   store.armTierElevationTimer(sessionId, "full", "core");

@@ -198,6 +198,7 @@ export function registerListToolsHandler(
       };
     });
 
+    if (tools.length > 0) sessionStore.noteToolsListed(sessionId);
     return { tools };
   });
 }

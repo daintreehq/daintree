@@ -22,6 +22,7 @@ import {
   MAX_QUEUED_WAKES_PER_PANE,
   NOTIFY_RECHECK_MAX_MS,
   NOTIFY_RECHECK_MIN_MS,
+  NOTIFY_TOOLS_RECHECK_MS,
   runNotifyWhenIdleTool,
   type LaneWake,
   type LaneWakeCheck,
@@ -162,7 +163,7 @@ function working(projectId = PROJECT): NotifyTerminalInfo {
   return { projectId, agentState: "working", detectedAgentId: "claude", hasPty: true };
 }
 
-function setup(options: { enabled?: boolean } = {}) {
+function setup(options: { enabled?: boolean; awaitsTools?: (terminalId: string) => boolean } = {}) {
   const client = new FakePtyClient();
   const stateListeners = new Set<(payload: NotifyStateChange) => void>();
   const killListeners = new Set<(terminalId: string) => void>();
@@ -196,6 +197,7 @@ function setup(options: { enabled?: boolean } = {}) {
       return () => handbackListeners.delete(listener);
     },
     isEnabled: () => enabled,
+    ...(options.awaitsTools ? { awaitsTools: options.awaitsTools } : {}),
     publish: (projectId, state) => published.push({ projectId, state }),
   });
   client.terminals.set(OWN, atPrompt(Date.now() - 60_000));
@@ -781,6 +783,23 @@ describe("TerminalNotifyService", () => {
       await flushNotice();
 
       expect(h.client.submitted[0].text).toContain("Fact: the Pig War of 1859.");
+    });
+
+    it("holds a fired notice for an Assistant without its tools, saying so, and types it soon after they come (#18553)", async () => {
+      let connecting = true;
+      const h = setup({ awaitsTools: (terminalId) => connecting && terminalId === OWN });
+      await h.service.whenIdle(PANE, { terminalId: "t-a" });
+      h.settle("t-a");
+      await vi.advanceTimersByTimeAsync(NOTIFY_TARGET_SETTLE_MS + NOTIFY_COALESCE_MS + 1_000);
+      expect(h.client.submitted).toEqual([]);
+      expect(h.published.at(-1)?.state.delivery).toMatchObject({
+        status: "held",
+        reason: "tools-not-ready",
+      });
+
+      connecting = false;
+      await vi.advanceTimersByTimeAsync(NOTIFY_TOOLS_RECHECK_MS + 100);
+      expect(h.client.submitted).toHaveLength(1);
     });
 
     it("keeps its first quote when the target starts another turn before delivery", async () => {
@@ -3810,6 +3829,25 @@ describe("held prompts on a worker's line (#16187)", () => {
       },
     ]);
     expect(notice.outcomes).toEqual([{ kind: "delivered" }]);
+  });
+
+  it("types nothing at an Assistant still without its tools, then types it once it has them (#18553)", async () => {
+    const connecting = new Set([OWN]);
+    const h = setup({ awaitsTools: (terminalId) => connecting.has(terminalId) });
+    atWorkerPrompt(h);
+    const held = steerWake("held-1", { text: "Rebase", promptAsWritten: "Rebase" });
+    h.service.enqueueWake(PANE, PROJECT, held.wake);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.client.submitted).toEqual([]);
+    expect(held.outcomes.at(-1)).toEqual({
+      outcome: { kind: "held", reason: "tools-not-ready" },
+    });
+    expect(held.reservations()).toBe(0);
+
+    connecting.clear();
+    await vi.advanceTimersByTimeAsync(NOTIFY_TOOLS_RECHECK_MS + 600);
+    expect(h.client.submitted.map((line) => line.text)).toEqual(["Rebase"]);
   });
 
   it("sends a held prompt as its assistant's, and a line that also carries a notice as Daintree's", async () => {

@@ -8,6 +8,7 @@ import {
   liveAssistantTerminalControl,
 } from "../AssistantTerminalControl.js";
 import { MAX_ASSISTANT_SLOTS } from "../../../../shared/config/assistantSlots.js";
+import { MCP_DISPATCH_TIMEOUT_MS } from "../../../../shared/config/mcpConfirmWindow.js";
 import {
   ASSISTANT_TARGET_REFUSALS,
   AssistantListResultSchema,
@@ -137,6 +138,217 @@ describe("AssistantTerminalControl (#13496)", () => {
       ...mocks,
     };
     control = new AssistantTerminalControl(deps);
+  });
+
+  describe("a resumed assistant whose CLI hasn't been served its tools (#18553)", () => {
+    let clock: number;
+    let toolsAt: number;
+    /** Runs as each poll's sleep ends. */
+    let onSleep: () => void;
+    const send = (extra: Partial<Parameters<AssistantTerminalControl["submit"]>[2]> = {}) =>
+      control.submit(LOCAL, control.require(LOCAL, "t-one"), {
+        command: "Carry on.",
+        generation: 3,
+        handback: false,
+        ...extra,
+      });
+
+    beforeEach(() => {
+      clock = 0;
+      toolsAt = Infinity;
+      onSleep = () => {};
+      deps.now = () => clock;
+      deps.sleep = async (ms) => {
+        clock += ms;
+        onSleep();
+      };
+      deps.awaitsTools = (sessionId) => sessionId === "session-1" && clock < toolsAt;
+      control = new AssistantTerminalControl(deps);
+      addLane(1, "t-one");
+    });
+
+    it("holds the prompt at its composer until the tools are there, then types it once", async () => {
+      toolsAt = 3_000;
+      onSleep = () => {
+        if (clock < toolsAt) expect(mocks.submit).not.toHaveBeenCalled();
+      };
+      await expect(send()).resolves.toMatchObject({ terminalId: "t-one" });
+      expect(clock).toBe(toolsAt);
+      expect(mocks.submit).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the sender the tools aren't ready rather than hold the call open, and sends nothing later", async () => {
+      await expect(send()).rejects.toMatchObject({
+        code: "ASSISTANT_TOOLS_NOT_READY",
+      });
+      // Inside the time a relayed call leaves the send.
+      expect(clock).toBe(10_000);
+      expect(clock).toBeLessThan(MCP_DISPATCH_TIMEOUT_MS / 2);
+      toolsAt = 0;
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("reads the prompt again after the wait: a draft typed meanwhile is left alone", async () => {
+      toolsAt = 1_000;
+      onSleep = () => {
+        byTerminal("t-one")!.record = atPrompt({ lastTypedInputAt: 10_000 });
+      };
+      await expect(send()).rejects.toMatchObject({ code: ASSISTANT_TARGET_REFUSALS.busy });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing to a run replaced during the wait", async () => {
+      toolsAt = 1_000;
+      onSleep = () => {
+        byTerminal("t-one")!.generation = 4;
+      };
+      await expect(send()).rejects.toMatchObject({ code: ASSISTANT_TARGET_REFUSALS.restarted });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("stops waiting once the call is cancelled, and sends nothing", async () => {
+      const abort = new AbortController();
+      onSleep = () => {
+        if (clock >= 1_000) abort.abort();
+      };
+      await expect(send({ signal: abort.signal })).rejects.toBeInstanceOf(AssistantTargetError);
+      expect(clock).toBeLessThan(2_000);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    /** Runs `during` inside the nth read of the terminal. */
+    const duringRead = (nth: number, during: () => void) => {
+      const read = deps.getTerminal;
+      let reads = 0;
+      deps.getTerminal = async (terminalId) => {
+        const record = await read(terminalId);
+        if (++reads === nth) during();
+        return record;
+      };
+      control = new AssistantTerminalControl(deps);
+    };
+
+    it("sends nothing when the call is cancelled as the terminal is read the last time", async () => {
+      toolsAt = 1_000;
+      const abort = new AbortController();
+      duringRead(2, () => abort.abort());
+      await expect(send({ signal: abort.signal })).rejects.toBeInstanceOf(AssistantTargetError);
+      expect(clock).toBeGreaterThanOrEqual(toolsAt);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when another machine takes the project as the terminal is read", async () => {
+      toolsAt = 1_000;
+      let refusal: { code: string; message: string } | null = null;
+      duringRead(2, () => {
+        refusal = { code: "DRIVEN_ELSEWHERE", message: "no" };
+      });
+      await expect(send({ reauthorize: () => refusal })).rejects.toMatchObject({
+        code: "DRIVEN_ELSEWHERE",
+      });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("waits no longer than half of what its caller's reply wait has left", async () => {
+      toolsAt = 3_000;
+      await expect(send({ replyBy: 1_000 })).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+      });
+      expect(clock).toBe(500);
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing once its caller's reply wait ran out as the terminal was read", async () => {
+      toolsAt = 250;
+      duringRead(2, () => {
+        clock = 1_000;
+      });
+      await expect(send({ replyBy: 1_000 })).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+      });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("asks again who may change the project for a send that waited for nothing", async () => {
+      toolsAt = 0;
+      await expect(
+        send({ reauthorize: () => ({ code: "DRIVEN_ELSEWHERE", message: "no" }) })
+      ).rejects.toMatchObject({ code: "DRIVEN_ELSEWHERE" });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("queues nothing for a call cancelled while the terminal was read", async () => {
+      const hold = vi.fn();
+      deps.queue = () => ({ hold });
+      const abort = new AbortController();
+      duringRead(1, () => abort.abort());
+      await expect(
+        send({
+          signal: abort.signal,
+          whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null },
+        })
+      ).rejects.toBeInstanceOf(AssistantTargetError);
+      expect(hold).not.toHaveBeenCalled();
+    });
+
+    it("refuses when a view takes it over, cutting its connection, as the terminal is read", async () => {
+      toolsAt = 1_000;
+      const read = deps.getTerminal;
+      deps.getTerminal = async (terminalId) => {
+        const record = await read(terminalId);
+        if (clock >= toolsAt) toolsAt = Infinity;
+        return record;
+      };
+      control = new AssistantTerminalControl(deps);
+      await expect(send()).rejects.toMatchObject({
+        code: ASSISTANT_TARGET_REFUSALS.toolsNotReady,
+      });
+      expect(mocks.submit).not.toHaveBeenCalled();
+    });
+
+    it("queues it at once for a sender that asked to, saying what it waits on", async () => {
+      const hold = vi.fn((_request: { waitingOn?: string }) => ({
+        queuedSendToken: "held-1",
+        expiresAt: 9_000,
+      }));
+      control = new AssistantTerminalControl({ ...deps, queue: () => ({ hold }) });
+      await expect(
+        send({ whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null } })
+      ).resolves.toMatchObject({ queued: true, queuedSendToken: "held-1" });
+      expect(clock).toBe(0);
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(hold.mock.calls[0]![0].waitingOn).toBe("tools-not-ready");
+    });
+
+    it.each([
+      [2_000, { ready: true, notReadyReason: null }],
+      [Infinity, { ready: false, notReadyReason: "tools-not-ready" }],
+    ])("reports a resume ready only with its tools: served at %s", async (servedAt, expected) => {
+      mocks.claimLaneResume.mockResolvedValue({
+        status: "claimed",
+        agentId: "claude",
+        agentSessionId: "conv",
+        cwd: "/lane",
+        claimId: "claim",
+        release: async () => {},
+        holds: () => true,
+      });
+      mocks.launch.mockImplementation(async (request) => {
+        addLane(3, "t-resumed", { startedBy: request.startedBy, attached: false });
+        return {
+          status: "started",
+          sessionId: "session-3",
+          terminalId: "t-resumed",
+          slot: 3,
+          agentId: "claude",
+          ready: true,
+          notReadyReason: null,
+        };
+      });
+      deps.awaitsTools = (sessionId) => sessionId === "session-3" && clock < servedAt;
+      control = new AssistantTerminalControl(deps);
+      await expect(control.resume(LOCAL, { slot: 3 })).resolves.toMatchObject(expected);
+    });
   });
 
   describe("resolving a target", () => {
@@ -2270,6 +2482,7 @@ describe("liveAssistantTerminalControl (#15521)", () => {
       submit: vi.fn(),
     };
     const control = liveAssistantTerminalControl({
+      awaitsTools: () => false,
       help: {
         listRunningLanes: () => [{ projectId: PROJECT, slot: 1, agentId: "codex", attached: true }],
         getRunningLaneSession: () => ({
@@ -2306,6 +2519,46 @@ describe("liveAssistantTerminalControl (#15521)", () => {
     );
   });
 
+  it("asks the live server whether a run still waits for its tools (#18553)", async () => {
+    const asked: string[] = [];
+    const pty = {
+      getTerminalAsync: async () => atPrompt(),
+      getLiveGeneration: () => 3,
+      submit: vi.fn(),
+    };
+    const control = liveAssistantTerminalControl({
+      awaitsTools: (sessionId) => {
+        asked.push(sessionId);
+        return true;
+      },
+      help: {
+        listRunningLanes: () => [{ projectId: PROJECT, slot: 1, agentId: "codex", attached: true }],
+        getRunningLaneSession: () => ({
+          sessionId: "session-1",
+          terminalId: "t-one",
+          projectViewWebContentsId: 7,
+        }),
+        revokeSession: async () => {},
+        listKeptLanes: () => [],
+        claimLaneResume: async () => ({ status: "none" }),
+        forgetKeptLane: async () => ({ status: "refused", reason: "none" }),
+      },
+      pty: () => pty as never,
+      extractReply: () => ({ reply: null, reachedHandback: false }),
+      projectName: () => null,
+    });
+    await expect(
+      control.submit(LOCAL, control.require(LOCAL, "t-one"), {
+        command: "Hello",
+        generation: 3,
+        handback: false,
+        replyBy: 0,
+      })
+    ).rejects.toMatchObject({ code: "ASSISTANT_TOOLS_NOT_READY" });
+    expect(new Set(asked)).toEqual(new Set(["session-1"]));
+    expect(pty.submit).not.toHaveBeenCalled();
+  });
+
   it("files its keys and its double Escape under the caller (#16094)", async () => {
     const pty = {
       getTerminalAsync: async () => atPrompt({ agentState: "working" }),
@@ -2315,6 +2568,7 @@ describe("liveAssistantTerminalControl (#15521)", () => {
       batchDoubleEscape: vi.fn(),
     };
     const control = liveAssistantTerminalControl({
+      awaitsTools: () => false,
       help: {
         listRunningLanes: () => [{ projectId: PROJECT, slot: 1, agentId: "codex", attached: true }],
         getRunningLaneSession: () => ({

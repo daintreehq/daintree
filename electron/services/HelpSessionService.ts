@@ -752,6 +752,7 @@ export class HelpSessionService {
   private unwatchStandingRuns: (() => void) | null = null;
   private standingRunsPty: StandingRunEvents | null = null;
   private onMcpSessionRepinnedFn: ((token: string) => void) | null = null;
+  private onSessionCliRestartingFn: ((token: string, sessionId: string) => void) | null = null;
   private disposed = false;
   private projectMetadataReader: ProjectMetadataReader | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -934,6 +935,23 @@ export class HelpSessionService {
     this.onMcpSessionRepinnedFn = cb;
   }
 
+  /**
+   * Wire what the MCP server does when a session's CLI is about to start over
+   * on the same bearer (#18553): in another terminal, or in the same one after
+   * its PTY host crashed. Idempotent re-set.
+   */
+  setOnSessionCliRestarting(cb: ((token: string, sessionId: string) => void) | null): void {
+    this.onSessionCliRestartingFn = cb;
+  }
+
+  private noteCliRestarting(record: HelpSessionRecord): void {
+    try {
+      this.onSessionCliRestartingFn?.(record.token, record.sessionId);
+    } catch (err) {
+      console.warn("[HelpSessionService] Resetting a restarted assistant's MCP failed:", err);
+    }
+  }
+
   setPendingHibernationStore(store: PendingHelpHibernationStore | null): void {
     this.pendingHibernationStore = store;
     if (store) this.markPendingHibernationStoreWired?.();
@@ -1076,7 +1094,10 @@ export class HelpSessionService {
     this.terminalBySessionId.set(record.sessionId, terminalId);
     // The same bearer now drives a different PTY: whatever reached the old run
     // must not carry over to this one.
-    if (priorTerminal && priorTerminal !== terminalId) this.emitSessionEnded(record, "relaunched");
+    if (priorTerminal && priorTerminal !== terminalId) {
+      this.noteCliRestarting(record);
+      this.emitSessionEnded(record, "relaunched");
+    }
     if (record.detachedAt !== undefined) this.emitLaneDetached(record.projectId);
     return true;
   }
@@ -1708,6 +1729,7 @@ export class HelpSessionService {
     }
 
     const mcpUrl = this.buildMcpUrl(input.agentId, settings.daintreeControl, port);
+    if (mcpUrl !== null) mcpServerService.expectHelpTools(sessionId);
     return { sessionId, sessionPath, token, tier, mcpUrl, windowId: input.windowId };
   }
 
@@ -2895,8 +2917,14 @@ export class HelpSessionService {
       if (result.success || result.error?.code === "TERMINAL_ALREADY_LIVE") return;
       this.noteStandingRunEnded(terminalId, { neverRan: true });
     };
-    const onIncarnationLost = (fact: { terminalId: string }) =>
+    const onIncarnationLost = (fact: { terminalId: string }) => {
       this.noteStandingRunUnsettled(fact.terminalId);
+      // The same launch is about to run again, as a CLI with no tools yet (#18553).
+      for (const [sessionId, bound] of this.terminalBySessionId) {
+        const record = bound === fact.terminalId ? this.sessionsById.get(sessionId) : undefined;
+        if (record && !record.revoked) this.noteCliRestarting(record);
+      }
+    };
     pty.on("exit", onExit);
     pty.on("spawn-result", onSpawnResult);
     pty.on("incarnation-lost", onIncarnationLost);
@@ -4040,6 +4068,7 @@ export class HelpSessionService {
         // Read synchronously at each call, so resolving a target and stamping
         // a send see the same side of a handover (#18280).
         globalCoordinatorSlot: () => globalAssistantCoordinatorSlot(),
+        awaitsTools: (sessionId) => mcpServerService.helpAwaitsTools(sessionId),
       }),
       steer: liveGlobalWorkerSteer({
         pty: () => getPtyClient(),
@@ -4298,6 +4327,9 @@ export class HelpSessionService {
       mcpServerService.disconnectHelpBearer(token, sessionId)
     );
     this.setOnMcpSessionRepinned((token) => mcpServerService.resetHelpTransports(token));
+    this.setOnSessionCliRestarting((token, sessionId) =>
+      mcpServerService.restartHelpTools(token, sessionId)
+    );
     this.setConversationOwnershipListener(conversationOwnershipFor(mcpServerService));
     mcpServerService.setAssistantLaneReader(this);
     if (!mcpServerService.isEnabled()) {

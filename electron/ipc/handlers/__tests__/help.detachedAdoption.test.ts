@@ -45,10 +45,21 @@ vi.mock("../../../services/HelpSessionService.js", () => ({
       return () => lanes.detachedListeners.delete(listener);
     },
     adoptDetachedSession: lanes.adopt,
+    noteViewReady: () => {
+      for (const [projectId] of lanes.detached) {
+        for (const listener of [...lanes.detachedListeners]) listener(projectId);
+      }
+    },
     addKeptLaneForgottenListener: () => () => {},
     revokeByWebContentsId: vi.fn(async () => {}),
     revokeSession: vi.fn(async () => {}),
   },
+}));
+
+/** Whether a view here can list its actions, as the MCP server asks it. */
+const listsActions = vi.hoisted(() => vi.fn(async (_handle: number) => true));
+vi.mock("../../../services/McpServerService.js", () => ({
+  mcpServerService: { viewListsActions: listsActions },
 }));
 
 const { registerHelpHandlers } = await import("../help.js");
@@ -135,6 +146,7 @@ describe("a window here taking over its project's assistant left with no view (#
     lanes.detached.clear();
     lanes.detachedListeners.clear();
     lanes.adopt.mockReset();
+    listsActions.mockReset().mockResolvedValue(true);
   });
 
   it("never hands it to a crashed view's recovery page, only to the app reloaded in its place", async () => {
@@ -179,6 +191,68 @@ describe("a window here taking over its project's assistant left with no view (#
     views.get(42)!.loading = false;
     laneDetached("proj", [0]);
     await vi.waitFor(() => expect(lanes.adopt).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves it its connection until the loaded view can list its actions, then takes it over unprompted (#18553)", async () => {
+    vi.useFakeTimers();
+    try {
+      listsActions.mockResolvedValue(false);
+      getEndpointRegistry().add(localView(42, "proj").endpoint);
+      cleanups.push(registerHelpHandlers());
+      laneDetached("proj", [0]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(listsActions.mock.calls.length).toBeGreaterThan(1);
+      expect(lanes.adopt).not.toHaveBeenCalled();
+
+      listsActions.mockResolvedValue(true);
+      lanes.adopt.mockImplementation(async () => {
+        lanes.detached.clear();
+        return adoptedLane("s-1");
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(listsActions).toHaveBeenLastCalledWith(42);
+      expect(lanes.adopt).toHaveBeenCalledTimes(1);
+      expect(lanes.adopt.mock.calls[0]!.slice(0, 3)).toEqual(["proj", 0, 42]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])(
+    "does nothing more once unregistered while the view was being asked, answering %s (#18553)",
+    async (answer) => {
+      vi.useFakeTimers();
+      try {
+        let reply!: (lists: boolean) => void;
+        listsActions.mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+        getEndpointRegistry().add(localView(42, "proj").endpoint);
+        const unregister = registerHelpHandlers();
+        laneDetached("proj", [0]);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.waitFor(() => expect(listsActions).toHaveBeenCalled());
+        unregister();
+        reply(answer);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(lanes.adopt).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it("doesn't hand it to a view that closed while it was being asked (#18553)", async () => {
+    const view = localView(42, "proj");
+    listsActions.mockImplementation(async () => {
+      view.close();
+      return true;
+    });
+    getEndpointRegistry().add(view.endpoint);
+    cleanups.push(registerHelpHandlers());
+    laneDetached("proj", [0]);
+    await settle();
+    expect(listsActions).toHaveBeenCalled();
+    expect(lanes.adopt).not.toHaveBeenCalled();
   });
 
   it("leaves it alone while Host-mode routing finds nobody driving, and takes it over once routing is off", async () => {

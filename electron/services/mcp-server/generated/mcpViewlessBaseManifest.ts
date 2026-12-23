@@ -1147,14 +1147,13 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         ready: {
           type: "boolean",
-          description:
-            "At its prompt. False: it runs but is stopped short of one; don't start another.",
+          description: "At its prompt, tools connected. False: it runs; don't start another.",
         },
         notReadyReason: {
           anyOf: [
             {
               type: "string",
-              enum: ["timed-out", "agent-error"],
+              enum: ["timed-out", "agent-error", "tools-not-ready"],
             },
             {
               type: "null",
@@ -1271,14 +1270,13 @@ export const MCP_VIEWLESS_BASE_MANIFEST: readonly ActionManifestEntry[] = [
         },
         ready: {
           type: "boolean",
-          description:
-            "At its prompt. False: it runs but is stopped short of one; don't start another.",
+          description: "At its prompt, tools connected. False: it runs; don't start another.",
         },
         notReadyReason: {
           anyOf: [
             {
               type: "string",
-              enum: ["timed-out", "agent-error"],
+              enum: ["timed-out", "agent-error", "tools-not-ready"],
             },
             {
               type: "null",

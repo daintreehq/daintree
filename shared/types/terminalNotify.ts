@@ -83,6 +83,7 @@ export const TERMINAL_NOTIFY_DELIVERY_REASONS = [
   "error",
   "no-agent",
   "not-at-prompt",
+  "tools-not-ready",
   "unreadable",
   "cancelled",
   "unknown",

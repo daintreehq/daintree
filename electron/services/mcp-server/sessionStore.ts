@@ -19,6 +19,7 @@ import {
 } from "./shared.js";
 import type { DedupCacheEntry, DedupInFlightEntry } from "./sessionDedup.js";
 import { GrantCache, type GrantLifecycleEmitter } from "./grantCache.js";
+import { HelpToolReadiness } from "./helpToolReadiness.js";
 import { ResourceOwnershipLedger, type OwnershipRecordObserver } from "./resourceOwnership.js";
 import { TerminalAdoptionLedger } from "./terminalAdoption.js";
 import { WorkerCreationHistory } from "./workerCreationHistory.js";
@@ -159,6 +160,8 @@ export class SessionStore {
   // per-connection id, so this is the join that lets audit records and
   // turn-id lookups correlate back to the help session the user sees.
   readonly sessionHelpIdMap = new Map<string, string>();
+  /** Which Assistant sessions' CLIs have been served Daintree's tools (#18553). */
+  readonly helpToolReadiness = new HelpToolReadiness();
   // Public help-session id → count of figures emitted by `help.displayImage`
   // (#9828). Keyed by the public help-session id (NOT the transport sessionId)
   // so the sequence survives a transport reconnect within one conversation.
@@ -285,6 +288,21 @@ export class SessionStore {
       this.httpSessions.has(sessionId) ||
       this.relaySessions.has(sessionId)
     );
+  }
+
+  /**
+   * This session was answered a tool listing with tools in it (#18553). Read
+   * after the listing's awaits, so a transport retired meanwhile, or one whose
+   * Assistant has moved to another view, records nothing.
+   */
+  noteToolsListed(sessionId: string): void {
+    const helpSessionId = this.sessionHelpIdMap.get(sessionId);
+    if (helpSessionId === undefined) return;
+    if (this.sessions.has(sessionId)) {
+      this.helpToolReadiness.noteListed(helpSessionId, sessionId, "sse");
+    } else if (this.httpSessions.has(sessionId)) {
+      this.helpToolReadiness.noteListed(helpSessionId, sessionId, "http");
+    }
   }
 
   /** Who a relayed session acts for (#13493); undefined for every other session. */
@@ -421,6 +439,7 @@ export class SessionStore {
     this.clearSessionBinding(sessionId);
     this.clearFigureCounter(sessionId);
     this.sessionHelpIdMap.delete(sessionId);
+    this.helpToolReadiness.transportClosed(sessionId);
     this.clearDedupState(sessionId);
     this.clearClientMetadata(sessionId);
     this.dropAbuseStateFn(sessionId);
@@ -1085,6 +1104,7 @@ export class SessionStore {
     // pane bearer, and a pane that reconnects must find them (#12487).
     this.resourceOwnership.clearAllSessions();
     this.sessionHelpIdMap.clear();
+    this.helpToolReadiness.allTransportsClosed();
     this.figureCounters.clear();
     this.sessionConnectedAtMs.clear();
     this.sessionUserAgent.clear();

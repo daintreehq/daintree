@@ -1343,6 +1343,8 @@ describe("one assistant addressing another (#13496)", () => {
       command: "Run the suite",
       generation: 4,
       handback: true,
+      signal: expect.any(AbortSignal),
+      reauthorize: expect.any(Function),
     });
     expect(deps.dispatchAction).not.toHaveBeenCalled();
   });
@@ -1746,6 +1748,8 @@ describe("one assistant addressing another (#13496)", () => {
         command: "Raise",
         generation: 2,
         handback: true,
+        signal: expect.any(AbortSignal),
+        reauthorize: expect.any(Function),
       });
       expect(deps.dispatchAction).not.toHaveBeenCalled();
     });
@@ -1862,7 +1866,7 @@ describe("one assistant addressing another (#13496)", () => {
 
     it("never waits on it, or on an assistant out of reach, in a batch that waits for replies", async () => {
       const { deps, control } = assistantDeps({ caller: CALLER });
-      const wait = vi.fn((options: { terminalId?: string }) => ({
+      const wait = vi.fn((options: { terminalId?: string; since: number; timeoutMs: number }) => ({
         bind: vi.fn(),
         cancel: vi.fn(),
         // Already ended, as a wait past the outstanding cap is: its read must not go out.
@@ -1882,8 +1886,17 @@ describe("one assistant addressing another (#13496)", () => {
             { terminalId: ASSISTANT_TERMINAL, command: "y", generation: 4 },
           ],
           waitForReply: true,
+          waitSeconds: 4,
         },
       });
+      // Told when its reply wait runs out, which is already counting (#18553).
+      const [options] = wait.mock.calls[0]!;
+      expect(options.timeoutMs).toBe(4_000);
+      expect(control.submit).toHaveBeenCalledWith(
+        CALLER,
+        TARGET,
+        expect.objectContaining({ command: "y", replyBy: options.since + 4_000 })
+      );
       const waited = wait.mock.calls.map(([options]) => options.terminalId);
       expect(waited).toEqual([ASSISTANT_TERMINAL]);
       const results = (result.structuredContent as { results: Array<Record<string, unknown>> })
@@ -1907,6 +1920,33 @@ describe("one assistant addressing another (#13496)", () => {
       expect(unreachable.structuredContent).toMatchObject({
         results: [{ target: GLOBAL_TERMINAL, ok: false, error: { code: "ASSISTANT_NOT_FOUND" } }],
       });
+    });
+
+    it("tells a send that waits for its reply when that wait runs out (#18553)", async () => {
+      const { deps, control } = assistantDeps({ caller: CALLER });
+      const wait = vi.fn((_options: { since: number; timeoutMs: number }) => ({
+        bind: vi.fn(),
+        cancel: vi.fn(),
+        promise: Promise.resolve({ terminalId: ASSISTANT_TERMINAL, outcome: "timeout" as const }),
+      }));
+      deps.replyWaiter = { wait } as unknown as SessionServerDeps["replyWaiter"];
+      const server = await serve(deps);
+      const args = { terminalId: ASSISTANT_TERMINAL, command: "x", generation: 4 };
+      await callTool(server, {
+        name: "terminal.sendCommand",
+        arguments: { ...args, waitForReply: true, waitSeconds: 3 },
+      });
+      expect(control.submit).toHaveBeenLastCalledWith(
+        CALLER,
+        TARGET,
+        expect.objectContaining({ replyBy: wait.mock.calls[0]![0].since + 3_000 })
+      );
+      await callTool(server, { name: "terminal.sendCommand", arguments: args });
+      expect(control.submit).toHaveBeenLastCalledWith(
+        CALLER,
+        TARGET,
+        expect.not.objectContaining({ replyBy: expect.anything() })
+      );
     });
 
     it("carries no reply on a batch item whose send failed after its wait ended", async () => {

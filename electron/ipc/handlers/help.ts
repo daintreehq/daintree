@@ -1203,6 +1203,9 @@ export const helpNamespace = defineIpcNamespace({
   },
 });
 
+/** Between looks at a view that has loaded but can't list its actions yet. */
+const VIEW_NOT_LISTING_RETRY_MS = 2_000;
+
 function localViewIsUp(handle: number): boolean {
   const view = webContents.fromId(handle);
   return (
@@ -1229,6 +1232,16 @@ function localViewIsUp(handle: number): boolean {
  * lock.
  */
 function installDetachedAssistantAdoption(): () => void {
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let uninstalled = false;
+  const retryLater = (): void => {
+    if (uninstalled) return;
+    retry ??= setTimeout(() => {
+      retry = undefined;
+      loadedHelpSessionService()?.noteViewReady();
+    }, VIEW_NOT_LISTING_RETRY_MS);
+    retry.unref?.();
+  };
   // A window here whose renderer crashed or is reloading keeps its id, but
   // has nothing to run the assistant's calls yet; its load finishing runs
   // this again (`noteViewReady`).
@@ -1236,7 +1249,7 @@ function installDetachedAssistantAdoption(): () => void {
     getEndpointRegistry()
       .getForProject(projectId)
       .filter((endpoint) => endpoint.kind === "remote-view" || localViewIsUp(endpoint.handle));
-  return installDetachedAdoption({
+  const uninstall = installDetachedAdoption({
     detachedProjects: () => loadedHelpSessionService()?.detachedProjectIds() ?? [],
     endpointsFor,
     drivingEndpointId: (projectId) =>
@@ -1248,6 +1261,26 @@ function installDetachedAssistantAdoption(): () => void {
         ? undefined
         : webContents.fromId(endpoint.handle);
       const windowId = view ? getWindowForWebContents(view)?.id : undefined;
+      // Taking it over cuts its connection and sends its next listing to this
+      // view, so until the view can answer one the assistant keeps the
+      // host's tools it has (#18553).
+      if (view) {
+        const { mcpServerService } = await import("../../services/McpServerService.js");
+        if (!(await mcpServerService.viewListsActions(endpoint.handle))) {
+          retryLater();
+          return { status: "occupied" };
+        }
+        // Asking took time: the view may have closed, moved or stopped driving.
+        if (
+          uninstalled ||
+          endpoint.isClosed() ||
+          endpoint.projectId !== projectId ||
+          detachedAdoptionDriver(resolveMcpDriveTarget(projectId), endpointsFor(projectId)) !==
+            endpoint.endpointId
+        ) {
+          return { status: "occupied" };
+        }
+      }
       return helpSessionService.adoptDetachedSession(
         projectId,
         slot,
@@ -1308,6 +1341,11 @@ function installDetachedAssistantAdoption(): () => void {
       });
     },
   });
+  return () => {
+    uninstalled = true;
+    clearTimeout(retry);
+    uninstall();
+  };
 }
 
 /**

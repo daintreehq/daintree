@@ -1042,6 +1042,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       closeApproved?: boolean;
       confirmationsSkipped?: boolean;
       relayCallId?: string;
+      /** When the batch's wait for this item's reply runs out, in epoch ms. */
+      replyBy?: number;
       // The global Assistant's batch close (#16750): the run its one question
       // was about, and how it was answered, so the item asks nothing again
       // and closes only that run.
@@ -1163,7 +1165,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // a send, an interrupt, a close or a read, with only what that tool takes.
     const runAssistantTarget = async (
       target: AssistantTarget,
-      caller: AssistantCaller
+      caller: AssistantCaller,
+      replyBy?: number
     ): Promise<unknown> => {
       const control = assistantControl!;
       const record =
@@ -1206,6 +1209,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           command,
           generation,
           handback: record.handback === true,
+          signal: extra.signal,
+          reauthorize: () => (peer ? null : assistantWriteRefusal(driveProjectId)),
+          ...(replyBy !== undefined ? { replyBy } : {}),
           ...(ttlSeconds !== undefined && record.whenBusy === "queue" && peer
             ? {
                 // No notice: it would quote the peer's screen. A peer changes
@@ -1541,6 +1547,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // Armed inside the dispatch, once the owned target is resolved, and read
     // after it: the reply joins whatever result the dispatch built.
     let replyWait: ReplyWait | undefined;
+    let replyBy = batchItem?.replyBy;
     // The follow-up a `notify: true` call set up before dispatch. Completed
     // with the envelope once the action returns, and cancelled by the shared
     // `finally` on every other way out, so a refused or failed call never
@@ -3236,15 +3243,17 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 continue;
               }
             }
+            const replyWaitMs = (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000;
+            const since = Date.now();
             const wait =
               batchArgs.waitForReply === true && replyWaiter !== undefined
                 ? replyWaiter.wait({
                     ...(item.tool === AGENT_LAUNCH_TOOL
                       ? {}
                       : { terminalId: item.target, expectsToken: true }),
-                    since: Date.now(),
+                    since,
                     replyLines: batchArgs.replyLines ?? NOTIFY_REPLY_LINES_DEFAULT,
-                    timeoutMs: (batchArgs.waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000,
+                    timeoutMs: replyWaitMs,
                     signal: extra.signal,
                   })
                 : undefined;
@@ -3262,12 +3271,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               itemResult = await handleCallTool(
                 { method: "tools/call", params: { name: item.tool, arguments: item.args } },
                 extra,
-                noticeHold !== undefined ||
+                wait !== undefined ||
+                  noticeHold !== undefined ||
                   closeApproved !== undefined ||
                   itemsSkipConfirmations ||
                   relayCallId !== undefined ||
                   globalClose !== undefined
                   ? {
+                      ...(wait !== undefined ? { replyBy: since + replyWaitMs } : {}),
                       ...(noticeHold !== undefined ? { noticeHold } : {}),
                       ...(closeApproved !== undefined ? { closeApproved: true } : {}),
                       ...(itemsSkipConfirmations ? { confirmationsSkipped: true } : {}),
@@ -3375,6 +3386,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         }
 
         if (waitForReply && replyWaiter !== undefined) {
+          const since = Date.now();
+          const timeoutMs = (waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000;
+          replyBy = since + timeoutMs;
           replyWait = replyWaiter.wait({
             ...(actionId === AGENT_LAUNCH_TOOL
               ? {}
@@ -3382,9 +3396,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   terminalId: ownedResourceId ?? readStringArg(args, "terminalId"),
                   expectsToken: true,
                 }),
-            since: Date.now(),
+            since,
             replyLines: replyLines ?? NOTIFY_REPLY_LINES_DEFAULT,
-            timeoutMs: (waitSeconds ?? REPLY_WAIT_DEFAULT_SECONDS) * 1_000,
+            timeoutMs,
             signal: extra.signal,
           });
         }
@@ -4593,7 +4607,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const result =
               globalSteerTerminalId !== undefined
                 ? await runGlobalSteer(globalSteerTerminalId)
-                : await runAssistantTarget(assistantTarget!, assistantCaller!);
+                : await runAssistantTarget(assistantTarget!, assistantCaller!, replyBy);
             assistantEnvelope = { result: { ok: true, result } };
           } catch (err) {
             if (err instanceof AssistantTargetError) {
