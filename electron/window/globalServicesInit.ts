@@ -293,13 +293,18 @@ async function evictOrphanedDevPreviewPartitions(
   const unlisted = await mapWithConcurrency(workspaceIds, STATE_READ_CONCURRENCY, (id) =>
     projectStore.mayHaveUnlistedPanels(id)
   );
+  // Their layouts were never read, so nothing here says which panels they have.
+  const registered = new Set(workspaceIds);
+  const unregistered = (await projectStore.listWorkspaceIdsOnDisk()).filter(
+    (id) => !registered.has(id)
+  );
 
   const { cleared, failed } = await clearOrphanedDevPreviewPartitions({
     panelIds: function* () {
       yield* savedIds;
       yield* seenIds;
     },
-    projectIds: workspaceIds.filter((_id, i) => unlisted[i]),
+    projectIds: [...workspaceIds.filter((_id, i) => unlisted[i]), ...unregistered],
   });
   if (cleared > 0 || failed > 0) {
     console.log(`[MAIN] Orphaned Dev Preview partitions: ${cleared} removed, ${failed} failed`);

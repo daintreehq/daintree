@@ -114,6 +114,17 @@ describe("ProjectStateManager clone isolation", () => {
     }
   });
 
+  it("lists every workspace with a state directory, and nothing else kept beside them", async () => {
+    const scratchId = "0b9d3a52-6a3e-4f0e-9d0b-6f1f0c2f7a11";
+    await fs.mkdir(path.join(tempDir, scratchId));
+    await fs.mkdir(path.join(tempDir, "not-a-workspace"));
+
+    expect((await manager.listWorkspaceIdsOnDisk()).sort()).toEqual([projectId, scratchId].sort());
+    expect(
+      await new ProjectStateManager(path.join(tempDir, "missing")).listWorkspaceIdsOnDisk()
+    ).toEqual([]);
+  });
+
   it("reports unlisted panels for a state file it can't list the panels of", async () => {
     await fs.writeFile(stateFilePath(tempDir, projectId)!, JSON.stringify({ terminals: {} }));
     await manager.getProjectState(projectId);

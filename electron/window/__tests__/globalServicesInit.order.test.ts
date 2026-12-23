@@ -388,6 +388,7 @@ const projectStoreMock = vi.hoisted(() => ({
   getSavedPanelIdsSeen: vi.fn<() => ReadonlySet<string> | null>(() => new Set()),
   releaseSavedPanelIdsSeen: vi.fn(),
   mayHaveUnlistedPanels: vi.fn<(id: string) => Promise<boolean>>(async () => false),
+  listWorkspaceIdsOnDisk: vi.fn<() => Promise<string[]>>(async () => []),
   reconcileResumableAgentCount: vi.fn<
     (id: string, previous: number | null, count: number | null) => unknown
   >(() => null),
@@ -581,6 +582,8 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     projectStoreMock.releaseSavedPanelIdsSeen.mockReset();
     projectStoreMock.mayHaveUnlistedPanels.mockReset();
     projectStoreMock.mayHaveUnlistedPanels.mockResolvedValue(false);
+    projectStoreMock.listWorkspaceIdsOnDisk.mockReset();
+    projectStoreMock.listWorkspaceIdsOnDisk.mockResolvedValue([]);
     clearOrphanedDevPreviewPartitionsMock.mockReset();
     clearOrphanedDevPreviewPartitionsMock.mockResolvedValue({
       cleared: 0,
@@ -692,6 +695,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
           : (realGet as (k: string) => unknown)(key)) as never);
       let kept: string[] = [];
       clearOrphanedDevPreviewPartitionsMock.mockImplementation(async ({ panelIds }) => {
+        expect([...panelIds()]).not.toContain("saved-meanwhile");
         seen.add("saved-meanwhile");
         kept = [...panelIds()];
         return { cleared: 0, failed: 0 };
@@ -722,9 +726,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
 
     it("holds back only the workspace whose panels can't be listed", async () => {
       projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-damaged" }]);
-      projectStoreMock.wasStateUnreadableThisSession.mockImplementation(
-        (id: string) => id === "proj-damaged"
-      );
+      // Readable now: its earlier layout was moved aside on a past launch.
       projectStoreMock.mayHaveUnlistedPanels.mockImplementation(
         async (id: string) => id === "proj-damaged"
       );
@@ -733,6 +735,16 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
 
       expect(clearOrphanedDevPreviewPartitionsMock.mock.calls[0]![0].projectIds).toEqual([
         "proj-damaged",
+      ]);
+    });
+
+    it("holds back a workspace that has a layout on disk but no row", async () => {
+      projectStoreMock.listWorkspaceIdsOnDisk.mockResolvedValue(["proj-a", "proj-lost-row"]);
+
+      await __test__.evictStaleSessionFiles();
+
+      expect(clearOrphanedDevPreviewPartitionsMock.mock.calls[0]![0].projectIds).toEqual([
+        "proj-lost-row",
       ]);
     });
 
@@ -773,11 +785,11 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     });
 
     it("removes nothing when a crash is recovered while the sweep runs", async () => {
-      // The restored panels were written after this sweep listed the saved ones.
+      // The restored panels may be written after this sweep lists the saved ones.
       recoveryMock.getPendingCrash.mockReturnValue({});
-      evictSessionFilesMock.mockImplementation(async () => {
+      projectStoreMock.getProjectState.mockImplementation(async () => {
         recoveryMock.getPendingCrash.mockReturnValue(null);
-        return { deleted: 0, bytesFreed: 0 };
+        return savedPanel;
       });
 
       await __test__.evictStaleSessionFiles();

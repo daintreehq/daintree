@@ -4,7 +4,7 @@ import fs from "fs/promises";
 import { existsSync } from "fs";
 import { resilientAtomicWriteFile, resilientRename, resilientUnlink } from "../utils/fs.js";
 import { TerminalSnapshotSchema, filterValidTerminalEntries } from "../schemas/ipc.js";
-import { getProjectStateDir, stateFilePath } from "./projectStorePaths.js";
+import { getProjectStateDir, isValidWorkspaceStateId, stateFilePath } from "./projectStorePaths.js";
 import { PERF_MARKS } from "../../shared/perf/marks.js";
 import { markPerformance, withPerformanceSpan } from "../utils/performance.js";
 import { AppError } from "../utils/errorTypes.js";
@@ -876,6 +876,20 @@ export class ProjectStateManager {
    */
   wasStateUnreadableThisSession(projectId: string): boolean {
     return this.unreadableProjectIds.has(projectId);
+  }
+
+  /**
+   * Every workspace with a state directory on disk, registered or not: a
+   * database recovered from an older backup can lack the row of a project whose
+   * layout is still here. Throws when the directory can't be listed.
+   */
+  async listWorkspaceIdsOnDisk(): Promise<string[]> {
+    try {
+      return (await fs.readdir(this.projectsConfigDir)).filter(isValidWorkspaceStateId);
+    } catch (error) {
+      if (errnoCode(error) === "ENOENT") return [];
+      throw error;
+    }
   }
 
   /**

@@ -2156,6 +2156,10 @@ export class ProjectStore {
     return this.stateManager.wasStateUnreadableThisSession(projectId);
   }
 
+  async listWorkspaceIdsOnDisk(): Promise<string[]> {
+    return this.stateManager.listWorkspaceIdsOnDisk();
+  }
+
   async mayHaveUnlistedPanels(projectId: string): Promise<boolean> {
     return this.stateManager.mayHaveUnlistedPanels(projectId);
   }
