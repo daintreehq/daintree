@@ -1866,7 +1866,7 @@ describe("one assistant addressing another (#13496)", () => {
 
     it("never waits on it, or on an assistant out of reach, in a batch that waits for replies", async () => {
       const { deps, control } = assistantDeps({ caller: CALLER });
-      const wait = vi.fn((options: { terminalId?: string }) => ({
+      const wait = vi.fn((options: { terminalId?: string; since: number; timeoutMs: number }) => ({
         bind: vi.fn(),
         cancel: vi.fn(),
         // Already ended, as a wait past the outstanding cap is: its read must not go out.
