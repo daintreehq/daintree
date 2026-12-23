@@ -83,6 +83,8 @@ import type { WhenBusy } from "./GlobalWorkerSteer.js";
 import {
   describeEarlierHeld,
   HoldRefusedError,
+  meetsHeld,
+  QUESTION_BEFORE_HELD,
   type HeldSendQueue,
   type WorkerSteerQueue,
 } from "./WorkerSteerQueue.js";
@@ -1002,11 +1004,19 @@ export class AssistantTerminalControl {
       ({ record, verdict } = await this.readForSend(target));
     }
     // Only a turn still running is waited out; every other refusal stands.
-    // At its prompt with something still held there, it waits its turn too (#18554).
+    const held =
+      request.whenBusy && verdict.kind === "ready"
+        ? meetsHeld(this.deps.queue?.(), target.terminalId, record)
+        : null;
+    if (held === "question") {
+      throw new AssistantTargetError(
+        ASSISTANT_TARGET_REFUSALS.busy,
+        `The assistant ${QUESTION_BEFORE_HELD}`
+      );
+    }
     if (
       request.whenBusy &&
-      ((verdict.kind === "hold" && verdict.reason === "working") ||
-        (verdict.kind === "ready" && this.deps.queue?.()?.holds(target.terminalId) === true))
+      ((verdict.kind === "hold" && verdict.reason === "working") || held === "turn")
     ) {
       return this.hold(caller, target, record, request, request.whenBusy);
     }

@@ -45,6 +45,8 @@ import { AssistantTargetError } from "./AssistantTerminalControl.js";
 import {
   describeEarlierHeld,
   HoldRefusedError,
+  meetsHeld,
+  QUESTION_BEFORE_HELD,
   type HeldSendQueue,
   type WorkerSteerQueue,
 } from "./WorkerSteerQueue.js";
@@ -313,11 +315,19 @@ export class GlobalWorkerSteer {
       }
       const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
       // Only a turn still running is waited out; every other refusal stands.
-      // At its prompt with something still held there, it waits its turn too (#18554).
+      const held =
+        request.whenBusy !== undefined && verdict.kind === "ready"
+          ? meetsHeld(this.deps.queue?.(), target.terminalId, record)
+          : null;
+      if (held === "question") {
+        refuse(
+          WORKER_STEER_REFUSALS.busy,
+          `Terminal '${target.terminalId}' ${QUESTION_BEFORE_HELD}`
+        );
+      }
       if (
         request.whenBusy !== undefined &&
-        ((verdict.kind === "hold" && verdict.reason === "working") ||
-          (verdict.kind === "ready" && this.deps.queue?.()?.holds(target.terminalId) === true))
+        ((verdict.kind === "hold" && verdict.reason === "working") || held === "turn")
       ) {
         return this.hold(target, record, slash.kind === "slash", request, request.whenBusy);
       }

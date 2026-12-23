@@ -267,7 +267,8 @@ describe("WorkerSteerQueue (#16187)", () => {
   });
 
   it("reads an engine expiry or stop as dropped", () => {
-    queue.hold(request());
+    queue.hold(request({ ttlSeconds: 3_600 }));
+    now += 3_600_000;
     lastWake().report({ kind: "unavailable", reason: "expired" });
     expect(queue.status(OWNER, "tok-1")).toMatchObject({ status: "dropped", reason: "expired" });
 
@@ -366,22 +367,36 @@ describe("WorkerSteerQueue (#16187)", () => {
       }
     });
 
-    it("moves to a wake that lasts when the new one would outlast it, whatever the old one reports", () => {
+    it("gets a new wake for what still has time when the line's own time ends", () => {
       queue.hold(request({ text: "first" }));
       const old = lastWake();
       now += 600_000;
       queue.hold(request({ text: "second", ttlSeconds: 3_600, append: true }));
+      expect(wakes).toHaveLength(1);
 
+      now += 3_000_000;
+      old.report({ kind: "unavailable", reason: "expired" });
+      expect(queue.status(OWNER, "tok-1")).toMatchObject({ reason: "expired" });
+      expect(queue.status(OWNER, "tok-2")?.status).toBe("queued");
       expect(wakes).toHaveLength(2);
       expect(old.recheck(atPrompt()).kind).toBe("unavailable");
       expect(old.beforeType()).toBe(false);
       old.report({ kind: "unavailable", reason: "superseded" });
-      expect(queue.status(OWNER, "tok-1")?.status).toBe("queued");
-
-      now += 1_250_000;
       expect(lastWake().recheck(atPrompt())).toEqual({ kind: "ready" });
       expect(deliver(lastWake()).steer?.text).toBe("second");
-      expect(queue.status(OWNER, "tok-1")).toMatchObject({ reason: "expired" });
+    });
+
+    it("drops what still has time when the line won't take a new wake", () => {
+      queue.hold(request());
+      now += 600_000;
+      queue.hold(request({ ttlSeconds: 3_600, append: true }));
+      now += 3_000_000;
+      enqueue = () => {
+        throw new Error("no line");
+      };
+      lastWake().report({ kind: "unavailable", reason: "expired" });
+      expect(queue.status(OWNER, "tok-2")).toMatchObject({ status: "dropped", reason: "stopped" });
+      expect(queue.holds(WORKER)).toBe(false);
     });
 
     it("types one prompt whatever line breaks a part ends in", () => {
@@ -390,13 +405,17 @@ describe("WorkerSteerQueue (#16187)", () => {
       expect(deliver(lastWake()).steer?.text).toBe("first\n\nsecond");
     });
 
-    it("joins and counts nothing held for a run that is gone", () => {
+    it.each([
+      ["incarnation", { run: { agentIncarnation: 3, agentSessionId: "sess-1" } }],
+      ["session", { run: { agentIncarnation: 2, agentSessionId: "sess-2" } }],
+      ["worktree", { run: { agentIncarnation: 2, agentSessionId: "sess-1", worktreeId: "wt-2" } }],
+      ["generation", { generation: 5 }],
+    ])("joins and counts nothing held for another %s", (_what, moved) => {
       for (let n = 0; n < QUEUED_SEND_APPEND_MAX_PARTS; n += 1) {
         queue.hold(request({ append: true }));
       }
-      const held = queue.hold(
-        request({ run: { agentIncarnation: 3, agentSessionId: "sess-2" }, append: true })
-      );
+      generation = moved.generation ?? 4;
+      const held = queue.hold(request({ ...moved, append: true }));
       expect(held.appendedToTokens).toBeUndefined();
       expect(queue.status(OWNER, "tok-1")).toMatchObject({ reason: "restarted" });
       expect(queue.status(OWNER, "tok-9")?.status).toBe("queued");
@@ -507,6 +526,7 @@ describe("WorkerSteerQueue (#16187)", () => {
 
       expect(queue.status(OWNER, "tok-1")?.status).toBe("delivered");
       expect(queue.holds(WORKER)).toBe(true);
+      expect(queue.holds("another-terminal")).toBe(false);
       expect(deliver(lastWake(), "line-2").steer?.text).toBe("second");
     });
 
@@ -521,26 +541,19 @@ describe("WorkerSteerQueue (#16187)", () => {
       expect(deliver(lastWake()).steer?.text).toBe("second");
     });
 
-    it("leaves what is held as it was when the line, the count or the size refuses it", () => {
+    it("leaves what is held as it was when the count or the size refuses it", () => {
       const notice: PendingNotify = { complete: vi.fn(), cancel: vi.fn() };
       queue.hold(request({ text: "first", takeNotice: () => notice }));
       const wake = lastWake();
       now += 600_000;
       const take = vi.fn();
 
-      const accept = enqueue;
-      enqueue = (_pane, _projectId, refused) =>
-        refused.report({ kind: "unavailable", reason: "capacity" });
-      expect(() =>
-        queue.hold(request({ ttlSeconds: 3_600, append: true, takeNotice: take }))
-      ).toThrow(HoldRefusedError);
-      enqueue = accept;
       // Bytes, not characters: half as many of these pass the cap.
       const big = "é".repeat(QUEUED_SEND_APPEND_MAX_BYTES / 2);
       expect(() => queue.hold(request({ text: big, append: true, takeNotice: take }))).toThrow(
         /64 KB.*tok-1/
       );
-      expect(queue.status(OWNER, "tok-3")).toBeNull();
+      expect(queue.status(OWNER, "tok-2")).toBeNull();
       expect(take).not.toHaveBeenCalled();
       expect(notice.cancel).not.toHaveBeenCalled();
       // The wake it had still types it.
@@ -577,9 +590,11 @@ describe("WorkerSteerQueue (#16187)", () => {
       expect(queue.status(OWNER, "tok-1")?.status).toBe("unconfirmed");
       expect(queue.status(OWNER, "tok-2")?.status).toBe("unconfirmed");
 
+      const notice: PendingNotify = { complete: vi.fn(), cancel: vi.fn() };
       queue.hold(request());
-      queue.hold(request({ append: true }));
+      queue.hold(request({ append: true, takeNotice: () => notice }));
       queue.revokePrincipal(OWNER);
+      expect(notice.cancel).toHaveBeenCalledOnce();
       expect(queue.status(OWNER, "tok-3")).toMatchObject({
         status: "dropped",
         reason: "session-gone",

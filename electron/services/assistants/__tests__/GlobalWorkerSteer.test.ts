@@ -301,6 +301,7 @@ describe("GlobalWorkerSteer (#14551)", () => {
       await queueSend();
 
       expect(held[0]!.run.lastForeignPromptInputAt).toBe(1_500);
+      expect(held[0]!.run.lastOwnedPromptInput).toBeUndefined();
     });
 
     it("names the held prompt it replaced", async () => {
@@ -338,6 +339,9 @@ describe("GlobalWorkerSteer (#14551)", () => {
       holdsNow = true;
       expect(await atItsPrompt()).toMatchObject({ queued: true });
       expect(await queueSend()).toMatchObject({ queued: true });
+      fake.record = atPrompt({ waitingReason: "question" });
+      await expect(atItsPrompt()).rejects.toThrow(/waits at a question/);
+      fake.record = atPrompt();
       expect(submits).toEqual([]);
       holdsNow = false;
       expect(await atItsPrompt()).toMatchObject({ sent: true });

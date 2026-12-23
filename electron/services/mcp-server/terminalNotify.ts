@@ -827,9 +827,7 @@ export class TerminalNotifyService {
     const replyLines = options.replyLines;
     const { owner, notice } = await this.admit(pane, targetId, (owner) => {
       this.dropUndelivered(owner, targetId);
-      const previous = owner.notices.get(targetId);
-      // One a wait still holds is that wait's to settle, and it looks only at the current one.
-      const displaced = previous?.heldBy === undefined ? unsettledSend(previous) : undefined;
+      const displaced = unsettledSend(owner.notices.get(targetId));
       const notice = this.addNotice(
         owner,
         targetId,
@@ -875,13 +873,14 @@ export class TerminalNotifyService {
         answered = true;
         notice.settled = true;
         const displaced = unsettledSend(notice.displaced);
-        notice.displaced = displaced;
         if (this.isCurrent(owner, notice)) {
           this.removeNotice(owner, notice);
           if (displaced !== undefined) {
             this.trackNotice(owner, displaced);
+            // Written meanwhile: what it replaced in turn is moot, as in `complete`.
             if (displaced.submissionToken !== undefined) {
               displaced.settled = true;
+              displaced.displaced = undefined;
               this.startFollowing(owner, displaced, displaced.submissionToken);
             }
           }
@@ -1059,6 +1058,11 @@ export class TerminalNotifyService {
     hold.settled = true;
     const owner = this.existingOwner(pane);
     if (owner === undefined) return;
+    for (const notice of displacedIn(owner)) {
+      if (notice.heldBy !== hold) continue;
+      notice.heldBy = undefined;
+      if (answered) notice.settled = true;
+    }
     for (const notice of [...owner.notices.values()]) {
       if (notice.heldBy !== hold) continue;
       // A follow-up waits on what comes after the stop the wait answered with,
@@ -1136,10 +1140,11 @@ export class TerminalNotifyService {
       for (const notice of [...owner.notices.values()]) {
         if (notice.heldBy === hold) this.removeNotice(owner, notice);
       }
+      for (const notice of displacedIn(owner)) if (notice.heldBy === hold) notice.settled = true;
       owner.fired = owner.fired.filter((entry) => entry.heldBy !== hold);
     } else {
       const restored = previous !== undefined && previous.settled !== true ? previous : undefined;
-      for (const notice of owner.notices.values()) {
+      for (const notice of [...owner.notices.values(), ...displacedIn(owner)]) {
         if (notice.heldBy === hold) notice.heldBy = restored;
       }
       for (const entry of owner.fired) if (entry.heldBy === hold) entry.heldBy = restored;
@@ -1338,13 +1343,10 @@ export class TerminalNotifyService {
     if (owner === undefined || owner.disposed || owner.relay === undefined) return calls;
     for (const notice of owner.notices.values()) {
       if (notice.relay !== undefined) calls.add(notice.relay.callId);
-      for (
-        let displaced = unsettledSend(notice.displaced);
-        displaced !== undefined;
-        displaced = unsettledSend(displaced.displaced)
-      ) {
-        if (displaced.relay !== undefined) calls.add(displaced.relay.callId);
-      }
+    }
+    // One a withdrawn send would give back still needs its call's connection.
+    for (const notice of displacedIn(owner)) {
+      if (notice.relay !== undefined) calls.add(notice.relay.callId);
     }
     for (const entry of owner.fired) {
       if (entry.relay !== undefined) calls.add(entry.relay.callId);
@@ -2410,6 +2412,8 @@ export class TerminalNotifyService {
     );
     next.handbackRequested = true;
     next.followUp = true;
+    // Already past its send: a newer one that never goes out doesn't start it over.
+    next.settled = true;
     if (fired.submissionToken !== undefined) next.submissionToken = fired.submissionToken;
     if (fired.heldBy !== undefined && fired.heldBy.settled !== true) next.heldBy = fired.heldBy;
     const since = stoppedAt !== undefined ? stoppedAt + 1 : this.now();
@@ -3291,6 +3295,19 @@ function unsettledSend(notice: Notice | undefined): Notice | undefined {
   let candidate = notice;
   while (candidate?.settled) candidate = candidate.displaced;
   return candidate?.source === "send" ? candidate : undefined;
+}
+
+/** Every notice of `owner` a newer send replaced that could still come back, should that send never go out. */
+function displacedIn(owner: PaneOwner): Notice[] {
+  const displaced: Notice[] = [];
+  for (const current of owner.notices.values()) {
+    let next = unsettledSend(current.displaced);
+    while (next !== undefined) {
+      displaced.push(next);
+      next = unsettledSend(next.displaced);
+    }
+  }
+  return displaced;
 }
 
 /** A notice reporting `terminalId` waiting, entered at or after `since`. */

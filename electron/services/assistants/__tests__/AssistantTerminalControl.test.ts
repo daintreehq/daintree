@@ -769,6 +769,8 @@ describe("AssistantTerminalControl (#13496)", () => {
       try {
         expect(await append()).toMatchObject({ queued: true });
         expect(await send()).toMatchObject({ queued: true });
+        byTerminal("t-one")!.record = atPrompt({ waitingReason: "question" });
+        await expect(append()).rejects.toThrow(/waits at a question/);
       } finally {
         holds.mockReturnValue(false);
       }

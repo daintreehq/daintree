@@ -292,6 +292,7 @@ describe("relayed notices (#13500)", () => {
     }
     expect([...h.service.relayCallsWatching(key)].sort()).toEqual(["call-1", "call-2", "call-3"]);
     sends[1]!.cancel();
+    expect([...h.service.relayCallsWatching(key)].sort()).toEqual(["call-1", "call-3"]);
     sends[2]!.cancel();
     expect([...h.service.relayCallsWatching(key)]).toEqual(["call-1"]);
   });

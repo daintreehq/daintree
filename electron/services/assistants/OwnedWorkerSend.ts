@@ -21,6 +21,8 @@ import type { WorkerSteerRecord } from "./GlobalWorkerSteer.js";
 import {
   describeEarlierHeld,
   HoldRefusedError,
+  meetsHeld,
+  QUESTION_BEFORE_HELD,
   type HeldSendQueue,
   type WorkerSteerQueue,
 } from "./WorkerSteerQueue.js";
@@ -173,9 +175,14 @@ export class OwnedWorkerSend {
     // still its prompt, and never mid-turn.
     const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
     const { whenBusy } = request;
-    // At its prompt with something still held there, it waits its turn too (#18554).
-    const waitsTurn = whenBusy.kind === "queue" && this.deps.queue()?.holds(terminalId) === true;
-    if (verdict.kind === "ready" && !waitsTurn) {
+    const held =
+      whenBusy.kind === "queue" && verdict.kind === "ready"
+        ? meetsHeld(this.deps.queue(), terminalId, record)
+        : null;
+    if (held === "question") {
+      refuse(WORKER_STEER_REFUSALS.busy, `Terminal '${terminalId}' ${QUESTION_BEFORE_HELD}`);
+    }
+    if (verdict.kind === "ready" && held === null) {
       if (record.hasPendingSubmission === true) {
         refuse(
           WORKER_STEER_REFUSALS.typing,

@@ -1389,6 +1389,58 @@ describe("TerminalNotifyService", () => {
       expect(h.client.submitted[0].text).toContain("t-a printed its done marker");
     });
 
+    it("never gives back what a send already written had replaced (#18554)", async () => {
+      const h = setup();
+      const [a, b, c] = [
+        await h.service.prepareSend(PANE, "t-a"),
+        await h.service.prepareSend(PANE, "t-a"),
+        await h.service.prepareSend(PANE, "t-a"),
+      ];
+      a.complete({ sent: true, submissionToken: "tok-1" });
+      b.complete({ sent: true, submissionToken: "tok-1" });
+      c.cancel();
+      expect(h.service.getPaneState(OWN)).toMatchObject({ pendingCount: 1 });
+      (await h.service.prepareSend(PANE, "t-a")).cancel();
+      expect(h.service.getPaneState(OWN)?.pendingCount ?? 0).toBe(0);
+    });
+
+    it("never starts a follow-up's stop over when a newer send is refused (#18554)", async () => {
+      const h = setup();
+      const pending = await h.service.prepareSend(PANE, "t-a", { handback: true });
+      pending.complete({ sent: true, submissionToken: "tok-1" });
+      await vi.advanceTimersByTimeAsync(100);
+      h.settle("t-a");
+      await flushNotice();
+      expect(h.client.submitted[0].text).toContain("no done marker yet");
+
+      (await h.service.prepareSend(PANE, "t-a")).cancel();
+      await flushNotice();
+      expect(h.client.submitted).toHaveLength(1);
+    });
+
+    it.each([
+      ["gives back", false, 1],
+      ["drops", true, 0],
+    ])(
+      "%s a replaced notice held by a restart, as the restart ends (#18554)",
+      async (_what, replaced, delivered) => {
+        const h = setup();
+        const held = await h.service.prepareSend(PANE, "t-a");
+        const restart = createNoticeHold();
+        h.service.holdTarget(PANE, "t-a", restart);
+        const newer = await h.service.prepareSend(PANE, "t-a");
+        h.service.settleTargetHold(PANE, restart, replaced);
+        newer.cancel();
+
+        h.client.records.set("tok-1", { phase: "pty_written", at: Date.now() });
+        held.complete({ sent: true, submissionToken: "tok-1" });
+        await vi.advanceTimersByTimeAsync(60);
+        h.handbackObserved("t-a", "tok-1", "the held answer");
+        await flushNotice();
+        expect(h.client.submitted).toHaveLength(delivered);
+      }
+    );
+
     it("never gives back a notice whose own send ended first", async () => {
       const h = setup();
       const replaced = await h.service.prepareSend(PANE, "t-a");
