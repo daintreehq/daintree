@@ -506,6 +506,7 @@ vi.mock("electron", () => ({
   powerMonitor: { on: vi.fn(), off: vi.fn() },
 }));
 
+import { logInfo, logWarn } from "../../utils/logger.js";
 import {
   SESSION_EVICTION_MAX_BYTES,
   SESSION_EVICTION_TTL_MS,
@@ -572,6 +573,10 @@ describe("evictStaleSessionFiles in main's own environment (#18555)", () => {
   });
 
   afterEach(async () => {
+    projectStoreMock.getAllProjects.mockReset().mockReturnValue([]);
+    projectStoreMock.getProjectState.mockReset().mockResolvedValue(null);
+    vi.mocked(logInfo).mockClear();
+    vi.mocked(logWarn).mockClear();
     vi.unstubAllEnvs();
     vi.mocked(app.getPath).mockImplementation((name) => `/tmp/${name}`);
     await fsp.rm(userData, { recursive: true, force: true });
@@ -591,19 +596,49 @@ describe("evictStaleSessionFiles in main's own environment (#18555)", () => {
   it("deletes snapshots past the TTL and keeps recent ones no layout claims", async () => {
     // Trashed, unsaved and crash-backup panels are in no saved layout, and any
     // of them can still come back for its scrollback.
+    projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
+    projectStoreMock.getProjectState.mockResolvedValue({ terminals: [{ id: "claimed" }] });
     await seed("expired", 10, SESSION_EVICTION_TTL_MS + DAY_MS);
+    await seed("claimed", 10, DAY_MS);
     await seed("unclaimed", 10, DAY_MS);
 
     await __test__.evictStaleSessionFiles();
 
-    expect(await remaining()).toEqual(["unclaimed.restore"]);
+    expect(await remaining()).toEqual(["claimed.restore", "unclaimed.restore"]);
+    expect(logInfo).toHaveBeenCalledWith("session-eviction", {
+      deleted: 1,
+      bytesFreed: 10,
+      failed: 0,
+    });
+  });
+
+  it("logs a sweep that could not read the directory, without failing the task", async () => {
+    await fsp.rmdir(sessionDir);
+    await fsp.writeFile(sessionDir, "not a directory");
+
+    await __test__.evictStaleSessionFiles();
+
+    expect(logWarn).toHaveBeenCalledWith("session-eviction-failed", {
+      error: expect.objectContaining({ code: "ENOTDIR" }),
+    });
+  });
+
+  it("runs as the registered startup task", async () => {
+    registeredTaskRuns.clear();
+    setGlobalServicesInitialized(false);
+    await initGlobalServices({ all: () => [], size: 0 } as unknown as WindowRegistry);
+    await seed("expired", 10, SESSION_EVICTION_TTL_MS + DAY_MS);
+
+    await registeredTaskRuns.get("session-eviction")!();
+
+    expect(await remaining()).toEqual([]);
   });
 
   it("brings the directory under the size cap, oldest first", async () => {
     const size = Math.floor(SESSION_EVICTION_MAX_BYTES * 0.4);
+    await seed("newest", size, DAY_MS);
     await seed("oldest", size, 3 * DAY_MS);
     await seed("middle", size, 2 * DAY_MS);
-    await seed("newest", size, DAY_MS);
 
     await __test__.evictStaleSessionFiles();
 
@@ -858,7 +893,7 @@ describe("backfillResumableAgentCounts", () => {
         ([channel]) => channel === "project:updated"
       );
       expect(projectUpdates).toHaveLength(1);
-      expect(projectUpdates[0][1]).toMatchObject({ id: "moved" });
+      expect(projectUpdates[0][1]).toEqual({ id: "moved", resumableAgentCount: 1 });
     });
 
     it("still counts the other rows when one row's count cannot be written", async () => {
@@ -983,7 +1018,54 @@ describe("backfillResumableAgentCounts", () => {
     });
   });
 
+  it("runs as the registered startup task", async () => {
+    registeredTaskRuns.clear();
+    setGlobalServicesInitialized(false);
+    await initGlobalServices({ all: () => [], size: 0 } as unknown as WindowRegistry);
+    projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
+
+    await registeredTaskRuns.get("resume-count-backfill")!();
+
+    expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", null, 0);
+  });
+
   describe("workspace state reads", () => {
+    it("pairs each project and scratch with its own state", async () => {
+      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-b" }]);
+      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
+      const counts: Record<string, number> = { "proj-a": 1, "proj-b": 2, "scratch-a": 3 };
+      projectStoreMock.getProjectState.mockImplementation(async (id: string) => ({
+        terminals: Array.from({ length: counts[id]! }, (_, i) => agentPanel(`${id}-${i}`)),
+      }));
+
+      await __test__.backfillResumableAgentCounts();
+
+      expect(projectStoreMock.reconcileResumableAgentCount.mock.calls).toEqual([
+        ["proj-a", null, 1],
+        ["proj-b", null, 2],
+      ]);
+      expect(scratchStoreMock.reconcileResumableAgentCount.mock.calls).toEqual([
+        ["scratch-a", null, 3],
+      ]);
+    });
+
+    it("sees a state found unreadable only while it was being read", async () => {
+      const unreadable = new Set<string>();
+      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a", resumableAgentCount: 2 }]);
+      projectStoreMock.getProjectState.mockImplementation(async (id: string) => {
+        await Promise.resolve();
+        unreadable.add(id);
+        return null;
+      });
+      projectStoreMock.wasStateUnreadableThisSession.mockImplementation((id: string) =>
+        unreadable.has(id)
+      );
+
+      await __test__.backfillResumableAgentCounts();
+
+      expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", 2, null);
+    });
+
     it("reads workspace states with a bounded fan-out", async () => {
       // Not a style preference: a descriptor exhaustion that outlasts
       // `ProjectStateManager`'s read retry marks a workspace unreadable for the
@@ -1128,8 +1210,8 @@ describe("initGlobalServices task ordering", () => {
       "help-session-gc",
       "help-session-pty",
       "assistant-update-resume",
-      "session-eviction",
       "resume-count-backfill",
+      "session-eviction",
       "prune-old-logs",
       "prune-native-crash-dumps",
       "trashed-pid-cleanup",

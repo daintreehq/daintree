@@ -1628,13 +1628,13 @@ export async function initGlobalServices(
   }
 
   registerDeferredTask({
-    name: "session-eviction",
-    run: () => evictStaleSessionFiles(),
+    name: "resume-count-backfill",
+    run: () => backfillResumableAgentCounts(),
   });
 
   registerDeferredTask({
-    name: "resume-count-backfill",
-    run: () => backfillResumableAgentCounts(),
+    name: "session-eviction",
+    run: () => evictStaleSessionFiles(),
   });
 
   registerDeferredTask({

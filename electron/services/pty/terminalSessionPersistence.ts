@@ -990,6 +990,7 @@ export async function evictSessionFiles(opts: {
           bytesFreed += size;
         } catch (e: unknown) {
           if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+            failed++;
             console.warn(`[sessionEviction] Failed to delete ${tmpPath}:`, e);
           }
         }
@@ -1001,10 +1002,12 @@ export async function evictSessionFiles(opts: {
 
   const ttlCutoff = opts.ttlMs + EVICTION_TTL_BUFFER_MS;
   const survivors: SessionFileInfo[] = [];
+  let totalSize = 0;
 
   for (const file of files) {
     if (now - file.mtimeMs <= ttlCutoff) {
       survivors.push(file);
+      totalSize += file.size;
       continue;
     }
     const outcome = await evictSessionFile(file);
@@ -1013,10 +1016,11 @@ export async function evictSessionFiles(opts: {
       bytesFreed += file.size;
     } else if (outcome === "failed") {
       failed++;
+    } else if (outcome === "kept") {
+      totalSize += file.size;
     }
   }
 
-  let totalSize = survivors.reduce((sum, f) => sum + f.size, 0);
   survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
   for (const file of survivors) {
     if (totalSize <= opts.maxBytes) break;

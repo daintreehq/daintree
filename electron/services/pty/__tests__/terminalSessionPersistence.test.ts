@@ -42,13 +42,15 @@ const syncWriter = vi.hoisted(() => ({
 }));
 // Every async read of a session file, a one-shot failure for one path, and a
 // one-shot hold on the next directory sync of a given directory. `afterStat`
-// runs once, after the first stat of one path has its answer.
+// runs once, after the first stat of one path has its answer; `unlinkFault`
+// fails every unlink of one path until cleared.
 const sessionReads = vi.hoisted(() => {
   const state = {
     paths: [] as string[],
     fault: null as null | { path: string; code: string },
     dirSyncHold: null as null | { dir: string; until: Promise<void>; reached: () => void },
     afterStat: null as null | { path: string; run: () => Promise<void> },
+    unlinkFault: null as null | { path: string; code: string },
   };
   const wrap = (actual: typeof import("node:fs/promises")) => ({
     ...actual,
@@ -62,6 +64,13 @@ const sessionReads = vi.hoisted(() => {
         return Promise.reject(Object.assign(new Error(fault.code), { code: fault.code }));
       }
       return actual.readFile(...args);
+    },
+    unlink: async (...args: Parameters<typeof actual.unlink>) => {
+      const fault = state.unlinkFault;
+      if (fault && fault.path === args[0]) {
+        throw Object.assign(new Error(fault.code), { code: fault.code });
+      }
+      return actual.unlink(...args);
     },
     stat: async (...args: Parameters<typeof actual.stat>) => {
       const [target] = args;
@@ -1094,9 +1103,10 @@ describe("terminalSessionPersistence", () => {
     });
 
     it("ignores .tmp files and non-.restore files", async () => {
-      await createFile("term-1.restore.tmp", "atomic write in progress");
-      await createFile("term-2.tmp", "other temporary data");
-      await createFile("term-3.txt", "text data");
+      // All past the TTL, and the first still inside a .tmp file's own grace.
+      await createFile("term-1.restore.tmp", "atomic write in progress", 60_000);
+      await createFile("term-2.tmp", "other temporary data", 60_000);
+      await createFile("term-3.txt", "text data", 60_000);
       await createFile("term-4.restore", "valid data");
 
       const result = await evictSessionFiles({
@@ -1202,26 +1212,79 @@ describe("terminalSessionPersistence", () => {
       const ttlMs = 60_000;
       await createFile("expired.restore", "old", ttlMs + 60_000);
       await createFile("expired.hibernated", "", ttlMs + 60_000);
+      await createFile("kept.restore", "new");
+      await createFile("kept.hibernated", "");
 
       await evictSessionFiles({ ttlMs, maxBytes: 1024 });
 
-      expect(await fsp.readdir(sessionDir)).toEqual([]);
+      expect((await fsp.readdir(sessionDir)).sort()).toEqual(["kept.hibernated", "kept.restore"]);
     });
 
-    it("keeps a snapshot the pty-host replaced after the scan", async () => {
+    it.each([
+      { change: "only its mtime moved", content: "new", mtimeMoves: true },
+      { change: "only its size changed", content: "longer", mtimeMoves: false },
+    ])("keeps a snapshot replaced after the scan when $change", async ({ content, mtimeMoves }) => {
       const ttlMs = 60_000;
       await createFile("rewritten.restore", "old", ttlMs + 60_000);
       const filePath = path.join(sessionDir, "rewritten.restore");
+      const before = await fsp.stat(filePath);
       // The scan reads the old file; the fresh one lands before the unlink.
       sessionReads.afterStat = {
         path: filePath,
-        run: () => fsp.writeFile(filePath, "fresh screen", "utf8"),
+        run: async () => {
+          await fsp.writeFile(filePath, content, "utf8");
+          if (!mtimeMoves) await fsp.utimes(filePath, before.atime, before.mtime);
+        },
       };
 
       const result = await evictSessionFiles({ ttlMs, maxBytes: 1024 });
 
-      expect(result.deleted).toBe(0);
-      expect(await fsp.readFile(filePath, "utf8")).toBe("fresh screen");
+      expect(result).toEqual({ deleted: 0, bytesFreed: 0, failed: 0 });
+      expect(await fsp.readFile(filePath, "utf8")).toBe(content);
+    });
+
+    it("counts a kept expired snapshot towards the size cap", async () => {
+      const ttlMs = 60_000;
+      await createFile("rewritten.restore", "x".repeat(100), ttlMs + 60_000);
+      await createFile("older.restore", "x".repeat(100), 2000);
+      await createFile("newer.restore", "x".repeat(100), 1000);
+      const filePath = path.join(sessionDir, "rewritten.restore");
+      sessionReads.afterStat = {
+        path: filePath,
+        run: () => fsp.writeFile(filePath, "y".repeat(100), "utf8"),
+      };
+
+      await evictSessionFiles({ ttlMs, maxBytes: 200 });
+
+      expect((await fsp.readdir(sessionDir)).sort()).toEqual([
+        "newer.restore",
+        "rewritten.restore",
+      ]);
+    });
+
+    it.each([
+      { pass: "TTL", ageMs: 120_000 },
+      { pass: "size cap", ageMs: 3000 },
+    ])("counts a snapshot the $pass pass can't delete, and carries on", async ({ ageMs }) => {
+      await createFile("stuck.restore", "x".repeat(100), ageMs);
+      await createFile("stuck.hibernated", "");
+      await createFile("next.restore", "x".repeat(100), ageMs - 1000);
+      await createFile("newest.restore", "x".repeat(100));
+      sessionReads.unlinkFault = { path: path.join(sessionDir, "stuck.restore"), code: "EACCES" };
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const result = await evictSessionFiles({ ttlMs: 60_000, maxBytes: 200 });
+        expect(result).toEqual({ deleted: 1, bytesFreed: 100, failed: 1 });
+      } finally {
+        sessionReads.unlinkFault = null;
+        warn.mockRestore();
+      }
+
+      expect((await fsp.readdir(sessionDir)).sort()).toEqual([
+        "newest.restore",
+        "stuck.hibernated",
+        "stuck.restore",
+      ]);
     });
 
     it("sweeps the directory it is handed rather than the environment's", async () => {
