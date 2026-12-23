@@ -97,12 +97,7 @@ import {
  * project its session works in.
  */
 export type AssistantCaller =
-  | {
-      kind: "local";
-      helpSessionId: string;
-      projectId: string;
-      machineName: string;
-    }
+  | { kind: "local"; helpSessionId: string; projectId: string; machineName: string }
   | {
       kind: "relay";
       senderId: string;
@@ -239,10 +234,7 @@ export interface AssistantTerminalControlDeps {
     maxChars: number,
     /** The agent whose suggested next prompt the reply marks (#16189). */
     agentId?: string | null
-  ): {
-    reply: { text: string; truncated: boolean } | null;
-    reachedHandback: boolean;
-  };
+  ): { reply: { text: string; truncated: boolean } | null; reachedHandback: boolean };
 }
 
 /** A refusal an assistant tool or target answers with: fixed words, never a screen's. */
@@ -802,11 +794,7 @@ export class AssistantTerminalControl {
         slot,
         agentId: claim.agentId,
         startedBy: startedByCaller(caller),
-        resume: {
-          agentSessionId: claim.agentSessionId,
-          cwd: claim.cwd,
-          claimId: claim.claimId,
-        },
+        resume: { agentSessionId: claim.agentSessionId, cwd: claim.cwd, claimId: claim.claimId },
         stillWanted: () => claim.holds(),
       });
     } finally {
@@ -852,10 +840,7 @@ export class AssistantTerminalControl {
       "The slot is then free for a new session.",
     ];
     // Named as the person's panel numbers its sessions, from 1.
-    return {
-      kept,
-      preview: { subject: `Assistant session ${slot + 1}`, lines },
-    };
+    return { kept, preview: { subject: `Assistant session ${slot + 1}`, lines } };
   }
 
   /**
@@ -1173,10 +1158,7 @@ export class AssistantTerminalControl {
             : stampAssistantPrompt(request.command, caller.machineName);
     if (!request.handback) return { text: stamped, handbackCode: undefined };
     const handbackCode = mintHandbackCode();
-    return {
-      text: appendHandbackInstruction(stamped, handbackCode, "run"),
-      handbackCode,
-    };
+    return { text: appendHandbackInstruction(stamped, handbackCode, "run"), handbackCode };
   }
 
   /**
@@ -1190,11 +1172,7 @@ export class AssistantTerminalControl {
     caller: AssistantCaller,
     target: AssistantTarget,
     record: AssistantTerminalRecord,
-    request: {
-      command: string;
-      generation: number | undefined;
-      handback: boolean;
-    },
+    request: { command: string; generation: number | undefined; handback: boolean },
     whenBusy: AssistantWhenBusy,
     waitingOn: "working" | "tools-not-ready" = "working"
   ): QueuedSendReceipt {
@@ -1585,12 +1563,7 @@ export class AssistantTerminalControl {
       source = "handback";
     }
     const fitted = newestWithinEscapedBytes(text, maxBytes);
-    return {
-      status: "observed",
-      source,
-      text: fitted,
-      truncated: truncated || fitted !== text,
-    };
+    return { status: "observed", source, text: fitted, truncated: truncated || fitted !== text };
   }
 
   private requireGeneration(

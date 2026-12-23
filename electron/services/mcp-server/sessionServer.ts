@@ -650,12 +650,11 @@ interface BatchItem {
 
 interface BatchTool<T> {
   schema: {
-    safeParse(value: unknown):
+    safeParse(
+      value: unknown
+    ):
       | { success: true; data: T }
-      | {
-          success: false;
-          error: { issues: Array<{ message: string; path: PropertyKey[] }> };
-        };
+      | { success: false; error: { issues: Array<{ message: string; path: PropertyKey[] }> } };
   };
   expand: (args: T, rendererOwnedOrigin: boolean) => BatchItem[];
 }
@@ -1098,10 +1097,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // honest tier to record it under), no denial counter, no tier-mismatch
     // banner, no grant lookup, no dedup entry, and no dispatch.
     if (tier === null) {
-      return buildToolError({
-        code: SESSION_GONE,
-        message: SESSION_GONE_MESSAGE,
-      });
+      return buildToolError({ code: SESSION_GONE, message: SESSION_GONE_MESSAGE });
     }
     // The global assistant (#14159) names no project, so it runs only its root
     // tools here (#14161), whichever handler would answer: a main-side tool
@@ -1148,10 +1144,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     const assistantControlCaller = mayControlAssistants(tier, {
       assistantCaller: assistantCaller !== null,
     });
-    const callers: CallerAdmission = {
-      commandRunnerCaller,
-      assistantControlCaller,
-    };
+    const callers: CallerAdmission = { commandRunnerCaller, assistantControlCaller };
     // A change main makes itself for an assistant answers to the drive rule
     // (#13493): a relayed one as its Shell's view would, a host's own
     // assistant with no view as nobody's. Null while it may go ahead.
@@ -1545,10 +1538,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // over-fetch quietly rewrite it into a legal request.
     const searchDispatchArgs =
       searchLimit !== null && args && typeof args === "object" && !Array.isArray(args)
-        ? {
-            ...(args as Record<string, unknown>),
-            limit: ACTIONS_SEARCH_MAX_LIMIT,
-          }
+        ? { ...(args as Record<string, unknown>), limit: ACTIONS_SEARCH_MAX_LIMIT }
         : args;
     // `terminal.list`'s `owned` filter is decided here and taken off the
     // forwarded copy in the same call (#12308) — see
@@ -1650,10 +1640,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       (Date.now() > globalCloseDeadline || extra.signal.aborted)
         ? Promise.resolve({
             envelope: {
-              result: {
-                ok: false,
-                error: globalCloseExpired(`'${resourceId}'`),
-              },
+              result: { ok: false, error: globalCloseExpired(`'${resourceId}'`) },
             },
             raised: true,
           })
@@ -2242,10 +2229,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     };
     // A drive-rule refusal, which speaks its own code (#13493).
     const refuseWrite = (refusal: { code: string; message: string }): CallToolResultLike =>
-      refuseCall({
-        code: refusal.code as ActionError["code"],
-        message: refusal.message,
-      });
+      refuseCall({ code: refusal.code as ActionError["code"], message: refusal.message });
     // Every way a global close can miss, refused exactly as the ledger
     // refuses an id it doesn't hold.
     const globalCloseMiss = (terminalId: string): ActionError => {
@@ -2295,9 +2279,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     ): Promise<{ envelope: DispatchEnvelope; raised: boolean }> => {
       if (!deps.globalSteer!.noProcess(terminalId)) {
         return {
-          envelope: {
-            result: { ok: false, error: globalCloseMiss(terminalId) },
-          },
+          envelope: { result: { ok: false, error: globalCloseMiss(terminalId) } },
           raised: true,
         };
       }
@@ -2307,10 +2289,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       });
       if (envelope.result.ok && !closedIdsInclude(envelope.result.result, terminalId)) {
         return {
-          envelope: {
-            ...envelope,
-            result: { ok: false, error: globalCloseMiss(terminalId) },
-          },
+          envelope: { ...envelope, result: { ok: false, error: globalCloseMiss(terminalId) } },
           raised: true,
         };
       }
@@ -2415,10 +2394,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           emitToolCallStarted(false, false);
           const read = globalPeerStatusArgs(args);
           if (!read.ok) {
-            const error = {
-              code: "VALIDATION_ERROR" as const,
-              message: read.message,
-            };
+            const error = { code: "VALIDATION_ERROR" as const, message: read.message };
             outcome = { kind: "result", value: { ok: false, error } };
             return buildToolError(error);
           }
@@ -2634,10 +2610,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               `this session created.`;
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: "VALIDATION_ERROR", message },
-              },
+              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
@@ -2890,10 +2863,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 const message = `The user did not approve closing '${terminalId}'. Nothing was closed.`;
                 outcome = {
                   kind: "result",
-                  value: {
-                    ok: false,
-                    error: { code: USER_REJECTED_CODE, message },
-                  },
+                  value: { ok: false, error: { code: USER_REJECTED_CODE, message } },
                 };
                 return buildToolError({ code: USER_REJECTED_CODE, message });
               }
@@ -2913,15 +2883,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (!read.ok) {
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: "VALIDATION_ERROR", message: read.message },
-              },
+              value: { ok: false, error: { code: "VALIDATION_ERROR", message: read.message } },
             };
-            return buildToolError({
-              code: "VALIDATION_ERROR",
-              message: read.message,
-            });
+            return buildToolError({ code: "VALIDATION_ERROR", message: read.message });
           }
           emitToolCallStarted(false, false);
           try {
@@ -2997,10 +2961,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               `launch under it. Omit the requested id, or choose one no terminal is using.`;
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: "VALIDATION_ERROR", message },
-              },
+              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
@@ -3027,10 +2988,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const refuse = (code: string, message: string) => {
               outcome = {
                 kind: "result",
-                value: {
-                  ok: false,
-                  error: { code: auditCodeForNotifyRefusal(code), message },
-                },
+                value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
               };
               return buildToolError({ code, message });
             };
@@ -3066,10 +3024,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const answer = await runLaunchInNewWorktree(args, {
               callTool: (name, stepArgs) =>
                 handleCallTool(
-                  {
-                    method: "tools/call",
-                    params: { name, arguments: stepArgs },
-                  },
+                  { method: "tools/call", params: { name, arguments: stepArgs } },
                   extra,
                   stepOptions
                 ),
@@ -3163,10 +3118,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const standing = assistantWriteRefusal(globalBatchProject);
               if (standing) return refuseWrite(standing);
             }
-            const eligible: Array<{
-              terminalId: string;
-              target: GlobalCloseTarget;
-            }> = [];
+            const eligible: Array<{ terminalId: string; target: GlobalCloseTarget }> = [];
             for (const terminalId of candidates) {
               const target = await readGlobalCloseTarget(globalBatchProject, terminalId);
               if (target === null) globalCloseItems.set(terminalId, null);
@@ -3299,11 +3251,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     : null;
               if (refusal !== null) {
                 waits.push(undefined);
-                results.push({
-                  target: item.target,
-                  ok: false,
-                  error: refusal,
-                });
+                results.push({ target: item.target, ok: false, error: refusal });
                 continue;
               }
             }
@@ -3333,10 +3281,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             let itemResult: CallToolResult;
             try {
               itemResult = await handleCallTool(
-                {
-                  method: "tools/call",
-                  params: { name: item.tool, arguments: item.args },
-                },
+                { method: "tools/call", params: { name: item.tool, arguments: item.args } },
                 extra,
                 wait !== undefined ||
                   noticeHold !== undefined ||
@@ -3363,9 +3308,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               results.push({
                 target: item.target,
                 ok: false,
-                error: {
-                  message: error instanceof Error ? error.message : String(error),
-                },
+                error: { message: error instanceof Error ? error.message : String(error) },
               });
               continue;
             }
@@ -3425,11 +3368,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 text !== undefined && text.length > replyBudget
                   ? {
                       ...reply,
-                      reply: {
-                        ...reply.reply!,
-                        text: text.slice(-replyBudget),
-                        truncated: true,
-                      },
+                      reply: { ...reply.reply!, text: text.slice(-replyBudget), truncated: true },
                     }
                   : reply;
             }
@@ -3485,10 +3424,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const refuse = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: auditCodeForNotifyRefusal(code), message },
-              },
+              value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
             };
             return buildToolError({ code, message });
           };
@@ -3525,9 +3461,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               if (targetId === undefined || targetId.length === 0) {
                 return refuse(NOTIFY_VALIDATION_ERROR, "`notify` needs a `terminalId`.");
               }
-              pendingNotify = await terminalNotify.prepareKeys(pane, targetId, {
-                replyLines,
-              });
+              pendingNotify = await terminalNotify.prepareKeys(pane, targetId, { replyLines });
             } else {
               const targetId = ownedResourceId ?? readStringArg(args, "terminalId");
               if (targetId === undefined || targetId.length === 0) {
@@ -3710,10 +3644,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const refuse = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: auditCodeForNotifyRefusal(code), message },
-              },
+              value: { ok: false, error: { code: auditCodeForNotifyRefusal(code), message } },
             };
             return buildToolError({ code, message });
           };
@@ -3752,10 +3683,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const terminalId = readStringArg(args, "terminalId");
           const token = readStringArg(args, "queuedSendToken");
           const refuse = (code: "VALIDATION_ERROR" | "NOT_FOUND", message: string) => {
-            outcome = {
-              kind: "result",
-              value: { ok: false, error: { code, message } },
-            };
+            outcome = { kind: "result", value: { ok: false, error: { code, message } } };
             return buildToolError({ code, message });
           };
           if (!terminalId || !token) {
@@ -3771,10 +3699,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               `This host holds no message of yours for terminal '${terminalId}' under that token. Held messages are kept in memory, so a restart forgets them.`
             );
           }
-          const result = {
-            cancelled: answer.cancelled,
-            queuedSend: answer.record,
-          };
+          const result = { cancelled: answer.cancelled, queuedSend: answer.record };
           outcome = { kind: "result", value: { ok: true, result } };
           return buildToolCallResult(result, {
             structuredContent: result as unknown as Record<string, unknown>,
@@ -3833,10 +3758,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                   },
                 },
               };
-              return buildToolError({
-                code: settled.code,
-                message: settled.message,
-              });
+              return buildToolError({ code: settled.code, message: settled.message });
             }
             const result = settled.value;
             outcome = { kind: "result", value: { ok: true, result } };
@@ -3865,10 +3787,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const refuseAssistant = (code: string, message: string) => {
             outcome = {
               kind: "result",
-              value: {
-                ok: false,
-                error: { code: auditCodeForAssistantRefusal(code), message },
-              },
+              value: { ok: false, error: { code: auditCodeForAssistantRefusal(code), message } },
             };
             return buildToolError({ code, message });
           };
@@ -3996,10 +3915,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 );
               }
               const quota: AgentReadQuotaResult = {
-                claude: {
-                  source: "seen-in-panes",
-                  readings: deps.readClaudeUsage?.() ?? [],
-                },
+                claude: { source: "seen-in-panes", readings: deps.readClaudeUsage?.() ?? [] },
                 codex: await readQuota(),
               };
               result = quota;
@@ -4121,10 +4037,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const auditCode = refusal.code === "VALIDATION_ERROR" ? "VALIDATION_ERROR" : "RESTRICTED";
           outcome = {
             kind: "result",
-            value: {
-              ok: false,
-              error: { code: auditCode, message: refusal.message },
-            },
+            value: { ok: false, error: { code: auditCode, message: refusal.message } },
           };
           return buildToolError(refusal);
         };
@@ -4163,10 +4076,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               outcome = { kind: "result", value: { ok: false, error } };
               return buildToolError(error);
             }
-            targets.push({
-              terminalId,
-              launchGeneration: closed.launchGeneration,
-            });
+            targets.push({ terminalId, launchGeneration: closed.launchGeneration });
             closedIn.add(closed.workspaceId);
           }
           const endGrace = parsed.data.endGrace === true;
@@ -4369,10 +4279,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const message = PROJECT_RUN_COMMAND_REFUSAL;
               outcome = {
                 kind: "result",
-                value: {
-                  ok: false,
-                  error: { code: TIER_NOT_PERMITTED_CODE, message },
-                },
+                value: { ok: false, error: { code: TIER_NOT_PERMITTED_CODE, message } },
               };
               return buildToolError({ code: TIER_NOT_PERMITTED_CODE, message });
             }
@@ -4438,10 +4345,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               const message = "help.displayImage is only available to help sessions.";
               outcome = {
                 kind: "result",
-                value: {
-                  ok: false,
-                  error: { code: TIER_NOT_PERMITTED_CODE, message },
-                },
+                value: { ok: false, error: { code: TIER_NOT_PERMITTED_CODE, message } },
               };
               return buildToolError({ code: TIER_NOT_PERMITTED_CODE, message });
             }
@@ -4451,16 +4355,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 "help.displayImage needs a Daintree window showing this assistant, and none does. Nothing was displayed.";
               outcome = {
                 kind: "result",
-                value: {
-                  ok: false,
-                  error: { code: NO_FRONTEND_ATTACHED_CODE, message },
-                },
+                value: { ok: false, error: { code: NO_FRONTEND_ATTACHED_CODE, message } },
               };
-              return buildToolError({
-                code: NO_FRONTEND_ATTACHED_CODE,
-                message,
-                retriable: true,
-              });
+              return buildToolError({ code: NO_FRONTEND_ATTACHED_CODE, message, retriable: true });
             }
             const params = (args ?? {}) as {
               url?: unknown;
@@ -4470,25 +4367,16 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             const url = typeof params.url === "string" ? params.url : "";
             const validation = url
               ? validateDisplayImageUrl(url)
-              : {
-                  valid: false as const,
-                  message: "A non-empty `url` string is required.",
-                };
+              : { valid: false as const, message: "A non-empty `url` string is required." };
             if (!validation.valid) {
               outcome = {
                 kind: "result",
                 value: {
                   ok: false,
-                  error: {
-                    code: INVALID_URL_CODE,
-                    message: validation.message,
-                  },
+                  error: { code: INVALID_URL_CODE, message: validation.message },
                 },
               };
-              return buildToolError({
-                code: INVALID_URL_CODE,
-                message: validation.message,
-              });
+              return buildToolError({ code: INVALID_URL_CODE, message: validation.message });
             }
             const caption = typeof params.caption === "string" ? params.caption : undefined;
             const altText = typeof params.altText === "string" ? params.altText : undefined;
@@ -4649,11 +4537,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           for (let page = 0; page < MAX_LIST_PAGE_WALK; page++) {
             const envelope = await dispatchAction(
               actionId,
-              {
-                ...(base as Record<string, unknown>),
-                offset,
-                limit: ACTIONS_LIST_MAX_LIMIT,
-              },
+              { ...(base as Record<string, unknown>), offset, limit: ACTIONS_LIST_MAX_LIMIT },
               dispatchConfirmed,
               undefined,
               undefined,
@@ -4714,10 +4598,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             : undefined;
         const closingPane: Promise<ClosingAgentPane | null> | undefined =
           closingId !== undefined && deps.readClosingAgentPane !== undefined
-            ? deps.readClosingAgentPane(closingId).catch((): ClosingAgentPane => ({
-                terminalId: closingId,
-                unread: true,
-              }))
+            ? deps
+                .readClosingAgentPane(closingId)
+                .catch((): ClosingAgentPane => ({ terminalId: closingId, unread: true }))
             : undefined;
 
         // An assistant target runs in main (#13496), with the notice and the
@@ -4744,10 +4627,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 kind: "result",
                 value: {
                   ok: false,
-                  error: {
-                    code: auditCodeForAssistantRefusal(err.code),
-                    message: err.message,
-                  },
+                  error: { code: auditCodeForAssistantRefusal(err.code), message: err.message },
                 },
               };
               return buildToolError({ code: err.code, message: err.message });
@@ -4831,12 +4711,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                     }
                   : dispatched;
               recordOwnershipFromDispatch(
-                {
-                  sessionId,
-                  actionId: "terminal.closeOwned",
-                  sessionStore,
-                  ownershipOwner,
-                },
+                { sessionId, actionId: "terminal.closeOwned", sessionStore, ownershipOwner },
                 {
                   ownedResource: closeEntry,
                   ownedResourceId: terminalId,
@@ -4928,10 +4803,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             },
           });
           if (!torn.ok) {
-            outcome = {
-              kind: "result",
-              value: { ok: false, error: torn.error },
-            };
+            outcome = { kind: "result", value: { ok: false, error: torn.error } };
             return buildToolError(torn.error);
           }
           retiring.progress = torn.progress;
@@ -4941,10 +4813,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         // a retirement's cause so the two never classify one error apart.
         const dispatchFailure = (
           err: unknown
-        ): {
-          error: Parameters<typeof buildToolError>[0];
-          confirmationPending: boolean;
-        } => {
+        ): { error: Parameters<typeof buildToolError>[0]; confirmationPending: boolean } => {
           // Checked before the binding failure it extends: the workspace is
           // reachable in principle, it just has nothing attached that could run
           // this action, and the host has no form of it to run alone.
@@ -4963,10 +4832,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
           }
           if (err instanceof RelayDrivenElsewhereError) {
-            return {
-              error: { code: err.code, message: err.message },
-              confirmationPending: false,
-            };
+            return { error: { code: err.code, message: err.message }, confirmationPending: false };
           }
           // Never sent, so nothing ran: retrying with more time is safe (#18468).
           if (err instanceof DispatchNotSentError) {
@@ -5121,10 +4987,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const [withProcesses, closedPaneWorktree] = await Promise.all([
             readClosedPanelProcess !== undefined && CLOSE_TOOLS.has(actionId)
               ? withClosedPanelProcesses(dispatched.result, readClosedPanelProcess).then(
-                  (result): DispatchEnvelope => ({
-                    ...dispatched,
-                    result,
-                  })
+                  (result): DispatchEnvelope => ({ ...dispatched, result })
                 )
               : dispatched,
             closingPane !== undefined && closedNamed ? readClosedPane(closingPane) : undefined,
@@ -5133,10 +4996,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const closeWorktree = globalCloseAdmitted ? globalCloseWorktree : closedPaneWorktree;
           const envelope: DispatchEnvelope =
             closeWorktree !== undefined
-              ? {
-                  ...withProcesses,
-                  result: withCloseWorktree(withProcesses.result, closeWorktree),
-                }
+              ? { ...withProcesses, result: withCloseWorktree(withProcesses.result, closeWorktree) }
               : withProcesses;
           // Narrow renderer-computed results against this session before
           // anything downstream reads them: the effective action surface for
@@ -5281,10 +5141,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               kind: "result",
               value: {
                 ok: false,
-                error: {
-                  code: auditCodeForAssistantRefusal(err.code),
-                  message: err.message,
-                },
+                error: { code: auditCodeForAssistantRefusal(err.code), message: err.message },
               },
             };
             return buildToolError({ code: err.code, message: err.message });

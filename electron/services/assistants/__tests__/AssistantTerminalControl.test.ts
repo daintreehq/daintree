@@ -115,18 +115,13 @@ describe("AssistantTerminalControl (#13496)", () => {
     lanes = [];
     kept = [];
     mocks = {
-      claimLaneResume: vi.fn<Deps["claimLaneResume"]>(async () => ({
-        status: "none",
-      })),
+      claimLaneResume: vi.fn<Deps["claimLaneResume"]>(async () => ({ status: "none" })),
       submit: vi.fn<Deps["submit"]>(),
       doubleEscape: vi.fn<Deps["doubleEscape"]>(),
       write: vi.fn<Deps["write"]>(),
       launch: vi.fn<Deps["launch"]>(),
       revoke: vi.fn<Deps["revoke"]>(async () => {}),
-      extractReply: vi.fn<Deps["extractReply"]>(() => ({
-        reply: null,
-        reachedHandback: false,
-      })),
+      extractReply: vi.fn<Deps["extractReply"]>(() => ({ reply: null, reachedHandback: false })),
     };
     deps = {
       listRunningLanes: () => lanes.map((lane) => lane.lane),
@@ -198,9 +193,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       onSleep = () => {
         byTerminal("t-one")!.record = atPrompt({ lastTypedInputAt: 10_000 });
       };
-      await expect(send()).rejects.toMatchObject({
-        code: ASSISTANT_TARGET_REFUSALS.busy,
-      });
+      await expect(send()).rejects.toMatchObject({ code: ASSISTANT_TARGET_REFUSALS.busy });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
@@ -209,9 +202,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       onSleep = () => {
         byTerminal("t-one")!.generation = 4;
       };
-      await expect(send()).rejects.toMatchObject({
-        code: ASSISTANT_TARGET_REFUSALS.restarted,
-      });
+      await expect(send()).rejects.toMatchObject({ code: ASSISTANT_TARGET_REFUSALS.restarted });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
@@ -281,16 +272,14 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("asks again who may change the project for a send that waited for nothing", async () => {
       toolsAt = 0;
       await expect(
-        send({
-          reauthorize: () => ({ code: "DRIVEN_ELSEWHERE", message: "no" }),
-        })
+        send({ reauthorize: () => ({ code: "DRIVEN_ELSEWHERE", message: "no" }) })
       ).rejects.toMatchObject({ code: "DRIVEN_ELSEWHERE" });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
     it("queues nothing for a call cancelled while the terminal was read", async () => {
       const hold = vi.fn();
-      deps.queue = () => ({ hold });
+      deps.queue = () => ({ hold, holds: () => false });
       const abort = new AbortController();
       duringRead(1, () => abort.abort());
       await expect(
@@ -327,9 +316,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         queue: () => ({ hold, holds: () => false }),
       });
       await expect(
-        send({
-          whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null },
-        })
+        send({ whenBusy: { queue: { ttlSeconds: 600 }, authorize: () => null } })
       ).resolves.toMatchObject({ queued: true, queuedSendToken: "held-1" });
       expect(clock).toBe(0);
       expect(mocks.submit).not.toHaveBeenCalled();
@@ -350,10 +337,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         holds: () => true,
       });
       mocks.launch.mockImplementation(async (request) => {
-        addLane(3, "t-resumed", {
-          startedBy: request.startedBy,
-          attached: false,
-        });
+        addLane(3, "t-resumed", { startedBy: request.startedBy, attached: false });
         return {
           status: "started",
           sessionId: "session-3",
@@ -376,10 +360,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       addLane(1, "t-other");
       addLane(0, "t-foreign", { projectId: "proj-2" });
 
-      expect(control.resolve(LOCAL, "t-other")).toMatchObject({
-        slot: 1,
-        sessionId: "session-1",
-      });
+      expect(control.resolve(LOCAL, "t-other")).toMatchObject({ slot: 1, sessionId: "session-1" });
       expect(control.resolve(LOCAL, "t-hub")).toBeNull();
       expect(control.resolve(LOCAL, "t-foreign")).toBeNull();
       expect(control.resolve(LOCAL, "t-nope")).toBeNull();
@@ -458,10 +439,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
       hub.lane.agentId = "gemini";
       hub.record = undefined as unknown as AssistantTerminalRecord;
-      expect((await control.list(LOCAL)).self).toEqual({
-        slot: 3,
-        agentId: "gemini",
-      });
+      expect((await control.list(LOCAL)).self).toEqual({ slot: 3, agentId: "gemini" });
     });
 
     it("names no self for a caller that isn't one of the project's lanes (#18276)", async () => {
@@ -483,23 +461,13 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
       // Held whatever the state: a pane keeps it until its agent works again.
       addLane(1, "t-one", {
-        record: atPrompt({
-          agentState: "working",
-          usageLimitObservedAt: 5_000,
-        }),
+        record: atPrompt({ agentState: "working", usageLimitObservedAt: 5_000 }),
       });
       addLane(2, "t-two");
 
       const listed = await control.list(LOCAL);
-      expect(listed.self).toEqual({
-        slot: 0,
-        agentId: "codex",
-        usageLimitObservedAt: 4_000,
-      });
-      expect(listed.assistants[0]).toMatchObject({
-        slot: 1,
-        usageLimitObservedAt: 5_000,
-      });
+      expect(listed.self).toEqual({ slot: 0, agentId: "codex", usageLimitObservedAt: 4_000 });
+      expect(listed.assistants[0]).toMatchObject({ slot: 1, usageLimitObservedAt: 5_000 });
       expect(listed.assistants[1]).not.toHaveProperty("usageLimitObservedAt");
       expect(AssistantListResultSchema.parse(listed)).toEqual(listed);
     });
@@ -508,27 +476,9 @@ describe("AssistantTerminalControl (#13496)", () => {
       addLane(1, "t-one");
       kept = [
         // A running lane keeps its pointer too: it is listed as running, not kept.
-        {
-          slot: 1,
-          agentId: "codex",
-          agentSessionId: "thread-1",
-          capturedAt: 10,
-          revision: 1,
-        },
-        {
-          slot: 3,
-          agentId: "claude",
-          agentSessionId: "conv-3",
-          capturedAt: 30,
-          revision: 1,
-        },
-        {
-          slot: 4,
-          agentId: "codex",
-          agentSessionId: "",
-          capturedAt: 40,
-          revision: 1,
-        },
+        { slot: 1, agentId: "codex", agentSessionId: "thread-1", capturedAt: 10, revision: 1 },
+        { slot: 3, agentId: "claude", agentSessionId: "conv-3", capturedAt: 30, revision: 1 },
+        { slot: 4, agentId: "codex", agentSessionId: "", capturedAt: 40, revision: 1 },
       ];
 
       const listed = await control.list(LOCAL);
@@ -557,9 +507,7 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("reads the slot to put to the person, naming the agent, the date and what stays", () => {
       kept = [keptCodex];
 
-      const { kept: read, preview } = control.keptSlotToForget(LOCAL, {
-        slot: 4,
-      });
+      const { kept: read, preview } = control.keptSlotToForget(LOCAL, { slot: 4 });
 
       expect(read).toBe(keptCodex);
       expect(preview.subject).toBe("Assistant session 5");
@@ -645,19 +593,12 @@ describe("AssistantTerminalControl (#13496)", () => {
       expect(String(text).endsWith(`\n\n${buildHandbackInstruction(String(code), "run")}`)).toBe(
         true
       );
-      expect(receipt).toMatchObject({
-        terminalId: "t-one",
-        submissionToken: token,
-      });
+      expect(receipt).toMatchObject({ terminalId: "t-one", submissionToken: token });
     });
 
     it("frames a sibling's send as raised by another lane once the sender's lane is gone (#18277)", async () => {
       const target = control.require(LOCAL, "t-one");
-      await control.submit(LOCAL, target, {
-        command: "Hello",
-        generation: 3,
-        handback: false,
-      });
+      await control.submit(LOCAL, target, { command: "Hello", generation: 3, handback: false });
       const first = String(mocks.submit.mock.calls[0]![1]).split("\n")[0]!;
       expect(first).toMatch(
         /^From the Daintree Assistant of another lane in this project on Greg's Mac mini\. Another lane of this project is raising this with you, not briefing you/
@@ -666,27 +607,17 @@ describe("AssistantTerminalControl (#13496)", () => {
     });
 
     it("never names a lane whose slot another session took while the send read its target", async () => {
-      const sender = addLane(0, "t-hub", {
-        sessionId: "hub-session",
-        agentId: "claude",
-      });
+      const sender = addLane(0, "t-hub", { sessionId: "hub-session", agentId: "claude" });
       const target = control.require(LOCAL, "t-one");
       const read = deps.getTerminal;
       control = new AssistantTerminalControl({
         ...deps,
         getTerminal: async (terminalId) => {
-          sender.running = {
-            ...sender.running,
-            sessionId: "replacement-session",
-          };
+          sender.running = { ...sender.running, sessionId: "replacement-session" };
           return read(terminalId);
         },
       });
-      await control.submit(LOCAL, target, {
-        command: "Hello",
-        generation: 3,
-        handback: false,
-      });
+      await control.submit(LOCAL, target, { command: "Hello", generation: 3, handback: false });
       const first = String(mocks.submit.mock.calls[0]![1]).split("\n")[0]!;
       expect(first).toMatch(/^From the Daintree Assistant of another lane in this project /);
       expect(first).not.toMatch(/lane 0/);
@@ -694,11 +625,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
     it("sends without the handback instruction when none was asked for", async () => {
       const target = control.require(RELAY, "t-one");
-      await control.submit(RELAY, target, {
-        command: "Hello",
-        generation: 3,
-        handback: false,
-      });
+      await control.submit(RELAY, target, { command: "Hello", generation: 3, handback: false });
       const [, text, , code, promptAsWritten] = mocks.submit.mock.calls[0]!;
       expect(code).toBeUndefined();
       expect(promptAsWritten).toBe("Hello");
@@ -710,26 +637,14 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("refuses a send without a generation, or for a run that was replaced", async () => {
       const target = control.require(LOCAL, "t-one");
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: undefined,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: undefined, handback: true })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 2,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 2, handback: true })
       ).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
       byTerminal("t-one")!.running.sessionId = "session-new";
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
@@ -741,11 +656,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         return atPrompt();
       };
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toBeInstanceOf(AssistantTargetError);
       expect(mocks.submit).not.toHaveBeenCalled();
     });
@@ -760,25 +671,15 @@ describe("AssistantTerminalControl (#13496)", () => {
       byTerminal("t-one")!.record = record;
       const target = control.require(LOCAL, "t-one");
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: true,
-        })
-      ).rejects.toMatchObject({
-        code: expect.stringMatching(/^ASSISTANT_BUSY$/),
-      });
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
+      ).rejects.toMatchObject({ code: expect.stringMatching(/^ASSISTANT_BUSY$/) });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
 
     it("sends the answer to a question the assistant asked in prose (#14475)", async () => {
       byTerminal("t-one")!.record = atPrompt({ waitingReason: "question" });
       const target = control.require(LOCAL, "t-one");
-      await control.submit(LOCAL, target, {
-        command: "toFixed",
-        generation: 3,
-        handback: false,
-      });
+      await control.submit(LOCAL, target, { command: "toFixed", generation: 3, handback: false });
       expect(mocks.submit).toHaveBeenCalledTimes(1);
     });
 
@@ -789,11 +690,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
       const target = control.require(LOCAL, "t-one");
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: false,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: false })
       ).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
       expect(mocks.submit).not.toHaveBeenCalled();
     });
@@ -802,28 +699,17 @@ describe("AssistantTerminalControl (#13496)", () => {
       byTerminal("t-one")!.record = atPrompt({ agentState: "working" });
       const target = control.require(LOCAL, "t-one");
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toThrow(/state: working/);
     });
 
     it.each(["prompt", "question"] as const)(
       "says a run waiting at a %s it hasn't drawn yet is unseen, not elsewhere (#18315)",
       async (waitingReason) => {
-        byTerminal("t-one")!.record = atPrompt({
-          promptUnseen: true,
-          waitingReason,
-        });
+        byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, waitingReason });
         const target = control.require(LOCAL, "t-one");
         const refused = await control
-          .submit(LOCAL, target, {
-            command: "x",
-            generation: 3,
-            handback: true,
-          })
+          .submit(LOCAL, target, { command: "x", generation: 3, handback: true })
           .catch((error: unknown) => error as Error);
         expect(refused).toMatchObject({ code: "ASSISTANT_BUSY" });
         expect((refused as Error).message).toMatch(/hasn't been seen at its own input row/);
@@ -833,17 +719,10 @@ describe("AssistantTerminalControl (#13496)", () => {
     );
 
     it("keeps saying a mid-turn run isn't at its prompt when its run is unseen", async () => {
-      byTerminal("t-one")!.record = atPrompt({
-        promptUnseen: true,
-        agentState: "idle",
-      });
+      byTerminal("t-one")!.record = atPrompt({ promptUnseen: true, agentState: "idle" });
       const target = control.require(LOCAL, "t-one");
       await expect(
-        control.submit(LOCAL, target, {
-          command: "x",
-          generation: 3,
-          handback: true,
-        })
+        control.submit(LOCAL, target, { command: "x", generation: 3, handback: true })
       ).rejects.toThrow(/isn't waiting at its prompt/);
     });
   });
@@ -967,9 +846,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       await expect(send()).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
       byTerminal("t-one")!.record = busyRun();
       byTerminal("t-one")!.generation = 4;
-      await expect(send()).rejects.toMatchObject({
-        code: "ASSISTANT_RESTARTED",
-      });
+      await expect(send()).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
       expect(hold).not.toHaveBeenCalled();
     });
 
@@ -1002,9 +879,7 @@ describe("AssistantTerminalControl (#13496)", () => {
           return record;
         },
       });
-      await expect(send()).rejects.toMatchObject({
-        code: "ASSISTANT_RESTARTED",
-      });
+      await expect(send()).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
       expect(hold).not.toHaveBeenCalled();
     });
 
@@ -1012,15 +887,10 @@ describe("AssistantTerminalControl (#13496)", () => {
       await send();
       const request = hold.mock.calls[0]![0];
       expect(request.authorize()).toBeNull();
-      authorize.mockReturnValueOnce({
-        code: "DRIVEN_ELSEWHERE",
-        message: "no",
-      });
+      authorize.mockReturnValueOnce({ code: "DRIVEN_ELSEWHERE", message: "no" });
       expect(request.authorize()).toMatchObject({ code: "DRIVEN_ELSEWHERE" });
       byTerminal("t-one")!.running.sessionId = "replacement";
-      expect(request.authorize()).toMatchObject({
-        code: "ASSISTANT_NOT_FOUND",
-      });
+      expect(request.authorize()).toMatchObject({ code: "ASSISTANT_NOT_FOUND" });
     });
 
     it("waits while keys are planned and pressed, or an interrupt is read, however they end", async () => {
@@ -1181,10 +1051,7 @@ describe("AssistantTerminalControl (#13496)", () => {
           choose: undefined,
           generation: 3,
         })
-      ).resolves.toMatchObject({
-        terminalId: "t-one",
-        keys: ["Down", "Enter"],
-      });
+      ).resolves.toMatchObject({ terminalId: "t-one", keys: ["Down", "Enter"] });
       expect(mocks.write.mock.calls).toEqual([
         ["t-one", "\x1b[B", LOCAL_OWNER],
         ["t-one", "\r", LOCAL_OWNER],
@@ -1202,11 +1069,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       await expect(
-        control.sendKeys(LOCAL, target, {
-          keys: ["Enter"],
-          choose: undefined,
-          generation: 2,
-        })
+        control.sendKeys(LOCAL, target, { keys: ["Enter"], choose: undefined, generation: 2 })
       ).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
       expect(mocks.write).not.toHaveBeenCalled();
     });
@@ -1247,9 +1110,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
     it("moves to a named option off the screen and confirms it", async () => {
       addLane(1, "t-one", { record: approval() });
-      deps.serializedState = async () => ({
-        data: "❯ 1. Yes\n  2. No, exit\n",
-      });
+      deps.serializedState = async () => ({ data: "❯ 1. Yes\n  2. No, exit\n" });
       const result = await control.sendKeys(LOCAL, control.require(LOCAL, "t-one"), {
         keys: undefined,
         choose: "No, exit",
@@ -1268,9 +1129,7 @@ describe("AssistantTerminalControl (#13496)", () => {
           generation: 3,
         });
 
-      deps.serializedState = async () => ({
-        data: "❯ Keep auto (1m tokens)\n",
-      });
+      deps.serializedState = async () => ({ data: "❯ Keep auto (1m tokens)\n" });
       await expect(press()).resolves.toMatchObject({ screenChanged: false });
 
       deps.serializedState = async () => ({
@@ -1359,10 +1218,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       const second = await keys(LOCAL, ["1"]);
 
       expect(first.inputSinceSettle).toBeUndefined();
-      expect(second).toMatchObject({
-        keys: ["1"],
-        inputSinceSettle: "own-keys",
-      });
+      expect(second).toMatchObject({ keys: ["1"], inputSinceSettle: "own-keys" });
     });
 
     it("presses keys after its own interrupt", async () => {
@@ -1378,16 +1234,12 @@ describe("AssistantTerminalControl (#13496)", () => {
       addLane(1, "t-one", { record: atPrompt({ waitingReason: "approval" }) });
       await keys(RELAY, ["a"]);
 
-      await expect(keys(LOCAL, ["Enter"])).rejects.toMatchObject({
-        code: "ASSISTANT_BUSY",
-      });
+      await expect(keys(LOCAL, ["Enter"])).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
       expect(mocks.write).toHaveBeenCalledTimes(1);
     });
 
     it("stops the rest when someone types between keys, saying which went in", async () => {
-      const lane = addLane(1, "t-one", {
-        record: atPrompt({ waitingReason: "approval" }),
-      });
+      const lane = addLane(1, "t-one", { record: atPrompt({ waitingReason: "approval" }) });
       deps.sleep = async () => {
         stampTypedInput(lane.record, ++clock);
       };
@@ -1432,9 +1284,7 @@ describe("AssistantTerminalControl (#13496)", () => {
     });
 
     it("stops the rest when the run is replaced while it is read between keys", async () => {
-      const lane = addLane(1, "t-one", {
-        record: atPrompt({ waitingReason: "approval" }),
-      });
+      const lane = addLane(1, "t-one", { record: atPrompt({ waitingReason: "approval" }) });
       let reads = 0;
       deps.getTerminal = async () => {
         reads += 1;
@@ -1479,11 +1329,7 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("quotes the screen up to the handback marker its current prompt printed", async () => {
       addLane(1, "t-one", {
         record: atPrompt({
-          lastHandback: {
-            message: "Suite passed",
-            observedAt: 4_000,
-            truncated: false,
-          },
+          lastHandback: { message: "Suite passed", observedAt: 4_000, truncated: false },
         }),
       });
       mocks.extractReply.mockReturnValue({
@@ -1513,11 +1359,7 @@ describe("AssistantTerminalControl (#13496)", () => {
     it("falls back to the marker's summary when the marker scrolled away", async () => {
       addLane(1, "t-one", {
         record: atPrompt({
-          lastHandback: {
-            message: "Opened PR 42",
-            observedAt: 4_000,
-            truncated: true,
-          },
+          lastHandback: { message: "Opened PR 42", observedAt: 4_000, truncated: true },
         }),
       });
       mocks.extractReply.mockReturnValue({
@@ -1571,11 +1413,7 @@ describe("AssistantTerminalControl (#13496)", () => {
   describe("start", () => {
     it("starts one for the caller and lists it as theirs", async () => {
       mocks.launch.mockImplementation(async (request) => {
-        addLane(2, "t-new", {
-          startedBy: request.startedBy,
-          attached: false,
-          generation: 1,
-        });
+        addLane(2, "t-new", { startedBy: request.startedBy, attached: false, generation: 1 });
         return {
           status: "started",
           sessionId: "session-2",
@@ -1631,10 +1469,7 @@ describe("AssistantTerminalControl (#13496)", () => {
             startedBy: request.startedBy,
             attached: false,
             generation: 1,
-            record: atPrompt({
-              agentState: "working",
-              waitingReason: undefined,
-            }),
+            record: atPrompt({ agentState: "working", waitingReason: undefined }),
           });
           return {
             status: "started",
@@ -1798,11 +1633,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
     it("names the slot a failed start may have left kept, and how to free it (#18497)", async () => {
       for (const keptSlot of [4, 0]) {
-        mocks.launch.mockResolvedValue({
-          status: "refused",
-          reason: "launch-failed",
-          keptSlot,
-        });
+        mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed", keptSlot });
         const refusal = await control.start(LOCAL, {}).catch((err: Error) => err);
         expect(refusal).toMatchObject({ code: "ASSISTANT_START_REFUSED" });
         const { message } = refusal as Error;
@@ -1813,10 +1644,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         expect(message).not.toMatch(/nothing is running|Nothing was started/i);
       }
 
-      mocks.launch.mockResolvedValue({
-        status: "refused",
-        reason: "launch-failed",
-      });
+      mocks.launch.mockResolvedValue({ status: "refused", reason: "launch-failed" });
       await expect(control.start(LOCAL, { slot: 4 })).rejects.toMatchObject({
         message: expect.not.stringMatching(/assistant\.forget/),
       });
@@ -1894,11 +1722,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         slot: 3,
         agentId: "claude",
         startedBy: { kind: "local", askingHelpSessionId: "hub-session" },
-        resume: {
-          agentSessionId: "conv-3",
-          cwd: "/sessions/claude",
-          claimId: "claim-3",
-        },
+        resume: { agentSessionId: "conv-3", cwd: "/sessions/claude", claimId: "claim-3" },
       });
       expect(request).not.toHaveProperty("preserveKept");
       // Asked again before the spawn: a discard, or the release, drops the claim.
@@ -1934,10 +1758,7 @@ describe("AssistantTerminalControl (#13496)", () => {
 
     it("reports it attached once a view of the project has taken it over", async () => {
       mocks.launch.mockImplementation(async (request) => {
-        addLane(3, "t-resumed", {
-          startedBy: request.startedBy,
-          attached: true,
-        });
+        addLane(3, "t-resumed", { startedBy: request.startedBy, attached: true });
         return {
           status: "started",
           sessionId: "session-3",
@@ -1959,16 +1780,10 @@ describe("AssistantTerminalControl (#13496)", () => {
         askingHelpSessionId: "shell-help",
       });
       expect((await control.list(RELAY)).assistants).toEqual([
-        expect.objectContaining({
-          terminalId: "t-resumed",
-          startedByYou: true,
-        }),
+        expect.objectContaining({ terminalId: "t-resumed", startedByYou: true }),
       ]);
       expect((await control.list(LOCAL)).assistants).toEqual([
-        expect.objectContaining({
-          terminalId: "t-resumed",
-          startedByYou: false,
-        }),
+        expect.objectContaining({ terminalId: "t-resumed", startedByYou: false }),
       ]);
     });
 
@@ -2192,17 +2007,11 @@ describe("AssistantTerminalControl (#13496)", () => {
     });
 
     it("refuses keys, an interrupt, a close or a reply read, doing nothing", async () => {
-      addGlobal({
-        startedBy: { kind: "local", askingHelpSessionId: "hub-session" },
-      });
+      addGlobal({ startedBy: { kind: "local", askingHelpSessionId: "hub-session" } });
       const target = control.require(LOCAL, "t-global");
       const refused = { code: "ASSISTANT_GLOBAL_SEND_ONLY" };
       await expect(
-        control.sendKeys(LOCAL, target, {
-          keys: ["Enter"],
-          choose: undefined,
-          generation: 3,
-        })
+        control.sendKeys(LOCAL, target, { keys: ["Enter"], choose: undefined, generation: 3 })
       ).rejects.toMatchObject(refused);
       await expect(control.interrupt(LOCAL, target)).rejects.toMatchObject(refused);
       await expect(control.close(LOCAL, target)).rejects.toMatchObject(refused);
@@ -2278,10 +2087,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         });
 
         const listed = await control.list(callerAt(1));
-        expect(listed.self).toMatchObject({
-          slot: 1,
-          usageLimitObservedAt: 8_000,
-        });
+        expect(listed.self).toMatchObject({ slot: 1, usageLimitObservedAt: 8_000 });
         expect(listed.assistants.map((peer) => [peer.slot, peer.usageLimitObservedAt])).toEqual([
           [0, 7_000],
           [2, undefined],
@@ -2356,10 +2162,7 @@ describe("AssistantTerminalControl (#13496)", () => {
           ...deps,
           globalCoordinatorSlot: () => coordinator,
         });
-        addGlobal({
-          generation: 7,
-          record: atPrompt({ detectedAgentId: "claude" }),
-        });
+        addGlobal({ generation: 7, record: atPrompt({ detectedAgentId: "claude" }) });
         addLane(1, "t-global-2", {
           projectId: GLOBAL_ASSISTANT_ID,
           sessionId: "global-session-2",
@@ -2373,11 +2176,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         const fromCoordinator = await control.list(GLOBAL_CALLER);
         expect(fromCoordinator).toEqual({
           projectId: GLOBAL_ASSISTANT_ID,
-          self: {
-            slot: GLOBAL_ASSISTANT_SLOT,
-            agentId: "claude",
-            role: "coordinator",
-          },
+          self: { slot: GLOBAL_ASSISTANT_SLOT, agentId: "claude", role: "coordinator" },
           assistants: [
             {
               terminalId: "t-global-2",
@@ -2393,21 +2192,14 @@ describe("AssistantTerminalControl (#13496)", () => {
           ],
           vacantSlots: [],
           keptSlots: [],
-          global: {
-            terminalId: "t-global-2",
-            generation: 4,
-            agentState: "waiting",
-          },
+          global: { terminalId: "t-global-2", generation: 4, agentState: "waiting" },
         });
         byTerminal("t-global")!.record = atPrompt({
           agentState: "working",
           detectedAgentId: "claude",
         });
         const fromConversation = await control.list(CONVERSATION);
-        expect(fromConversation.self).toMatchObject({
-          slot: 1,
-          role: "conversation",
-        });
+        expect(fromConversation.self).toMatchObject({ slot: 1, role: "conversation" });
         expect(fromConversation.global).toEqual({
           terminalId: "t-global",
           generation: 7,
@@ -2503,10 +2295,7 @@ describe("AssistantTerminalControl (#13496)", () => {
       });
 
       it("lists no peer for a global caller whose own session isn't running", async () => {
-        const gone: AssistantCaller = {
-          ...GLOBAL_CALLER,
-          helpSessionId: "ended-session",
-        };
+        const gone: AssistantCaller = { ...GLOBAL_CALLER, helpSessionId: "ended-session" };
         const listed = await control.list(gone);
         expect(listed.self).toBeUndefined();
         expect(listed.global).toBeNull();
@@ -2549,11 +2338,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         const target = control.require(GLOBAL_CALLER, "t-global-2");
         const refused = { code: "ASSISTANT_GLOBAL_SEND_ONLY" };
         await expect(
-          control.submit(GLOBAL_CALLER, target, {
-            command: "x",
-            generation: 4,
-            handback: true,
-          })
+          control.submit(GLOBAL_CALLER, target, { command: "x", generation: 4, handback: true })
         ).rejects.toMatchObject(refused);
         await expect(
           control.submit(GLOBAL_CALLER, target, {
@@ -2574,10 +2359,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         const whenBusy = { queue: { ttlSeconds: 600 }, authorize: () => null };
 
         beforeEach(() => {
-          hold = vi.fn(() => ({
-            queuedSendToken: "held-peer",
-            expiresAt: 9_000,
-          }));
+          hold = vi.fn(() => ({ queuedSendToken: "held-peer", expiresAt: 9_000 }));
           control = new AssistantTerminalControl({
             ...deps,
             globalCoordinatorSlot: () => coordinator,
@@ -2658,9 +2440,7 @@ describe("AssistantTerminalControl (#13496)", () => {
             agentState: "working",
             lastForeignInputAt: 5_000,
           });
-          await expect(sendUp()).rejects.toMatchObject({
-            code: "ASSISTANT_BUSY",
-          });
+          await expect(sendUp()).rejects.toMatchObject({ code: "ASSISTANT_BUSY" });
           expect(hold).not.toHaveBeenCalled();
         });
       });
@@ -2701,9 +2481,7 @@ describe("AssistantTerminalControl (#13496)", () => {
         });
         coordinator = 1;
         release();
-        await expect(sending).rejects.toMatchObject({
-          code: "ASSISTANT_RESTARTED",
-        });
+        await expect(sending).rejects.toMatchObject({ code: "ASSISTANT_RESTARTED" });
         expect(mocks.submit).not.toHaveBeenCalled();
       });
 
