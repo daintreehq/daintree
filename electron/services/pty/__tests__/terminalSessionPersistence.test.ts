@@ -1280,9 +1280,10 @@ describe("terminalSessionPersistence", () => {
     });
 
     it.each([
-      { pass: "TTL", ageMs: 120_000 },
-      { pass: "size cap", ageMs: 3000 },
-    ])("counts a snapshot the $pass pass can't delete, and carries on", async ({ ageMs }) => {
+      // Too small for the stuck file and the newest one together.
+      { pass: "TTL", ageMs: 120_000, maxBytes: 150 },
+      { pass: "size cap", ageMs: 3000, maxBytes: 200 },
+    ])("counts a file the $pass pass can't delete, and carries on", async ({ ageMs, maxBytes }) => {
       await createFile("stuck.restore", "x".repeat(100), ageMs);
       await createFile("stuck.hibernated", "");
       await createFile("next.restore", "x".repeat(100), ageMs - 1000);
@@ -1290,7 +1291,7 @@ describe("terminalSessionPersistence", () => {
       sessionReads.unlinkFault = { path: path.join(sessionDir, "stuck.restore"), code: "EACCES" };
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
-        const result = await evictSessionFiles({ ttlMs: 60_000, maxBytes: 200 });
+        const result = await evictSessionFiles({ ttlMs: 60_000, maxBytes });
         expect(result).toEqual({ deleted: 1, bytesFreed: 100, failed: 1 });
       } finally {
         sessionReads.unlinkFault = null;

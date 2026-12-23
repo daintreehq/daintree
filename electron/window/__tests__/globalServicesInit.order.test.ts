@@ -1072,12 +1072,16 @@ describe("backfillResumableAgentCounts", () => {
 
     it("sees a state found unreadable only while it was being read", async () => {
       const unreadable = new Set<string>();
-      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a", resumableAgentCount: 2 }]);
+      projectStoreMock.getAllProjects.mockReturnValue([
+        { id: "proj-a", resumableAgentCount: 2 },
+        { id: "healthy" },
+      ]);
       scratchStoreMock.getAllScratches.mockReturnValue([
         { id: "scratch-a", resumableAgentCount: 3 },
       ]);
       projectStoreMock.getProjectState.mockImplementation(async (id: string) => {
         await Promise.resolve();
+        if (id === "healthy") return { terminals: [agentPanel("t1")] };
         unreadable.add(id);
         return null;
       });
@@ -1088,6 +1092,11 @@ describe("backfillResumableAgentCounts", () => {
       await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", 2, null);
+      expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
+        "healthy",
+        null,
+        1
+      );
       expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
         "scratch-a",
         3,
