@@ -17,16 +17,9 @@ import {
   type GlobalAssistantRole,
   type KeptAssistantSlot,
 } from "../../../shared/types/assistantControl.js";
-import type {
-  AgentId,
-  AgentState,
-  WaitingReason,
-} from "../../../shared/types/agent.js";
+import type { AgentId, AgentState, WaitingReason } from "../../../shared/types/agent.js";
 import type { TerminalHandback } from "../../../shared/types/handback.js";
-import {
-  readTailSnapshot,
-  tailCapturedOutput,
-} from "../../../shared/utils/artifactParser.js";
+import { readTailSnapshot, tailCapturedOutput } from "../../../shared/utils/artifactParser.js";
 import {
   stampAssistantPrompt,
   stampGlobalPeerAssistantPrompt,
@@ -35,10 +28,7 @@ import {
   type GlobalAssistantPeerSender,
   type SiblingAssistantLane,
 } from "../../../shared/utils/assistantProvenance.js";
-import {
-  appendHandbackInstruction,
-  mintHandbackCode,
-} from "../../../shared/utils/handback.js";
+import { appendHandbackInstruction, mintHandbackCode } from "../../../shared/utils/handback.js";
 import { assessInterruptCandidate } from "../../../shared/utils/terminalInterrupt.js";
 import { isBuiltInAgentId } from "../../../shared/config/agentIds.js";
 import { getAgentDisplayTitle } from "../../../shared/config/agentRegistry.js";
@@ -183,15 +173,12 @@ export interface AssistantWhenBusy extends WhenBusy {
 
 export interface AssistantTerminalControlDeps {
   listRunningLanes(): RunningLane[];
-  getRunningLaneSession(
-    projectId: string,
-    slot: number,
-  ): RunningLaneSession | null;
+  getRunningLaneSession(projectId: string, slot: number): RunningLaneSession | null;
   getTerminal(terminalId: string): Promise<AssistantTerminalRecord | null>;
   getLiveGeneration(terminalId: string): number | null;
   serializedState(
     terminalId: string,
-    options?: { tailRows: number },
+    options?: { tailRows: number }
   ): Promise<{ data: string; partial?: true } | null>;
   /** Under the strict settled-prompt guard, so the lane admits it only while the gate still holds. */
   /**
@@ -206,7 +193,7 @@ export interface AssistantTerminalControlDeps {
     submissionToken: string,
     handbackCode: string | undefined,
     promptAsWritten: string,
-    promptOwner: string,
+    promptOwner: string
   ): void;
   /** `inputOwner` files the keys under the caller in the pty host (#16094). */
   doubleEscape(terminalId: string, inputOwner: string): void;
@@ -221,7 +208,7 @@ export interface AssistantTerminalControlDeps {
   forgetKeptLane(
     projectId: string,
     slot: number,
-    expected: KeptLaneIdentity,
+    expected: KeptLaneIdentity
   ): Promise<ForgetKeptLaneOutcome>;
   /** A project's name as its person set it, for the stamp on a message to the global (#16410). */
   projectName(projectId: string): string | null;
@@ -251,7 +238,7 @@ export interface AssistantTerminalControlDeps {
     /** A first cut in characters; the read fits the result to its byte budget after. */
     maxChars: number,
     /** The agent whose suggested next prompt the reply marks (#16189). */
-    agentId?: string | null,
+    agentId?: string | null
   ): {
     reply: { text: string; truncated: boolean } | null;
     reachedHandback: boolean;
@@ -262,7 +249,7 @@ export interface AssistantTerminalControlDeps {
 export class AssistantTargetError extends Error {
   constructor(
     readonly code: string,
-    message: string,
+    message: string
   ) {
     super(message);
     this.name = "AssistantTargetError";
@@ -281,10 +268,7 @@ const TOOLS_POLL_MS = 250;
 const TOOLS_NOT_READY_MESSAGE =
   "The assistant hasn't connected to its Daintree tools yet, so it would answer without them. Nothing was sent; send again shortly. If it keeps being refused, its connection isn't coming back: restart that assistant.";
 /** What a started assistant's screen can show that no amount of waiting clears. */
-const WAITING_WONT_CLEAR: ReadonlySet<WakeBlockReason> = new Set([
-  "approval",
-  "error",
-]);
+const WAITING_WONT_CLEAR: ReadonlySet<WakeBlockReason> = new Set(["approval", "error"]);
 
 /** A read that gives up, as unread, once `ms` pass; the timer never outlives it. */
 function readWithin<T>(read: Promise<T>, ms: number): Promise<T | null> {
@@ -292,9 +276,7 @@ function readWithin<T>(read: Promise<T>, ms: number): Promise<T | null> {
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), ms);
   });
-  return Promise.race([read.catch(() => null), late]).finally(() =>
-    clearTimeout(timer),
-  );
+  return Promise.race([read.catch(() => null), late]).finally(() => clearTimeout(timer));
 }
 
 /** Rows the reply read quotes at most. */
@@ -333,7 +315,7 @@ function inputOwnerOf(caller: AssistantCaller): string {
   return principalOwnerKey(
     caller.kind === "local"
       ? helpOwnershipPrincipal(caller.helpSessionId)
-      : relayOwnershipPrincipal(caller.senderId, caller.helpSessionId),
+      : relayOwnershipPrincipal(caller.senderId, caller.helpSessionId)
   );
 }
 
@@ -353,10 +335,7 @@ function startedByCaller(caller: AssistantCaller): HelpSessionStartedBy {
  * one across link sessions: its sender and help session, never the link it
  * happened to come over.
  */
-export function wasStartedBy(
-  target: AssistantTarget,
-  caller: AssistantCaller,
-): boolean {
+export function wasStartedBy(target: AssistantTarget, caller: AssistantCaller): boolean {
   const startedBy = target.startedBy;
   // A schedule's run, or a lane an update restart resumed, was asked for by no
   // assistant (#16169, #16753).
@@ -388,7 +367,7 @@ function reachesGlobal(caller: AssistantCaller): boolean {
 function startRefusalMessage(
   reason: AssistantLaunchRefusal,
   slot: number | undefined,
-  keptSlot?: number,
+  keptSlot?: number
 ): string {
   // The attempt may have left the lane's pointer (#18497): say where, and how to let it go.
   if (reason === "launch-failed" && keptSlot !== undefined) {
@@ -423,7 +402,7 @@ const RESUME_CLAIM_REFUSALS: Record<
 function resumeRefusalMessage(
   reason: AssistantLaunchRefusal,
   slot: number,
-  agentId: string,
+  agentId: string
 ): string {
   switch (reason) {
     case "no-project":
@@ -477,16 +456,14 @@ function requireProjectScope(target: AssistantTarget): void {
   if (target.scope !== "project") {
     throw new AssistantTargetError(
       ASSISTANT_TARGET_REFUSALS.globalSendOnly,
-      target.scope === "global"
-        ? GLOBAL_SEND_ONLY_MESSAGE
-        : GLOBAL_PEER_SEND_ONLY_MESSAGE,
+      target.scope === "global" ? GLOBAL_SEND_ONLY_MESSAGE : GLOBAL_PEER_SEND_ONLY_MESSAGE
     );
   }
 }
 
 function busyMessage(
   verdict: Exclude<WakeGateVerdict, { kind: "ready" }>,
-  record?: AssistantTerminalRecord,
+  record?: AssistantTerminalRecord
 ): string {
   switch (verdict.reason) {
     case "working":
@@ -527,8 +504,7 @@ export class AssistantTerminalControl {
       .listRunningLanes()
       .some(
         (lane) =>
-          this.deps.getRunningLaneSession(lane.projectId, lane.slot)
-            ?.terminalId === terminalId,
+          this.deps.getRunningLaneSession(lane.projectId, lane.slot)?.terminalId === terminalId
       );
   }
 
@@ -541,13 +517,9 @@ export class AssistantTerminalControl {
     for (const lane of this.deps.listRunningLanes()) {
       const scope = this.scopeOf(caller, lane);
       if (scope === null) continue;
-      const running = this.deps.getRunningLaneSession(
-        lane.projectId,
-        lane.slot,
-      );
+      const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (running?.terminalId !== terminalId) continue;
-      if (caller.kind === "local" && running.sessionId === caller.helpSessionId)
-        return null;
+      if (caller.kind === "local" && running.sessionId === caller.helpSessionId) return null;
       return {
         scope,
         projectId: lane.projectId,
@@ -567,7 +539,7 @@ export class AssistantTerminalControl {
     if (!target) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.notFound,
-        `No assistant in this project runs as terminal '${terminalId}'. List them with 'assistant.list'.`,
+        `No assistant in this project runs as terminal '${terminalId}'. List them with 'assistant.list'.`
       );
     }
     return target;
@@ -576,13 +548,12 @@ export class AssistantTerminalControl {
   private scopeOf(
     caller: AssistantCaller,
     lane: RunningLane,
-    coordinator: () => number | null = () => this.coordinatorSlot(),
+    coordinator: () => number | null = () => this.coordinatorSlot()
   ): AssistantTarget["scope"] | null {
     if (isGlobalAssistantId(lane.projectId)) {
       // A project's assistant reaches only the session that coordinates (#18143),
       // never the person's conversation beside it (#18280).
-      if (reachesGlobal(caller))
-        return lane.slot === coordinator() ? "global" : null;
+      if (reachesGlobal(caller)) return lane.slot === coordinator() ? "global" : null;
       // A global session is never a project peer, not even of the other global
       // session (#18142), but the two may message each other (#18280).
       return this.callerGlobalSlot(caller) !== null ? "global-peer" : null;
@@ -607,8 +578,7 @@ export class AssistantTerminalControl {
     let first: number | null = null;
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
-      if (this.deps.getRunningLaneSession(lane.projectId, lane.slot) === null)
-        continue;
+      if (this.deps.getRunningLaneSession(lane.projectId, lane.slot) === null) continue;
       if (first === null || lane.slot < first) first = lane.slot;
     }
     return first;
@@ -616,14 +586,10 @@ export class AssistantTerminalControl {
 
   /** The slot of the running global session `caller` is, by its help session; null for any other caller. */
   private callerGlobalSlot(caller: AssistantCaller): number | null {
-    if (caller.kind !== "local" || !isGlobalAssistantId(caller.projectId))
-      return null;
+    if (caller.kind !== "local" || !isGlobalAssistantId(caller.projectId)) return null;
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
-      const running = this.deps.getRunningLaneSession(
-        lane.projectId,
-        lane.slot,
-      );
+      const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (running?.sessionId === caller.helpSessionId) return lane.slot;
     }
     return null;
@@ -642,7 +608,7 @@ export class AssistantTerminalControl {
    * it all.
    */
   private async listForGlobal(
-    caller: AssistantCaller & { kind: "local" },
+    caller: AssistantCaller & { kind: "local" }
   ): Promise<AssistantListResult> {
     const coordinator = this.coordinatorSlot();
     const ownSlot = this.callerGlobalSlot(caller);
@@ -650,10 +616,7 @@ export class AssistantTerminalControl {
     const peers: AssistantListEntry[] = [];
     for (const lane of this.deps.listRunningLanes()) {
       if (!isGlobalAssistantId(lane.projectId)) continue;
-      const running = this.deps.getRunningLaneSession(
-        lane.projectId,
-        lane.slot,
-      );
+      const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (!running) continue;
       const role = lane.slot === coordinator ? "coordinator" : "conversation";
       if (lane.slot !== ownSlot) {
@@ -669,18 +632,15 @@ export class AssistantTerminalControl {
             ...(running.startedBy ? { startedBy: running.startedBy } : {}),
           },
           caller,
-          lane.agentId,
+          lane.agentId
         );
         if (entry) peers.push({ ...entry, role });
         continue;
       }
-      const record = await this.deps
-        .getTerminal(running.terminalId)
-        .catch(() => null);
+      const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
       self = {
         slot: lane.slot,
-        agentId:
-          record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+        agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
         role,
         ...usageLimitField(record),
       };
@@ -724,31 +684,18 @@ export class AssistantTerminalControl {
     // One reading for the whole listing, which awaits between lanes.
     const coordinator = this.coordinatorSlot();
     for (const lane of this.deps.listRunningLanes()) {
-      if (
-        lane.projectId !== caller.projectId ||
-        isGlobalAssistantId(lane.projectId)
-      ) {
-        if (this.scopeOf(caller, lane, () => coordinator) === "global")
-          globalLane = lane;
+      if (lane.projectId !== caller.projectId || isGlobalAssistantId(lane.projectId)) {
+        if (this.scopeOf(caller, lane, () => coordinator) === "global") globalLane = lane;
         continue;
       }
       occupied.add(lane.slot);
-      const running = this.deps.getRunningLaneSession(
-        lane.projectId,
-        lane.slot,
-      );
+      const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (!running) continue;
-      if (
-        caller.kind === "local" &&
-        running.sessionId === caller.helpSessionId
-      ) {
-        const record = await this.deps
-          .getTerminal(running.terminalId)
-          .catch(() => null);
+      if (caller.kind === "local" && running.sessionId === caller.helpSessionId) {
+        const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
         self = {
           slot: lane.slot,
-          agentId:
-            record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
+          agentId: record?.detectedAgentId ?? record?.launchAgentId ?? lane.agentId,
           ...usageLimitField(record),
         };
         continue;
@@ -764,7 +711,7 @@ export class AssistantTerminalControl {
           ...(running.startedBy ? { startedBy: running.startedBy } : {}),
         },
         caller,
-        lane.agentId,
+        lane.agentId
       );
       if (entry) assistants.push(entry);
     }
@@ -780,12 +727,10 @@ export class AssistantTerminalControl {
         hasConversationId: agentSessionId !== "",
       }));
     const kept = new Set(keptSlots.map((lane) => lane.slot));
-    const vacantSlots = Array.from(
-      { length: MAX_ASSISTANT_SLOTS },
-      (_, slot) => slot,
-    ).filter((slot) => !occupied.has(slot) && !kept.has(slot));
-    const global =
-      globalLane === null ? null : await this.globalEntryFor(globalLane);
+    const vacantSlots = Array.from({ length: MAX_ASSISTANT_SLOTS }, (_, slot) => slot).filter(
+      (slot) => !occupied.has(slot) && !kept.has(slot)
+    );
+    const global = globalLane === null ? null : await this.globalEntryFor(globalLane);
     return {
       projectId: caller.projectId,
       ...(self ? { self } : {}),
@@ -797,16 +742,12 @@ export class AssistantTerminalControl {
   }
 
   /** The global Assistant's lane as a listing shows it; null while its run has no generation. */
-  private async globalEntryFor(
-    lane: RunningLane,
-  ): Promise<GlobalAssistantEntry | null> {
+  private async globalEntryFor(lane: RunningLane): Promise<GlobalAssistantEntry | null> {
     const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
     if (!running) return null;
     const generation = this.deps.getLiveGeneration(running.terminalId);
     if (generation === null) return null;
-    const record = await this.deps
-      .getTerminal(running.terminalId)
-      .catch(() => null);
+    const record = await this.deps.getTerminal(running.terminalId).catch(() => null);
     return {
       terminalId: running.terminalId,
       generation,
@@ -815,10 +756,7 @@ export class AssistantTerminalControl {
     };
   }
 
-  async start(
-    caller: AssistantCaller,
-    args: AssistantStartArgs,
-  ): Promise<AssistantStartResult> {
+  async start(caller: AssistantCaller, args: AssistantStartArgs): Promise<AssistantStartResult> {
     const result = await this.deps.launch({
       projectId: caller.projectId,
       ...(args.slot !== undefined ? { slot: args.slot } : {}),
@@ -830,7 +768,7 @@ export class AssistantTerminalControl {
     if (result.status === "refused") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.startRefused,
-        startRefusalMessage(result.reason, args.slot, result.keptSlot),
+        startRefusalMessage(result.reason, args.slot, result.keptSlot)
       );
     }
     return this.started(caller, result);
@@ -842,16 +780,13 @@ export class AssistantTerminalControl {
    * a view's resume takes, so the two never resume one lane at once. Refused,
    * never started fresh, when it can't be: the lane keeps its pointer.
    */
-  async resume(
-    caller: AssistantCaller,
-    args: AssistantResumeArgs,
-  ): Promise<AssistantStartResult> {
+  async resume(caller: AssistantCaller, args: AssistantResumeArgs): Promise<AssistantStartResult> {
     const { slot } = args;
     const claim = await this.deps.claimLaneResume(caller.projectId, slot);
     if (claim.status !== "claimed") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.resumeRefused,
-        RESUME_CLAIM_REFUSALS[claim.status](slot),
+        RESUME_CLAIM_REFUSALS[claim.status](slot)
       );
     }
     let result: AssistantLaunchResult;
@@ -859,7 +794,7 @@ export class AssistantTerminalControl {
       if (!claim.agentSessionId) {
         throw new AssistantTargetError(
           ASSISTANT_TARGET_REFUSALS.resumeRefused,
-          `Slot ${slot} never recorded its conversation's id, so it can't be reopened. Nothing was started; the person can find it under Resume a past session… in the Assistant panel.`,
+          `Slot ${slot} never recorded its conversation's id, so it can't be reopened. Nothing was started; the person can find it under Resume a past session… in the Assistant panel.`
         );
       }
       result = await this.deps.launch({
@@ -880,7 +815,7 @@ export class AssistantTerminalControl {
     if (result.status === "refused") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.resumeRefused,
-        resumeRefusalMessage(result.reason, slot, claim.agentId),
+        resumeRefusalMessage(result.reason, slot, claim.agentId)
       );
     }
     return this.started(caller, result);
@@ -893,29 +828,20 @@ export class AssistantTerminalControl {
    */
   keptSlotToForget(
     caller: AssistantCaller,
-    args: AssistantForgetArgs,
+    args: AssistantForgetArgs
   ): { kept: KeptLane; preview: McpHostPreview } {
     const { slot } = args;
     const refuse = (message: string): never => {
-      throw new AssistantTargetError(
-        ASSISTANT_TARGET_REFUSALS.forgetRefused,
-        message,
-      );
+      throw new AssistantTargetError(ASSISTANT_TARGET_REFUSALS.forgetRefused, message);
     };
     if (isGlobalAssistantId(caller.projectId)) {
-      refuse(
-        "The global Assistant keeps no project slots. Nothing was forgotten.",
-      );
+      refuse("The global Assistant keeps no project slots. Nothing was forgotten.");
     }
     const runs = this.deps
       .listRunningLanes()
-      .some(
-        (lane) => lane.projectId === caller.projectId && lane.slot === slot,
-      );
+      .some((lane) => lane.projectId === caller.projectId && lane.slot === slot);
     if (runs) refuse(FORGET_REFUSALS.running(slot));
-    const kept = this.deps
-      .keptLanes(caller.projectId)
-      .find((lane) => lane.slot === slot);
+    const kept = this.deps.keptLanes(caller.projectId).find((lane) => lane.slot === slot);
     if (!kept) return refuse(FORGET_REFUSALS.none(slot));
     const agent = getAgentDisplayTitle(kept.agentId);
     const lines = [
@@ -940,7 +866,7 @@ export class AssistantTerminalControl {
   async forget(
     caller: AssistantCaller,
     args: AssistantForgetArgs,
-    kept: KeptLane,
+    kept: KeptLane
   ): Promise<AssistantForgetResult> {
     const { slot } = args;
     const outcome = await this.deps.forgetKeptLane(caller.projectId, slot, {
@@ -952,7 +878,7 @@ export class AssistantTerminalControl {
     if (outcome.status === "refused") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.forgetRefused,
-        FORGET_REFUSALS[outcome.reason](slot),
+        FORGET_REFUSALS[outcome.reason](slot)
       );
     }
     return { slot, agentId: kept.agentId, capturedAt: kept.capturedAt };
@@ -961,15 +887,11 @@ export class AssistantTerminalControl {
   /** A run `launch` started, as the assistant listing shows it, once a send would go in. */
   private async started(
     caller: AssistantCaller,
-    result: Extract<AssistantLaunchResult, { status: "started" }>,
+    result: Extract<AssistantLaunchResult, { status: "started" }>
   ): Promise<AssistantStartResult> {
     const lane = this.deps
       .listRunningLanes()
-      .find(
-        (running) =>
-          running.projectId === caller.projectId &&
-          running.slot === result.slot,
-      );
+      .find((running) => running.projectId === caller.projectId && running.slot === result.slot);
     const target: AssistantTarget = {
       scope: "project",
       projectId: caller.projectId,
@@ -997,9 +919,7 @@ export class AssistantTerminalControl {
     return {
       assistant: entry,
       ready,
-      notReadyReason: ready
-        ? null
-        : (settled ?? result.notReadyReason ?? "timed-out"),
+      notReadyReason: ready ? null : (settled ?? result.notReadyReason ?? "timed-out"),
     };
   }
 
@@ -1013,18 +933,14 @@ export class AssistantTerminalControl {
    */
   private async untilSendAdmitted(
     terminalId: string,
-    sessionId: string,
+    sessionId: string
   ): Promise<"ready" | NonNullable<AssistantStartResult["notReadyReason"]>> {
     const now = this.deps.now ?? Date.now;
-    const sleep =
-      this.deps.sleep ??
-      ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const deadline = now() + START_SETTLE_WAIT_MS;
     let onlyTools = false;
     const expired = () =>
-      onlyTools && this.awaitsTools(sessionId)
-        ? "tools-not-ready"
-        : "timed-out";
+      onlyTools && this.awaitsTools(sessionId) ? "tools-not-ready" : "timed-out";
     for (;;) {
       const left = deadline - now();
       if (left <= 0) return expired();
@@ -1033,10 +949,7 @@ export class AssistantTerminalControl {
         const verdict = evaluateWakeGate(record, ASSISTANT_SEND_GATE);
         onlyTools = verdict.kind === "ready" && this.awaitsTools(sessionId);
         if (verdict.kind === "ready" && !onlyTools) return "ready";
-        if (
-          verdict.kind === "blocked" &&
-          WAITING_WONT_CLEAR.has(verdict.reason)
-        ) {
+        if (verdict.kind === "blocked" && WAITING_WONT_CLEAR.has(verdict.reason)) {
           return verdict.reason === "error" ? "agent-error" : "timed-out";
         }
       }
@@ -1075,16 +988,14 @@ export class AssistantTerminalControl {
        * screen showed before it was typed, so it is refused instead.
        */
       replyBy?: number;
-    },
-  ): Promise<
-    ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt
-  > {
+    }
+  ): Promise<ReturnType<typeof buildTerminalSendCommandReceipt> | QueuedSendReceipt> {
     // A held plain send is typed only at the peer's own settled prompt (#18509),
     // so it never meets the person's draft or turn; a handback still would.
     if (target.scope === "global-peer" && request.handback) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.globalSendOnly,
-        GLOBAL_PEER_SEND_ONLY_MESSAGE,
+        GLOBAL_PEER_SEND_ONLY_MESSAGE
       );
     }
     this.requireGeneration(caller, target, request.generation);
@@ -1092,7 +1003,7 @@ export class AssistantTerminalControl {
       if (request.signal?.aborted !== true) return;
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        "The call was cancelled before anything was typed. Nothing was sent.",
+        "The call was cancelled before anything was typed. Nothing was sent."
       );
     };
     const now = this.deps.now ?? Date.now;
@@ -1101,14 +1012,7 @@ export class AssistantTerminalControl {
     requireWanted();
     if (verdict.kind === "ready" && this.awaitsTools(target.sessionId)) {
       if (request.whenBusy) {
-        return this.hold(
-          caller,
-          target,
-          record,
-          request,
-          request.whenBusy,
-          "tools-not-ready",
-        );
+        return this.hold(caller, target, record, request, request.whenBusy, "tools-not-ready");
       }
       waitedForTools = true;
       await this.untilToolsServed(target.sessionId, request);
@@ -1122,13 +1026,12 @@ export class AssistantTerminalControl {
     if (held === "question") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `The assistant ${QUESTION_BEFORE_HELD}`,
+        `The assistant ${QUESTION_BEFORE_HELD}`
       );
     }
     if (
       request.whenBusy &&
-      ((verdict.kind === "hold" && verdict.reason === "working") ||
-        held === "turn")
+      ((verdict.kind === "hold" && verdict.reason === "working") || held === "turn")
     ) {
       return this.hold(caller, target, record, request, request.whenBusy);
     }
@@ -1141,21 +1044,18 @@ export class AssistantTerminalControl {
         ASSISTANT_TARGET_REFUSALS.busy,
         `${ownKeys ? OWN_KEYS_HELD_MESSAGE : busyMessage(verdict, record)} (state: ${record.agentState ?? "unknown"}${
           record.waitingReason ? `, ${record.waitingReason}` : ""
-        })`,
+        })`
       );
     }
     // The read was async: the run must still be the one the caller named, and
     // one it still reaches, since a handover moves which global session that is.
     this.requireGeneration(caller, target, request.generation);
     // A view taking the assistant over in that time cut its connection again.
-    const tooLate =
-      waitedForTools &&
-      request.replyBy !== undefined &&
-      now() >= request.replyBy;
+    const tooLate = waitedForTools && request.replyBy !== undefined && now() >= request.replyBy;
     if (tooLate || this.awaitsTools(target.sessionId)) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.toolsNotReady,
-        TOOLS_NOT_READY_MESSAGE,
+        TOOLS_NOT_READY_MESSAGE
       );
     }
     requireWanted();
@@ -1170,23 +1070,19 @@ export class AssistantTerminalControl {
       submissionToken,
       handbackCode,
       request.command,
-      inputOwnerOf(caller),
+      inputOwnerOf(caller)
     );
-    return buildTerminalSendCommandReceipt(
-      target.terminalId,
-      request.command,
-      submissionToken,
-    );
+    return buildTerminalSendCommandReceipt(target.terminalId, request.command, submissionToken);
   }
 
   private async readForSend(
-    target: AssistantTarget,
+    target: AssistantTarget
   ): Promise<{ record: AssistantTerminalRecord; verdict: WakeGateVerdict }> {
     const record = await this.deps.getTerminal(target.terminalId);
     if (!record) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.notFound,
-        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was sent.`,
+        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was sent.`
       );
     }
     return { record, verdict: evaluateWakeGate(record, ASSISTANT_SEND_GATE) };
@@ -1202,22 +1098,19 @@ export class AssistantTerminalControl {
    */
   private async untilToolsServed(
     sessionId: string,
-    { signal, replyBy }: { signal?: AbortSignal; replyBy?: number },
+    { signal, replyBy }: { signal?: AbortSignal; replyBy?: number }
   ): Promise<void> {
     const now = this.deps.now ?? Date.now;
-    const sleep =
-      this.deps.sleep ??
-      ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     const start = now();
     // At most half of what the caller has left, so the reply gets the rest.
-    const callersHalf =
-      replyBy === undefined ? TOOLS_WAIT_MS : (replyBy - start) / 2;
+    const callersHalf = replyBy === undefined ? TOOLS_WAIT_MS : (replyBy - start) / 2;
     const deadline = start + Math.min(TOOLS_WAIT_MS, callersHalf);
     while (this.awaitsTools(sessionId) && signal?.aborted !== true) {
       if (now() >= deadline) {
         throw new AssistantTargetError(
           ASSISTANT_TARGET_REFUSALS.toolsNotReady,
-          TOOLS_NOT_READY_MESSAGE,
+          TOOLS_NOT_READY_MESSAGE
         );
       }
       await sleep(TOOLS_POLL_MS);
@@ -1228,15 +1121,10 @@ export class AssistantTerminalControl {
    * The caller's own running lane, matched by its help session so a slot
    * reused since the call began never lends its identity; null once it ended.
    */
-  private callerLane(
-    caller: AssistantCaller & { kind: "local" },
-  ): SiblingAssistantLane | null {
+  private callerLane(caller: AssistantCaller & { kind: "local" }): SiblingAssistantLane | null {
     for (const lane of this.deps.listRunningLanes()) {
       if (lane.projectId !== caller.projectId) continue;
-      const running = this.deps.getRunningLaneSession(
-        lane.projectId,
-        lane.slot,
-      );
+      const running = this.deps.getRunningLaneSession(lane.projectId, lane.slot);
       if (running?.sessionId !== caller.helpSessionId) continue;
       return { slot: lane.slot, agentName: getAgentDisplayTitle(lane.agentId) };
     }
@@ -1249,7 +1137,7 @@ export class AssistantTerminalControl {
     if (slot === null) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.notFound,
-        "This global session is no longer running. Nothing was sent.",
+        "This global session is no longer running. Nothing was sent."
       );
     }
     return { slot, role: this.globalRoleOf(slot) };
@@ -1259,7 +1147,7 @@ export class AssistantTerminalControl {
   private prepareLine(
     caller: AssistantCaller,
     target: AssistantTarget,
-    request: { command: string; handback: boolean },
+    request: { command: string; handback: boolean }
   ): { text: string; handbackCode: string | undefined } {
     // A message up to the global is raised with it, never a brief for it to carry out;
     // one from a sibling lane is a peer's (#18277). Another machine's stays a brief.
@@ -1268,19 +1156,19 @@ export class AssistantTerminalControl {
         ? stampGlobalPeerAssistantPrompt(
             request.command,
             this.globalSender(caller),
-            caller.machineName,
+            caller.machineName
           )
         : target.scope === "global"
           ? stampUpwardAssistantPrompt(
               request.command,
               this.deps.projectName(caller.projectId) ?? caller.projectId,
-              caller.machineName,
+              caller.machineName
             )
           : caller.kind === "local"
             ? stampSiblingAssistantPrompt(
                 request.command,
                 this.callerLane(caller),
-                caller.machineName,
+                caller.machineName
               )
             : stampAssistantPrompt(request.command, caller.machineName);
     if (!request.handback) return { text: stamped, handbackCode: undefined };
@@ -1308,7 +1196,7 @@ export class AssistantTerminalControl {
       handback: boolean;
     },
     whenBusy: AssistantWhenBusy,
-    waitingOn: "working" | "tools-not-ready" = "working",
+    waitingOn: "working" | "tools-not-ready" = "working"
   ): QueuedSendReceipt {
     const { terminalId } = target;
     const forTools = waitingOn === "tools-not-ready";
@@ -1318,41 +1206,36 @@ export class AssistantTerminalControl {
     const busy = (why: string): never => {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `${why} (state: ${record.agentState ?? "unknown"})`,
+        `${why} (state: ${record.agentState ?? "unknown"})`
       );
     };
     const queue = this.deps.queue?.() ?? null;
     if (queue === null) {
       busy(
-        `${state}, and this host can't hold a message for it right now. Nothing was sent; ${forTools ? "send again shortly" : "send once it is waiting at its prompt"}.`,
+        `${state}, and this host can't hold a message for it right now. Nothing was sent; ${forTools ? "send again shortly" : "send once it is waiting at its prompt"}.`
       );
     }
     const owner = inputOwnerOf(caller);
     // What would stop an immediate send at its next prompt stops this one now:
     // a draft typed mid-turn is still in the composer when the turn ends.
     if (record.hasPendingSubmission === true) {
-      busy(
-        "A submission is still being written to the assistant. Nothing was sent.",
-      );
+      busy("A submission is still being written to the assistant. Nothing was sent.");
     }
     if (record.lastStateChange === undefined) {
       busy(
-        "The assistant hasn't been seen settling, so a draft in its prompt can't be ruled out. Nothing was sent.",
+        "The assistant hasn't been seen settling, so a draft in its prompt can't be ruled out. Nothing was sent."
       );
     }
     const typed = typedSinceSettle(record, owner);
-    if (typed === "someone")
-      busy(busyMessage({ kind: "hold", reason: "typing" }));
+    if (typed === "someone") busy(busyMessage({ kind: "hold", reason: "typing" }));
     if (typed === "own-keys") busy(OWN_KEYS_HELD_MESSAGE);
     // The read was async: the run must still be the one the caller named.
     this.requireGeneration(caller, target, request.generation);
     const { text, handbackCode } = this.prepareLine(caller, target, request);
     // A peer's message is stamped with the side its sender wrote from (#18509),
     // which a handover can swap before it is typed.
-    const sentAsSlot =
-      target.scope === "global-peer" ? this.callerGlobalSlot(caller) : null;
-    const sentAsRole =
-      sentAsSlot === null ? null : this.globalRoleOf(sentAsSlot);
+    const sentAsSlot = target.scope === "global-peer" ? this.callerGlobalSlot(caller) : null;
+    const sentAsRole = sentAsSlot === null ? null : this.globalRoleOf(sentAsSlot);
     let held: ReturnType<WorkerSteerQueue["hold"]>;
     try {
       held = queue!.hold({
@@ -1364,16 +1247,10 @@ export class AssistantTerminalControl {
           ...(record.agentIncarnation !== undefined
             ? { agentIncarnation: record.agentIncarnation }
             : {}),
-          ...(record.agentSessionId !== undefined
-            ? { agentSessionId: record.agentSessionId }
-            : {}),
-          ...(record.worktreeId !== undefined
-            ? { worktreeId: record.worktreeId }
-            : {}),
+          ...(record.agentSessionId !== undefined ? { agentSessionId: record.agentSessionId } : {}),
+          ...(record.worktreeId !== undefined ? { worktreeId: record.worktreeId } : {}),
           // Detection can hand the PTY to another agent without a respawn (#18172).
-          ...(record.detectedAgentId !== undefined
-            ? { agentId: record.detectedAgentId }
-            : {}),
+          ...(record.detectedAgentId !== undefined ? { agentId: record.detectedAgentId } : {}),
           ...record.unheldPromptInput,
         },
         text,
@@ -1384,39 +1261,28 @@ export class AssistantTerminalControl {
         ...(whenBusy.queue.append === true ? { append: true } : {}),
         // Still the session the caller named, and still one it reaches.
         authorize: () => {
-          if (
-            this.resolve(caller, terminalId)?.sessionId !== target.sessionId
-          ) {
+          if (this.resolve(caller, terminalId)?.sessionId !== target.sessionId) {
             return {
               code: ASSISTANT_TARGET_REFUSALS.notFound,
               message: "The assistant it was held for is gone.",
             };
           }
-          if (
-            sentAsSlot !== null &&
-            this.globalRoleOf(sentAsSlot) !== sentAsRole
-          ) {
+          if (sentAsSlot !== null && this.globalRoleOf(sentAsSlot) !== sentAsRole) {
             return {
               code: ASSISTANT_TARGET_REFUSALS.notFound,
-              message:
-                "Coordination moved since it was held, so its stamp no longer holds.",
+              message: "Coordination moved since it was held, so its stamp no longer holds.",
             };
           }
           return whenBusy.authorize();
         },
         isWriting: () => this.writing.has(terminalId),
-        ...(whenBusy.takeNotice !== undefined
-          ? { takeNotice: whenBusy.takeNotice }
-          : {}),
-        ...(whenBusy.onWritten !== undefined
-          ? { onWritten: whenBusy.onWritten }
-          : {}),
+        ...(whenBusy.takeNotice !== undefined ? { takeNotice: whenBusy.takeNotice } : {}),
+        ...(whenBusy.onWritten !== undefined ? { onWritten: whenBusy.onWritten } : {}),
       });
     } catch (error) {
       if (!(error instanceof HoldRefusedError)) throw error;
       const why =
-        !forTools &&
-        evaluateWakeGate(record, ASSISTANT_SEND_GATE).kind === "ready"
+        !forTools && evaluateWakeGate(record, ASSISTANT_SEND_GATE).kind === "ready"
           ? "Held messages are waiting to be typed to the assistant first"
           : state;
       busy(`${why}. ${error.message} Nothing was sent.`);
@@ -1428,9 +1294,7 @@ export class AssistantTerminalControl {
       command: request.command.slice(0, MAX_ECHOED_COMMAND_CHARS),
       queuedSendToken: held!.queuedSendToken,
       expiresAt: held!.expiresAt,
-      ...(held!.supersededTokens
-        ? { supersededToken: held!.supersededTokens.at(-1) }
-        : {}),
+      ...(held!.supersededTokens ? { supersededToken: held!.supersededTokens.at(-1) } : {}),
       message: `Held, not sent: it is typed the next time the assistant waits at its own prompt with nothing typed there${forTools ? " and its Daintree tools connected" : ""}, and dropped if anyone else puts a prompt or a draft there, the run changes, or it expires first.${describeEarlierHeld(held!)} Check it with terminal.getStatus and this queuedSendToken; withdraw it with terminal.cancelQueuedSend.`,
     };
   }
@@ -1450,14 +1314,12 @@ export class AssistantTerminalControl {
       keys: string[] | undefined;
       choose: string | undefined;
       generation: number | undefined;
-    },
+    }
   ): ReturnType<AssistantTerminalControl["pressKeys"]> {
     requireProjectScope(target);
     // A send held for this assistant waits until the keys are in (#16620),
     // from the reads that plan them on.
-    return this.whileWriting(target.terminalId, () =>
-      this.pressKeys(caller, target, request),
-    );
+    return this.whileWriting(target.terminalId, () => this.pressKeys(caller, target, request));
   }
 
   private async pressKeys(
@@ -1467,7 +1329,7 @@ export class AssistantTerminalControl {
       keys: string[] | undefined;
       choose: string | undefined;
       generation: number | undefined;
-    },
+    }
   ): Promise<{
     terminalId: string;
     keys: string[];
@@ -1481,11 +1343,9 @@ export class AssistantTerminalControl {
     const readScreen = async (lines: number) => {
       const snapshot = await readTailSnapshot(
         (options) => this.deps.serializedState(target.terminalId, options),
-        lines,
+        lines
       );
-      return snapshot === null
-        ? null
-        : tailCapturedOutput(snapshot.data, lines, true).content;
+      return snapshot === null ? null : tailCapturedOutput(snapshot.data, lines, true).content;
     };
     // The window read after the keys, read before them too (#16209), and
     // ahead of the record, so the checks below see it as it is after the read.
@@ -1495,28 +1355,22 @@ export class AssistantTerminalControl {
     if (!record) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.notFound,
-        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was pressed.`,
+        `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was pressed.`
       );
     }
     this.requireKeysAdmitted(target, record, inputOwner);
     let keys = request.keys;
     if (request.choose !== undefined) {
-      const plan = planChoice(
-        (await readScreen(CHOOSE_SCREEN_LINES)) ?? "",
-        request.choose,
-      );
+      const plan = planChoice((await readScreen(CHOOSE_SCREEN_LINES)) ?? "", request.choose);
       if (!plan.ok) {
-        throw new AssistantTargetError(
-          "VALIDATION_ERROR",
-          `${plan.reason} Nothing was pressed.`,
-        );
+        throw new AssistantTargetError("VALIDATION_ERROR", `${plan.reason} Nothing was pressed.`);
       }
       keys = plan.keys;
     }
     if (keys === undefined) {
       throw new AssistantTargetError(
         "VALIDATION_ERROR",
-        "Pass `choose` or `keys`. Nothing was pressed.",
+        "Pass `choose` or `keys`. Nothing was pressed."
       );
     }
     // The reads were async: the run must still be the one the caller named,
@@ -1527,7 +1381,7 @@ export class AssistantTerminalControl {
       if (!fresh) {
         throw new AssistantTargetError(
           ASSISTANT_TARGET_REFUSALS.notFound,
-          `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was pressed.`,
+          `Assistant terminal '${target.terminalId}' can't be read right now. Nothing was pressed.`
         );
       }
       this.requireKeysAdmitted(target, fresh, inputOwner);
@@ -1541,22 +1395,18 @@ export class AssistantTerminalControl {
       typedSinceSettle(record, inputOwner) === "own-keys"
         ? { inputSinceSettle: "own-keys" as const }
         : {};
-    const sleep =
-      this.deps.sleep ??
-      ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const pressed: string[] = [];
     const stopPartway = (code: string, why: string): never => {
       throw new AssistantTargetError(
         code,
-        `${why} ${pressed.length} of ${keys.length} keys were sent (${pressed.join(", ")}); the rest weren't. Read the screen before pressing more, and never resend the whole sequence.`,
+        `${why} ${pressed.length} of ${keys.length} keys were sent (${pressed.join(", ")}); the rest weren't. Read the screen before pressing more, and never resend the whole sequence.`
       );
     };
     for (const [index, key] of keys.entries()) {
       if (index > 0) {
         await sleep(SEND_KEYS_GAP_MS);
-        const now = await this.deps
-          .getTerminal(target.terminalId)
-          .catch(() => null);
+        const now = await this.deps.getTerminal(target.terminalId).catch(() => null);
         // Asked after the read, with no await before the write: a run
         // replaced while the read was out must not get the rest.
         try {
@@ -1565,19 +1415,19 @@ export class AssistantTerminalControl {
           if (!(error instanceof AssistantTargetError)) throw error;
           stopPartway(
             error.code,
-            `Assistant terminal '${target.terminalId}' isn't the run that generation named; it was restarted or replaced.`,
+            `Assistant terminal '${target.terminalId}' isn't the run that generation named; it was restarted or replaced.`
           );
         }
         if (now === null) {
           stopPartway(
             ASSISTANT_TARGET_REFUSALS.busy,
-            `Assistant terminal '${target.terminalId}' can't be read right now.`,
+            `Assistant terminal '${target.terminalId}' can't be read right now.`
           );
         }
         if (foreignInputMoved(now!, inputOwner, foreignBefore)) {
           stopPartway(
             ASSISTANT_TARGET_REFUSALS.busy,
-            `Someone typed in assistant terminal '${target.terminalId}' while the keys were going in.`,
+            `Someone typed in assistant terminal '${target.terminalId}' while the keys were going in.`
           );
         }
       }
@@ -1595,10 +1445,7 @@ export class AssistantTerminalControl {
     };
   }
 
-  private async whileWriting<T>(
-    terminalId: string,
-    run: () => Promise<T>,
-  ): Promise<T> {
+  private async whileWriting<T>(terminalId: string, run: () => Promise<T>): Promise<T> {
     this.writing.set(terminalId, (this.writing.get(terminalId) ?? 0) + 1);
     try {
       return await run();
@@ -1612,28 +1459,24 @@ export class AssistantTerminalControl {
   private requireKeysAdmitted(
     target: AssistantTarget,
     record: AssistantTerminalRecord,
-    inputOwner: string,
+    inputOwner: string
   ): void {
-    if (
-      record.isExited === true ||
-      record.hasPty === false ||
-      record.isTrashed === true
-    ) {
+    if (record.isExited === true || record.hasPty === false || record.isTrashed === true) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `Assistant terminal '${target.terminalId}' has no running process to press keys in. Nothing was pressed.`,
+        `Assistant terminal '${target.terminalId}' has no running process to press keys in. Nothing was pressed.`
       );
     }
     if (record.hasPendingSubmission === true) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `A submission is still being written to assistant terminal '${target.terminalId}'. Nothing was pressed.`,
+        `A submission is still being written to assistant terminal '${target.terminalId}'. Nothing was pressed.`
       );
     }
     if (typedSinceSettle(record, inputOwner) === "someone") {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.busy,
-        `Someone has typed in assistant terminal '${target.terminalId}' since it last changed state, so keys could edit or submit their draft. Nothing was pressed.`,
+        `Someone has typed in assistant terminal '${target.terminalId}' since it last changed state, so keys could edit or submit their draft. Nothing was pressed.`
       );
     }
   }
@@ -1641,18 +1484,16 @@ export class AssistantTerminalControl {
   /** The double Escape is filed under `caller` (#16094), so it never locks the caller's next keys out. */
   async interrupt(
     caller: AssistantCaller,
-    target: AssistantTarget,
+    target: AssistantTarget
   ): ReturnType<AssistantTerminalControl["interruptNow"]> {
     requireProjectScope(target);
     // A send held for it never starts the turn this escape was read for (#16620).
-    return this.whileWriting(target.terminalId, () =>
-      this.interruptNow(caller, target),
-    );
+    return this.whileWriting(target.terminalId, () => this.interruptNow(caller, target));
   }
 
   private async interruptNow(
     caller: AssistantCaller,
-    target: AssistantTarget,
+    target: AssistantTarget
   ): Promise<{
     terminalId: string;
     agentId: string;
@@ -1669,18 +1510,12 @@ export class AssistantTerminalControl {
             ...(record.hasPty !== undefined ? { hasPty: record.hasPty } : {}),
             exited: record.isExited === true,
             // Interrupt keys are a built-in capability; a plugin agent has none.
-            agentId: isBuiltInAgentId(record.detectedAgentId)
-              ? record.detectedAgentId
-              : undefined,
-            ...(record.agentState !== undefined
-              ? { agentState: record.agentState }
-              : {}),
-            ...(record.waitingReason !== undefined
-              ? { waitingReason: record.waitingReason }
-              : {}),
+            agentId: isBuiltInAgentId(record.detectedAgentId) ? record.detectedAgentId : undefined,
+            ...(record.agentState !== undefined ? { agentState: record.agentState } : {}),
+            ...(record.waitingReason !== undefined ? { waitingReason: record.waitingReason } : {}),
           }
         : undefined,
-      target.terminalId,
+      target.terminalId
     );
     if (!assessment.eligible) {
       throw new AssistantTargetError("VALIDATION_ERROR", assessment.reason);
@@ -1690,23 +1525,17 @@ export class AssistantTerminalControl {
       terminalId: target.terminalId,
       agentId: assessment.agentId,
       agentStateAtDispatch: assessment.agentState,
-      status:
-        assessment.support === "advertised"
-          ? "requested"
-          : "requested-unverified",
+      status: assessment.support === "advertised" ? "requested" : "requested-unverified",
     };
   }
 
   /** Ends an assistant this caller started, and only that one: its session goes, and its PTY. */
-  async close(
-    caller: AssistantCaller,
-    target: AssistantTarget,
-  ): Promise<{ closedIds: string[] }> {
+  async close(caller: AssistantCaller, target: AssistantTarget): Promise<{ closedIds: string[] }> {
     requireProjectScope(target);
     if (!wasStartedBy(target, caller)) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.notStarter,
-        `Assistant terminal '${target.terminalId}' wasn't started by you, so you can't close it. Only the assistant that started one, or the person, can.`,
+        `Assistant terminal '${target.terminalId}' wasn't started by you, so you can't close it. Only the assistant that started one, or the person, can.`
       );
     }
     await this.deps.revoke(target.sessionId);
@@ -1722,10 +1551,7 @@ export class AssistantTerminalControl {
    * `maxBytes` is measured as the text costs once JSON-escaped, as the
    * transcript read measures its own, and the newest text is kept.
    */
-  async readReply(
-    target: AssistantTarget,
-    maxBytes: number,
-  ): Promise<AgentLastMessageObserved> {
+  async readReply(target: AssistantTarget, maxBytes: number): Promise<AgentLastMessageObserved> {
     requireProjectScope(target);
     const record = await this.deps.getTerminal(target.terminalId);
     const handback = record?.lastHandback;
@@ -1733,7 +1559,7 @@ export class AssistantTerminalControl {
     try {
       snapshot = await readTailSnapshot(
         (options) => this.deps.serializedState(target.terminalId, options),
-        REPLY_SEARCH_ROWS,
+        REPLY_SEARCH_ROWS
       );
     } catch {
       snapshot = null;
@@ -1744,7 +1570,7 @@ export class AssistantTerminalControl {
           REPLY_READ_LINES,
           handback !== undefined ? { message: handback.message } : false,
           maxBytes,
-          record?.detectedAgentId ?? record?.launchAgentId,
+          record?.detectedAgentId ?? record?.launchAgentId
         )
       : { reply: null, reachedHandback: false };
     let text = extracted.reply?.text ?? "";
@@ -1753,11 +1579,7 @@ export class AssistantTerminalControl {
       ? "handback"
       : "screen";
     // The marker scrolled away, or the screen couldn't be read: its summary is what is left.
-    if (
-      !extracted.reachedHandback &&
-      handback !== undefined &&
-      handback.message !== null
-    ) {
+    if (!extracted.reachedHandback && handback !== undefined && handback.message !== null) {
       text = handback.message;
       truncated = handback.truncated === true;
       source = "handback";
@@ -1774,12 +1596,12 @@ export class AssistantTerminalControl {
   private requireGeneration(
     caller: AssistantCaller,
     target: AssistantTarget,
-    generation: number | undefined,
+    generation: number | undefined
   ): void {
     if (generation === undefined) {
       throw new AssistantTargetError(
         "VALIDATION_ERROR",
-        `Sending to an assistant needs its 'generation' from 'assistant.list'. Nothing was sent.`,
+        `Sending to an assistant needs its 'generation' from 'assistant.list'. Nothing was sent.`
       );
     }
     const now = this.resolve(caller, target.terminalId);
@@ -1792,7 +1614,7 @@ export class AssistantTerminalControl {
     ) {
       throw new AssistantTargetError(
         ASSISTANT_TARGET_REFUSALS.restarted,
-        `Assistant terminal '${target.terminalId}' isn't the run that generation named; it was restarted or replaced. Nothing was sent. List the assistants again.`,
+        `Assistant terminal '${target.terminalId}' isn't the run that generation named; it was restarted or replaced. Nothing was sent. List the assistants again.`
       );
     }
   }
@@ -1800,13 +1622,11 @@ export class AssistantTerminalControl {
   private async entryFor(
     target: AssistantTarget,
     caller: AssistantCaller,
-    laneAgentId: string | null,
+    laneAgentId: string | null
   ): Promise<AssistantEntry | null> {
     const generation = this.deps.getLiveGeneration(target.terminalId);
     if (generation === null) return null;
-    const record = await this.deps
-      .getTerminal(target.terminalId)
-      .catch(() => null);
+    const record = await this.deps.getTerminal(target.terminalId).catch(() => null);
     const agentState = record?.agentState ?? null;
     return {
       terminalId: target.terminalId,
@@ -1814,8 +1634,7 @@ export class AssistantTerminalControl {
       slot: target.slot,
       agentId: record?.detectedAgentId ?? record?.launchAgentId ?? laneAgentId,
       agentState,
-      waitingReason:
-        agentState === "waiting" ? (record?.waitingReason ?? null) : null,
+      waitingReason: agentState === "waiting" ? (record?.waitingReason ?? null) : null,
       ...usageLimitField(record),
       attached: target.attached,
       startedByYou: wasStartedBy(target, caller),
@@ -1835,17 +1654,14 @@ function usageLimitField(record: AssistantTerminalRecord | null | undefined): {
 export function liveAssistantTerminalControl(deps: {
   help: {
     listRunningLanes(): RunningLane[];
-    getRunningLaneSession(
-      projectId: string,
-      slot: number,
-    ): RunningLaneSession | null;
+    getRunningLaneSession(projectId: string, slot: number): RunningLaneSession | null;
     revokeSession(sessionId: string): Promise<void>;
     listKeptLanes(projectId: string): KeptLane[];
     claimLaneResume(projectId: string, slot: number): Promise<LaneResumeClaim>;
     forgetKeptLane(
       projectId: string,
       slot: number,
-      expected: KeptLaneIdentity,
+      expected: KeptLaneIdentity
     ): Promise<ForgetKeptLaneOutcome>;
   };
   pty: () => PtyClient | null;
@@ -1857,23 +1673,12 @@ export function liveAssistantTerminalControl(deps: {
 }): AssistantTerminalControl {
   return new AssistantTerminalControl({
     listRunningLanes: () => deps.help.listRunningLanes(),
-    getRunningLaneSession: (projectId, slot) =>
-      deps.help.getRunningLaneSession(projectId, slot),
-    getTerminal: async (terminalId) =>
-      (await deps.pty()?.getTerminalAsync(terminalId)) ?? null,
-    getLiveGeneration: (terminalId) =>
-      deps.pty()?.getLiveGeneration(terminalId) ?? null,
+    getRunningLaneSession: (projectId, slot) => deps.help.getRunningLaneSession(projectId, slot),
+    getTerminal: async (terminalId) => (await deps.pty()?.getTerminalAsync(terminalId)) ?? null,
+    getLiveGeneration: (terminalId) => deps.pty()?.getLiveGeneration(terminalId) ?? null,
     serializedState: (terminalId, options) =>
-      deps.pty()?.getSerializedStateAsync(terminalId, options) ??
-      Promise.resolve(null),
-    submit: (
-      terminalId,
-      text,
-      submissionToken,
-      handbackCode,
-      promptAsWritten,
-      promptOwner,
-    ) =>
+      deps.pty()?.getSerializedStateAsync(terminalId, options) ?? Promise.resolve(null),
+    submit: (terminalId, text, submissionToken, handbackCode, promptAsWritten, promptOwner) =>
       deps
         .pty()
         ?.submit(
@@ -1885,7 +1690,7 @@ export function liveAssistantTerminalControl(deps: {
           undefined,
           promptAsWritten,
           undefined,
-          promptOwner,
+          promptOwner
         ),
     doubleEscape: (terminalId, inputOwner) =>
       deps.pty()?.batchDoubleEscape([terminalId], inputOwner),
@@ -1894,14 +1699,10 @@ export function liveAssistantTerminalControl(deps: {
     launch: async (request) => {
       const { liveAssistantLaunchDeps, startAssistantWithoutView } =
         await import("./assistantLaunch.js");
-      return startAssistantWithoutView(
-        request,
-        await liveAssistantLaunchDeps(),
-      );
+      return startAssistantWithoutView(request, await liveAssistantLaunchDeps());
     },
     keptLanes: (projectId) => deps.help.listKeptLanes(projectId),
-    claimLaneResume: (projectId, slot) =>
-      deps.help.claimLaneResume(projectId, slot),
+    claimLaneResume: (projectId, slot) => deps.help.claimLaneResume(projectId, slot),
     forgetKeptLane: (projectId, slot, expected) =>
       deps.help.forgetKeptLane(projectId, slot, expected),
     revoke: (sessionId) => deps.help.revokeSession(sessionId),
