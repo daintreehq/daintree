@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("electron", () => ({ app: { getPath: (name: string) => `/mock/${name}` } }));
+
 const storeBacking: Record<string, unknown> = {};
 const storeMock = vi.hoisted(() => ({
   get: vi.fn((key: string) => (key in storeBacking ? storeBacking[key] : undefined)),
@@ -1408,7 +1410,7 @@ describe("IdleBackgroundAutoCloseService", () => {
         await sweep;
 
         // The PTY is already gone, so its marker still lets the reopen restore it.
-        expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed");
+        expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed", "/mock/userData");
         expectSurvived();
       });
 
@@ -1495,7 +1497,7 @@ describe("IdleBackgroundAutoCloseService", () => {
         kill.resolve([{ id: "t-killed" }]);
         await sweep;
 
-        expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed");
+        expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed", "/mock/userData");
         expectSurvived();
       });
 
@@ -1601,8 +1603,8 @@ describe("IdleBackgroundAutoCloseService", () => {
       ptyClientMock.gracefulKillByProject.mockResolvedValue([{ id: "t1" }, { id: "t2" }]);
       const service = makeService();
       await runCheck(service);
-      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t1");
-      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t2");
+      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t1", "/mock/userData");
+      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t2", "/mock/userData");
     });
   });
 
@@ -1641,7 +1643,7 @@ describe("IdleBackgroundAutoCloseService", () => {
       releaseKill([{ id: "t-killed" }]);
       await sweep;
 
-      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed");
+      expect(writeHibernatedMarkerMock).toHaveBeenCalledWith("t-killed", "/mock/userData");
       expect(evictProjectRendererMock).not.toHaveBeenCalled();
       expect(projectStoreMock.updateProjectStatus).not.toHaveBeenCalled();
       expect(pluginLifecycleMock.notifyProjectPluginsClosed).not.toHaveBeenCalled();

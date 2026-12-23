@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { app } from "electron";
 
 // Spy on registerDeferredTask before importing globalServicesInit so that the
 // imported module captures our mock. Names recorded here drive the
@@ -208,22 +212,6 @@ const initIdleTerminalNotificationMock = vi.hoisted(() => vi.fn());
 vi.mock("../../services/IdleTerminalNotificationService.js", () => ({
   initializeIdleTerminalNotificationService: initIdleTerminalNotificationMock,
   getIdleTerminalNotificationService: vi.fn(),
-}));
-
-const evictSessionFilesMock = vi.hoisted(() =>
-  vi.fn<
-    (opts: {
-      ttlMs: number;
-      maxBytes: number;
-      knownIds?: Set<string>;
-    }) => Promise<{ deleted: number; bytesFreed: number }>
-  >(async () => ({ deleted: 0, bytesFreed: 0 }))
-);
-
-vi.mock("../../services/pty/terminalSessionPersistence.js", () => ({
-  evictSessionFiles: evictSessionFilesMock,
-  SESSION_EVICTION_TTL_MS: 0,
-  SESSION_EVICTION_MAX_BYTES: 0,
 }));
 
 vi.mock("../../services/SystemSleepService.js", () => ({
@@ -520,6 +508,10 @@ vi.mock("electron", () => ({
 }));
 
 import {
+  SESSION_EVICTION_MAX_BYTES,
+  SESSION_EVICTION_TTL_MS,
+} from "../../services/pty/terminalSessionPersistence.js";
+import {
   initGlobalServices,
   ensureGlobalServicesInitialized,
   startPluginHostOnce,
@@ -564,10 +556,64 @@ beforeEach(async () => {
   publishHelpSessionService(helpSessionService);
 });
 
-describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
-  function resetSweepMocks() {
-    evictSessionFilesMock.mockReset();
-    evictSessionFilesMock.mockResolvedValue({ deleted: 0, bytesFreed: 0 });
+describe("evictStaleSessionFiles in main's own environment (#18555)", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  let userData: string;
+  let sessionDir: string;
+
+  beforeEach(async () => {
+    userData = await fsp.mkdtemp(path.join(os.tmpdir(), "daintree-eviction-"));
+    sessionDir = path.join(userData, "terminal-sessions");
+    await fsp.mkdir(sessionDir);
+    // The test setup presets this; main never has it.
+    vi.stubEnv("DAINTREE_USER_DATA", undefined);
+    vi.mocked(app.getPath).mockImplementation((name) =>
+      name === "userData" ? userData : `/tmp/${name}`
+    );
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.mocked(app.getPath).mockImplementation((name) => `/tmp/${name}`);
+    await fsp.rm(userData, { recursive: true, force: true });
+  });
+
+  /** Sparse, so a directory over the size cap costs no disk. */
+  async function seed(id: string, sizeBytes: number, ageMs: number): Promise<void> {
+    const filePath = path.join(sessionDir, `${id}.restore`);
+    await fsp.writeFile(filePath, "");
+    await fsp.truncate(filePath, sizeBytes);
+    const mtime = new Date(Date.now() - ageMs);
+    await fsp.utimes(filePath, mtime, mtime);
+  }
+
+  const remaining = async () => (await fsp.readdir(sessionDir)).sort();
+
+  it("deletes snapshots past the TTL and keeps recent ones no layout claims", async () => {
+    // Trashed, unsaved and crash-backup panels are in no saved layout, and any
+    // of them can still come back for its scrollback.
+    await seed("expired", 10, SESSION_EVICTION_TTL_MS + DAY_MS);
+    await seed("unclaimed", 10, DAY_MS);
+
+    await __test__.evictStaleSessionFiles();
+
+    expect(await remaining()).toEqual(["unclaimed.restore"]);
+  });
+
+  it("brings the directory under the size cap, oldest first", async () => {
+    const size = Math.floor(SESSION_EVICTION_MAX_BYTES * 0.4);
+    await seed("oldest", size, 3 * DAY_MS);
+    await seed("middle", size, 2 * DAY_MS);
+    await seed("newest", size, DAY_MS);
+
+    await __test__.evictStaleSessionFiles();
+
+    expect(await remaining()).toEqual(["middle.restore", "newest.restore"]);
+  });
+});
+
+describe("backfillResumableAgentCounts", () => {
+  function resetBackfillMocks() {
     projectStoreMock.getAllProjects.mockReset();
     projectStoreMock.getAllProjects.mockReturnValue([]);
     projectStoreMock.getProjectState.mockReset();
@@ -598,10 +644,10 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     environmentMock.isSmokeTest = false;
   }
 
-  beforeEach(resetSweepMocks);
+  beforeEach(resetBackfillMocks);
   // Restore defaults so a custom implementation set here can't leak into the
   // sibling "task ordering" describe — these hoisted mocks are shared.
-  afterEach(resetSweepMocks);
+  afterEach(resetBackfillMocks);
 
   /** A saved panel the resume count is allowed to count. */
   const agentPanel = (id: string, overrides: Record<string, unknown> = {}) => ({
@@ -612,65 +658,6 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     location: "grid",
     launchAgentId: "claude",
     ...overrides,
-  });
-
-  it("passes a populated knownIds set when every project-state read is reliable", async () => {
-    projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-b" }]);
-    projectStoreMock.getProjectState.mockImplementation(async (id: string) =>
-      id === "proj-a"
-        ? { terminals: [{ id: "term-a1" }, { id: "term-a2" }] }
-        : // proj-b reads back a benign null (never persisted state) — a null must
-          // NOT, on its own, disable the orphan pass.
-          null
-    );
-
-    await __test__.evictStaleSessionFiles();
-
-    expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
-    const arg = evictSessionFilesMock.mock.calls[0][0];
-    expect(arg.knownIds).toBeInstanceOf(Set);
-    expect([...(arg.knownIds ?? [])].sort()).toEqual(["term-a1", "term-a2"]);
-  });
-
-  it("passes an empty knownIds set (not undefined) when all reads are benignly empty", async () => {
-    // Guards against a `knownIds.size === 0 ? undefined : knownIds` regression:
-    // emptiness alone must not disable the orphan pass — only an unreadable flag.
-    projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-b" }]);
-    projectStoreMock.getProjectState.mockResolvedValue(null);
-
-    await __test__.evictStaleSessionFiles();
-
-    expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
-    const arg = evictSessionFilesMock.mock.calls[0][0];
-    expect(arg.knownIds).toBeInstanceOf(Set);
-    expect([...(arg.knownIds ?? [])]).toEqual([]);
-  });
-
-  it("passes knownIds undefined when any project state was unreadable this session", async () => {
-    // The flag is populated only as a deferred (microtask) side effect of
-    // getProjectState resolving, so this passes only if the sweep AWAITS every
-    // read before consulting wasStateUnreadableThisSession. A regression that
-    // checked the flag before awaiting the reads would see an empty set and
-    // wrongly build a knownIds Set — catching an inactive project first
-    // discovered by the sweep.
-    const unreadable = new Set<string>();
-    projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-quarantined" }]);
-    projectStoreMock.getProjectState.mockImplementation(async (id: string) => {
-      await Promise.resolve();
-      if (id === "proj-quarantined") {
-        unreadable.add(id);
-        return null;
-      }
-      return { terminals: [{ id: "term-a1" }] };
-    });
-    projectStoreMock.wasStateUnreadableThisSession.mockImplementation((id: string) =>
-      unreadable.has(id)
-    );
-
-    await __test__.evictStaleSessionFiles();
-
-    expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
-    expect(evictSessionFilesMock.mock.calls[0][0].knownIds).toBeUndefined();
   });
 
   describe("orphaned Dev Preview partitions (#18556)", () => {
@@ -706,7 +693,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       });
 
       try {
-        await __test__.evictStaleSessionFiles();
+        await __test__.backfillResumableAgentCounts();
       } finally {
         storeGet.mockImplementation(realGet);
       }
@@ -723,7 +710,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     it("sweeps when no workspace has a panel left", async () => {
       projectStoreMock.getAllProjects.mockReturnValue([]);
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalledTimes(1);
     });
@@ -735,7 +722,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         async (id: string) => id === "proj-damaged"
       );
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(clearOrphanedDevPreviewPartitionsMock.mock.calls[0]![0].projectIds).toEqual([
         "proj-damaged",
@@ -745,7 +732,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     it("holds back a workspace that has a layout on disk but no row", async () => {
       projectStoreMock.listWorkspaceIdsOnDisk.mockResolvedValue(["proj-a", "proj-lost-row"]);
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(clearOrphanedDevPreviewPartitionsMock.mock.calls[0]![0].projectIds).toEqual([
         "proj-lost-row",
@@ -758,7 +745,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         new Promise((resolve) => (finish = () => resolve({ cleared: 1, failed: 0 })))
       );
 
-      const run = __test__.evictStaleSessionFiles();
+      const run = __test__.backfillResumableAgentCounts();
       await vi.waitFor(() => expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalled());
       expect(releasedRecord()).not.toHaveBeenCalled();
       finish();
@@ -782,7 +769,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
     ])("removes nothing when %s", async (_when, arrange) => {
       arrange();
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(clearOrphanedDevPreviewPartitionsMock).not.toHaveBeenCalled();
       expect(releasedRecord()).toHaveBeenCalledTimes(1);
@@ -796,24 +783,15 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         return savedPanel;
       });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
-      expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
+      expect(projectStoreMock.getProjectState).toHaveBeenCalled();
       expect(clearOrphanedDevPreviewPartitionsMock).not.toHaveBeenCalled();
-    });
-
-    it("still sweeps when scrollback eviction fails", async () => {
-      evictSessionFilesMock.mockRejectedValue(new Error("EIO"));
-
-      await __test__.evictStaleSessionFiles();
-
-      expect(clearOrphanedDevPreviewPartitionsMock).toHaveBeenCalledTimes(1);
     });
   });
 
   /**
-   * The sweep also backfills the switcher's resume count (#11801), reusing the
-   * project states it already loaded. These cover the half that decides what a
+   * Backfills the switcher's resume count (#11801). These cover the half that decides what a
    * row is allowed to claim — the reconciler itself is tested against a real DB
    * in ProjectStore.resumableAgentCount.test.ts.
    */
@@ -828,7 +806,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         ],
       });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", null, 2);
     });
@@ -838,7 +816,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
       projectStoreMock.getProjectState.mockResolvedValue(null);
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", null, 0);
     });
@@ -851,7 +829,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       projectStoreMock.getProjectState.mockResolvedValue(null);
       projectStoreMock.wasStateUnreadableThisSession.mockReturnValue(true);
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", 2, null);
     });
@@ -863,7 +841,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a", resumableAgentCount: 0 }]);
       projectStoreMock.getProjectState.mockResolvedValue({ terminals: [agentPanel("t1")] });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("proj-a", 0, 1);
     });
@@ -875,7 +853,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         id === "moved" ? { id: "moved", resumableAgentCount: 1 } : null
       );
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       const projectUpdates = broadcastToRendererMock.mock.calls.filter(
         ([channel]) => channel === "project:updated"
@@ -884,18 +862,20 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       expect(projectUpdates[0][1]).toMatchObject({ id: "moved" });
     });
 
-    it("still runs the orphan pass when a row's count cannot be written", async () => {
-      // The count is derived metadata riding a destructive sweep. A DB failure
-      // must not cost the eviction pass it is a passenger on.
-      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
+    it("still counts the other rows when one row's count cannot be written", async () => {
+      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }, { id: "proj-b" }]);
       projectStoreMock.getProjectState.mockResolvedValue({ terminals: [agentPanel("t1")] });
-      projectStoreMock.reconcileResumableAgentCount.mockImplementation(() => {
+      projectStoreMock.reconcileResumableAgentCount.mockImplementationOnce(() => {
         throw new Error("database is locked");
       });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
-      expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
+      expect(projectStoreMock.reconcileResumableAgentCount).toHaveBeenLastCalledWith(
+        "proj-b",
+        null,
+        1
+      );
     });
   });
 
@@ -911,7 +891,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         terminals: [agentPanel("t1"), agentPanel("t2")],
       });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
         "scratch-a",
@@ -924,7 +904,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
       projectStoreMock.getProjectState.mockResolvedValue(null);
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
         "scratch-a",
@@ -942,7 +922,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         (id: string) => id === "scratch-a"
       );
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith(
         "scratch-a",
@@ -957,7 +937,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       ]);
       projectStoreMock.getProjectState.mockResolvedValue({ terminals: [agentPanel("t1")] });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenCalledWith("scratch-a", 0, 1);
     });
@@ -973,7 +953,7 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         id === "moved" ? reconciled : null
       );
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
       const scratchUpdates = broadcastToRendererMock.mock.calls.filter(
         ([channel]) => channel === CHANNELS.SCRATCH_UPDATED
@@ -987,44 +967,29 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       ).toHaveLength(0);
     });
 
-    it("still runs the orphan pass when a scratch's count cannot be written", async () => {
-      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
+    it("still counts the other scratches when one scratch's count cannot be written", async () => {
+      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }, { id: "scratch-b" }]);
       projectStoreMock.getProjectState.mockResolvedValue({ terminals: [agentPanel("t1")] });
-      scratchStoreMock.reconcileResumableAgentCount.mockImplementation(() => {
+      scratchStoreMock.reconcileResumableAgentCount.mockImplementationOnce(() => {
         throw new Error("database is locked");
       });
 
-      await __test__.evictStaleSessionFiles();
+      await __test__.backfillResumableAgentCounts();
 
-      expect(evictSessionFilesMock).toHaveBeenCalledTimes(1);
+      expect(scratchStoreMock.reconcileResumableAgentCount).toHaveBeenLastCalledWith(
+        "scratch-b",
+        null,
+        1
+      );
     });
   });
 
-  /**
-   * Scratch `.restore` files sit in the same pool as project ones and carry no
-   * workspace reference, so the orphan pass has to be told about them too or it
-   * reads a live scratch's scrollback as unattributed.
-   */
-  describe("scratch terminals in the orphan pass", () => {
-    it("declares a scratch's terminals known", async () => {
-      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
-      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-a" }]);
-      projectStoreMock.getProjectState.mockImplementation(async (id: string) =>
-        id === "proj-a" ? { terminals: [{ id: "term-p1" }] } : { terminals: [{ id: "term-s1" }] }
-      );
-
-      await __test__.evictStaleSessionFiles();
-
-      const arg = evictSessionFilesMock.mock.calls[0][0];
-      expect([...(arg.knownIds ?? [])].sort()).toEqual(["term-p1", "term-s1"]);
-    });
-
+  describe("workspace state reads", () => {
     it("reads workspace states with a bounded fan-out", async () => {
       // Not a style preference: a descriptor exhaustion that outlasts
       // `ProjectStateManager`'s read retry marks a workspace unreadable for the
-      // session, so it hydrates empty and the orphan pass stands down. An
-      // unbounded read over every project and scratch would make the sweep the
-      // thing that costs the restores it exists to keep.
+      // session, so it hydrates empty. An unbounded read over every project and
+      // scratch would make a count backfill the thing that costs those restores.
       projectStoreMock.getAllProjects.mockReturnValue(
         Array.from({ length: 40 }, (_, i) => ({ id: `proj-${i}` }))
       );
@@ -1043,14 +1008,14 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
         return null;
       });
 
-      const sweep = __test__.evictStaleSessionFiles();
+      const backfill = __test__.backfillResumableAgentCounts();
       // Drain in waves: each release lets the next queued read start, so `peak`
       // records the real ceiling rather than the first batch's size.
       while (release.length > 0) {
         release.shift()!();
         await Promise.resolve();
       }
-      await sweep;
+      await backfill;
 
       // Against the ceiling itself, not the item count. The queue above is
       // deliberately far longer than the limit, so a bounded fan-out saturates
@@ -1060,21 +1025,6 @@ describe("evictStaleSessionFiles orphan-pass safety (#11349)", () => {
       // collapsed to serial, fails here instead of passing a range check that
       // the item count would have satisfied at any limit.
       expect(peak).toBe(__test__.STATE_READ_CONCURRENCY);
-    });
-
-    it("disables the orphan pass when a scratch's state was unreadable", async () => {
-      // Fail closed for the same reason a project does: the missing ids can't be
-      // attributed back, so deleting on that basis would eat live scrollback.
-      projectStoreMock.getAllProjects.mockReturnValue([{ id: "proj-a" }]);
-      scratchStoreMock.getAllScratches.mockReturnValue([{ id: "scratch-quarantined" }]);
-      projectStoreMock.getProjectState.mockResolvedValue({ terminals: [{ id: "term-p1" }] });
-      projectStoreMock.wasStateUnreadableThisSession.mockImplementation(
-        (id: string) => id === "scratch-quarantined"
-      );
-
-      await __test__.evictStaleSessionFiles();
-
-      expect(evictSessionFilesMock.mock.calls[0][0].knownIds).toBeUndefined();
     });
   });
 });
@@ -1180,6 +1130,7 @@ describe("initGlobalServices task ordering", () => {
       "help-session-pty",
       "assistant-update-resume",
       "session-eviction",
+      "resume-count-backfill",
       "prune-old-logs",
       "prune-native-crash-dumps",
       "trashed-pid-cleanup",

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("electron", () => ({ app: { getPath: (name: string) => `/mock/${name}` } }));
+
 type StoredProject = { id: string; name: string; path: string; status?: string };
 
 const projectStoreMock = vi.hoisted(() => ({
@@ -177,7 +179,7 @@ describe("sleepProject", () => {
         workspaceEvicted: true,
       });
       expect(helpSessionServiceMock.revokeByProjectId).toHaveBeenCalledWith("proj-1");
-      expect(persistenceMock.writeHibernatedMarker).toHaveBeenCalledWith("t1");
+      expect(persistenceMock.writeHibernatedMarker).toHaveBeenCalledWith("t1", "/mock/userData");
       expect(hibernationMock.evictProjectRenderer).toHaveBeenCalledWith("proj-1", {
         protectMcpDispatch: true,
       });
@@ -467,7 +469,7 @@ describe("sleepProject", () => {
 
       expect(outcome).toEqual({ status: "skipped", reason: "mcp-dispatch", terminalsKilled: 1 });
       // Its PTYs are gone either way; the markers let the panels restore.
-      expect(persistenceMock.writeHibernatedMarker).toHaveBeenCalledWith("t1");
+      expect(persistenceMock.writeHibernatedMarker).toHaveBeenCalledWith("t1", "/mock/userData");
       expect(hibernationMock.evictProjectRenderer).not.toHaveBeenCalled();
       expect(workspaceClient.evictProject).not.toHaveBeenCalled();
       expect(projectStoreMock.updateProjectStatus).not.toHaveBeenCalled();

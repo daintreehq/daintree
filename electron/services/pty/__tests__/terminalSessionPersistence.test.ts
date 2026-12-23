@@ -41,12 +41,14 @@ const syncWriter = vi.hoisted(() => ({
   afterWrite: null as null | (() => void),
 }));
 // Every async read of a session file, a one-shot failure for one path, and a
-// one-shot hold on the next directory sync of a given directory.
+// one-shot hold on the next directory sync of a given directory. `afterStat`
+// runs once, after the first stat of one path has its answer.
 const sessionReads = vi.hoisted(() => {
   const state = {
     paths: [] as string[],
     fault: null as null | { path: string; code: string },
     dirSyncHold: null as null | { dir: string; until: Promise<void>; reached: () => void },
+    afterStat: null as null | { path: string; run: () => Promise<void> },
   };
   const wrap = (actual: typeof import("node:fs/promises")) => ({
     ...actual,
@@ -60,6 +62,16 @@ const sessionReads = vi.hoisted(() => {
         return Promise.reject(Object.assign(new Error(fault.code), { code: fault.code }));
       }
       return actual.readFile(...args);
+    },
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      const [target] = args;
+      const result = await actual.stat(...args);
+      const hook = state.afterStat;
+      if (hook && hook.path === target) {
+        state.afterStat = null;
+        await hook.run();
+      }
+      return result;
     },
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
@@ -1078,7 +1090,7 @@ describe("terminalSessionPersistence", () => {
     it("returns zeros when session directory does not exist", async () => {
       await fsp.rm(sessionDir, { recursive: true, force: true });
       const result = await evictSessionFiles({ ttlMs: 1000, maxBytes: 1024 });
-      expect(result).toEqual({ deleted: 0, bytesFreed: 0 });
+      expect(result).toEqual({ deleted: 0, bytesFreed: 0, failed: 0 });
     });
 
     it("ignores .tmp files and non-.restore files", async () => {
@@ -1090,7 +1102,6 @@ describe("terminalSessionPersistence", () => {
       const result = await evictSessionFiles({
         ttlMs: 1000,
         maxBytes: 1024 * 1024,
-        knownIds: new Set(["term-4"]),
       });
 
       expect(result.deleted).toBe(0);
@@ -1141,21 +1152,6 @@ describe("terminalSessionPersistence", () => {
       expect(fs.existsSync(path.join(sessionDir, tmpName))).toBe(true);
     });
 
-    it("deletes orphan files whose IDs are not in knownIds", async () => {
-      await createFile("known-term.restore", "keep me");
-      await createFile("orphan-term.restore", "delete me");
-
-      const result = await evictSessionFiles({
-        ttlMs: 30 * 24 * 60 * 60 * 1000,
-        maxBytes: 1024 * 1024,
-        knownIds: new Set(["known-term"]),
-      });
-
-      expect(result.deleted).toBe(1);
-      expect(fs.existsSync(path.join(sessionDir, "known-term.restore"))).toBe(true);
-      expect(fs.existsSync(path.join(sessionDir, "orphan-term.restore"))).toBe(false);
-    });
-
     it("applies TTL with 30s buffer correctly at boundary", async () => {
       const ttlMs = 60_000; // 1 minute TTL
       // File at ttlMs + 15_000ms old (well within 30s buffer) should be kept
@@ -1191,34 +1187,58 @@ describe("terminalSessionPersistence", () => {
       expect(fs.existsSync(path.join(sessionDir, "newest.restore"))).toBe(true);
     });
 
-    it("reports accurate deleted count and bytesFreed", async () => {
-      const content50 = "x".repeat(50);
-      const content100 = "x".repeat(100);
-      await createFile("orphan1.restore", content50);
-      await createFile("orphan2.restore", content100);
+    it("counts what the TTL and the size cap each deleted", async () => {
+      const ttlMs = 60_000;
+      await createFile("expired.restore", "x".repeat(50), ttlMs + 60_000);
+      await createFile("over-cap.restore", "x".repeat(100), 2000);
+      await createFile("kept.restore", "x".repeat(100), 1000);
 
-      const result = await evictSessionFiles({
-        ttlMs: 30 * 24 * 60 * 60 * 1000,
-        maxBytes: 1024 * 1024,
-        knownIds: new Set(),
-      });
+      const result = await evictSessionFiles({ ttlMs, maxBytes: 100 });
 
-      expect(result.deleted).toBe(2);
-      expect(result.bytesFreed).toBe(150);
+      expect(result).toEqual({ deleted: 2, bytesFreed: 150, failed: 0 });
     });
 
-    it("deletes known files that exceed TTL", async () => {
+    it("takes the hibernation marker along with its snapshot", async () => {
       const ttlMs = 60_000;
-      await createFile("known-old.restore", "old data", ttlMs + 60_000);
+      await createFile("expired.restore", "old", ttlMs + 60_000);
+      await createFile("expired.hibernated", "", ttlMs + 60_000);
 
-      const result = await evictSessionFiles({
-        ttlMs,
-        maxBytes: 1024 * 1024,
-        knownIds: new Set(["known-old"]),
-      });
+      await evictSessionFiles({ ttlMs, maxBytes: 1024 });
 
-      expect(result.deleted).toBe(1);
-      expect(fs.existsSync(path.join(sessionDir, "known-old.restore"))).toBe(false);
+      expect(await fsp.readdir(sessionDir)).toEqual([]);
+    });
+
+    it("keeps a snapshot the pty-host replaced after the scan", async () => {
+      const ttlMs = 60_000;
+      await createFile("rewritten.restore", "old", ttlMs + 60_000);
+      const filePath = path.join(sessionDir, "rewritten.restore");
+      // The scan reads the old file; the fresh one lands before the unlink.
+      sessionReads.afterStat = {
+        path: filePath,
+        run: () => fsp.writeFile(filePath, "fresh screen", "utf8"),
+      };
+
+      const result = await evictSessionFiles({ ttlMs, maxBytes: 1024 });
+
+      expect(result.deleted).toBe(0);
+      expect(await fsp.readFile(filePath, "utf8")).toBe("fresh screen");
+    });
+
+    it("sweeps the directory it is handed rather than the environment's", async () => {
+      const other = await fsp.mkdtemp(path.join(os.tmpdir(), "daintree-eviction-other-"));
+      try {
+        const otherDir = path.join(other, "terminal-sessions");
+        await fsp.mkdir(otherDir);
+        await fsp.writeFile(path.join(otherDir, "theirs.restore"), "data");
+        await createFile("ours.restore", "data");
+
+        await evictSessionFiles({ ttlMs: 60_000, maxBytes: 0, userData: other });
+
+        expect(await fsp.readdir(otherDir)).toEqual([]);
+        expect(await fsp.readdir(sessionDir)).toEqual(["ours.restore"]);
+      } finally {
+        await fsp.rm(other, { recursive: true, force: true });
+      }
     });
   });
 
@@ -1233,6 +1253,18 @@ describe("terminalSessionPersistence", () => {
       const result = readAndDeleteHibernatedMarker("term-hibernate-1");
       expect(result).toBe(true);
       expect(fs.existsSync(markerPath!)).toBe(false);
+    });
+
+    it("writes the marker where the pty-host looks when main hands over userData", async () => {
+      const markerPath = getHibernatedMarkerPath("term-main")!;
+      vi.stubEnv("DAINTREE_USER_DATA", undefined);
+      try {
+        await writeHibernatedMarker("term-main", userDataDir);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+
+      expect(fs.existsSync(markerPath)).toBe(true);
     });
 
     it("returns false when no marker exists", () => {

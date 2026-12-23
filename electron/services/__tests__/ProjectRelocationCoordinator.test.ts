@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("electron", () => ({ app: { getPath: (name: string) => `/mock/${name}` } }));
+
 // --- Mocks (hoisted so vi.mock factories can reference them) ---------------
 
 const fsState = vi.hoisted(() => ({
@@ -212,7 +214,7 @@ describe("ProjectRelocationCoordinator — managed move of an open project", () 
     expect(deps.ptyClient.gracefulKillByProject).toHaveBeenCalledWith(PROJECT_ID, {
       preserveSession: true,
     });
-    expect(mockWriteHibernatedMarker).toHaveBeenCalledWith("t1");
+    expect(mockWriteHibernatedMarker).toHaveBeenCalledWith("t1", "/mock/userData");
     expect(deps.worktreeService.evictProjectForRelocation).toHaveBeenCalledWith(OLD_ROOT);
 
     // Exactly one rename, forward-only.
@@ -401,7 +403,7 @@ describe("ProjectRelocationCoordinator — reattaching a background project (#17
     await reattach(deps);
 
     expectPipelineWithoutReopen(deps);
-    expect(mockWriteHibernatedMarker).toHaveBeenCalledWith("t1");
+    expect(mockWriteHibernatedMarker).toHaveBeenCalledWith("t1", "/mock/userData");
   });
 
   it("runs the pipeline when only a paused workspace host remains at the old root", async () => {
