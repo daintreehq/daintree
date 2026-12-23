@@ -3580,6 +3580,7 @@ describe("accounts on restart and switch (#16040)", () => {
     ["preset", true],
     ["account", false],
     ["preset", false],
+    ["fallback", true],
   ] as const)(
     "retries a failed %s switch under its own id once the old run is known gone (%s) (#18552)",
     async (kind, tornDown) => {
@@ -3588,13 +3589,15 @@ describe("accounts on restart and switch (#16040)", () => {
       if (!tornDown) mockKill.mockRejectedValueOnce(new Error("disconnected"));
       mockSpawn.mockRejectedValueOnce(new Error("the answer was lost"));
       const store = usePanelStore.getState();
-      await (kind === "preset"
-        ? store.restartTerminalOnPreset("test-1", "legacy")
-        : store.restartTerminalOnAccount("test-1", {
-            id: "personal",
-            envVar: "CLAUDE_CONFIG_DIR",
-            configDir: PERSONAL,
-          }));
+      if (kind === "preset") await store.restartTerminalOnPreset("test-1", "legacy");
+      else if (kind === "fallback") await store.activateFallbackPreset("test-1", "legacy", "zai");
+      else {
+        await store.restartTerminalOnAccount("test-1", {
+          id: "personal",
+          envVar: "CLAUDE_CONFIG_DIR",
+          configDir: PERSONAL,
+        });
+      }
       const destinationId = mockSpawn.mock.calls[0]![0].agentSessionId;
       const ownId = pane().agentSessionId;
       expect(ownId).toBeDefined();
