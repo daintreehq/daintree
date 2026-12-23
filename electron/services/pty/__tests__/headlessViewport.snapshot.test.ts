@@ -569,6 +569,26 @@ describe("readLastTextRows", () => {
     term.dispose();
   });
 
+  it("follows a line several rows above the viewport to its start", async () => {
+    const term = await terminalWith(5, 3, "abcdefghijk\r\nnext\r\nlast");
+    expect(term.buffer.active.baseY).toBe(2);
+    expect(readLastTextRows(term, 15)[0]).toEqual({ text: "k", line: "abcdefghijk" });
+    term.dispose();
+  });
+
+  it.each([10, 20])("keeps a written trailing space at %i columns", async (cols) => {
+    const term = await terminalWith(cols, 8, "[build] Working ");
+    expect(detects(term, /^\[build\] Working $/im)).toBe(true);
+    expect(detects(term, /^\[build\] Working$/im)).toBe(false);
+    term.dispose();
+  });
+
+  it("keeps a written space before a wide character that wrapped", async () => {
+    const term = await terminalWith(5, 8, "abcd 界x");
+    expect(readLastTextRows(term, 15)[1]).toEqual({ text: "界x", line: "abcd 界x" });
+    term.dispose();
+  });
+
   it("gives no line for one whose start is out of reach", async () => {
     const term = await terminalWith(5, 3, `${"x".repeat(5 * 40)}\r\nnext`);
     expect(readLastTextRows(term, 15)).toEqual([

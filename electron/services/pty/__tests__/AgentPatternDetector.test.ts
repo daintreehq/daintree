@@ -780,6 +780,11 @@ wraps to the next line where the escape hint appears: esc to interrupt)`;
       expect(detector.detectFromRows(wrapped(STATUS, HEAD, TAIL)).matchTier).toBe("fallback");
     });
 
+    it("does not rescan when no line was rejoined", () => {
+      const detector = createPatternDetector(undefined, { primaryPatterns: [/^only line$/] });
+      expect(detector.detectFromRows([{ text: "tail" }, row("only line")]).isWorking).toBe(false);
+    });
+
     it("reports nothing for no rows", () => {
       expect(detectorFor().detectFromRows([]).matchTier).toBe("none");
     });

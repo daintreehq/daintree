@@ -106,7 +106,7 @@ export function readLastTextRows(
     if (next?.isWrapped) {
       if (head !== undefined) head += wrappedRowText(row, next);
     } else if (head !== undefined && lastTextRow) {
-      lastTextRow.line = row.isWrapped ? (head + text).trimEnd() : text;
+      lastTextRow.line = head + text;
     }
   }
   return rows.slice(-n);
