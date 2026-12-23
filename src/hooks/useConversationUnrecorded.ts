@@ -26,7 +26,9 @@ export function useConversationUnrecorded(id: string): boolean {
     const agentId = panel.launchAgentId;
     if (!agentId || panel.detectedAgentId !== agentId) return null;
     if (panel.agentState === undefined || panel.agentState === "exited") return null;
-    return supportsExactSessionCapture(agentId) ? `${agentId}:${panel.restartKey ?? 0}` : null;
+    return supportsExactSessionCapture(agentId)
+      ? `${id}:${agentId}:${panel.restartKey ?? 0}`
+      : null;
   });
   const [unrecordedRun, setUnrecordedRun] = useState<string | null>(null);
 

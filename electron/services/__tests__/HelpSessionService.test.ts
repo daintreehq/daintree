@@ -5170,6 +5170,18 @@ describe("HelpSessionService", () => {
           expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("thread-1");
         });
 
+        it("lets a farewell replace an id noted after its lane was read (#18552)", async () => {
+          await launchLane("term-1");
+          const snapshot = service.snapshotLaneTerminals().get("term-1")!;
+          await service.noteLiveCapture(
+            "term-1",
+            service.laneAwaitingSessionId("term-1")!,
+            "thread-1"
+          );
+          await service.noteQuitCapture(snapshot, "thread-2");
+          expect(backing.get(slotKey("proj-1", 0))?.agentSessionId).toBe("thread-2");
+        });
+
         it("refuses a live id read for a run the lane has replaced (#18552)", async () => {
           const first = await launchLane("term-1");
           const lane = service.laneAwaitingSessionId("term-1")!;

@@ -3,6 +3,7 @@ import {
   assignFreshSession,
   buildResumeCommand,
   stripConversationSelectorArgs,
+  stripConversationSelectorFlags,
 } from "@shared/types";
 import { supportsCrossDirectoryResume } from "@shared/types/agentSettings";
 import { conversationStoreFor } from "@shared/utils/conversationStore";
@@ -93,6 +94,9 @@ export function buildRestoreRecoveryLaunchOptions(
         )
       : undefined;
   if (!launch?.command) return null;
+  // Off the saved flags as well, or the next resume would name two conversations.
+  const keptFlags = (flags: string[] | undefined) =>
+    resuming || !flags ? flags : stripConversationSelectorFlags(flags, agentId);
 
   return {
     kind: "terminal",
@@ -119,8 +123,8 @@ export function buildRestoreRecoveryLaunchOptions(
       ? conversationStoreFor(panel.conversationStore, choice.sessionId)
       : undefined,
     isInputLocked: panel.isInputLocked,
-    agentLaunchFlags: panel.agentLaunchFlags,
-    callerLaunchFlags: panel.callerLaunchFlags,
+    agentLaunchFlags: keptFlags(panel.agentLaunchFlags),
+    callerLaunchFlags: keptFlags(panel.callerLaunchFlags),
     agentModelId: panel.agentModelId,
     agentPresetId: panel.agentPresetId,
     agentPresetColor: panel.agentPresetColor,

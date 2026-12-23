@@ -422,7 +422,6 @@ export const createRestartActions = (
     const allowResumeLatest = options?.allowResumeLatest !== false;
     const terminal = get().panelsById[id];
     const forcedResumeSessionId = options?.resumeSessionId;
-    const startNew = options?.startNewConversation === true && !forcedResumeSessionId;
 
     if (!terminal) {
       logWarn("[TerminalStore] Cannot restart: terminal not found", { id });
@@ -473,6 +472,14 @@ export const createRestartActions = (
       logWarn("[TerminalStore] Terminal is already restarting, ignoring", { id });
       return;
     }
+
+    // A "Start new" that failed is still what a retry of the pane is for: an
+    // ordinary restart could reopen another pane's conversation (#18552).
+    const retriesStartNew =
+      terminal.agentResumeOffer?.refused === true &&
+      (terminal.restartError !== undefined || terminal.spawnStatus === "failed");
+    const startNew =
+      !forcedResumeSessionId && (options?.startNewConversation === true || retriesStartNew);
 
     // Refused before anything is reset, so a pane the user has carried on in
     // keeps its live state untouched; re-checked once more before the kill.
@@ -703,6 +710,7 @@ export const createRestartActions = (
     // `isAgent` block below before the post-kill selection reads them.
     let resumeFlags = nextAgentLaunchFlags;
     let consumedSessionId: string | undefined;
+    let freshSessionId: string | undefined;
     let freshCommand = commandToRun;
     let freshLaunchFlags = nextAgentLaunchFlags;
     let resolvedAgentBaseCommand: string | undefined;
@@ -1096,6 +1104,15 @@ export const createRestartActions = (
         }
       }
 
+      // From the saved flags too, or the next resume would carry both (#18552).
+      if (forcedNew) {
+        commandToRun =
+          commandToRun && stripConversationSelectorArgs(commandToRun, effectiveAgentId);
+        nextAgentLaunchFlags =
+          nextAgentLaunchFlags &&
+          stripConversationSelectorFlags(nextAgentLaunchFlags, effectiveAgentId);
+      }
+
       // The preset and settings are merged in after the saved fields were
       // cleaned, and either can name a retired model of its own, so the launch
       // as assembled is cleaned too: what runs is what the notice reports.
@@ -1115,14 +1132,9 @@ export const createRestartActions = (
       // id, a run that never quits cleanly has nothing to come back by.
       const fresh =
         isAgent && commandToRun && !consumedSessionId && !usedResumeLatest
-          ? assignFreshSession(
-              forcedNew
-                ? stripConversationSelectorArgs(commandToRun, effectiveAgentId)
-                : commandToRun,
-              effectiveAgentId,
-              resolvedAgentBaseCommand
-            )
+          ? assignFreshSession(commandToRun, effectiveAgentId, resolvedAgentBaseCommand)
           : undefined;
+      freshSessionId = fresh?.sessionId;
       const spawnCommand = fresh?.command ?? commandToRun;
       // The record of what the run was first asked (#14592) stays only while
       // that run goes on: a resume of the pane's own conversation (a forced
@@ -1415,6 +1427,19 @@ export const createRestartActions = (
         phase = "frontend-destroy";
       }
 
+      // The conversation it was reopening stays on the pane for a retry. An id
+      // made for a new one names nothing, since nothing started under it.
+      const identityAfterFailure = (t: PtyPanelData): Partial<PtyPanelData> => ({
+        ...(consumedSessionId
+          ? { agentSessionId: consumedSessionId }
+          : freshSessionId !== undefined && t.agentSessionId === freshSessionId
+            ? { agentSessionId: undefined }
+            : {}),
+        ...(forcedNew && effectiveAgentId
+          ? { agentResumeOffer: { agentId: effectiveAgentId, refused: true as const } }
+          : {}),
+      });
+
       // A refusal for missing plugin tools is the same blocker the first launch
       // hit, so it shows the spawn banner with its choices again, not a
       // generic restart failure.
@@ -1431,7 +1456,7 @@ export const createRestartActions = (
                   ...t,
                   isRestarting: false,
                   restartError: undefined,
-                  ...(consumedSessionId ? { agentSessionId: consumedSessionId } : {}),
+                  ...identityAfterFailure(t),
                 },
                 toolsError
               )
@@ -1464,8 +1489,7 @@ export const createRestartActions = (
           ...t,
           isRestarting: false,
           restartError,
-          // Restore session ID so user can retry resume
-          ...(consumedSessionId ? { agentSessionId: consumedSessionId } : {}),
+          ...(isPtyPanel(t) ? identityAfterFailure(t) : {}),
           ...(wasFailed ? { spawnStatus: "failed" as const } : {}),
         }))
       );
@@ -2163,6 +2187,7 @@ async function respawnAgentOnPreset(
   // The conversation a keeping switch resolved, kept through a rollback: the
   // teardown may have captured a newer id than the pane held.
   let resumedSessionId: string | undefined;
+  let freshSessionId: string | undefined;
 
   try {
     // An assistant's hop already read these before its claim (#17917), and
@@ -2411,6 +2436,7 @@ async function respawnAgentOnPreset(
       ? undefined
       : assignFreshSession(commandToRun, effectiveAgentId, baseCommand);
     if (fresh) spawnCommand = fresh.command;
+    freshSessionId = fresh?.sessionId;
     // Where the kept conversation is written, which the switch leaves behind:
     // a folder an earlier switch already carried it from, or the one the run
     // just stopped wrote it to. A newer conversation the run moved on to was
@@ -2684,7 +2710,11 @@ async function respawnAgentOnPreset(
           : { cwd: terminal.cwd }),
         // Nothing runs to watch, and the conversation stays reachable.
         presetSwitchResume: undefined,
-        ...(resumedSessionId ? { agentSessionId: resumedSessionId } : {}),
+        ...(resumedSessionId
+          ? { agentSessionId: resumedSessionId }
+          : isPtyPanel(t) && freshSessionId !== undefined && t.agentSessionId === freshSessionId
+            ? { agentSessionId: undefined }
+            : {}),
         // Only the stamp this switch wrote: a rename since then, even one that
         // happens to spell the same title, now belongs to the user.
         ...(switchedTitle &&

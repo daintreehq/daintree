@@ -480,6 +480,15 @@ const PluginAgentBypassArgSchema = PluginAgentArgSchema.min(1)
     message: `A permission-bypass arg can't carry ${SESSION_ID_TOKEN} or a \${settings:…} template`,
   });
 
+/** Whether a regex source matches nothing at all; one that doesn't compile is refused elsewhere. */
+function matchesEmptyOutput(source: string): boolean {
+  try {
+    return new RegExp(source).test("");
+  } catch {
+    return false;
+  }
+}
+
 /** Count the capture groups in a regex source, or `null` when it doesn't compile. */
 function countCaptureGroups(source: string): number | null {
   try {
@@ -519,6 +528,12 @@ export const AgentResumeConfigSchema = z.discriminatedUnion("kind", [
           message: `sessionIdPattern can't carry ${SESSION_ID_TOKEN}`,
         })
         .optional(),
+      // What the CLI prints when it can't find the id it was asked to resume
+      // (#18552). Read only from the end of a run, so it captures nothing.
+      refusalPattern: PluginDetectionPatternSchema.refine(
+        (pattern) => !matchesEmptyOutput(pattern),
+        { message: "refusalPattern must not match empty output" }
+      ).optional(),
       quitCommand: PluginAgentQuitCommandSchema.optional(),
       resumeLatestArgs: PluginAgentStaticArgArraySchema.min(1).optional(),
     })

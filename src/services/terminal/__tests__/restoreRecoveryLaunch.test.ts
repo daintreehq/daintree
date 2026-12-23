@@ -684,6 +684,8 @@ describe("starting new under a recorded id (#18552)", () => {
       heldPane({
         launchAgentId: "claude",
         command: "claude --verbose --continue",
+        agentLaunchFlags: ["--verbose", "--continue"],
+        callerLaunchFlags: ["--continue"],
         restoreRecovery: { reason: "resume-deferred" },
       }),
       { kind: "fresh" },
@@ -691,5 +693,7 @@ describe("starting new under a recorded id (#18552)", () => {
     );
     expect(options?.agentSessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(options?.command).toBe(`claude --session-id '${options?.agentSessionId}' --verbose`);
+    expect(options?.agentLaunchFlags).toEqual(["--verbose"]);
+    expect(options?.callerLaunchFlags).toEqual([]);
   });
 });

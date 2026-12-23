@@ -379,6 +379,7 @@ describe("pluginAgentRegistry (issue #9560)", () => {
         kind: "session-id",
         args: ["--resume", "{sessionId}"],
         sessionIdPattern: "hermes --resume (\\S+)",
+        refusalPattern: "No session found with ID",
         quitCommand: "/exit",
       },
     };
@@ -398,6 +399,7 @@ describe("pluginAgentRegistry (issue #9560)", () => {
       if (resume?.kind !== "session-id") return;
       expect(resume.args("abc-123")).toEqual(["--resume", "abc-123"]);
       expect(resume.sessionIdPattern).toBe("hermes --resume (\\S+)");
+      expect(resume.refusalPattern).toBe("No session found with ID");
       expect(resume.quitCommand).toBe("/exit");
       expect(resume.assignSessionIdArgs).toBeUndefined();
       expect(getEffectiveAgentConfig("hermes")?.continuity).toBeUndefined();

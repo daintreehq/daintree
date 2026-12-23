@@ -1052,6 +1052,10 @@ describe("CodexLiveSessionAttribution", () => {
         ["pane-1", "session-a"],
         ["pane-2", "session-b"],
       ]);
+      expect(h.ptyClient.noteLiveAgentSessionId.mock.calls).toEqual([
+        ["pane-1", "session-a", 1],
+        ["pane-2", "session-b", 1],
+      ]);
     });
 
     it("refuses an id another terminal holds, or two runs both read", async () => {
@@ -1072,6 +1076,61 @@ describe("CodexLiveSessionAttribution", () => {
       await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
 
       expect(h.persist).not.toHaveBeenCalled();
+      expect(h.ptyClient.noteLiveAgentSessionId).not.toHaveBeenCalled();
+    });
+
+    it("refuses an id another saved pane holds", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1"), { ...saved("dormant"), agentSessionId: "session-9" }],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("drops a reading once Codex was quit and started again in the same PTY", async () => {
+      const h = track(harness({ panes: [saved("pane-1")], rollouts: { "pane-1": "session-9" } }));
+      h.observeRollout.mockImplementationOnce(async () => {
+        h.world.terminals = h.world.terminals.map((row) => ({ ...row, agentIncarnation: 1 }));
+        return "session-9";
+      });
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist).not.toHaveBeenCalled();
+    });
+
+    it("isn't held up by a rollout that never answers", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1"), terminal("pane-2")],
+          panes: [saved("pane-1"), saved("pane-2")],
+          rollouts: { "pane-2": "session-b" },
+        })
+      );
+      h.observeRollout.mockImplementationOnce(() => new Promise<null>(() => {}));
+      working("pane-1");
+      working("pane-2");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS + 10_000);
+      expect(h.persist).toHaveBeenCalledWith(
+        expect.objectContaining({ terminalId: "pane-2", sessionId: "session-b" })
+      );
+    });
+
+    it("mirrors nothing for an assistant whose lane refused the id", async () => {
+      const h = track(
+        harness({
+          terminals: [terminal("pane-1", { isAssistantTerminal: true })],
+          panes: [],
+          rollouts: { "pane-1": "session-9" },
+        })
+      );
+      h.assistants.noteLiveCapture.mockResolvedValue(false);
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.ptyClient.noteLiveAgentSessionId).not.toHaveBeenCalled();
     });
 
     it("drops a reading whose run was replaced while it was taken", async () => {
@@ -1138,7 +1197,12 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist).not.toHaveBeenCalled();
 
       h.world.rollouts = { "pane-1": "session-9" };
-      h.world.now += 5 * 60_000;
+      h.world.now += 5 * 60_000 - 1;
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.persist).not.toHaveBeenCalled();
+
+      h.world.now += 1;
       working("pane-1");
       await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
       expect(h.persist).toHaveBeenCalledTimes(1);

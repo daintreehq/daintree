@@ -196,8 +196,8 @@ export type PaneCodexProcess =
 
 /**
  * The outermost Codex process under `rootPid`, the root included. A `codex`
- * below another is something the outer one ran; two at the same depth leave
- * no one process the pane's.
+ * below another is something the outer one ran; two in separate branches, at
+ * whatever depth, leave no one process the pane's.
  */
 export function findPaneCodexProcess(
   census: Map<number, CensusEntry>,
@@ -211,15 +211,16 @@ export function findPaneCodexProcess(
   }
   const seen = new Set<number>([rootPid]);
   let level = [rootPid];
+  let outermost: CensusEntry | undefined;
   while (level.length > 0) {
-    const found = level
-      .map((pid) => census.get(pid))
-      .filter((entry): entry is CensusEntry => !!entry && isCodexExecutable(entry.comm));
-    const [only, another] = found;
-    if (another) return { status: "ambiguous" };
-    if (only) return { status: "found", process: only };
     const next: number[] = [];
     for (const pid of level) {
+      const entry = census.get(pid);
+      if (entry && isCodexExecutable(entry.comm)) {
+        if (outermost) return { status: "ambiguous" };
+        outermost = entry;
+        continue;
+      }
       for (const child of children.get(pid) ?? []) {
         if (seen.has(child)) continue;
         seen.add(child);
@@ -229,7 +230,7 @@ export function findPaneCodexProcess(
     }
     level = next;
   }
-  return { status: "none" };
+  return outermost ? { status: "found", process: outermost } : { status: "none" };
 }
 
 export interface OpenFileRecord {

@@ -699,6 +699,11 @@ export class HelpSessionService {
   // relaunch and discard (#13205). Shutdown's late captures compare it, so one
   // can't land on a conversation that replaced the one it was captured from.
   private readonly laneRevisionBySlotKey = new Map<string, number>();
+  /** The id a running lane had filled in while it ran, and the launch it belongs to. */
+  private readonly liveCaptureBySlotKey = new Map<
+    string,
+    { revision: number; agentSessionId: string }
+  >();
   // The latest launch into each lane that kept nothing, with the pointer it
   // wrote and the revision after it (#18497). Held apart from the session, so
   // a spawn proven never to have run can give the lane back after a view's
@@ -2769,9 +2774,17 @@ export class HelpSessionService {
     if (!agentSessionId || !this.pendingHibernationStore) return Promise.resolve();
     const entry = this.pendingHibernationStore.get(lane.slotKey);
     if (!entry) return Promise.resolve();
+    const revision = this.laneRevisionBySlotKey.get(lane.slotKey) ?? 0;
+    // An id noted live between the snapshot and the kill is the same run's, and
+    // the farewell is the later word on where that run ended (#18552).
+    const live = this.liveCaptureBySlotKey.get(lane.slotKey);
+    const filledSince =
+      lane.agentSessionId === "" &&
+      live?.revision === revision &&
+      live.agentSessionId === entry.agentSessionId;
     if (
-      entry.agentSessionId !== lane.agentSessionId ||
-      (this.laneRevisionBySlotKey.get(lane.slotKey) ?? 0) !== lane.revision
+      (entry.agentSessionId !== lane.agentSessionId && !filledSince) ||
+      revision !== lane.revision
     ) {
       return Promise.resolve();
     }
@@ -2831,7 +2844,7 @@ export class HelpSessionService {
    * crash or a quit whose capture fails can still resume it. Fills an absent id
    * and nothing else, for the same run of the same lane `lane` was read from;
    * the quit's own capture still replaces it after a `/new`. Resolves whether
-   * the lane took it; rejects when the write didn't reach disk.
+   * the lane took it; a write that fails is the store's to try again.
    */
   async noteLiveCapture(
     terminalId: string,
@@ -2849,6 +2862,7 @@ export class HelpSessionService {
     );
     if (!entry || !record) return false;
     record.agentSessionId = agentSessionId;
+    this.liveCaptureBySlotKey.set(lane.slotKey, { revision: lane.revision, agentSessionId });
     await store.set(lane.slotKey, {
       ...entry,
       agentSessionId,

@@ -773,6 +773,12 @@ describe("a resume its CLI couldn't find (#18552)", () => {
     }
   );
 
+  it("never falls back to offering the refused id once the pane has relaunched", () => {
+    store.state.panelsById = { "pane-a": pane({ restartKey: 2 }) };
+    handleAgentEnd(exited({ resumeRefused: true, resumeHintSeen: false }), 1);
+    expect(current().agentResumeOffer).toBeUndefined();
+  });
+
   it("offers nothing over a pane already relaunched, or carried on in", () => {
     store.state.panelsById = { "pane-a": pane({ restartKey: 2 }) };
     handleAgentEnd(exited({ resumeRefused: true }, { exitKind: "terminal" }), 1);

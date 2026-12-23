@@ -3179,6 +3179,13 @@ describe("assignFreshSession (#18552)", () => {
     expect(command).toBe(`claude --session-id '${sessionId}' -v`);
   });
 
+  it("never hands out the same id twice, and reads nothing after --", () => {
+    const first = assignFreshSession("claude -- '--resume=example'", "claude");
+    const second = assignFreshSession("claude -- '--resume=example'", "claude");
+    expect(first.sessionId).toMatch(UUID);
+    expect(second.sessionId).not.toBe(first.sessionId);
+  });
+
   it("follows a resolved executable, spaces and all", () => {
     const base = "'/opt/my tools/claude'";
     const { command, sessionId } = assignFreshSession(`${base} 'Fix it'`, "claude", base);
@@ -3196,5 +3203,24 @@ describe("assignFreshSession (#18552)", () => {
     ["bash", undefined],
   ])("assigns nothing to %s and leaves it as it was", (command, agentId) => {
     expect(assignFreshSession(command, agentId)).toEqual({ command });
+  });
+});
+
+describe("Claude Code's other selector spellings (#18552)", () => {
+  it.each([
+    ["claude -c --verbose", "claude --verbose"],
+    ["claude -r abc --verbose", "claude --verbose"],
+    ["claude --resume=abc --verbose", "claude --verbose"],
+    ["claude '--resume' 'abc' --verbose", "claude --verbose"],
+    ["claude --session-id=abc", "claude"],
+    ["claude -r 'Fix the bug'", "claude 'Fix the bug'"],
+    ["claude -- -c", "claude -- -c"],
+  ])("strips %s to %s", (command, expected) => {
+    expect(stripConversationSelectorArgs(command, "claude")).toBe(expected);
+  });
+
+  it("leaves Codex's own -c alone", () => {
+    const command = "codex -c model=x";
+    expect(stripConversationSelectorArgs(command, "codex")).toBe(command);
   });
 });

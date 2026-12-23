@@ -59,6 +59,9 @@ const ATTEMPT_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 45_000];
 /** How long a run that used up its attempts waits before a later turn starts them over (#18552). */
 const RETRY_COOLDOWN_MS = 5 * 60_000;
 
+/** How long one rollout observation may take before the run is left for a later attempt. */
+const ROLLOUT_DEADLINE_MS = 10_000;
+
 /** Bound on remembered finished runs; one entry per pane. */
 const MAX_SETTLED_RUNS = 1_000;
 
@@ -548,7 +551,8 @@ export class CodexLiveSessionAttribution {
       inventory.terminals,
       revisions,
       claimed,
-      finished
+      finished,
+      stateOf
     );
     if (this.disposed || this.deps.isQuitting()) return finished;
 
@@ -703,7 +707,8 @@ export class CodexLiveSessionAttribution {
     terminals: readonly TerminalRecord[],
     revisions: ReadonlyMap<string, number>,
     claimed: Set<string>,
-    finished: Set<string>
+    finished: Set<string>,
+    stateOf: (projectId: string) => Promise<ProjectState | null>
   ): Promise<Set<string>> {
     const { ptyClient } = this.deps;
     const awaiting = new Set<string>();
@@ -734,7 +739,19 @@ export class CodexLiveSessionAttribution {
 
     for (const { info, generation, sessionId, lane } of observed) {
       if (claimed.has(sessionId)) continue;
-      if (observed.some((other) => other.info !== info && other.sessionId === sessionId)) continue;
+      if (observed.some((other) => other.info !== info && other.sessionId === sessionId)) {
+        // Kept from the prompt match too, which would hand it to one of them.
+        claimed.add(sessionId);
+        continue;
+      }
+      // Another pane saved on it would be a second writer of one conversation.
+      const saved = await stateOf(info.projectId as string);
+      if (saved?.terminals?.some((p) => p.id !== info.id && p.agentSessionId === sessionId)) {
+        continue;
+      }
+      // The passes above took a while, and Codex can have been quit and started
+      // again in the same PTY, which the generation doesn't show.
+      if (!(await this.stillRuns(info))) continue;
       if (this.disposed || this.deps.isQuitting()) return awaiting;
       if (ptyClient.getLiveGeneration(info.id) !== generation) continue;
       let held: boolean;
@@ -778,16 +795,29 @@ export class CodexLiveSessionAttribution {
       const process = await ptyClient.getTerminalInfo(info.id);
       if (process?.hasPty !== true || typeof process.ptyPid !== "number") return null;
       if (process.spawnedAt !== info.spawnedAt || process.agentIncarnation !== 0) return null;
-      const sessionId = await this.deps.observeRollout(process.ptyPid);
-      if (sessionId === null) return null;
-      const after = await ptyClient.getTerminalInfo(info.id);
-      return after?.spawnedAt === info.spawnedAt &&
-        after.agentIncarnation === 0 &&
-        after.hasPty === true
-        ? sessionId
-        : null;
+      const sessionId = await this.withinDeadline(this.deps.observeRollout(process.ptyPid));
+      return sessionId !== null && (await this.stillRuns(info)) ? sessionId : null;
     } catch {
       return null;
+    }
+  }
+
+  /** Whether the agent `info` launched is still the one its PTY is running. */
+  private async stillRuns(info: TerminalRecord): Promise<boolean> {
+    const now = await this.deps.ptyClient.getTerminalInfo(info.id).catch(() => null);
+    return now?.spawnedAt === info.spawnedAt && now.agentIncarnation === 0 && now.hasPty === true;
+  }
+
+  /** A rollout on a filesystem that stopped answering must not hold up every other run. */
+  private async withinDeadline(observation: Promise<string | null>): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), ROLLOUT_DEADLINE_MS);
+    });
+    try {
+      return await Promise.race([observation, expired]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

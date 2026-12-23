@@ -8,7 +8,7 @@ vi.mock("@/clients", () => ({ terminalClient: { getInfo } }));
 let panel: Record<string, unknown> = {};
 vi.mock("@/store", () => ({
   usePanelStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({ panelsById: { t1: panel } }),
+    selector({ panelsById: { t1: panel, t2: { ...panel, id: "t2" } } }),
 }));
 
 const { useConversationUnrecorded, UNRECORDED_CHECK_INTERVAL_MS } =
@@ -42,6 +42,20 @@ describe("useConversationUnrecorded (#18552)", () => {
     expect(result.current).toBe(false);
     await check();
     expect(getInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it("carries no warning over to another pane, and stops asking when it goes", async () => {
+    const { result, rerender, unmount } = renderHook(({ id }) => useConversationUnrecorded(id), {
+      initialProps: { id: "t1" },
+    });
+    await check();
+    expect(result.current).toBe(true);
+    rerender({ id: "t2" });
+    expect(result.current).toBe(false);
+    unmount();
+    getInfo.mockClear();
+    await check();
+    expect(getInfo).not.toHaveBeenCalled();
   });
 
   it("takes a failed check as no answer", async () => {

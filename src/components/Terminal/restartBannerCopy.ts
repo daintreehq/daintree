@@ -76,7 +76,7 @@ export const RESTART_BANNER_COPY: RestartBannerCopyMap = {
   }),
   "agent-resume-refused": ({ agentName }) => ({
     title: "Conversation not found",
-    description: `${agentName} has no session under the ID this panel recorded. A new one keeps the panel's name and worktree.`,
+    description: `${agentName} couldn't find the conversation it was asked to reopen. A new one keeps the panel's name and worktree.`,
     startNewLabel: "Start new",
   }),
   "exit-error": ({ exitCode }) => ({

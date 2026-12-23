@@ -1214,6 +1214,31 @@ describe("restartTerminal captured live-session resume", () => {
     expect(after.agentResumeOffer).toBeUndefined();
   });
 
+  it("keeps a failed start-new's intent for the retry, under no unstarted id (#18552)", async () => {
+    const { buildResumeCommand, buildResumeLatestCommand } = await import("@shared/types");
+    const refused = {
+      ...agentPanelBase,
+      agentState: "exited" as const,
+      agentSessionId: "gone-abc",
+      agentResumeOffer: { agentId: "claude", refused: true as const },
+    };
+    usePanelStore.setState({ panelsById: { [refused.id]: refused }, panelIds: [refused.id] });
+    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
+    const now = () => usePanelStore.getState().panelsById["test-1"] as PtyPanelData;
+
+    await usePanelStore.getState().restartTerminal("test-1", { startNewConversation: true });
+    expect(now().restartError).toBeDefined();
+    expect(now().agentSessionId).toBeUndefined();
+    expect(now().agentResumeOffer).toEqual({ agentId: "claude", refused: true });
+
+    mockSpawn.mockClear();
+    await usePanelStore.getState().restartTerminal("test-1");
+    expect(buildResumeCommand).not.toHaveBeenCalled();
+    expect(buildResumeLatestCommand).not.toHaveBeenCalled();
+    expectFreshLaunch(mockSpawn.mock.calls[0]![0], "claude --flag");
+    expect(now().agentResumeOffer).toBeUndefined();
+  });
+
   it("leaves a pane the user has carried on in alone when asked to start new (#18552)", async () => {
     const busy = {
       ...agentPanelBase,
@@ -2444,6 +2469,14 @@ describe("restartTerminalOnPreset", () => {
     } finally {
       approvals.forgetApprovedPresetLaunch("test-1");
     }
+  });
+
+  it("leaves no unstarted id on the preset a failed switch goes back to (#18552)", async () => {
+    seed({ agentSessionId: "old-1" });
+    mockSpawn.mockRejectedValueOnce(new Error("spawn failed"));
+    const result = await usePanelStore.getState().restartTerminalOnPreset("test-1", "work");
+    expect(result).toMatchObject({ success: false });
+    expect(pane().agentSessionId).toBeUndefined();
   });
 
   it("starts a new conversation: no session id survives into the new home", async () => {

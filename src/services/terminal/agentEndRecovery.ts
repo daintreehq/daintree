@@ -184,6 +184,8 @@ export function handleAgentEnd(payload: AgentExitedPayload, observedRestartKey?:
   const end = payload.agentEnd;
   const agentId = payload.agentType;
   if (!end?.launchedRun || payload.exitKind !== "subcommand" || !agentId) return;
+  // Not offered above because the pane has moved on; never the refused id again.
+  if (end.resumeRefused) return;
 
   const state = usePanelStore.getState();
   const panel = state.panelsById[payload.terminalId];

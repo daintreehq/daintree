@@ -858,7 +858,10 @@ function TerminalPaneComponent({
       if (
         !currentTerminal ||
         currentTerminal.location === "trash" ||
-        (isPtyPanel(currentTerminal) && currentTerminal.sessionPreservingExit === true)
+        (isPtyPanel(currentTerminal) &&
+          (currentTerminal.sessionPreservingExit === true ||
+            // The pane is asking whether to start new; a restart would answer it.
+            currentTerminal.agentResumeOffer?.refused === true))
       ) {
         setIsAutoRestarting(false);
         return;

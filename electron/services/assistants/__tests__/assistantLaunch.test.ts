@@ -484,7 +484,15 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       });
       expect(deps.revoke).toHaveBeenCalledExactlyOnceWith("session-1");
 
+      // On screen while the agent still runs, it is part of the conversation.
+      deps.runsAgent = async () => true;
+      await expect(start(request)).resolves.toMatchObject({
+        status: "started",
+        ready: false,
+      });
+
       // Quoted further up a conversation that did reopen, it is no refusal.
+      deps.runsAgent = async () => false;
       const later = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
       screens = [`No conversation found with session ID: x\n${later}`];
       await expect(start(request)).resolves.toMatchObject({

@@ -1729,6 +1729,7 @@ export function stripConversationSelectorFlags(
     resume.resumeLatestArgs ?? [],
   ].filter((shape) => shape.some((token) => token !== SESSION_ID_SLOT));
   const kept: string[] = [];
+  let positional = false;
   for (let i = 0; i < flags.length;) {
     const shape = shapes.find((candidate) =>
       candidate.every((token, offset) => shapeWordMatches(token, flags[i + offset] ?? ""))
@@ -1737,11 +1738,26 @@ export function stripConversationSelectorFlags(
       i += shape.length;
       continue;
     }
+    if (agentId === "claude" && !positional) {
+      const bare = unquoteShellWord(flags[i]!);
+      positional = bare === "--";
+      if (CLAUDE_CONVERSATION_SELECTOR.test(bare)) {
+        const value = CLAUDE_SELECTOR_WITH_VALUE.test(bare) ? flags[i + 1] : undefined;
+        // Several words are a prompt, never the id or number these take.
+        i += value !== undefined && !/^-|\s/.test(unquoteShellWord(value)) ? 2 : 1;
+        continue;
+      }
+    }
     kept.push(flags[i]!);
     i++;
   }
   return kept;
 }
+
+/** Claude Code's other spellings of a selector, which no registry shape names (#18552). */
+const CLAUDE_CONVERSATION_SELECTOR =
+  /^(?:-c|-r|--continue|--fork-session|(?:--resume|--from-pr|--session-id)(?:=.*)?)$/s;
+const CLAUDE_SELECTOR_WITH_VALUE = /^(?:-r|--resume|--from-pr|--session-id)$/;
 
 /**
  * {@link stripConversationSelectorFlags} over a stored command, for a copy that
@@ -2035,8 +2051,10 @@ export function assignFreshSession(
   if (!head) return { command: cleared };
 
   const plain = words.map(unquoteShellWord);
+  const terminator = plain.indexOf("--", head.length);
+  const options = plain.slice(head.length, terminator === -1 ? undefined : terminator);
   if (
-    plain.slice(head.length).some((word) => CONVERSATION_SELECTOR_WORD.test(word)) ||
+    options.some((word) => CONVERSATION_SELECTOR_WORD.test(word)) ||
     stripConversationSelectorArgs(cleared, agentId) !== cleared
   ) {
     return { command: cleared };
