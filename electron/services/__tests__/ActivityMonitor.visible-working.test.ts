@@ -57,7 +57,7 @@ function digitsOnly(seconds: number): string {
 class Viewport {
   constructor(
     public content: string[],
-    private readonly wrapped: ReadonlySet<string> = new Set()
+    private readonly wrappedLine?: { rows: string[]; line: string }
   ) {}
 
   rows(): string[] {
@@ -75,7 +75,13 @@ class Viewport {
     return this.rows()
       .filter((row) => row.trim().length > 0)
       .slice(-n)
-      .map((text) => ({ text, isWrapped: this.wrapped.has(text) }));
+      .map((text) => {
+        const at = this.wrappedLine?.rows.indexOf(text) ?? -1;
+        if (!this.wrappedLine || at === -1) return { text, line: text };
+        return at === this.wrappedLine.rows.length - 1
+          ? { text, line: this.wrappedLine.line }
+          : { text };
+      });
   }
 }
 
@@ -235,7 +241,7 @@ describe("ActivityMonitor visible working screen (#16062)", () => {
     const status = "[build] Verifying package checksums and running integration tests";
     const pair = [status.slice(0, 44), status.slice(44)];
     const screen = (tick: number) => ["older output", ...pair, `next ${tick}`];
-    const viewport = new Viewport(screen(0), new Set(soft ? [pair[1]!] : []));
+    const viewport = new Viewport(screen(0), soft ? { rows: pair, line: status } : undefined);
     const onStateChange = vi.fn<StateChange>();
     const monitor = new ActivityMonitor("wrapped-status", 1000, onStateChange, {
       ...buildActivityMonitorOptions("claude", {
@@ -245,9 +251,8 @@ describe("ActivityMonitor visible working screen (#16062)", () => {
         getCursorLine: () => null,
       }),
       patternConfig: {
-        primaryPatterns: [
-          /^\[build\] Verifying package checksums and running integration tests$/im,
-        ],
+        // Unanchored, so it would match the hard-broken rows if they were joined.
+        primaryPatterns: [/running integration/],
       },
       initialState: "idle",
       skipInitialStateEmit: true,

@@ -714,47 +714,49 @@ wraps to the next line where the escape hint appears: esc to interrupt)`;
     const HEAD = STATUS.slice(0, 44);
     const TAIL = STATUS.slice(44);
     const pattern = /^\[build\] Verifying package checksums and running integration tests$/im;
-    const row = (text: string, isWrapped = false) => ({ text, isWrapped });
+    const row = (text: string) => ({ text, line: text });
+    const wrapped = (line: string, ...texts: string[]) =>
+      texts.map((text, i) => (i === texts.length - 1 ? { text, line } : { text }));
     const detectorFor = (scanLineCount = 10) =>
       createPatternDetector("wrapfixture", { primaryPatterns: [pattern], scanLineCount });
 
     it.each([
       ["on one row", [row("older"), row(STATUS), row("next")]],
-      ["wrapped alone", [row(HEAD), row(TAIL, true)]],
-      ["wrapped below another row", [row("older"), row(HEAD), row(TAIL, true)]],
-      ["wrapped above another row", [row(HEAD), row(TAIL, true), row("next")]],
-      ["wrapped between rows", [row("older"), row(HEAD), row(TAIL, true), row("next")]],
-      [
-        "wrapped over three rows",
-        [row("older"), row(STATUS.slice(0, 20)), row(STATUS.slice(20, 44), true), row(TAIL, true)],
-      ],
+      ["wrapped alone", wrapped(STATUS, HEAD, TAIL)],
+      ["wrapped below another row", [row("older"), ...wrapped(STATUS, HEAD, TAIL)]],
+      ["wrapped above another row", [...wrapped(STATUS, HEAD, TAIL), row("next")]],
+      ["wrapped between rows", [row("older"), ...wrapped(STATUS, HEAD, TAIL), row("next")]],
     ])("matches a whole-line status %s", (_name, rows) => {
       expect(detectorFor().detectFromRows(rows).matchTier).toBe("primary");
     });
 
     it.each([
       ["split over two hard lines", [row(HEAD), row(TAIL)]],
-      ["quoted in a wrapped line", [row("The log said: " + HEAD), row(TAIL, true)]],
-      ["followed by more text on its line", [row(HEAD), row(TAIL + " passed", true)]],
-      ["cut off above the first row", [row(HEAD, true), row(TAIL, true)]],
+      [
+        "quoted in a wrapped line",
+        wrapped(`The log said: ${STATUS}`, `The log said: ${HEAD}`, TAIL),
+      ],
+      ["followed by more text on its line", wrapped(`${STATUS} passed`, HEAD, `${TAIL} passed`)],
+      ["whose line has no start", [{ text: HEAD }, { text: TAIL }]],
     ])("ignores a status %s", (_name, rows) => {
       expect(detectorFor().detectFromRows(rows).isWorking).toBe(false);
     });
 
-    it("reads a line that wraps into the scan window from its start", () => {
-      const rows = [row(HEAD), row(TAIL, true), row("next")];
-      expect(detectorFor(2).detectFromRows(rows).isWorking).toBe(true);
-      const quoted = [row("The log said: "), row(HEAD, true), row(TAIL, true)];
-      expect(detectorFor(2).detectFromRows(quoted).isWorking).toBe(false);
+    it("reads a line that ends in the scan window whole", () => {
+      const rows = wrapped(STATUS, STATUS.slice(0, 20), STATUS.slice(20, 44), TAIL);
+      expect(detectorFor(1).detectFromRows(rows).isWorking).toBe(true);
     });
 
-    it("does not scan rows above the window", () => {
-      const rows = [row(HEAD), row(TAIL, true), row("a"), row("b")];
-      expect(detectorFor(2).detectFromRows(rows).isWorking).toBe(false);
+    it("does not scan lines above the window", () => {
+      const below = [row("a"), row("b")];
+      expect(
+        detectorFor(2).detectFromRows([...wrapped(STATUS, HEAD, TAIL), ...below]).isWorking
+      ).toBe(false);
+      expect(detectorFor(2).detectFromRows([row(STATUS), ...below]).isWorking).toBe(false);
     });
 
     it("keeps a match on one row whose wrap flag is stale", () => {
-      const rows = [row("older"), row(STATUS, true), row("next", true)];
+      const rows = wrapped(`older${STATUS}next`, "older", STATUS, "next");
       expect(detectorFor().detectFromRows(rows).isWorking).toBe(true);
     });
 
@@ -764,7 +766,18 @@ wraps to the next line where the escape hint appears: esc to interrupt)`;
         fallbackPatterns: [/Verifying/],
       });
       expect(detector.detectFromRows([row(HEAD), row(TAIL)]).matchTier).toBe("fallback");
-      expect(detector.detectFromRows([row(HEAD), row(TAIL, true)]).matchTier).toBe("primary");
+      expect(detector.detectFromRows(wrapped(STATUS, HEAD, TAIL)).matchTier).toBe("primary");
+    });
+
+    it.each([
+      ["only on the row as drawn", /runn$/m],
+      ["only on the joined line", /running/],
+    ])("reports a fallback match found %s", (_name, fallback) => {
+      const detector = createPatternDetector(undefined, {
+        primaryPatterns: [/never/],
+        fallbackPatterns: [fallback],
+      });
+      expect(detector.detectFromRows(wrapped(STATUS, HEAD, TAIL)).matchTier).toBe("fallback");
     });
 
     it("reports nothing for no rows", () => {

@@ -43,11 +43,15 @@ export interface PatternDetectionConfig {
   fallbackConfidence?: number;
 }
 
-/** A terminal row that still knows whether it continues the row above it. */
+/** A terminal row and, on the last row of a line, the line it completes. */
 export interface PatternScanRow {
   text: string;
-  /** The terminal soft-wrapped the previous row into this one. */
-  isWrapped: boolean;
+  /**
+   * The whole line ending on this row, rejoined across the terminal's own soft
+   * wraps. Absent on a row whose line goes on below it, and on a line whose
+   * start is no longer in the buffer.
+   */
+  line?: string;
 }
 
 export interface PatternDetectionResult {
@@ -300,7 +304,7 @@ export class AgentPatternDetector {
   /**
    * Detect working state from semantic buffer lines.
    * More efficient when lines are already split and cleaned. Plain strings
-   * can't say which rows soft-wrapped; use `detectFromRows` when that is known.
+   * can't say which rows soft-wrapped: use `detectFromRows` when that is known.
    *
    * @param lines Array of terminal output lines
    * @returns Detection result with working state and confidence
@@ -335,39 +339,28 @@ export class AgentPatternDetector {
   }
 
   /**
-   * Detect working state from terminal rows that carry their soft-wrap flag, so
-   * a status split across rows is read as the one line it is, whatever sits
+   * Detect working state from terminal rows that know the line they belong to,
+   * so a status split across rows is read as the one line it is, whatever sits
    * next to it, and rows the program broke itself stay separate.
    */
   detectFromRows(rows: readonly PatternScanRow[]): PatternDetectionResult {
-    const start = Math.max(0, rows.length - this.scanLineCount);
-    const texts = rows.map((row) => stripAnsi(row.text));
+    const scanned = rows.slice(-this.scanLineCount);
 
     // Rows as drawn come first: a TUI repainting in place can leave a stale
     // wrap flag behind, which would glue a status to an unrelated row.
-    const drawn = this.matchPatterns(texts.slice(start).join("\n"));
+    const drawn = this.matchPatterns(scanned.map((row) => stripAnsi(row.text)).join("\n"));
     if (drawn.matchTier === "primary") return drawn;
 
-    // A line that wrapped into the window is read from its start. One whose
-    // start isn't here is left out, or its tail would pass for a whole line.
-    let first = start;
-    while (first > 0 && rows[first]?.isWrapped) first -= 1;
-    while (rows[first]?.isWrapped) first += 1;
-
-    const logicalLines: string[] = [];
-    let joined = false;
-    for (let i = first; i < rows.length; i += 1) {
-      const text = texts[i] ?? "";
-      if (rows[i]?.isWrapped) {
-        logicalLines[logicalLines.length - 1] += text;
-        joined = true;
-      } else {
-        logicalLines.push(text);
-      }
+    const lines: string[] = [];
+    let rejoined = false;
+    for (const { text, line } of scanned) {
+      if (line === undefined) continue;
+      lines.push(stripAnsi(line));
+      if (line !== text) rejoined = true;
     }
-    if (!joined) return drawn;
+    if (!rejoined) return drawn;
 
-    const logical = this.matchPatterns(logicalLines.join("\n"));
+    const logical = this.matchPatterns(lines.join("\n"));
     return logical.matchTier === "primary" || !drawn.isWorking ? logical : drawn;
   }
 }
