@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, statSync } from "fs";
 import { rename } from "fs/promises";
 import path from "path";
-import type { BrowserWindow, WebContents } from "electron";
+import { app, type BrowserWindow, type WebContents } from "electron";
 import { CHANNELS } from "../ipc/channels.js";
 import { broadcastToRenderer } from "../ipc/utils.js";
 import { projectStore, normalizeProjectPath } from "./ProjectStore.js";
@@ -655,7 +655,8 @@ export class ProjectRelocationCoordinator {
     // TerminalProcess.kill() (#3177) — do NOT add another here.
     if (ptyClient) {
       const killed = await ptyClient.gracefulKillByProject(projectId, { preserveSession: true });
-      await Promise.all(killed.map((terminal) => writeHibernatedMarker(terminal.id)));
+      const userData = app.getPath("userData");
+      await Promise.all(killed.map((terminal) => writeHibernatedMarker(terminal.id, userData)));
     }
     // Force-drop the workspace host rooted at the OLD path, bypassing the
     // refCount guard the open window holds (the folder is moving out from under

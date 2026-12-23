@@ -175,10 +175,15 @@ function formatSessionFile(snapshot: SerializedTerminalSnapshot): string {
   return `${SESSION_HEADER}${snapshot.cols}x${snapshot.rows}\n${snapshot.data}`;
 }
 
-export function getSessionDir(): string | null {
-  const userData = process.env.DAINTREE_USER_DATA;
-  if (!userData) return null;
-  return path.join(userData, "terminal-sessions");
+/**
+ * `DAINTREE_USER_DATA` is set only in the environment of forked utility
+ * processes. A caller in main must pass `app.getPath("userData")`, or this
+ * returns `null` and whatever it was about to do silently does nothing (#18555).
+ */
+export function getSessionDir(userData?: string): string | null {
+  const root = userData || process.env.DAINTREE_USER_DATA;
+  if (!root) return null;
+  return path.join(root, "terminal-sessions");
 }
 
 function normalizeTerminalId(id: string): string | null {
@@ -808,8 +813,8 @@ export async function deleteSessionFile(terminalId: string): Promise<void> {
   }
 }
 
-export function getHibernatedMarkerPath(terminalId: string): string | null {
-  const dir = getSessionDir();
+export function getHibernatedMarkerPath(terminalId: string, userData?: string): string | null {
+  const dir = getSessionDir(userData);
   if (!dir) return null;
   const safeId = normalizeTerminalId(terminalId);
   if (!safeId) return null;
@@ -820,8 +825,8 @@ export function getHibernatedMarkerPath(terminalId: string): string | null {
  * Best-effort; never rejects. The marker only picks the restore banner's
  * wording, so it skips the flushes that would make it survive a power cut.
  */
-export async function writeHibernatedMarker(terminalId: string): Promise<void> {
-  const markerPath = getHibernatedMarkerPath(terminalId);
+export async function writeHibernatedMarker(terminalId: string, userData?: string): Promise<void> {
+  const markerPath = getHibernatedMarkerPath(terminalId, userData);
   if (!markerPath) return;
   const dir = path.dirname(markerPath);
   try {
@@ -867,10 +872,7 @@ interface SessionFileInfo {
   mtimeMs: number;
 }
 
-async function scanSessionFiles(): Promise<SessionFileInfo[]> {
-  const dir = getSessionDir();
-  if (!dir) return [];
-
+async function scanSessionFiles(dir: string): Promise<SessionFileInfo[]> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -908,106 +910,138 @@ async function scanSessionFiles(): Promise<SessionFileInfo[]> {
   return results;
 }
 
+interface EvictionOutcome {
+  status: "deleted" | "gone" | "kept" | "failed";
+  /** What the file still takes up on disk. */
+  remainingBytes: number;
+}
+
+/**
+ * The pty-host can replace a snapshot between the scan and its turn here, and
+ * unlinking on the scan's word would then take the fresh one. So a file that no
+ * longer matches what was scanned is kept.
+ */
+async function evictSessionFile(file: SessionFileInfo): Promise<EvictionOutcome> {
+  try {
+    const current = await stat(file.filePath);
+    if (current.mtimeMs !== file.mtimeMs || current.size !== file.size) {
+      return { status: "kept", remainingBytes: current.size };
+    }
+    await unlink(file.filePath);
+  } catch (e: unknown) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT")
+      return { status: "gone", remainingBytes: 0 };
+    console.warn(`[sessionEviction] Failed to delete ${file.filePath}:`, e);
+    return { status: "failed", remainingBytes: file.size };
+  }
+  await unlink(file.filePath.replace(/\.restore$/, ".hibernated")).catch(() => {});
+  return { status: "deleted", remainingBytes: 0 };
+}
+
+/**
+ * Bounds the session directory by age, then by total size, oldest first.
+ *
+ * Neither pass asks whether a snapshot's terminal is still in a saved layout. A
+ * layout is not a complete list of what can be restored: it leaves out trashed
+ * panels, panels not saved yet, a disconnected client's held writes, and a crash
+ * backup nobody has accepted yet. Files no layout claims simply age out.
+ */
 export async function evictSessionFiles(opts: {
   ttlMs: number;
   maxBytes: number;
-  knownIds?: Set<string>;
-}): Promise<{ deleted: number; bytesFreed: number }> {
-  const files = await scanSessionFiles();
-  const now = Date.now();
+  /** Required from main; see {@link getSessionDir}. */
+  userData?: string;
+}): Promise<{ deleted: number; bytesFreed: number; failed: number }> {
   let deleted = 0;
   let bytesFreed = 0;
+  let failed = 0;
+
+  const dir = getSessionDir(opts.userData);
+  if (!dir) return { deleted, bytesFreed, failed };
+
+  const files = await scanSessionFiles(dir);
+  const now = Date.now();
 
   // Clean up orphaned .hibernated markers and stale `.tmp` files left by
   // crashed atomic writes. Both run before the .restore eviction passes so
   // their sweep is opportunistic even when no .restore files exist.
-  const dir = getSessionDir();
-  if (dir) {
-    try {
-      const allEntries = await readdir(dir);
-      const restoreIds = new Set(files.map((f) => f.id));
-      for (const entry of allEntries) {
-        if (entry.endsWith(".hibernated")) {
-          const id = entry.replace(/\.hibernated$/, "");
-          if (!restoreIds.has(id)) {
-            await unlink(path.join(dir, entry)).catch(() => {});
-          }
+  try {
+    const allEntries = await readdir(dir);
+    const restoreIds = new Set(files.map((f) => f.id));
+    for (const entry of allEntries) {
+      if (entry.endsWith(".hibernated")) {
+        const id = entry.replace(/\.hibernated$/, "");
+        if (!restoreIds.has(id)) {
+          await unlink(path.join(dir, entry)).catch(() => {});
+        }
+        continue;
+      }
+      if (
+        (entry.includes(".restore.") || entry.includes(".hibernated.")) &&
+        entry.endsWith(".tmp")
+      ) {
+        const tmpPath = path.join(dir, entry);
+        let size: number;
+        let mtimeMs: number;
+        try {
+          const s = await stat(tmpPath);
+          size = s.size;
+          mtimeMs = s.mtimeMs;
+        } catch {
           continue;
         }
-        if (
-          (entry.includes(".restore.") || entry.includes(".hibernated.")) &&
-          entry.endsWith(".tmp")
-        ) {
-          const tmpPath = path.join(dir, entry);
-          let size: number;
-          let mtimeMs: number;
-          try {
-            const s = await stat(tmpPath);
-            size = s.size;
-            mtimeMs = s.mtimeMs;
-          } catch {
-            continue;
-          }
-          if (now - mtimeMs < TMP_ORPHAN_TTL_MS) continue;
-          try {
-            await unlink(tmpPath);
-            deleted++;
-            bytesFreed += size;
-          } catch (e: unknown) {
-            if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-              console.warn(`[sessionEviction] Failed to delete ${tmpPath}:`, e);
-            }
+        if (now - mtimeMs < TMP_ORPHAN_TTL_MS) continue;
+        try {
+          await unlink(tmpPath);
+          deleted++;
+          bytesFreed += size;
+        } catch (e: unknown) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+            failed++;
+            console.warn(`[sessionEviction] Failed to delete ${tmpPath}:`, e);
           }
         }
       }
-    } catch {
-      // best-effort cleanup
     }
+  } catch {
+    // best-effort cleanup
   }
-
-  if (files.length === 0) return { deleted, bytesFreed };
 
   const ttlCutoff = opts.ttlMs + EVICTION_TTL_BUFFER_MS;
   const survivors: SessionFileInfo[] = [];
+  let totalSize = 0;
 
-  // Pass 1: TTL + orphan eviction
   for (const file of files) {
-    const isExpired = now - file.mtimeMs > ttlCutoff;
-    const isOrphan = opts.knownIds !== undefined && !opts.knownIds.has(file.id);
-
-    if (isExpired || isOrphan) {
-      try {
-        await unlink(file.filePath);
-        deleted++;
-        bytesFreed += file.size;
-      } catch (e: unknown) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-          console.warn(`[sessionEviction] Failed to delete ${file.filePath}:`, e);
-        }
-      }
-    } else {
+    if (now - file.mtimeMs <= ttlCutoff) {
       survivors.push(file);
+      totalSize += file.size;
+      continue;
+    }
+    const { status, remainingBytes } = await evictSessionFile(file);
+    if (status === "deleted") {
+      deleted++;
+      bytesFreed += file.size;
+    } else if (status === "failed") {
+      // Left out of the total, so a file nothing can delete never costs a
+      // recent snapshot its place under the cap.
+      failed++;
+    } else {
+      totalSize += remainingBytes;
     }
   }
 
-  // Pass 2: size cap enforcement (oldest first)
-  let totalSize = survivors.reduce((sum, f) => sum + f.size, 0);
-  if (totalSize > opts.maxBytes) {
-    survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
-    for (const file of survivors) {
-      if (totalSize <= opts.maxBytes) break;
-      try {
-        await unlink(file.filePath);
-        deleted++;
-        bytesFreed += file.size;
-        totalSize -= file.size;
-      } catch (e: unknown) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
-          console.warn(`[sessionEviction] Failed to delete ${file.filePath}:`, e);
-        }
-      }
+  survivors.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  for (const file of survivors) {
+    if (totalSize <= opts.maxBytes) break;
+    const { status, remainingBytes } = await evictSessionFile(file);
+    if (status === "deleted") {
+      deleted++;
+      bytesFreed += file.size;
+    } else if (status === "failed") {
+      failed++;
     }
+    totalSize += remainingBytes - file.size;
   }
 
-  return { deleted, bytesFreed };
+  return { deleted, bytesFreed, failed };
 }

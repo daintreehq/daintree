@@ -64,6 +64,7 @@ import {
   pruneHeapSnapshotsAsync,
   MAX_HEAP_SNAPSHOTS,
   logError,
+  logInfo,
   logWarn,
 } from "../utils/logger.js";
 import { effectiveCachedProjectViews } from "../utils/cachedProjectViews.js";
@@ -152,14 +153,12 @@ import {
  * saved since. Those are exactly the dormant rows the switcher's dot is for, so
  * lazy fill would leave the feature dark on the projects it exists to mark.
  *
- * It rides the session-eviction sweep rather than adding a pass of its own
- * because that sweep already loads every project's state for its own reasons —
- * so the backfill costs no file reads at all, and inherits the sweep's deferral
- * until after first interactive.
+ * It reads every project's state once per launch, as a deferred task, so the
+ * reads wait until after first interactive.
  *
  * `states` is index-aligned with `projects`, and each project's count was read
  * before its state was, which is what makes the compare-and-swap in
- * `reconcileResumableAgentCount` meaningful: a save that landed mid-sweep is
+ * `reconcileResumableAgentCount` meaningful: a save that landed mid-backfill is
  * newer than anything here, and leaves the row alone.
  */
 function reconcileResumableAgentCounts(projects: Project[], states: (ProjectState | null)[]): void {
@@ -192,7 +191,7 @@ function reconcileResumableAgentCounts(projects: Project[], states: (ProjectStat
       if (updated) broadcastToRenderer(CHANNELS.PROJECT_UPDATED, updated);
     } catch (error) {
       console.warn(
-        `[MAIN] Session eviction: failed to reconcile resume count for ${project.id}:`,
+        `[MAIN] Resume count backfill: failed to reconcile resume count for ${project.id}:`,
         error
       );
     }
@@ -202,7 +201,7 @@ function reconcileResumableAgentCounts(projects: Project[], states: (ProjectStat
 /**
  * The scratch half of the same backfill (#11821). Scratches persist their panel
  * grid under the shared `projects/<id>/` layout, so their states load through
- * the same call and the sweep costs no extra reads for them either.
+ * the same call.
  *
  * Kept beside the project pass rather than folded into it: the two write
  * different tables, return different entities and broadcast on different
@@ -235,7 +234,7 @@ function reconcileScratchResumableAgentCounts(
       if (updated) broadcastToRenderer(CHANNELS.SCRATCH_UPDATED, updated);
     } catch (error) {
       console.warn(
-        `[MAIN] Session eviction: failed to reconcile resume count for scratch ${scratch.id}:`,
+        `[MAIN] Resume count backfill: failed to reconcile resume count for scratch ${scratch.id}:`,
         error
       );
     }
@@ -243,14 +242,13 @@ function reconcileScratchResumableAgentCounts(
 }
 
 /**
- * How many workspace states the sweep reads at once.
+ * How many workspace states the backfill reads at once.
  *
  * Bounded rather than a bare `Promise.all` over every workspace, because the
- * failure mode is not a slow sweep — it is lost restores. An `EMFILE` that
+ * failure mode is not a slow pass — it is lost restores. An `EMFILE` that
  * outlasts `ProjectStateManager`'s brief read retry marks the workspace
- * unreadable for the session: its panels hydrate empty, its resumable count
- * goes unknown, and the orphan pass below stands down for every workspace. A
- * sweep that exists to reclaim disk must not be what causes that, and adding
+ * unreadable for the session: its panels hydrate empty and its resumable count
+ * goes unknown. A backfill for a count must not be what causes that, and adding
  * scratches to it (#11821) roughly doubled the fan-out that gets there.
  */
 const STATE_READ_CONCURRENCY = 8;
@@ -311,7 +309,7 @@ async function evictOrphanedDevPreviewPartitions(
   }
 }
 
-async function evictStaleSessionFiles(): Promise<void> {
+async function backfillResumableAgentCounts(): Promise<void> {
   // Recovery can bring back panels no saved state lists, and can be answered
   // while this runs, so it is asked before any panel is read. A smoke run holds
   // no single-instance lock, so another Daintree may have the sessions open.
@@ -322,9 +320,9 @@ async function evictStaleSessionFiles(): Promise<void> {
   try {
     const allProjects = projectStore.getAllProjects();
     const allScratches = scratchStore.getAllScratches();
-    const knownIds = new Set<string>();
+    const savedIds = new Set<string>();
 
-    // One queue over both kinds, so the ceiling bounds the sweep as a whole
+    // One queue over both kinds, so the ceiling bounds the backfill as a whole
     // rather than each half separately. Split back apart by the boundary the
     // ids were concatenated at — both halves stay index-aligned with their
     // own list, which is what the compare-and-swap below depends on.
@@ -332,71 +330,45 @@ async function evictStaleSessionFiles(): Promise<void> {
     const allStates = await mapWithConcurrency(workspaceIds, STATE_READ_CONCURRENCY, (id) =>
       projectStore.getProjectState(id)
     );
-    const states = allStates.slice(0, allProjects.length);
-    const scratchStates = allStates.slice(allProjects.length);
-    // Scratch terminals belong to the same `.restore` pool as project ones, so
-    // they have to be declared known here or the orphan pass below would read a
-    // live scratch's scrollback as unattributed and delete it.
-    for (const state of [...states, ...scratchStates]) {
-      if (state?.terminals) {
-        for (const t of state.terminals) {
-          knownIds.add(t.id);
-        }
+
+    for (const state of allStates) {
+      for (const t of state?.terminals ?? []) {
+        savedIds.add(t.id);
       }
     }
 
-    reconcileResumableAgentCounts(allProjects, states);
-    reconcileScratchResumableAgentCounts(allScratches, scratchStates);
+    reconcileResumableAgentCounts(allProjects, allStates.slice(0, allProjects.length));
+    reconcileScratchResumableAgentCounts(allScratches, allStates.slice(allProjects.length));
 
     const appTerminals = store.get("appState")?.terminals;
     if (Array.isArray(appTerminals)) {
       for (const t of appTerminals) {
-        knownIds.add(t.id);
+        savedIds.add(t.id);
       }
     }
 
-    // If any workspace's state was unreadable this session, `knownIds` is
-    // incomplete — it's missing every terminal id belonging to that workspace.
-    // A .restore file carries only a bare terminal id (no workspace reference),
-    // so the missing ids can't be attributed back to the affected workspace;
-    // the orphan pass can't tell "this workspace's scrollback" from a genuine
-    // orphan. Fail closed: skip the orphan-eviction pass entirely this cycle
-    // (pass knownIds: undefined) rather than delete recoverable scrollback.
-    // TTL and max-size passes don't depend on cross-workspace attribution, so
-    // they keep running as backstops.
-    //
-    // Scratches count here for exactly the reason projects do: their .restore
-    // files are in the same pool and are just as unattributable (#11821).
-    const orphanSweepUnsafe = [...allProjects, ...allScratches].some((w) =>
-      projectStore.wasStateUnreadableThisSession(w.id)
-    );
-    if (orphanSweepUnsafe) {
-      console.warn(
-        "[MAIN] Session eviction: skipping orphan pass — at least one workspace's state was unreadable or quarantined this session; retaining all .restore files to avoid deleting recoverable scrollback (TTL and size-cap passes still active)"
-      );
-    }
-
-    try {
-      const result = await evictSessionFiles({
-        ttlMs: SESSION_EVICTION_TTL_MS,
-        maxBytes: SESSION_EVICTION_MAX_BYTES,
-        knownIds: orphanSweepUnsafe ? undefined : knownIds,
-      });
-
-      if (result.deleted > 0) {
-        console.log(
-          `[MAIN] Session eviction: deleted ${result.deleted} file(s), freed ${(result.bytesFreed / 1024 / 1024).toFixed(1)} MB`
-        );
-      }
-    } catch (err) {
-      console.warn("[MAIN] Session eviction failed:", err);
-    }
-
-    if (devPreviewSweepSafe) await evictOrphanedDevPreviewPartitions(workspaceIds, knownIds);
-  } catch (err) {
-    console.warn("[MAIN] Session eviction sweep failed:", err);
+    if (devPreviewSweepSafe) await evictOrphanedDevPreviewPartitions(workspaceIds, savedIds);
+  } catch (error) {
+    logWarn("resume-count-backfill-failed", { error });
   } finally {
     projectStore.releaseSavedPanelIdsSeen();
+  }
+}
+
+async function evictStaleSessionFiles(): Promise<void> {
+  // Through the logger: production builds strip console.log and console.warn, so
+  // a sweep reported there leaves no trace in the logs people send.
+  try {
+    const result = await evictSessionFiles({
+      ttlMs: SESSION_EVICTION_TTL_MS,
+      maxBytes: SESSION_EVICTION_MAX_BYTES,
+      userData: app.getPath("userData"),
+    });
+    if (result.deleted > 0 || result.failed > 0) {
+      logInfo("session-eviction", result);
+    }
+  } catch (error) {
+    logWarn("session-eviction-failed", { error });
   }
 }
 
@@ -1656,6 +1628,11 @@ export async function initGlobalServices(
   }
 
   registerDeferredTask({
+    name: "resume-count-backfill",
+    run: () => backfillResumableAgentCounts(),
+  });
+
+  registerDeferredTask({
     name: "session-eviction",
     run: () => evictStaleSessionFiles(),
   });
@@ -1754,10 +1731,14 @@ export async function initGlobalServices(
 }
 
 /**
- * Exported only for unit tests so they can verify session eviction logic
+ * Exported only for unit tests so they can verify these startup tasks
  * without driving the full deferred queue. Not part of the public surface.
  */
 // `STATE_READ_CONCURRENCY` rides the test seam rather than becoming a module
-// export: nothing in production reads it, and the sweep's ceiling test has to
+// export: nothing in production reads it, and the backfill's ceiling test has to
 // compare against the real value instead of restating a literal.
-export const __test__ = { evictStaleSessionFiles, STATE_READ_CONCURRENCY };
+export const __test__ = {
+  backfillResumableAgentCounts,
+  evictStaleSessionFiles,
+  STATE_READ_CONCURRENCY,
+};

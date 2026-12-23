@@ -1,3 +1,4 @@
+import { app } from "electron";
 import { CHANNELS } from "../ipc/channels.js";
 import { broadcastToRenderer } from "../ipc/utils.js";
 import { projectStore } from "./ProjectStore.js";
@@ -286,7 +287,8 @@ async function runSleep(
 
     // A failed marker costs that terminal its restore banner wording, nothing
     // else, so the writer swallows its own failures.
-    await Promise.all(sessions.map((session) => writeHibernatedMarker(session.id)));
+    const userData = app.getPath("userData");
+    await Promise.all(sessions.map((session) => writeHibernatedMarker(session.id, userData)));
 
     // A draft can start in the seconds the kill took, and the view it lives in
     // is about to be destroyed. The terminals are already gone, so a hold here

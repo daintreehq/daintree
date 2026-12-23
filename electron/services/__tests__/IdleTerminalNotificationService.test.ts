@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi, type Mock } from "vitest";
 
+vi.mock("electron", () => ({ app: { getPath: (name: string) => `/mock/${name}` } }));
+
 const storeBacking: Record<string, unknown> = {};
 const storeMock = vi.hoisted(() => ({
   get: vi.fn((key: string) => (key in storeBacking ? storeBacking[key] : undefined)),
