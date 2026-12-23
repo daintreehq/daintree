@@ -1160,6 +1160,22 @@ describe("CodexLiveSessionAttribution", () => {
       expect(h.persist.mock.calls.map(([call]) => call.sessionId)).toEqual(["session-x"]);
     });
 
+    it("holds a run to the thread it was seen writing when the check on it goes unanswered", async () => {
+      const h = track(
+        harness({
+          panes: [saved("pane-1", "Fix the tests")],
+          rollouts: { "pane-1": "session-x" },
+          threads: [thread("session-x", "Fix the tests"), thread("session-y", "Fix the tests")],
+        })
+      );
+      const answer = h.ptyClient.getTerminalInfo.getMockImplementation()!;
+      h.ptyClient.getTerminalInfo.mockImplementationOnce(answer);
+      h.ptyClient.getTerminalInfo.mockRejectedValueOnce(new Error("timed out"));
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+      expect(h.persist.mock.calls.map(([call]) => call.sessionId)).not.toContain("session-y");
+    });
+
     it("leaves a run that quit while it was read out of the prompt match", async () => {
       const h = track(harness());
       h.observeRollout.mockImplementationOnce(async () => {

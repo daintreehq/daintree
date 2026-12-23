@@ -3579,6 +3579,7 @@ describe("accounts on restart and switch (#16040)", () => {
     ["account", true],
     ["preset", true],
     ["account", false],
+    ["preset", false],
   ] as const)(
     "retries a failed %s switch under its own id once the old run is known gone (%s) (#18552)",
     async (kind, tornDown) => {
