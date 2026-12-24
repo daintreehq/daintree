@@ -1545,6 +1545,44 @@ describe("VoiceInputSettingsTab cleanup on an inference endpoint (#18569)", () =
     expect(await screen.findByText(/has been removed/)).toBeTruthy();
   });
 
+  it("drops a test's result for good once another API is picked", async () => {
+    withEndpoints([GATEWAY], onGateway, {
+      testCleanupEndpoint: vi.fn().mockResolvedValue({ status: "passed", ms: 900 }),
+    });
+    render(<VoiceInputSettingsTab />);
+    const trigger = await screen.findByRole("combobox", { name: "Cleanup API" });
+    fireEvent.click(testButton());
+    await screen.findAllByText(/Cleaned up the sample/);
+
+    const pick = async (name: RegExp) => {
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: "Enter" });
+      fireEvent.keyDown(await screen.findByRole("option", { name }), { key: "Enter" });
+      await waitFor(() => expect(trigger.textContent).toMatch(name));
+    };
+    await pick(/Messages/);
+    await pick(/Responses/);
+    expect(screen.queryAllByText(/Cleaned up the sample/)).toEqual([]);
+  });
+
+  it("won't pick an API that needs HTTPS by typing its name at the closed picker", async () => {
+    const { setSettings } = withEndpoints([
+      {
+        ...GATEWAY,
+        apis: [
+          { api: "openai-responses", insecure: false },
+          { api: "anthropic-messages", insecure: true },
+        ],
+      },
+    ]);
+    render(<VoiceInputSettingsTab />);
+    const trigger = await screen.findByRole("combobox", { name: "Cleanup API" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "a" });
+    expect(trigger.textContent).toMatch(/Responses/);
+    expect(setSettings).not.toHaveBeenCalled();
+  });
+
   it("keeps what is being typed when the endpoint's default model arrives", async () => {
     let answer: (endpoints: unknown[]) => void = () => {};
     withEndpoints([], onGateway, {

@@ -1724,7 +1724,12 @@ export class VoiceCorrectionService {
    * user's in it, an echo gives away nothing but the key, which is taken out.
    */
   async testEndpoint(
-    { model, apiKey, endpoint }: Pick<VoiceCorrectionSettings, "model" | "apiKey" | "endpoint">,
+    {
+      model,
+      apiKey,
+      endpoint,
+      stillCurrent,
+    }: Pick<VoiceCorrectionSettings, "model" | "apiKey" | "endpoint" | "stillCurrent">,
     signal?: AbortSignal
   ): Promise<VoiceCleanupTestResult> {
     if (!endpoint) throw new Error("No inference endpoint to test");
@@ -1733,7 +1738,7 @@ export class VoiceCorrectionService {
     try {
       await this.callApi(
         { rawText: TEST_PASSAGE },
-        { model, apiKey, endpoint, customDictionary: [] },
+        { model, apiKey, endpoint, stillCurrent, customDictionary: [] },
         {
           onServerMessage: (message) => {
             serverMessage = presentServerMessage(message, apiKey);

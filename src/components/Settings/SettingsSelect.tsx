@@ -101,6 +101,11 @@ export function SettingsSelect({
 
   const scopeBadge = scope ? <Badge size="xs">{SCOPE_LABEL[scope]}</Badge> : null;
 
+  // Typing at the closed trigger picks by name, past the item's own guard.
+  const choose = (next: string) => {
+    if (!options.some((option) => option.value === next && option.unavailable)) onValueChange(next);
+  };
+
   const items = options.map((option) => (
     <SelectItem
       key={option.value}
@@ -148,7 +153,7 @@ export function SettingsSelect({
         control={({ labelId, descriptionId: rowDescriptionId, disabled: rowDisabled }) => (
           <Select
             value={value}
-            onValueChange={onValueChange}
+            onValueChange={choose}
             onOpenChange={onOpenChange}
             disabled={rowDisabled}
             name={name}
@@ -198,7 +203,7 @@ export function SettingsSelect({
       </div>
       <Select
         value={value}
-        onValueChange={onValueChange}
+        onValueChange={choose}
         onOpenChange={onOpenChange}
         disabled={disabled}
         name={name}

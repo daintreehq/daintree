@@ -235,10 +235,9 @@ export function CleanupEndpointRows({
     setTesting(false);
   };
 
-  const result =
-    draft === null && outcome?.subject === testSubject(endpoint, api, model)
-      ? outcome.result
-      : null;
+  // Dropped, not hidden, so switching back never shows an old result as new.
+  if (outcome && outcome.subject !== testSubject(endpoint, api, model)) setOutcome(null);
+  const result = draft === null ? outcome?.result : undefined;
   const passed =
     result?.status === "passed"
       ? `Cleaned up the sample in ${(result.ms / 1000).toFixed(1)} s`

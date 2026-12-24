@@ -358,6 +358,12 @@ describe("testEndpoint", () => {
     expect(init.body).not.toContain("Private");
   });
 
+  it("resends nothing to an endpoint edited or removed since it was read", async () => {
+    const fetchMock = stubFetch(json({}, 503), json({}, 503));
+    await new VoiceCorrectionService().testEndpoint({ ...RESPONSES, stillCurrent: () => false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["OpenAI's shape", { error: { message: "Unknown field: text.format" } }],
     ["a bare string", { error: "Unknown field: text.format" }],
