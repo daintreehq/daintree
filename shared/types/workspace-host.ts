@@ -1138,6 +1138,14 @@ export type WorkspaceHostEvent =
       seq: number;
       generation?: number;
     }
+  // Where a creation has got to, before its worktree exists. Renderer-only.
+  // `path` is the requested path exactly as the caller spelled it, which is
+  // what the view keyed its "Creating…" row by.
+  | {
+      type: "worktree-create-progress";
+      path: string;
+      progress: import("./git.js").WorktreeCreateProgress;
+    }
   // Host-originated active-worktree change. Emitted from the host's authoritative
   // `setActiveWorktree` writer so the per-view renderer's WorktreeStoreContext
   // learns the new active id in the same tick as any accompanying

@@ -79,6 +79,7 @@ const DIRECT_RENDERER_EVENTS = new Set([
   "worktree-update",
   "worktree-tick",
   "worktree-removed",
+  "worktree-create-progress",
   // Host-originated active-worktree changes — fan out direct so the
   // per-view `WorktreeStoreContext` listener (`worktree-activated`) fires in
   // the same tick as any accompanying `worktree-removed` (the host-originated

@@ -5,6 +5,7 @@ import type { WorkspaceService } from "../WorkspaceService.js";
 import type { WorktreeSetupStepDescriptor } from "../../../shared/types/workspace-host.js";
 
 const mockSimpleGit = {
+  outputHandler: vi.fn(),
   raw: vi.fn().mockResolvedValue(undefined),
   checkIsRepo: vi.fn().mockResolvedValue(true),
   branch: vi.fn().mockResolvedValue({ current: "main" }),

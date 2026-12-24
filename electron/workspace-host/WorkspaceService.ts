@@ -30,6 +30,7 @@ import { readRemotesWithStatus } from "../utils/baseCompareRef.js";
 import { createRemoteInventoryReader } from "./remoteInventory.js";
 import { copyWorktreeIncludeFiles } from "./worktreeInclude.js";
 import { cloneIgnoredDirectories } from "./worktreeClone.js";
+import { createCheckoutProgressReader } from "./worktreeCreateProgress.js";
 import { FileDiffCache, type GitDiffFreshness, type GitDiffProbe } from "./fileDiffCache.js";
 import {
   classifyGitError,
@@ -78,7 +79,11 @@ import type {
 } from "../../shared/types/plugin.js";
 import type { GitOperationReason } from "../../shared/types/ipc/errors.js";
 import type { CIStatus, NormalizedPRState, PRMergeIntent } from "../../shared/types/forge.js";
-import type { GitDiffSide, WorktreeChanges } from "../../shared/types/git.js";
+import type {
+  GitDiffSide,
+  WorktreeChanges,
+  WorktreeCreateProgress,
+} from "../../shared/types/git.js";
 import type {
   SubmoduleAtRiskCommit,
   SubmoduleDeleteRisk,
@@ -3256,7 +3261,9 @@ export class WorkspaceService {
     options: CreateWorktreeOptions
   ): Promise<CreatedWorktree> {
     const queueKey = this.normalizeCreateWorktreeKeyPath(pathResolve(rootPath));
-    const prev = this.createWorktreeQueues.get(queueKey) ?? Promise.resolve();
+    const ahead = this.createWorktreeQueues.get(queueKey);
+    if (ahead) this.reportCreateProgress(options.path, { stage: "queued" });
+    const prev = ahead ?? Promise.resolve();
     const run = prev.then(() => this.performCreateWorktree(rootPath, options));
     // A failed create must not poison the chain for the next caller.
     const tail = run.catch(() => {});
@@ -3267,6 +3274,10 @@ export class WorkspaceService {
       }
     });
     return run;
+  }
+
+  private reportCreateProgress(path: string, progress: WorktreeCreateProgress): void {
+    this.sendEvent({ type: "worktree-create-progress", path, progress });
   }
 
   /**
@@ -3488,6 +3499,7 @@ export class WorkspaceService {
             "fetchBase starts a new branch from the fetched base, so it can't be combined with useExistingBranch."
           );
         }
+        this.reportCreateProgress(path, { stage: "fetching" });
         startCommit = await this.fetchCreateBase(git, rootPath, baseBranch, fromRemote);
       }
       const startPoint = startCommit ?? baseBranch;
@@ -3576,6 +3588,13 @@ export class WorkspaceService {
         ]);
       };
 
+      git.outputHandler((_command, _stdout, stderr) => {
+        stderr.on(
+          "data",
+          createCheckoutProgressReader((progress) => this.reportCreateProgress(path, progress))
+        );
+      });
+      this.reportCreateProgress(path, { stage: "checkout" });
       markHostPerformance("wtcreate.git-add:start", { branch: newBranch });
       if (useExistingBranch) {
         await addReusingBranch();

@@ -640,6 +640,21 @@ export interface BranchInfo {
   committerDate?: string;
 }
 
+/**
+ * What a worktree's creation is doing right now, as the host observed it.
+ * `percent` is git's own count of files written, absent until git reports one
+ * and for the stages nothing measures.
+ */
+export interface WorktreeCreateProgress {
+  /**
+   * `queued`: behind another creation in the same repository. `fetching`: the
+   * base branch. `checkout`: writing files. `filtering`: git is waiting on a
+   * smudge filter such as git-lfs.
+   */
+  stage: "queued" | "fetching" | "checkout" | "filtering";
+  percent?: number;
+}
+
 /** Options for creating a new worktree */
 export interface CreateWorktreeOptions {
   baseBranch: string;

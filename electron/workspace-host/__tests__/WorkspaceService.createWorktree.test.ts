@@ -2,8 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "events";
 import path from "path";
 import type { WorkspaceService } from "../WorkspaceService.js";
+import type { WorkspaceHostEvent } from "../../../shared/types/workspace-host.js";
 
 const mockSimpleGit = {
+  outputHandler: vi.fn(),
   raw: vi.fn().mockResolvedValue(undefined),
   checkIsRepo: vi.fn().mockResolvedValue(true),
   branch: vi.fn().mockResolvedValue({ current: "main" }),
@@ -206,6 +208,7 @@ describe("WorkspaceService.createWorktree", () => {
     // the second test onwards, which the createWorktree pre-flight handles
     // via try/catch — but the fallback masks real test failures.
     mockSimpleGit.raw.mockResolvedValue(undefined);
+    mockSimpleGit.outputHandler.mockReset();
     mockSimpleGit.checkIsRepo.mockResolvedValue(true);
     mockSimpleGit.branch.mockResolvedValue({ current: "main" });
     mockSimpleGit.branchLocal.mockResolvedValue({
@@ -290,6 +293,85 @@ describe("WorkspaceService.createWorktree", () => {
     // path is gone — the Worktree object is built directly from inputs.
     await flushAsyncTail();
     expect(listSpy).not.toHaveBeenCalled();
+  });
+
+  describe("reporting progress", () => {
+    function progressEvents(): WorkspaceHostEvent[] {
+      const events: WorkspaceHostEvent[] = mockSendEvent.mock.calls.flat();
+      return events.filter((event) => event.type === "worktree-create-progress");
+    }
+
+    it("names the checkout, then relays git's percentage under the requested path", async () => {
+      let attach!: (command: string, stdout: EventEmitter, stderr: EventEmitter) => void;
+      mockSimpleGit.outputHandler.mockImplementation((handler: typeof attach) => {
+        attach = handler;
+      });
+      mockSimpleGit.raw.mockImplementation(async (args: string[]) => {
+        if (args[0] !== "worktree") return undefined;
+        const stderr = new EventEmitter();
+        attach("git", new EventEmitter(), stderr);
+        stderr.emit("data", Buffer.from("Updating files:  42% (42/100)\r"));
+        return undefined;
+      });
+
+      // Spelled as a caller might, since the view matches on what it sent.
+      const requested = "/test/nested/../worktree";
+      await service.createWorktree("req-progress", "/test/root", {
+        baseBranch: "main",
+        newBranch: "feature/progress",
+        path: requested,
+      });
+
+      expect(progressEvents()).toEqual([
+        {
+          type: "worktree-create-progress",
+          path: requested,
+          progress: { stage: "checkout" },
+        },
+        {
+          type: "worktree-create-progress",
+          path: requested,
+          progress: { stage: "checkout", percent: 42 },
+        },
+      ]);
+    });
+
+    it("says a creation is queued while another one in the repository runs", async () => {
+      let finishFirst!: () => void;
+      mockSimpleGit.raw.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFirst = resolve))
+      );
+      const create = (name: string) =>
+        service.createWorktree(`req-${name}`, "/test/root", {
+          baseBranch: "main",
+          newBranch: name,
+          path: `/test/${name}`,
+        });
+
+      const first = create("first");
+      const second = create("second");
+      await vi.waitFor(() => expect(finishFirst).toBeDefined());
+      expect(progressEvents()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: "/test/second",
+            progress: { stage: "queued" },
+          }),
+          expect.objectContaining({
+            path: "/test/first",
+            progress: { stage: "checkout" },
+          }),
+        ])
+      );
+      expect(progressEvents()).toHaveLength(2);
+
+      finishFirst();
+      await Promise.all([first, second]);
+      expect(progressEvents().at(-1)).toMatchObject({
+        path: "/test/second",
+        progress: { stage: "checkout" },
+      });
+    });
   });
 
   it("stamps the new worktree's own git directory as Daintree's, and a failed stamp fails nothing (#17321)", async () => {

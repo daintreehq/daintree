@@ -725,6 +725,40 @@ describe("worktreeStore", () => {
       expect(entry?.error).toBeUndefined();
     });
 
+    it("records the host's progress on the row still being created", () => {
+      const store = useWorktreeSelectionStore.getState();
+      store.addPendingCreation("/abs/path", { branch: "feature/foo" });
+      store.addPendingCreation("/abs/other", { branch: "feature/bar" });
+      store.updatePendingCreationProgress("/abs/path", {
+        stage: "checkout",
+        percent: 42,
+      });
+      const { pendingCreations } = useWorktreeSelectionStore.getState();
+      expect(pendingCreations.get("/abs/path")?.progress).toEqual({
+        stage: "checkout",
+        percent: 42,
+      });
+      expect(pendingCreations.get("/abs/other")?.progress).toBeUndefined();
+    });
+
+    it("ignores progress for an unknown path or a creation that already failed", () => {
+      const store = useWorktreeSelectionStore.getState();
+      store.addPendingCreation("/abs/path", { branch: "feature/foo" });
+      store.updatePendingCreationProgress("/abs/path", {
+        stage: "checkout",
+        percent: 42,
+      });
+      store.failPendingCreation("/abs/path", "boom");
+      const before = useWorktreeSelectionStore.getState().pendingCreations;
+      expect(before.get("/abs/path")?.progress).toBeUndefined();
+      store.updatePendingCreationProgress("/abs/path", {
+        stage: "checkout",
+        percent: 43,
+      });
+      store.updatePendingCreationProgress("/abs/unknown", { stage: "queued" });
+      expect(useWorktreeSelectionStore.getState().pendingCreations).toBe(before);
+    });
+
     it("keeps the retry draft through a failure so Retry can restore it", () => {
       useWorktreeSelectionStore.getState().addPendingCreation("/abs/path", {
         branch: "feature/foo",

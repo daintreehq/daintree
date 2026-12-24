@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { ChevronRight, XCircle } from "lucide-react";
+import type { WorktreeCreateProgress } from "@shared/types/git";
 import type { PendingCreation } from "@/store/worktreeStore";
 import { BranchLabel } from "@/components/Worktree/BranchLabel";
 import { mapCreationError } from "@/components/Worktree/worktreeCreationErrors";
@@ -20,19 +21,45 @@ const CREATING_COPY = "Creating…";
 const STILL_CREATING_COPY = "Still creating…";
 
 /**
- * True once the creation has been running past the skeleton hint's first
- * threshold. Measured from `startedAt`, not from mount, so a list re-render
- * that remounts the row does not restart the clock.
+ * How long a creation runs before the row says what it is doing. Anything
+ * quicker keeps the plain "Creating…", with no progress flashing past.
  */
-function useIsSlow(startedAt: number, active: boolean): boolean {
-  const slowAt = startedAt + SKELETON_HINT_FIRST_THRESHOLD_MS;
-  const [slow, setSlow] = useState(() => Date.now() >= slowAt);
+export const CREATE_PROGRESS_GATE_MS = 3_000;
+
+const STAGE_COPY: Record<WorktreeCreateProgress["stage"], string> = {
+  queued: "Queued",
+  fetching: "Fetching base",
+  checkout: "Writing files",
+  filtering: "Processing files",
+};
+
+const STAGE_ANNOUNCEMENT: Record<WorktreeCreateProgress["stage"], string> = {
+  queued: "waiting for another worktree to finish",
+  fetching: "fetching the base branch",
+  checkout: "writing files",
+  filtering: "processing files",
+};
+
+/** The live region speaks each time this changes, so it moves in quarters. */
+function announceProgress({ stage, percent }: WorktreeCreateProgress): string {
+  const quarter = percent === undefined ? 0 : Math.floor(percent / 25) * 25;
+  return quarter > 0 ? `${STAGE_ANNOUNCEMENT[stage]}, ${quarter}%` : STAGE_ANNOUNCEMENT[stage];
+}
+
+/**
+ * True once the creation has been running for `thresholdMs`. Measured from
+ * `startedAt`, not from mount, so a list re-render that remounts the row does
+ * not restart the clock.
+ */
+function useHasRunFor(thresholdMs: number, startedAt: number, active: boolean): boolean {
+  const dueAt = startedAt + thresholdMs;
+  const [due, setDue] = useState(() => Date.now() >= dueAt);
   useEffect(() => {
-    if (!active || slow) return;
-    const id = setTimeout(() => setSlow(true), Math.max(0, slowAt - Date.now()));
+    if (!active || due) return;
+    const id = setTimeout(() => setDue(true), Math.max(0, dueAt - Date.now()));
     return () => clearTimeout(id);
-  }, [active, slow, slowAt]);
-  return slow;
+  }, [active, due, dueAt]);
+  return due;
 }
 
 export function WorktreeCardPlaceholder({
@@ -41,7 +68,8 @@ export function WorktreeCardPlaceholder({
   onDismiss,
 }: WorktreeCardPlaceholderProps) {
   const isError = pendingCreation.status === "error";
-  const slow = useIsSlow(pendingCreation.startedAt, !isError);
+  const slow = useHasRunFor(SKELETON_HINT_FIRST_THRESHOLD_MS, pendingCreation.startedAt, !isError);
+  const showProgress = useHasRunFor(CREATE_PROGRESS_GATE_MS, pendingCreation.startedAt, !isError);
   const liveReady = useLiveRegionReady();
   // Setup hooks routinely take tens of seconds; a static "Creating…" that long
   // reads as stuck. A spinner past the Doherty gate, stilled by reduced motion
@@ -161,7 +189,16 @@ export function WorktreeCardPlaceholder({
   // row's controls will appear. The visible row is not the live region: the
   // sr-only status beside it is registered empty and filled a commit later, so
   // "Creating worktree …" is actually announced.
-  const status = slow ? STILL_CREATING_COPY : CREATING_COPY;
+  // The percentage lives in a progressbar of its own, which assistive tech reads
+  // when asked; the live region only speaks at a new stage or quarter.
+  const progress = showProgress ? pendingCreation.progress : undefined;
+  let status = slow ? STILL_CREATING_COPY : CREATING_COPY;
+  let announcement = `${slow ? "Still creating" : "Creating"} worktree ${pendingCreation.branch}`;
+  if (progress) {
+    const stage = STAGE_COPY[progress.stage];
+    status = progress.percent === undefined ? `${stage}…` : `${stage} ${progress.percent}%`;
+    announcement = `Creating worktree ${pendingCreation.branch}: ${announceProgress(progress)}`;
+  }
   return (
     <div
       data-pending-creation-path={pendingCreation.path}
@@ -169,10 +206,18 @@ export function WorktreeCardPlaceholder({
       className="sidebar-worktree-card relative flex"
     >
       <span role="status" aria-live="polite" className="sr-only">
-        {liveReady
-          ? `${slow ? "Still creating" : "Creating"} worktree ${pendingCreation.branch}`
-          : ""}
+        {liveReady ? announcement : ""}
       </span>
+      {progress?.percent !== undefined && (
+        <span
+          role="progressbar"
+          aria-label={`${STAGE_COPY[progress.stage]} for ${pendingCreation.branch}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress.percent}
+          className="sr-only"
+        />
+      )}
       <div className="w-4 shrink-0" aria-hidden="true" />
       <div className="min-w-0 flex-1 pe-4" aria-hidden="true">
         <div className="py-1">
@@ -180,7 +225,7 @@ export function WorktreeCardPlaceholder({
             <div className="flex min-w-0 flex-1 items-center">
               <BranchLabel label={pendingCreation.branch} isActive={false} />
             </div>
-            <span className="flex shrink-0 items-center gap-1.5 text-xs text-text-secondary">
+            <span className="flex shrink-0 items-center gap-1.5 text-xs text-text-secondary tabular-nums">
               {showSpinner && <Spinner size="xs" className="shrink-0" />}
               {status}
             </span>

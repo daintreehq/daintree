@@ -903,6 +903,34 @@ describe("WorktreeStoreProvider — same-path re-creation (#11994)", () => {
     expect(store.getState().worktrees.has("wt-1")).toBe(true);
   });
 
+  it("hands the host's creation progress to the matching placeholder", async () => {
+    await renderProvider();
+    act(() => {
+      useWorktreeSelectionStore.getState().addPendingCreation("wt-1", { branch: "branch-wt-1" });
+      emit("worktree-create-progress", {
+        type: "worktree-create-progress",
+        path: "wt-1",
+        progress: { stage: "checkout", percent: 42 },
+      });
+    });
+    expect(useWorktreeSelectionStore.getState().pendingCreations.get("wt-1")?.progress).toEqual({
+      stage: "checkout",
+      percent: 42,
+    });
+
+    // A newer host's stage has no name here, so the last known one stays.
+    act(() => {
+      emit("worktree-create-progress", {
+        type: "worktree-create-progress",
+        path: "wt-1",
+        progress: { stage: "teleporting" },
+      });
+    });
+    expect(useWorktreeSelectionStore.getState().pendingCreations.get("wt-1")?.progress?.stage).toBe(
+      "checkout"
+    );
+  });
+
   it("leaves the placeholder standing when the update is rejected as stale", async () => {
     const { store } = await renderProvider();
     act(() => {

@@ -1575,7 +1575,9 @@ export class WorkspaceHostProcess extends EventEmitter {
       // not relayed as `host-event`. Swallow it here so it does not trip the
       // `default` "Unknown event" warn — that warn historically flagged a real
       // dropped event and would cause false-alarm triage (#10778).
+      // `worktree-create-progress` is renderer-only for the same reason.
       case "fetch-auth-failure-confirmed":
+      case "worktree-create-progress":
         break;
 
       default:

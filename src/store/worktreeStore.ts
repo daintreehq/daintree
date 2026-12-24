@@ -10,6 +10,7 @@ import {
 import { TerminalRefreshTier, isGridPanelLocation, isPtyPanel } from "@shared/types/panel";
 import { panelKindHasPty } from "@shared/config/panelKindRegistry";
 import type { Issue, PR } from "@shared/types/forge";
+import type { WorktreeCreateProgress } from "@shared/types/git";
 import type { FleetScopeToken } from "@shared/types/worktree";
 import { useFocusStore } from "@/store/focusStore";
 import { usePanelStore } from "@/store/panelStore";
@@ -108,6 +109,8 @@ export interface PendingCreation extends PendingCreationDraft {
   error?: string;
   /** The create may still finish: the link to its host dropped before it answered. */
   outcomeUnknown?: boolean;
+  /** The last thing the host reported, absent until it reports anything. */
+  progress?: WorktreeCreateProgress;
 }
 
 /**
@@ -439,6 +442,7 @@ interface WorktreeSelectionState {
   applyPendingWorktreeSelection: (worktreeId: string) => void;
   addPendingCreation: (path: string, meta: Omit<PendingCreationDraft, "path">) => void;
   resolvePendingCreation: (path: string) => void;
+  updatePendingCreationProgress: (path: string, progress: WorktreeCreateProgress) => void;
   failPendingCreation: (
     path: string,
     error: string,
@@ -1149,6 +1153,19 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     });
   },
 
+  updatePendingCreationProgress: (path, progress) => {
+    set((state) => {
+      const key = findPendingCreationKey(state.pendingCreations, path);
+      const existing = key === undefined ? undefined : state.pendingCreations.get(key);
+      // Progress and the failure arrive over different ports, so a late report
+      // can follow the error it lost to.
+      if (key === undefined || existing?.status !== "creating") return state;
+      const next = new Map(state.pendingCreations);
+      next.set(key, { ...existing, progress });
+      return { pendingCreations: next };
+    });
+  },
+
   failPendingCreation: (path, error, options) => {
     set((state) => {
       const key = findPendingCreationKey(state.pendingCreations, path);
@@ -1159,6 +1176,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
         ...existing,
         status: "error",
         error,
+        progress: undefined,
         ...(options?.outcomeUnknown ? { outcomeUnknown: true } : {}),
       });
       return { pendingCreations: next };
@@ -1184,6 +1202,7 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
       status: _status,
       error: _error,
       outcomeUnknown: _outcomeUnknown,
+      progress: _progress,
       ...draft
     } = entry;
     get().dismissPendingCreation(entry.path);

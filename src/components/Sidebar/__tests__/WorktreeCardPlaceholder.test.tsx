@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { PendingCreation } from "@/store/worktreeStore";
 import { SKELETON_HINT_FIRST_THRESHOLD_MS } from "@/components/ui/Skeleton";
-import { WorktreeCardPlaceholder } from "../WorktreeCardPlaceholder";
+import { CREATE_PROGRESS_GATE_MS, WorktreeCardPlaceholder } from "../WorktreeCardPlaceholder";
 
 // The row maps its error with the real `mapCreationError`; only the stores its
 // "Open worktree" recovery reads are stood in for.
@@ -110,6 +110,66 @@ describe("WorktreeCardPlaceholder", () => {
         />
       );
       expect(screen.getByRole("status").textContent).toMatch(/still/i);
+    });
+  });
+
+  describe("reporting progress", () => {
+    function rowAt(elapsed: number, progress: PendingCreation["progress"]) {
+      return (
+        <TooltipProvider>
+          <WorktreeCardPlaceholder
+            pendingCreation={pending({ startedAt: NOW - elapsed, progress })}
+            onRetry={vi.fn()}
+            onDismiss={vi.fn()}
+          />
+        </TooltipProvider>
+      );
+    }
+
+    it("keeps a quick creation's row as it was, whatever the host reports", () => {
+      const { container } = render(
+        rowAt(CREATE_PROGRESS_GATE_MS - 1, { stage: "checkout", percent: 90 })
+      );
+      expect(container.textContent).toContain("Creating…");
+      expect(container.textContent).not.toContain("%");
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(container.textContent).toContain("90%");
+    });
+
+    it("shows the measured percentage, and exposes it to assistive tech", () => {
+      const { container } = render(
+        rowAt(CREATE_PROGRESS_GATE_MS, { stage: "checkout", percent: 42 })
+      );
+      expect(container.textContent).toContain("Writing files 42%");
+      expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
+    });
+
+    it.each(["queued", "fetching", "checkout"] as const)(
+      "names an unmeasured %s stage without inventing a percentage",
+      (stage) => {
+        const { container } = render(rowAt(SKELETON_HINT_FIRST_THRESHOLD_MS, { stage }));
+        expect(container.textContent).not.toMatch(/creating…/i);
+        expect(container.textContent).not.toMatch(/\d+\s*%/);
+        expect(screen.queryByRole("progressbar")).toBeNull();
+      }
+    );
+
+    it("speaks at a new stage or quarter, not at every percent", () => {
+      const at = (percent: number) =>
+        rowAt(CREATE_PROGRESS_GATE_MS, { stage: "checkout", percent });
+      const { rerender } = render(at(26));
+      const status = screen.getByRole("status");
+      const spoken = new Set<string | null>([status.textContent]);
+      for (let percent = 27; percent < 50; percent++) {
+        rerender(at(percent));
+        spoken.add(status.textContent);
+      }
+      expect(spoken.size).toBe(1);
+      rerender(at(50));
+      expect(spoken.has(status.textContent)).toBe(false);
     });
   });
 
