@@ -321,6 +321,11 @@ test.describe.serial("MCP: terminal notices reach the pane that asked", () => {
       { port, authorization: `Bearer ${first.mcpToken}` },
       "daintree-assistant-lane"
     );
+    // The fake CLI must list its tools before Daintree can deliver notices to it.
+    const listed = await rpc(assistant, "tools/list", {});
+    expect(listed.result?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "agent.launch" })])
+    );
   });
 
   test.afterAll(async () => {

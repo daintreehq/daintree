@@ -3142,9 +3142,8 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         };
       }
       if ("failure" in prepared) {
-        logWarn("[VoiceInput] Cleanup endpoint can't be used", {
-          reason: prepared.failure.reason,
-        });
+        const { reason } = prepared.failure;
+        logWarn("[VoiceInput] Cleanup endpoint can't be used", { reason });
         return {
           action: "no_change",
           correctedText: request.rawText,
