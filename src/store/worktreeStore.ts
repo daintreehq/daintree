@@ -1160,6 +1160,9 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
       // Progress and the failure arrive over different ports, so a late report
       // can follow the error it lost to.
       if (key === undefined || existing?.status !== "creating") return state;
+      // Only ever a creation's first report, so once this row has moved on it
+      // belongs to another request for the same path, waiting behind this one.
+      if (progress.stage === "queued" && existing.progress) return state;
       const next = new Map(state.pendingCreations);
       next.set(key, { ...existing, progress });
       return { pendingCreations: next };

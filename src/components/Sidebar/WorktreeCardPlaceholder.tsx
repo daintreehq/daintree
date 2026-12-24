@@ -19,6 +19,7 @@ interface WorktreeCardPlaceholderProps {
 
 const CREATING_COPY = "Creating…";
 const STILL_CREATING_COPY = "Still creating…";
+const FINISHING_COPY = "Finishing…";
 
 /**
  * How long a creation runs before the row says what it is doing. Anything
@@ -42,6 +43,7 @@ const STAGE_ANNOUNCEMENT: Record<WorktreeCreateProgress["stage"], string> = {
 
 /** The live region speaks each time this changes, so it moves in quarters. */
 function announceProgress({ stage, percent }: WorktreeCreateProgress): string {
+  if (percent === 100) return "finishing";
   const quarter = percent === undefined ? 0 : Math.floor(percent / 25) * 25;
   return quarter > 0 ? `${STAGE_ANNOUNCEMENT[stage]}, ${quarter}%` : STAGE_ANNOUNCEMENT[stage];
 }
@@ -49,14 +51,15 @@ function announceProgress({ stage, percent }: WorktreeCreateProgress): string {
 /**
  * True once the creation has been running for `thresholdMs`. Measured from
  * `startedAt`, not from mount, so a list re-render that remounts the row does
- * not restart the clock.
+ * not restart the clock, and a resubmission that reuses the row does.
  */
 function useHasRunFor(thresholdMs: number, startedAt: number, active: boolean): boolean {
   const dueAt = startedAt + thresholdMs;
-  const [due, setDue] = useState(() => Date.now() >= dueAt);
+  const [passedAt, setPassedAt] = useState(() => (Date.now() >= dueAt ? dueAt : null));
+  const due = passedAt === dueAt;
   useEffect(() => {
     if (!active || due) return;
-    const id = setTimeout(() => setDue(true), Math.max(0, dueAt - Date.now()));
+    const id = setTimeout(() => setPassedAt(dueAt), Math.max(0, dueAt - Date.now()));
     return () => clearTimeout(id);
   }, [active, due, dueAt]);
   return due;
@@ -197,6 +200,8 @@ export function WorktreeCardPlaceholder({
   if (progress) {
     const stage = STAGE_COPY[progress.stage];
     status = progress.percent === undefined ? `${stage}…` : `${stage} ${progress.percent}%`;
+    // Git still has work to do after the last file, so 100% isn't ready yet.
+    if (progress.percent === 100) status = FINISHING_COPY;
     announcement = `Creating worktree ${pendingCreation.branch}: ${announceProgress(progress)}`;
   }
   return (
