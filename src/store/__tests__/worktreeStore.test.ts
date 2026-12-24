@@ -729,6 +729,7 @@ describe("worktreeStore", () => {
       const store = useWorktreeSelectionStore.getState();
       store.addPendingCreation("/abs/path", { branch: "feature/foo" });
       store.addPendingCreation("/abs/other", { branch: "feature/bar" });
+      const before = useWorktreeSelectionStore.getState().pendingCreations;
       store.updatePendingCreationProgress("/abs/path", {
         stage: "checkout",
         percent: 42,
@@ -739,6 +740,9 @@ describe("worktreeStore", () => {
         percent: 42,
       });
       expect(pendingCreations.get("/abs/other")?.progress).toBeUndefined();
+      // The sidebar subscribes to the map, so a new one is what redraws the row.
+      expect(pendingCreations).not.toBe(before);
+      expect(before.get("/abs/path")?.progress).toBeUndefined();
     });
 
     it("doesn't fall back to queued when another request for the path starts waiting", () => {
