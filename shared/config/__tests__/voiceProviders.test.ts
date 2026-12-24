@@ -119,9 +119,17 @@ describe("voiceProviders", () => {
     } as const;
     expect(cleanupApiKey(settings)).toBe("");
     expect(cleanupConfigured(settings)).toBe(false);
-    expect(cleanupConfigured({ ...settings, openaiApiKey: "", correctionEndpointId: "gw" })).toBe(
-      true
-    );
+    expect(
+      cleanupConfigured({
+        ...settings,
+        openaiApiKey: "",
+        anthropicApiKey: "",
+        correctionEndpointId: "gw",
+      })
+    ).toBe(true);
     expect(cleanupConfigured({ ...settings, correctionProvider: "openai" })).toBe(true);
+    expect(cleanupConfigured({ ...settings, openaiApiKey: "", correctionProvider: "openai" })).toBe(
+      false
+    );
   });
 });

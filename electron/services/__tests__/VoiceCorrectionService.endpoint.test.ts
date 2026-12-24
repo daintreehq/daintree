@@ -39,6 +39,13 @@ const BOTH = [
   ["Messages", MESSAGES],
 ] as const;
 
+const RESULT_SCHEMA = {
+  type: "object",
+  properties: { action: expect.any(Object), corrected_text: expect.any(Object) },
+  required: expect.arrayContaining(["action", "corrected_text"]),
+  additionalProperties: false,
+};
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -115,9 +122,8 @@ describe("VoiceCorrectionService on an inference endpoint", () => {
       text: { format: { type: "json_schema", strict: true } },
     });
     expect(JSON.stringify(body)).not.toContain("prompt_cache_breakpoint");
-    expect(body.input[0].content).toContain(
-      correctionInstructionsFor("gpt-6.1-terra").core.slice(0, 200)
-    );
+    expect(body.text.format.schema).toMatchObject(RESULT_SCHEMA);
+    expect(body.input[0].content).toContain(correctionInstructionsFor("gpt-6.1-terra").core);
   });
 
   it("sends a Messages request whatever the model is called, without the optional fields", async () => {
@@ -143,7 +149,9 @@ describe("VoiceCorrectionService on an inference endpoint", () => {
       format: { type: "json_schema", schema: expect.any(Object) },
     });
     expect(JSON.stringify(body)).not.toContain("cache_control");
-    expect(body.system).toContain(correctionInstructionsFor("claude-haiku-5-5").core.slice(0, 200));
+    expect(body.model).toBe("gpt-6-luna");
+    expect(body.output_config.format.schema).toMatchObject(RESULT_SCHEMA);
+    expect(body.system).toContain(correctionInstructionsFor("claude-haiku-5-5").core);
   });
 
   it.each(BOTH)(
@@ -207,6 +215,39 @@ describe("VoiceCorrectionService on an inference endpoint", () => {
     for (const [url] of fetchMock.mock.calls) expect(url).toBe(RESPONSES.endpoint!.url);
   });
 
+  it.each([
+    ["is as it was", true, 2],
+    ["was edited or removed", false, 1],
+  ])("retries a busy endpoint only while it %s", async (_label, current, calls) => {
+    const fetchMock = stubFetch(json({}, 503), replyOf(RESPONSES, cleaned("Run the tests.")));
+    await correct({ ...RESPONSES, stillCurrent: () => current });
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it("logs no text a server puts where its token counts go", async () => {
+    stubFetch(
+      json({
+        status: "completed",
+        output: [{ content: [{ text: cleaned("Run the tests.") }] }],
+        usage: {
+          input_tokens: 5,
+          output_tokens: 5,
+          input_tokens_details: { cached_tokens: "ECHO" },
+        },
+      }),
+      json({
+        content: [{ type: "text", text: cleaned("Run the tests.") }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 5, output_tokens: 5, cache_read_input_tokens: "ECHO" },
+      })
+    );
+    for (const [, settings] of BOTH) {
+      expect(await correct(settings)).toMatchObject({ correctedText: "Run the tests." });
+    }
+    expect(JSON.stringify(logged)).toContain("inputTokens");
+    expect(JSON.stringify(logged)).not.toContain("ECHO");
+  });
+
   it("says why a rewrite failed, which a built-in provider's leaves out", async () => {
     stubFetch(json({}, 404), json({}, 404));
     const request = { selectedText: "make me shorter", instruction: "shorter" };
@@ -229,8 +270,9 @@ describe("VoiceCorrectionService on an inference endpoint", () => {
     vi.useFakeTimers();
     try {
       const fetchMock = vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
+        (_url: string, init: RequestInit) =>
+          new Promise<Response>((resolve, reject) => {
+            init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
             setTimeout(
               () =>
                 resolve(
@@ -312,6 +354,7 @@ describe("testEndpoint", () => {
     expect(result).toEqual({ status: "passed", ms: expect.any(Number) });
     const { init, body } = sent(fetchMock);
     expect(body.stream).toBe(true);
+    expect(init.body).toContain("um run the the tests again please");
     expect(init.body).not.toContain("Private");
   });
 
@@ -331,11 +374,21 @@ describe("testEndpoint", () => {
   });
 
   it("takes the key out of those words however it is written, and keeps them short", async () => {
-    const forms = [KEY, encodeURIComponent(KEY), Buffer.from(KEY).toString("base64")];
+    const forms = [
+      KEY,
+      encodeURIComponent(KEY),
+      encodeURIComponent(KEY).toLowerCase(),
+      "sk%2Dgw+secret%2f1",
+      Buffer.from(KEY).toString("base64"),
+    ];
     stubFetch(json({ error: { message: `Bad token ${forms.join(" ")} ${"x".repeat(900)}` } }, 401));
     const result = await new VoiceCorrectionService().testEndpoint(RESPONSES);
     if (result.status !== "failed") throw new Error("expected a failure");
-    for (const form of forms) expect(result.serverMessage).not.toContain(form);
+    expect(result.serverMessage).toMatch(/^Bad token \[key\]/);
+    for (const form of forms) {
+      expect(result.serverMessage).not.toContain(form);
+      expect(JSON.stringify(logged)).not.toContain(form);
+    }
     expect(result.serverMessage!.length).toBeLessThanOrEqual(301);
   });
 });

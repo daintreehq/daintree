@@ -575,6 +575,8 @@ interface CorrectReply {
 /** A reply still in main, with the account its failure is latched on. */
 interface AccountedReply extends CorrectReply {
   account?: string;
+  /** Set for an inference endpoint: what its latch entries all start with. */
+  cleanupFailureScope?: string;
 }
 
 // The account a cleanup ran on, as far as its failures go: the key, what it
@@ -609,7 +611,7 @@ function askerStillThere(ctx: IpcContext): () => boolean {
 /** Where a cleanup or rewrite goes, and as whom. */
 type CleanupTarget = Pick<
   VoiceCorrectionSettings,
-  "model" | "apiKey" | "organizationId" | "projectId" | "endpoint"
+  "model" | "apiKey" | "organizationId" | "projectId" | "endpoint" | "stillCurrent"
 >;
 
 /** What a cleanup sends its provider, once its context is read. */
@@ -625,8 +627,10 @@ interface UnpreparedCleanup {
   failure: VoiceCleanupFailure;
 }
 
-/** Starts the latch entry of an endpoint that failed before a request had a key and a URL. */
-const UNRESOLVED_ENDPOINT = "endpoint:";
+/** Starts every latch entry of one endpoint, whichever way it failed. */
+function endpointAccount(settings: VoiceInputSettings): string {
+  return `endpoint:${settings.correctionEndpointId}:`;
+}
 
 // A failure another try may get past, unlike an account that refused the request.
 function passingFailure({ reason }: VoiceCleanupFailure): boolean {
@@ -2865,23 +2869,27 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
   // account changes (#14963). A prefetch reaches here only once a stop takes it.
   const settleReply = (
     askerThere: () => boolean,
-    { account = "", ...reply }: AccountedReply
+    { account = "", cleanupFailureScope, ...reply }: AccountedReply
   ): CorrectReply => {
     const { cleanupFailure, ...rest } = reply;
     if (!cleanupFailure) {
       if (reply.verdict === "replaced" || reply.verdict === "unchanged") {
         toldCleanupFailures.delete(account);
-        // Cleanup works, so an endpoint that couldn't be used before is news again.
-        for (const told of toldCleanupFailures) {
-          if (told.startsWith(UNRESOLVED_ENDPOINT)) toldCleanupFailures.delete(told);
+        // This endpoint works, so the next way it fails is news again.
+        if (cleanupFailureScope) {
+          for (const told of toldCleanupFailures) {
+            if (told.startsWith(cleanupFailureScope)) toldCleanupFailures.delete(told);
+          }
         }
       }
       return reply;
     }
     // A view that went or reloaded since it asked has no one to tell; the
     // next passage tells it instead.
-    if (toldCleanupFailures.has(account) || disposed || !askerThere()) return rest;
-    toldCleanupFailures.add(account);
+    // An endpoint can be refused, then go offline: each is its own thing to fix.
+    const outage = cleanupFailureScope ? `${account}:${cleanupFailure.reason}` : account;
+    if (toldCleanupFailures.has(outage) || disposed || !askerThere()) return rest;
+    toldCleanupFailures.add(outage);
     return reply;
   };
 
@@ -3116,10 +3124,15 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     if (signal?.aborted) lifetime.abort();
     signal?.addEventListener("abort", cancel, { once: true });
     try {
-      const [svc, prepared] = await Promise.all([
+      const [svc, read] = await Promise.all([
         getCorrectionService(),
         options.prepared ?? prepareCleanup(ctx, request, settings),
       ]);
+      // A failed prefetch ran in between, long enough for the endpoint to change.
+      const prepared =
+        "settings" in read && read.settings.stillCurrent?.() === false
+          ? await prepareCleanup(ctx, request, settings)
+          : read;
       if (lifetime.signal.aborted) {
         return {
           action: "no_change",
@@ -3138,7 +3151,8 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
           failed: true,
           verdict: "failed",
           cleanupFailure: prepared.failure,
-          account: `${UNRESOLVED_ENDPOINT}${settings.correctionEndpointId}:${prepared.failure.reason}`,
+          account: endpointAccount(settings),
+          cleanupFailureScope: endpointAccount(settings),
         };
       }
       // The text so far goes back only to the view that asked, under the id
@@ -3167,7 +3181,12 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         correctedText: result.confirmedText,
         ...(result.failed ? { failed: true as const } : {}),
         verdict: result.verdict,
-        account: cleanupAccountOf(prepared.settings),
+        ...(prepared.settings.endpoint
+          ? {
+              account: endpointAccount(settings) + cleanupAccountOf(prepared.settings),
+              cleanupFailureScope: endpointAccount(settings),
+            }
+          : { account: cleanupAccountOf(prepared.settings) }),
         ...(result.cleanupFailure ? { cleanupFailure: result.cleanupFailure } : {}),
         timing: {
           prepMs: Math.max(0, sentAt - startedAt),
@@ -3239,13 +3258,13 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     (await endpointService()).listVoiceCleanupEndpoints();
 
   const handleTestCleanupEndpoint = async (): Promise<VoiceCleanupTestResult> => {
-    const resolved = await (
-      await endpointService()
-    ).resolveVoiceCleanupEndpoint(getVoiceSettings());
-    if ("failure" in resolved) return { status: "failed", failure: resolved.failure };
     const lifetime = new AbortController();
     openCorrections.add(lifetime);
     try {
+      const resolved = await (
+        await endpointService()
+      ).resolveVoiceCleanupEndpoint(getVoiceSettings());
+      if ("failure" in resolved) return { status: "failed", failure: resolved.failure };
       return await (await getCorrectionService()).testEndpoint(resolved.target, lifetime.signal);
     } finally {
       openCorrections.delete(lifetime);

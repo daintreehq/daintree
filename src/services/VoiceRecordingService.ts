@@ -1081,6 +1081,7 @@ class VoiceRecordingService {
   private cleanupConfigured: boolean | null = null;
   /** What a rewrite is missing when cleanup isn't configured. */
   private cleanupNeeds = "an OpenAI API key";
+  private cleanupFix = "Add an OpenAI API key";
   // Until the settings have been read, the default's pace.
   private cleanupModel: VoiceCorrectionPace["model"] = VOICE_CLEANUP_AI_MODEL;
   // Each session's summary until its line is logged, by session id (#14617).
@@ -1879,6 +1880,10 @@ class VoiceRecordingService {
       cleanupProvider === "endpoint"
         ? "an inference endpoint"
         : `an ${cleanupKeyIssuer(cleanupProvider)} API key`;
+    this.cleanupFix =
+      cleanupProvider === "endpoint"
+        ? "Choose a saved inference endpoint"
+        : `Add ${this.cleanupNeeds}`;
     this.cleanupModel = cleanupProvider === "endpoint" ? "endpoint" : settings.correctionModel;
     this.transcriptionProvider = settings.transcriptionProvider;
     this.globalDictionary = settings.dictionary ?? [];
@@ -4749,7 +4754,7 @@ class VoiceRecordingService {
           .announce(`Rewriting by voice needs ${this.cleanupNeeds}.`);
         this.reportStartFailure(
           "Rewrite unavailable",
-          `Add ${this.cleanupNeeds} in voice settings to rewrite selected text by voice.`,
+          `${this.cleanupFix} in voice settings to rewrite selected text by voice.`,
           this.settingsAction()
         );
         return;
@@ -5691,7 +5696,7 @@ class VoiceRecordingService {
       useVoiceRecordingStore.getState().announce(`Rewriting by voice needs ${needs}.`);
       this.reportStartFailure(
         "Rewrite unavailable",
-        `Add ${needs} in voice settings to rewrite selected text by voice.`,
+        `${this.cleanupFix} in voice settings to rewrite selected text by voice.`,
         this.settingsAction()
       );
       return;

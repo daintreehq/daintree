@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
 import { describeCleanupEndpointFailure } from "@shared/utils/voiceCleanupFailure";
@@ -35,19 +35,28 @@ export function useVoiceCleanupEndpoints(shown: boolean): VoiceCleanupEndpoints 
 
   useEffect(() => {
     if (!shown) return;
-    let live = true;
-    window.electron.voiceInput.listCleanupEndpoints().then(
-      (next) => {
-        if (!live) return;
-        setEndpoints(next);
-        setError(null);
-      },
-      (err: unknown) => {
-        if (live) setError(formatErrorMessage(err, "Couldn't load inference endpoints"));
-      }
-    );
+    let latest = 0;
+    const load = () => {
+      const mine = ++latest;
+      window.electron.voiceInput.listCleanupEndpoints().then(
+        (next) => {
+          if (mine !== latest) return;
+          setEndpoints(next);
+          setError(null);
+        },
+        (err: unknown) => {
+          if (mine === latest) {
+            setError(formatErrorMessage(err, "Couldn't load inference endpoints"));
+          }
+        }
+      );
+    };
+    load();
+    // Another project's view may have edited them while this page stayed open.
+    window.addEventListener("focus", load);
     return () => {
-      live = false;
+      latest = -1;
+      window.removeEventListener("focus", load);
     };
   }, [shown, attempt]);
 
@@ -73,7 +82,7 @@ export function cleanupEndpointChoices(
     return {
       value: cleanupEndpointValue(endpoint.id),
       label: endpoint.name,
-      ...(reason ? { description: reason, disabled: true } : {}),
+      ...(reason ? { description: reason, unavailable: true } : {}),
     };
   });
   const chosen = cleanupEndpointValue(settings.correctionEndpointId ?? "");
@@ -84,7 +93,7 @@ export function cleanupEndpointChoices(
     options.push({
       value: chosen,
       label: endpoints ? "Removed endpoint" : "Inference endpoint",
-      disabled: true,
+      unavailable: true,
     });
   }
   return options;
@@ -142,87 +151,94 @@ export function cleanupEndpointApiChoices(
   return apis.map(({ api, insecure }) => ({
     value: api,
     label: INFERENCE_API_FAMILY_LABELS[api],
-    ...(insecure ? { description: "Needs HTTPS", disabled: true } : {}),
+    ...(insecure ? { description: "Needs HTTPS", unavailable: true } : {}),
   }));
 }
 
+/** What a test ran against, so its result goes once any of it changes. */
+function testSubject(
+  endpoint: VoiceCleanupEndpointOption | undefined,
+  api: string | undefined,
+  model: string
+): string {
+  return JSON.stringify([endpoint?.id, endpoint?.revision, api, model || endpoint?.model]);
+}
+
 /**
- * The model asked for: the endpoint's default, or the user's own. Saved when
- * the field is left, since every keystroke of an id is another model.
+ * The model asked for (the endpoint's default, or the user's own) and a test of
+ * the choice. The model is saved when the field is left, since every keystroke
+ * of an id is another model, and a test first waits for that save. Keyed by
+ * endpoint: a draft and a result belong to one.
  */
-export function CleanupEndpointModelRow({
-  defaultModel,
-  model,
-  onChange,
+export function CleanupEndpointRows({
+  endpoint,
+  settings,
+  onModelChange,
 }: {
-  defaultModel: string | undefined;
-  /** The user's own; empty follows the endpoint's default. */
-  model: string;
-  onChange: (model: string) => void;
+  endpoint: VoiceCleanupEndpointOption | undefined;
+  settings: VoiceInputSettings;
+  /** Saves the user's own model, empty to follow the endpoint's default; false when it didn't save. */
+  onModelChange: (model: string) => Promise<boolean>;
 }) {
-  const saved = model || defaultModel || "";
-  const [draft, setDraft] = useState(saved);
-  const next = normalizeInferenceModel(draft);
-  const error =
+  const api = cleanupEndpointApiOf(settings);
+  const model = settings.correctionEndpointModel ?? "";
+  const defaultModel = endpoint?.model;
+  // Null while the field shows what is saved, so a late list or a rolled-back
+  // save reaches it without taking back what is being typed.
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (model || defaultModel || "");
+  const next = normalizeInferenceModel(shown);
+  const modelError =
     next === null
-      ? "Model ids use letters, numbers and . _ : / @ + - only"
-      : saved
+      ? "Model ids use letters, numbers and . _ : / @ + - only, up to 200 characters"
+      : next || defaultModel || !endpoint
         ? undefined
         : "This endpoint has no default model, so cleanup needs one here";
 
-  const commit = () => {
-    if (next === null) return;
-    const chosen = next === undefined || next === defaultModel ? "" : next;
-    setDraft(chosen || defaultModel || "");
-    if (chosen !== model) onChange(chosen);
-  };
-
-  return (
-    <SettingsInput
-      rowId="voice-cleanup-model"
-      label="Cleanup model"
-      description={
-        defaultModel
-          ? `Spoken rewrites of a selection use it too. The endpoint's default is ${defaultModel}.`
-          : "Spoken rewrites of a selection use it too"
-      }
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-      }}
-      error={error}
-      isModified={model !== "" && model !== defaultModel}
-      onReset={() => onChange("")}
-      placeholder="Model id"
-      spellCheck={false}
-      autoComplete="off"
-      layout="inline"
-      controlWidth="wide"
-    />
-  );
-}
-
-/** Runs one real cleanup of a fixed sentence, and shows what the server said when it fails. */
-export function CleanupEndpointTestRow() {
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<VoiceCleanupTestResult | null>(null);
-  const [callError, setCallError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{
+    subject: string;
+    result: VoiceCleanupTestResult | { status: "error"; message: string };
+  } | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
 
-  const run = async () => {
-    setTesting(true);
-    setResult(null);
-    setCallError(null);
-    try {
-      setResult(await window.electron.voiceInput.testCleanupEndpoint());
-    } catch (err) {
-      setCallError(formatErrorMessage(err, "Couldn't run the test"));
-    } finally {
-      setTesting(false);
-    }
+  const save = (chosen: string) => {
+    setDraft(null);
+    if (chosen === model) return;
+    const pending = onModelChange(chosen).finally(() => {
+      if (saving.current === pending) saving.current = null;
+    });
+    saving.current = pending;
   };
 
+  const chosen = !next || next === defaultModel ? "" : next;
+  const commit = () => {
+    if (next !== null) save(chosen);
+  };
+
+  const runTest = async () => {
+    commit();
+    const subject = testSubject(endpoint, api, chosen);
+    setTesting(true);
+    setOutcome(null);
+    // Main tests what is saved, so a model that didn't save has nothing to test.
+    const saved = saving.current ? await saving.current : true;
+    if (saved) {
+      const result = await window.electron.voiceInput
+        .testCleanupEndpoint()
+        .catch((err: unknown) => ({
+          status: "error" as const,
+          message: formatErrorMessage(err, "Couldn't run the test"),
+        }));
+      setOutcome({ subject, result });
+    }
+    setTesting(false);
+  };
+
+  const result =
+    draft === null && outcome?.subject === testSubject(endpoint, api, model)
+      ? outcome.result
+      : null;
   const passed =
     result?.status === "passed"
       ? `Cleaned up the sample in ${(result.ms / 1000).toFixed(1)} s`
@@ -232,29 +248,57 @@ export function CleanupEndpointTestRow() {
       ? `${describeCleanupEndpointFailure(result.failure)}.${
           result.serverMessage ? ` It said: ${result.serverMessage}` : ""
         }`
-      : (callError ?? undefined);
+      : result?.status === "error"
+        ? result.message
+        : undefined;
 
   return (
-    <SettingsRow
-      label="Test cleanup"
-      description="Sends a fixed sample sentence and the core prompt, nothing of yours"
-      note={passed}
-      error={failure}
-      control={({ disabled }) => (
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={disabled || testing}
-            onClick={() => void run()}
-          >
-            {testing ? "Testing…" : "Test"}
-          </Button>
-          <span role="status" className="sr-only">
-            {passed ?? failure ?? ""}
-          </span>
-        </>
-      )}
-    />
+    <>
+      <SettingsInput
+        rowId="voice-cleanup-model"
+        label="Cleanup model"
+        description={
+          defaultModel
+            ? `Spoken rewrites of a selection use it too. The endpoint's default is ${defaultModel}.`
+            : "Spoken rewrites of a selection use it too"
+        }
+        value={shown}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+        error={modelError}
+        isModified={model !== "" && model !== defaultModel}
+        onReset={() => save("")}
+        placeholder="Model id"
+        spellCheck={false}
+        autoComplete="off"
+        layout="inline"
+        controlWidth="wide"
+      />
+      <SettingsRow
+        label="Test cleanup"
+        description="Sends a fixed sample sentence and the core prompt, nothing of yours"
+        note={passed}
+        error={failure}
+        control={({ disabled, descriptionId }) => (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-describedby={descriptionId}
+              disabled={disabled || testing || modelError !== undefined}
+              onClick={() => void runTest()}
+            >
+              {testing ? "Testing…" : "Test"}
+            </Button>
+            <span role="status" className="sr-only">
+              {passed ?? failure ?? ""}
+            </span>
+          </>
+        )}
+      />
+    </>
   );
 }

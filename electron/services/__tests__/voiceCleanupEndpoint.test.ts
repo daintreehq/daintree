@@ -62,6 +62,7 @@ describe("resolveVoiceCleanupEndpoint", () => {
           url: "https://gw.example.com/v1/responses",
           revision: 1,
         },
+        stillCurrent: expect.any(Function),
       },
     });
   });
@@ -156,6 +157,26 @@ describe("resolveVoiceCleanupEndpoint", () => {
     });
   });
 
+  it("takes a new key saved at the same URL while the keychain answered", async () => {
+    decrypt.mockImplementationOnce(async () => {
+      stored.endpoints = [endpoint({ keyCipher: "sealed:sk-new", revision: 2 })];
+      return { plaintext: "sk-gw", reencrypt: false };
+    });
+    expect(await resolveVoiceCleanupEndpoint(choice())).toMatchObject({
+      target: { apiKey: "sk-new" },
+    });
+  });
+
+  it("knows once the endpoint it read has been edited or removed", async () => {
+    const resolved = await resolveVoiceCleanupEndpoint(choice());
+    if (!("target" in resolved)) throw new Error("expected a target");
+    expect(resolved.target.stillCurrent!()).toBe(true);
+    stored.endpoints = [endpoint({ revision: 2 })];
+    expect(resolved.target.stillCurrent!()).toBe(false);
+    stored.endpoints = [];
+    expect(resolved.target.stillCurrent!()).toBe(false);
+  });
+
   it("uses nothing of an endpoint removed while the keychain answered", async () => {
     decrypt.mockImplementationOnce(async () => {
       stored.endpoints = [];
@@ -176,19 +197,32 @@ describe("listVoiceCleanupEndpoints", () => {
         name: "Chat only",
         baseUrls: { "openai-chat": "https://chat.example.com/v1" },
       }),
+      endpoint({
+        id: "claude",
+        name: "Messages only",
+        baseUrls: { "anthropic-messages": "https://claude.example.com" },
+      }),
     ];
     const list = listVoiceCleanupEndpoints();
     expect(list).toEqual([
       {
         id: "gw",
         name: "Gateway",
+        revision: 1,
         model: "glm-5",
         apis: [
           { api: "openai-responses", insecure: false },
           { api: "anthropic-messages", insecure: false },
         ],
       },
-      { id: "chat", name: "Chat only", model: "glm-5", apis: [] },
+      { id: "chat", name: "Chat only", revision: 1, model: "glm-5", apis: [] },
+      {
+        id: "claude",
+        name: "Messages only",
+        revision: 1,
+        model: "glm-5",
+        apis: [{ api: "anthropic-messages", insecure: false }],
+      },
     ]);
     expect(JSON.stringify(list)).not.toContain("sealed");
   });

@@ -3376,6 +3376,8 @@ export type VoiceCleanupEndpointApi = Extract<
 export interface VoiceCleanupEndpointOption {
   id: string;
   name: string;
+  /** Changes with every edit, so a result can be told from one for the endpoint before it. */
+  revision: number;
   /** The endpoint's default model, used when settings name no other. */
   model?: string;
   /**

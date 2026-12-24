@@ -22,6 +22,8 @@ export interface SettingsSelectOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  /** Listed and reachable by keyboard, but not choosable; `description` says why. */
+  unavailable?: boolean;
   /** Marks the option the setting falls back to, drawn as a trailing "Default" beside its label. */
   isDefault?: boolean;
   /** A brand mark shown beside the label in the list and, once picked, in the trigger. */
@@ -105,6 +107,7 @@ export function SettingsSelect({
       value={option.value}
       description={option.description}
       disabled={option.disabled}
+      unavailable={option.unavailable}
       meta={option.isDefault ? "Default" : undefined}
     >
       {option.icon ? (

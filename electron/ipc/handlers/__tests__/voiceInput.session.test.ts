@@ -1607,31 +1607,71 @@ describe("voiceInput — session identity", () => {
       expect(await correct(ownerA, "a", "gone again")).toHaveProperty("cleanupFailure");
     });
 
-    it.each([
-      ["unchanged", 1, 1],
-      ["edited since the pause", 2, 2],
-    ])(
-      "adopts a pause's cleanup only from the endpoint as it is: %s",
-      async (_l, revision, sent) => {
-        await start(ownerA, "a");
-        getHandler(CHANNELS.VOICE_INPUT_PREFETCH_CORRECTIONS)(
-          { sender: ownerA },
-          { sessionId: "a", requests: [{ rawText: "fix the bug", sessionId: "a" }] }
-        );
-        const early = await nextRequest("fix the bug");
-        shared.endpoint.mockResolvedValue(target({ revision }));
-        await stop(ownerA, "a");
-        const reply = correct(ownerA, "a", "fix the bug");
-        if (sent === 2) (await nextRequest("fix the bug")).finish("From the edited one.");
-        else early.finish("From the pause.");
+    it("tells each way one endpoint fails, and nothing again for another provider's success", async () => {
+      await start(ownerA, "a");
+      await stop(ownerA, "a");
+      const refuse = async (rawText: string, reason: string) => {
+        const reply = correct(ownerA, "a", rawText);
+        (await nextRequest(rawText)).refuse(reason as never);
+        return reply;
+      };
+      expect(await refuse("one", "key_rejected")).toHaveProperty("cleanupFailure");
+      expect(await refuse("two", "endpoint_unreachable")).toHaveProperty("cleanupFailure");
+      expect(await refuse("three", "key_rejected")).not.toHaveProperty("cleanupFailure");
 
-        expect(await reply).toMatchObject({
-          correctedText: sent === 2 ? "From the edited one." : "From the pause.",
-          prefetch: sent === 2 ? "inputs_changed" : "adopted",
-        });
-        expect(shared.sentSettings).toHaveLength(sent);
-      }
-    );
+      shared.voiceSettings = {};
+      shared.openaiApiKey = "sk-test";
+      const elsewhere = correct(ownerA, "a", "on OpenAI");
+      (await nextRequest("on OpenAI")).keep();
+      await elsewhere;
+      shared.voiceSettings = { correctionProvider: "endpoint", correctionEndpointId: "gw" };
+      expect(await refuse("four", "endpoint_unreachable")).not.toHaveProperty("cleanupFailure");
+    });
+
+    it("sends a removed endpoint nothing more after a pause's cleanup on it fails", async () => {
+      let current = true;
+      const { target: read } = target();
+      shared.endpoint.mockResolvedValue({ target: { ...read, stillCurrent: () => current } });
+      await start(ownerA, "a");
+      getHandler(CHANNELS.VOICE_INPUT_PREFETCH_CORRECTIONS)(
+        { sender: ownerA },
+        { sessionId: "a", requests: [{ rawText: "fix the bug", sessionId: "a" }] }
+      );
+      const early = await nextRequest("fix the bug");
+      await stop(ownerA, "a");
+      const reply = correct(ownerA, "a", "fix the bug");
+      await vi.waitFor(() => expect(shared.endpoint).toHaveBeenCalledTimes(2));
+      current = false;
+      shared.endpoint.mockResolvedValue(removed);
+      early.fail();
+
+      expect(await reply).toMatchObject({ failed: true, cleanupFailure: removed.failure });
+      expect(shared.sentSettings).toHaveLength(1);
+    });
+
+    it.each([
+      ["unchanged", {}, 1],
+      ["edited since the pause", { revision: 2 }, 2],
+      ["another URL at the same revision", { url: "https://other.example/v1/responses" }, 2],
+    ])("adopts a pause's cleanup only from the endpoint as it is: %s", async (_l, change, sent) => {
+      await start(ownerA, "a");
+      getHandler(CHANNELS.VOICE_INPUT_PREFETCH_CORRECTIONS)(
+        { sender: ownerA },
+        { sessionId: "a", requests: [{ rawText: "fix the bug", sessionId: "a" }] }
+      );
+      const early = await nextRequest("fix the bug");
+      shared.endpoint.mockResolvedValue(target(change));
+      await stop(ownerA, "a");
+      const reply = correct(ownerA, "a", "fix the bug");
+      if (sent === 2) (await nextRequest("fix the bug")).finish("From the edited one.");
+      else early.finish("From the pause.");
+
+      expect(await reply).toMatchObject({
+        correctedText: sent === 2 ? "From the edited one." : "From the pause.",
+        prefetch: sent === 2 ? "inputs_changed" : "adopted",
+      });
+      expect(shared.sentSettings).toHaveLength(sent);
+    });
   });
 
   describe("a cleanup failure that will recur (#14963)", () => {

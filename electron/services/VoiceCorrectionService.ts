@@ -50,6 +50,7 @@ import {
   claudeErrorCode,
   claudeBillingRefused,
   claudeEndpointHeaders,
+  tokenCount,
   claudeHeaders,
   claudeMessageText,
   claudeRequestBody,
@@ -243,6 +244,11 @@ export interface VoiceCorrectionSettings {
    * the reasoning, caching and tier fields a compatible server may refuse.
    */
   endpoint?: VoiceCorrectionEndpoint;
+  /**
+   * Whether `endpoint` is still as it was read. Asked before anything goes to
+   * it again: a retry must not reach a server the user has since removed.
+   */
+  stillCurrent?: () => boolean;
   /** Overrides `cleanupReasoningEffortFor` for every passage, the warm-up and rewrite. */
   reasoningEffort?: VoiceReasoningEffort;
   /** Cleanup rules in place of the model's own (`correctionInstructionsFor`): the cleanup benchmark's prompt variants. */
@@ -342,15 +348,15 @@ interface ResponsesUsage {
 }
 
 function readUsage(usage: ResponsesUsage | undefined): VoiceCorrectionUsage | undefined {
-  if (typeof usage?.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
-    return undefined;
-  }
+  const inputTokens = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
   return {
-    inputTokens: usage.input_tokens,
-    cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
-    cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? 0,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0,
+    inputTokens,
+    cachedTokens: tokenCount(usage?.input_tokens_details?.cached_tokens) ?? 0,
+    cacheWriteTokens: tokenCount(usage?.input_tokens_details?.cache_write_tokens) ?? 0,
+    outputTokens,
+    reasoningTokens: tokenCount(usage?.output_tokens_details?.reasoning_tokens) ?? 0,
   };
 }
 
@@ -571,9 +577,19 @@ function serverMessageOf(body: unknown): string | undefined {
 
 /** A server's message fit to show: one short line, without the key it may quote back. */
 function presentServerMessage(message: string, apiKey: string): string {
-  let text = message;
-  const forms = [apiKey, encodeURIComponent(apiKey), Buffer.from(apiKey).toString("base64")];
-  for (const form of forms) text = text.replaceAll(form, "[key]");
+  // Any of its characters may come back percent-encoded, in either case of hex.
+  const key = [...apiKey]
+    .map((char) => {
+      const hex = [...Buffer.from(char)]
+        .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
+        .join("");
+      const either = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+      return `(?:${char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")}|${either})`;
+    })
+    .join("");
+  let text = message
+    .replace(new RegExp(key, "gu"), "[key]")
+    .replaceAll(Buffer.from(apiKey).toString("base64"), "[key]");
   // eslint-disable-next-line no-control-regex
   text = text.replace(/[\s\x00-\x1f\x7f]+/g, " ").trim();
   return text.length > SERVER_MESSAGE_MAX_CHARS
@@ -1854,6 +1870,7 @@ export class VoiceCorrectionService {
           const unreached =
             !answered && error instanceof TypeError && error.message === FETCH_FAILED;
           if (attempt > 1 || !(stalled || busy || unreached)) throw error;
+          if (settings.stillCurrent?.() === false) throw error;
           logWarn(`${P} Correction request retried`, {
             reason: stalled ? "stalled" : busy ? "status" : "network",
             status: rejection?.status,

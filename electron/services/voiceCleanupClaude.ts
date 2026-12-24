@@ -98,19 +98,24 @@ export interface ClaudeMessage {
   usage?: ClaudeUsage;
 }
 
+/** A reply's token count, or undefined for anything else: these are logged, and a server can put text in one. */
+export function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 /** Usage as the OpenAI requests count it: cached and cache-written tokens inside the input. */
 export function readClaudeUsage(usage: ClaudeUsage | undefined) {
-  if (typeof usage?.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
-    return undefined;
-  }
-  const cachedTokens = usage.cache_read_input_tokens ?? 0;
-  const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0;
+  const inputTokens = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
+  const cachedTokens = tokenCount(usage?.cache_read_input_tokens) ?? 0;
+  const cacheWriteTokens = tokenCount(usage?.cache_creation_input_tokens) ?? 0;
   return {
-    inputTokens: usage.input_tokens + cachedTokens + cacheWriteTokens,
+    inputTokens: inputTokens + cachedTokens + cacheWriteTokens,
     cachedTokens,
     cacheWriteTokens,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0,
+    outputTokens,
+    reasoningTokens: tokenCount(usage?.output_tokens_details?.thinking_tokens) ?? 0,
   };
 }
 

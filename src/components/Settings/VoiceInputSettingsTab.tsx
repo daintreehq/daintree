@@ -23,8 +23,7 @@ import { SettingsChoicebox } from "./SettingsChoicebox";
 import { SettingsTextarea } from "./SettingsTextarea";
 import { SettingsInput } from "./SettingsInput";
 import {
-  CleanupEndpointModelRow,
-  CleanupEndpointTestRow,
+  CleanupEndpointRows,
   cleanupEndpointApiChoices,
   cleanupEndpointBlocker,
   cleanupEndpointChoices,
@@ -1089,17 +1088,12 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
                 reason={cleanupBlocker ?? undefined}
               >
                 {cleanupProvider === "endpoint" ? (
-                  <>
-                    <CleanupEndpointModelRow
-                      key={`model:${settings.correctionEndpointId}:${settings.correctionEndpointModel}:${cleanupEndpoint?.model}`}
-                      defaultModel={cleanupEndpoint?.model}
-                      model={settings.correctionEndpointModel ?? ""}
-                      onChange={(model) => void update({ correctionEndpointModel: model })}
-                    />
-                    <CleanupEndpointTestRow
-                      key={`test:${settings.correctionEndpointId}:${endpointApi}:${settings.correctionEndpointModel}`}
-                    />
-                  </>
+                  <CleanupEndpointRows
+                    key={settings.correctionEndpointId}
+                    endpoint={cleanupEndpoint}
+                    settings={settings}
+                    onModelChange={(model) => update({ correctionEndpointModel: model })}
+                  />
                 ) : (
                   <SettingsChoicebox
                     id="voice-cleanup-model"

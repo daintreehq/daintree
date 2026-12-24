@@ -37,18 +37,24 @@ function isInsecure(baseUrl: string): boolean {
 }
 
 export function listVoiceCleanupEndpoints(): VoiceCleanupEndpointOption[] {
-  return getInferenceEndpointsSnapshot().endpoints.map(({ id, name, model, baseUrls }) => ({
-    id,
-    name,
-    ...(model ? { model } : {}),
-    apis: VOICE_CLEANUP_ENDPOINT_APIS.flatMap((api) => {
-      const baseUrl = baseUrls[api];
-      return baseUrl ? [{ api, insecure: isInsecure(baseUrl) }] : [];
-    }),
-  }));
+  return getInferenceEndpointsSnapshot().endpoints.map(
+    ({ id, name, model, baseUrls, revision }) => ({
+      id,
+      name,
+      revision,
+      ...(model ? { model } : {}),
+      apis: VOICE_CLEANUP_ENDPOINT_APIS.flatMap((api) => {
+        const baseUrl = baseUrls[api];
+        return baseUrl ? [{ api, insecure: isInsecure(baseUrl) }] : [];
+      }),
+    })
+  );
 }
 
-export type VoiceCleanupTarget = Pick<VoiceCorrectionSettings, "model" | "apiKey" | "endpoint">;
+export type VoiceCleanupTarget = Pick<
+  VoiceCorrectionSettings,
+  "model" | "apiKey" | "endpoint" | "stillCurrent"
+>;
 
 export async function resolveVoiceCleanupEndpoint(
   settings: Pick<
@@ -82,8 +88,9 @@ export async function resolveVoiceCleanupEndpoint(
     } catch {
       return fail("endpoint_key_unreadable");
     }
+    const stillCurrent = () => openInferenceEndpoint(endpoint.id)?.revision === revision;
     // Edited or removed while the keychain answered: this URL and key are no longer the endpoint's.
-    if (openInferenceEndpoint(endpoint.id)?.revision !== revision) continue;
+    if (!stillCurrent()) continue;
     return {
       target: {
         model,
@@ -94,6 +101,7 @@ export async function resolveVoiceCleanupEndpoint(
           url: baseUrl + API_PATHS[api],
           revision,
         },
+        stillCurrent,
       },
     };
   }
