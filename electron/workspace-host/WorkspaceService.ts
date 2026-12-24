@@ -3588,7 +3588,7 @@ export class WorkspaceService {
         ]);
       };
 
-      git.outputHandler((_command, _stdout, stderr) => {
+      addGit.outputHandler((_command, _stdout, stderr) => {
         stderr.on(
           "data",
           createCheckoutProgressReader((progress) => this.reportCreateProgress(path, progress))
