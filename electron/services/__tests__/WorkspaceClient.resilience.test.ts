@@ -305,8 +305,9 @@ describe("WorkspaceClient multi-process manager", () => {
       });
       await tick();
       const request = host.getLastRequest()!;
+      const timeoutMs = host.sendWithResponse.mock.calls.at(-1)![1];
       host.resolveRequest(request.requestId, answer);
-      return { request, result: await pending };
+      return { request, timeoutMs, result: await pending };
     }
 
     it("forwards fetchBase and passes the host's start commit on", async () => {
@@ -325,6 +326,11 @@ describe("WorkspaceClient multi-process manager", () => {
         setupState: "pending",
         startCommit,
       });
+    });
+
+    it("gives the request an hour, since a large checkout takes minutes (#18571)", async () => {
+      const { timeoutMs } = await createWith({ worktreeId: "/project-a-topic" });
+      expect(timeoutMs).toBe(60 * 60_000);
     });
 
     it("invents no start commit when the host reported none", async () => {

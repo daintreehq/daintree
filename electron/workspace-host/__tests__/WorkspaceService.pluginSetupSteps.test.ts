@@ -24,6 +24,7 @@ vi.mock("../../utils/fs.js", () => ({
 
 vi.mock("../../utils/hardenedGit.js", () => ({
   createHardenedGit: vi.fn(() => mockSimpleGit),
+  createStrictExitGit: vi.fn(() => mockSimpleGit),
   validateCwd: vi.fn(),
   validateBranchName: vi.fn(),
   getGitLocaleEnv: vi.fn().mockReturnValue({}),

@@ -36,6 +36,7 @@ import { actionService } from "@/services/ActionService";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import { notify } from "@/lib/notify";
 import { UNDO_TOAST_DURATION_MS } from "@/lib/undoToast";
+import { isUnknownOutcomeError } from "@/utils/resolveUnknownOutcome";
 import { patchIssueAssigneeCache } from "@/lib/forgeResourceCache";
 import { usableEnvironmentKeys } from "@/lib/resourceEnvironments";
 import { systemClient } from "@/clients/systemClient";
@@ -1008,24 +1009,23 @@ export function NewWorktreeDialog({
       setIncludeIssueInFirstPrompt(snapIncludeIssue);
     }
 
-    if (placeholderPath) {
-      selectionStore.addPendingCreation(placeholderPath, {
-        branch: fullBranchName,
-        issue: snapIssue,
-        openedForIssue: isIssueCreate,
-        pr: snapInitialPR ?? null,
-        baseBranch: snapBaseBranch,
-        branchMode: snapBranchMode,
-        fromRemote: snapFromRemote,
-        worktreeMode: snapWorktreeMode,
-        recipeId: snapRecipeId,
-        agentId: snapFirstAgent?.id ?? null,
-        // The user's own words; a Retry reads the issue afresh.
-        prompt: snapFirstPrompt,
-        includeIssue: snapIncludeIssue,
-        ...(snapOpenOnMachine ? { openOnMachine: true } : {}),
-      });
-    }
+    const pendingDraft = {
+      branch: fullBranchName,
+      issue: snapIssue,
+      openedForIssue: isIssueCreate,
+      pr: snapInitialPR ?? null,
+      baseBranch: snapBaseBranch,
+      branchMode: snapBranchMode,
+      fromRemote: snapFromRemote,
+      worktreeMode: snapWorktreeMode,
+      recipeId: snapRecipeId,
+      agentId: snapFirstAgent?.id ?? null,
+      // The user's own words; a Retry reads the issue afresh.
+      prompt: snapFirstPrompt,
+      includeIssue: snapIncludeIssue,
+      ...(snapOpenOnMachine ? { openOnMachine: true } : {}),
+    };
+    if (placeholderPath) selectionStore.addPendingCreation(placeholderPath, pendingDraft);
 
     onClose();
 
@@ -1059,7 +1059,7 @@ export function NewWorktreeDialog({
           { source: "user" }
         );
         if (!actionResult.ok) {
-          throw new Error(actionResult.error.message);
+          throw new Error(actionResult.error.message, { cause: actionResult.error.details });
         }
 
         const { worktreeId, branch: createdBranch } = actionResult.result as {
@@ -1068,6 +1068,11 @@ export function NewWorktreeDialog({
         };
         useWorktreeSelectionStore.getState().setPendingWorktree(worktreeId);
         useWorktreeSelectionStore.getState().selectWorktree(worktreeId);
+        // Through a symlinked parent the worktree's id is a path the row was not
+        // keyed by, so no update for it will ever clear the row.
+        if (placeholderPath && placeholderPath !== worktreeId) {
+          useWorktreeSelectionStore.getState().resolvePendingCreation(placeholderPath);
+        }
         linkProviderIssue(worktreeId, snapIssue);
         // The worktree exists here now: the machine made for it is asked for next,
         // and its card follows the machine from here on.
@@ -1324,7 +1329,15 @@ export function NewWorktreeDialog({
       } catch (err: unknown) {
         const message = formatErrorMessage(err, "Couldn't create worktree");
         if (placeholderPath) {
-          useWorktreeSelectionStore.getState().failPendingCreation(placeholderPath, message);
+          const { addPendingCreation, failPendingCreation } = useWorktreeSelectionStore.getState();
+          if (err instanceof Error && isUnknownOutcomeError(err.cause)) {
+            failPendingCreation(placeholderPath, message, { outcomeUnknown: true });
+          } else {
+            // An update for a worktree the failed create left behind can arrive
+            // first and take the row down. This does nothing while the row is up.
+            addPendingCreation(placeholderPath, pendingDraft);
+            failPendingCreation(placeholderPath, message);
+          }
         } else {
           // No placeholder anchor (relative path edge case) — surface as a toast
           // since the dialog is already closed. No recovery action: the sidebar's

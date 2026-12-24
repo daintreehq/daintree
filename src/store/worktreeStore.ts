@@ -106,6 +106,8 @@ export interface PendingCreation extends PendingCreationDraft {
   startedAt: number;
   status: "creating" | "error";
   error?: string;
+  /** The create may still finish: the link to its host dropped before it answered. */
+  outcomeUnknown?: boolean;
 }
 
 /**
@@ -437,7 +439,11 @@ interface WorktreeSelectionState {
   applyPendingWorktreeSelection: (worktreeId: string) => void;
   addPendingCreation: (path: string, meta: Omit<PendingCreationDraft, "path">) => void;
   resolvePendingCreation: (path: string) => void;
-  failPendingCreation: (path: string, error: string) => void;
+  failPendingCreation: (
+    path: string,
+    error: string,
+    options?: { outcomeUnknown?: boolean }
+  ) => void;
   dismissPendingCreation: (path: string) => void;
   /** Takes the failed row down and reopens the create dialog with its request. */
   retryPendingCreation: (path: string) => void;
@@ -1133,19 +1139,28 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     set((state) => {
       const key = findPendingCreationKey(state.pendingCreations, path);
       if (key === undefined) return state;
+      // A failed create can leave its worktree behind, and the update that shows
+      // it must not take the reason with it. The row goes on retry or dismissal.
+      const entry = state.pendingCreations.get(key);
+      if (entry?.status === "error" && !entry.outcomeUnknown) return state;
       const next = new Map(state.pendingCreations);
       next.delete(key);
       return { pendingCreations: next };
     });
   },
 
-  failPendingCreation: (path, error) => {
+  failPendingCreation: (path, error, options) => {
     set((state) => {
       const key = findPendingCreationKey(state.pendingCreations, path);
       const existing = key === undefined ? undefined : state.pendingCreations.get(key);
       if (key === undefined || !existing) return state;
       const next = new Map(state.pendingCreations);
-      next.set(key, { ...existing, status: "error", error });
+      next.set(key, {
+        ...existing,
+        status: "error",
+        error,
+        ...(options?.outcomeUnknown ? { outcomeUnknown: true } : {}),
+      });
       return { pendingCreations: next };
     });
   },
@@ -1164,7 +1179,13 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     const key = findPendingCreationKey(get().pendingCreations, path);
     const entry = key === undefined ? undefined : get().pendingCreations.get(key);
     if (!entry) return;
-    const { startedAt: _startedAt, status: _status, error: _error, ...draft } = entry;
+    const {
+      startedAt: _startedAt,
+      status: _status,
+      error: _error,
+      outcomeUnknown: _outcomeUnknown,
+      ...draft
+    } = entry;
     get().dismissPendingCreation(entry.path);
     get().openCreateDialog(draft.issue ?? null, { restoreDraft: draft });
   },
