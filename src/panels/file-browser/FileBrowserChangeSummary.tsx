@@ -43,6 +43,12 @@ export interface FileBrowserChangeSummaryProps {
   unlistedCount?: number;
 }
 
+/** What one git snapshot says changed: the listed files, and how many are not. */
+interface ChangeSnapshot {
+  changes: readonly WorkingTreeFileChange[];
+  unlistedCount: number;
+}
+
 function splitPath(filePath: string): { dir: string; base: string } {
   const cut = filePath.lastIndexOf("/");
   return cut === -1
@@ -254,31 +260,36 @@ export function FileBrowserChangeSummary({
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
   // A new snapshot can re-sort a row out of the window, which would unmount it
   // along with its open menu and the target focus returns to. So the list stays
-  // as it was from a menu's opening until focus is back.
-  const [held, setHeld] = useState<{
-    rowKey: string;
-    changes: readonly WorkingTreeFileChange[];
-  } | null>(null);
-  const shown = held?.changes ?? changes;
-  const holdList = useCallback(
-    (rowKey: string) => setHeld((current) => ({ rowKey, changes: current?.changes ?? changes })),
-    [changes]
+  // as it was from a menu's opening until focus is back. Only while git still
+  // reports that file with that status: past that, the row's menu would act on a
+  // state the file has left.
+  const [held, setHeld] = useState<{ rowKey: string; snapshot: ChangeSnapshot } | null>(null);
+  const live: ChangeSnapshot = useMemo(
+    () => ({ changes, unlistedCount }),
+    [changes, unlistedCount]
   );
+  const heldKey = held?.rowKey ?? null;
+  const heldIsCurrent = useMemo(
+    () => heldKey !== null && changes.some((change) => getWorkingTreeChangeKey(change) === heldKey),
+    [changes, heldKey]
+  );
+  const shown = held !== null && heldIsCurrent ? held.snapshot : live;
+  const holdList = useCallback((rowKey: string) => setHeld({ rowKey, snapshot: shown }), [shown]);
   const releaseList = useCallback(
     (rowKey: string) => setHeld((current) => (current?.rowKey === rowKey ? null : current)),
     []
   );
-  const rowKeys = useMemo(() => shown.map(getWorkingTreeChangeKey), [shown]);
+  const rowKeys = useMemo(() => shown.changes.map(getWorkingTreeChangeKey), [shown]);
   const revealRow = useCallback((position: number) => {
     virtuosoRef.current?.scrollIntoView({ index: position, behavior: "auto" });
   }, []);
   const roving = useRovingRows({ keys: rowKeys, reveal: revealRow, windowed: true });
   const { tabStopKey, onRowFocus, rowRef, reportTabStopMounted } = roving;
-  const listedCount = shown.length;
+  const listedCount = shown.changes.length;
   const context: ChangeRowContext = useMemo(
     () => ({
       listedCount,
-      unlistedCount,
+      unlistedCount: shown.unlistedCount,
       holdList,
       releaseList,
       onSelect,
@@ -290,7 +301,7 @@ export function FileBrowserChangeSummary({
     }),
     [
       listedCount,
-      unlistedCount,
+      shown.unlistedCount,
       holdList,
       releaseList,
       onSelect,
@@ -308,7 +319,7 @@ export function FileBrowserChangeSummary({
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-sm font-medium text-text-primary">{LIST_LABEL}</h2>
           <span className="shrink-0 text-xs tabular-nums text-text-secondary">
-            {pluralize(listedCount + unlistedCount, "file")}
+            {pluralize(listedCount + shown.unlistedCount, "file")}
           </span>
         </div>
         <p className="mt-0.5 text-xs text-text-secondary">Pick a file to read it here</p>
@@ -320,7 +331,7 @@ export function FileBrowserChangeSummary({
       >
         <Virtuoso<WorkingTreeFileChange, ChangeRowContext>
           ref={virtuosoRef}
-          data={shown}
+          data={shown.changes}
           context={context}
           components={SUMMARY_COMPONENTS}
           computeItemKey={computeRowKey}

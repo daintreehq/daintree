@@ -13,12 +13,16 @@ const ROW_HEIGHT = 24;
 const VIEWPORT_HEIGHT = 480;
 
 // The real virtualizer over a synthetic viewport, since jsdom measures nothing.
-function Viewport({ children }: { children: ReactNode }) {
+function Viewport({
+  children,
+  height = VIEWPORT_HEIGHT,
+}: {
+  children: ReactNode;
+  height?: number;
+}) {
   return (
     <TooltipProvider>
-      <VirtuosoMockContext.Provider
-        value={{ itemHeight: ROW_HEIGHT, viewportHeight: VIEWPORT_HEIGHT }}
-      >
+      <VirtuosoMockContext.Provider value={{ itemHeight: ROW_HEIGHT, viewportHeight: height }}>
         {children}
       </VirtuosoMockContext.Provider>
     </TooltipProvider>
@@ -78,8 +82,12 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     expect(mounted * ROW_HEIGHT).toBeLessThan(VIEWPORT_HEIGHT * 3);
     view.unmount();
 
-    render(summary(changeSet()));
+    const huge = render(summary(changeSet()));
     expect(rows()).toHaveLength(mounted);
+    huge.unmount();
+
+    renderBare(<Viewport height={VIEWPORT_HEIGHT * 2}>{summary(changeSet())}</Viewport>);
+    expect(rows().length).toBeGreaterThan(mounted);
   });
 
   it("says how many files changed, on screen and to assistive tech", () => {
@@ -106,6 +114,13 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     expect(screen.getByText("4 more untracked files not listed")).toBeTruthy();
   });
 
+  it("says nothing about unlisted files when every one is listed", () => {
+    render(summary(changeSet(3)));
+
+    expect(screen.getByText("3 files")).toBeTruthy();
+    expect(screen.queryByText(/not listed/)).toBeNull();
+  });
+
   it("explains a deleted row in its tooltip when the keyboard lands on it", async () => {
     const changes = changeSet(1_000);
     render(summary(changes));
@@ -115,6 +130,15 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     expect((await screen.findByRole("tooltip")).textContent).toBe(
       "Deleted file isn't available to read"
     );
+  });
+
+  it("names a readable row's full path in its tooltip", async () => {
+    const changes = changeSet(1_000);
+    render(summary(changes));
+
+    act(() => rowFor(changes[1]!)!.focus());
+
+    expect((await screen.findByRole("tooltip")).textContent).toBe(changes[1]!.relativePath);
   });
 
   it("is one tab stop, from which the keyboard reaches every row", async () => {
@@ -138,6 +162,10 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
 
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     await waitFor(() => expect(focusedLabel()).toContain(changes.at(-1)!.relativePath));
+    // The place in the whole set, not in the mounted window.
+    expect(
+      document.activeElement!.closest('[role="listitem"]')!.getAttribute("aria-posinset")
+    ).toBe(String(COUNT));
     fireEvent.keyDown(document.activeElement!, { key: "Home" });
     await waitFor(() => expect(focusedLabel()).toContain(changes[0]!.relativePath));
   });
@@ -171,18 +199,51 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     await waitFor(() => expect(focusedLabel()).toContain(resorted.at(-2)!.relativePath));
   });
 
-  it("follows new snapshots again once a menu has closed", async () => {
+  it("holds a menu opened by mouse too, then shows the newest snapshot after a pick", async () => {
+    const changes = changeSet(1_000);
+    const target = changes[1]!;
+    const view = render(summary(changes));
+    const row = rowFor(target)!;
+    // Chromium focuses a button on right-press; jsdom does not.
+    act(() => row.focus());
+    fireEvent.contextMenu(row);
+    const item = await screen.findByText(`Menu for ${target.relativePath}`);
+
+    const shrunk = [...changes.slice(2, 500), target];
+    view.rerender(
+      <FileBrowserChangeSummary
+        changes={shrunk}
+        onSelect={vi.fn()}
+        changeContextMenu={budgetedMenu()}
+        unlistedCount={7}
+      />
+    );
+    // Rows and count describe one snapshot, never half of each.
+    expect(screen.getByText(`${changes.length.toLocaleString()} files`)).toBeTruthy();
+    expect(rowFor(target)).toBe(row);
+
+    fireEvent.pointerDown(item);
+    fireEvent.click(item, { detail: 1 });
+
+    await waitFor(() => expect(screen.getByText(`${shrunk.length + 7} files`)).toBeTruthy());
+    expect(screen.queryByText(`Menu for ${target.relativePath}`)).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("drops an open menu once its file no longer has that status", async () => {
     const changes = changeSet(1_000);
     const view = render(summary(changes));
-    fireEvent.contextMenu(rowFor(changes[1]!)!);
-    const item = await screen.findByText(`Menu for ${changes[1]!.relativePath}`);
-    fireEvent.keyDown(item, { key: "Escape" });
-    await waitFor(() =>
-      expect(screen.queryByText(`Menu for ${changes[1]!.relativePath}`)).toBeNull()
-    );
+    const target = changes[0]!;
+    fireEvent.contextMenu(rowFor(target)!);
+    await screen.findByText(`Menu for ${target.relativePath}`);
 
-    view.rerender(summary(changes.slice(0, 500)));
+    // Deleted a moment ago, written again since.
+    const recreated = change(target.relativePath, "modified");
+    view.rerender(summary([recreated, ...changes.slice(1)]));
 
-    await waitFor(() => expect(screen.getByText("500 files")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText(`Menu for ${target.relativePath}`)).toBeNull());
+    expect(rowFor(recreated)!.getAttribute("aria-disabled")).toBe("false");
+    view.rerender(summary(changes.slice(1, 500)));
+    await waitFor(() => expect(screen.getByText("499 files")).toBeTruthy());
   });
 });

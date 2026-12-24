@@ -166,7 +166,10 @@ describe("FileBrowserChangeSummary", () => {
     // would collapse them and React would warn about duplicates.
     renderSummary([change("src/app.ts", "modified"), change("src/app.ts", "added")]);
 
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    const rows = screen.getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    // The cursor tells them apart too: one tab stop, not one per shared path.
+    expect(rows.filter((row) => row.tabIndex === 0)).toEqual([rows[0]]);
   });
 });
 
