@@ -1133,6 +1133,9 @@ const createWorktreeSelectionStore: StateCreator<WorktreeSelectionState> = (set,
     set((state) => {
       const key = findPendingCreationKey(state.pendingCreations, path);
       if (key === undefined) return state;
+      // A failed create can leave its worktree behind, and the update that shows
+      // it must not take the reason with it. The row goes on retry or dismissal.
+      if (state.pendingCreations.get(key)?.status === "error") return state;
       const next = new Map(state.pendingCreations);
       next.delete(key);
       return { pendingCreations: next };

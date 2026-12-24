@@ -5,6 +5,7 @@ import PQueue from "p-queue";
 import { existsSync } from "fs";
 import { stat, readFile, readdir, access, mkdir, realpath } from "fs/promises";
 import { resolve as pathResolve, isAbsolute, dirname, basename } from "path";
+import { pathComparisonKey } from "../../shared/utils/path.js";
 import { validateBranchName } from "../../shared/utils/pathPattern.js";
 import {
   findNestedWorktreePaths,
@@ -655,6 +656,19 @@ export class WorkspaceService {
   // the IPC layer's rate limit can grant a burst allowance without wall-clock
   // pacing every create 1s apart.
   private readonly createWorktreeQueues = new Map<string, Promise<unknown>>();
+  /**
+   * Worktrees this host is creating, by `creatingWorktreeKey`. Git registers a
+   * worktree before it writes the files, so a list read meanwhile contains it,
+   * and a monitor installed from that list would report every unwritten file as
+   * deleted (#18571). `performCreateWorktree` installs the monitor itself.
+   */
+  private readonly creatingWorktrees = new Set<string>();
+  /**
+   * One set per discovery in progress, holding every create that overlapped it.
+   * The create may be over by the time its list is applied, and the list is
+   * still wrong about that worktree.
+   */
+  private readonly discoveryOverlaps = new Set<Set<string>>();
 
   /**
    * Host-run identity, minted once per WorkspaceService instance — i.e. once
@@ -1304,7 +1318,8 @@ export class WorkspaceService {
     activeWorktreeId: string | null,
     mainBranch: string,
     monitorConfig?: MonitorConfig,
-    skipInitialGitStatus: boolean = false
+    skipInitialGitStatus: boolean = false,
+    overlappingCreates: ReadonlySet<string> = this.creatingWorktrees
   ): Promise<void> {
     // The only place a monitor is ever constructed, and therefore the only
     // place that can arm the self-deletion hazard for a folder with no
@@ -1377,6 +1392,8 @@ export class WorkspaceService {
     // Remove stale monitors. Routed through the `removeMonitor` chokepoint
     // so the persisted WSL git opt-in entry is pruned in lockstep (#9926).
     for (const id of this.monitors.keys()) {
+      // The list can predate a worktree whose create has since finished.
+      if (overlappingCreates.has(this.creatingWorktreeKey(id))) currentIds.add(id);
       if (!currentIds.has(id)) {
         this.removeMonitor(id);
       }
@@ -1463,7 +1480,7 @@ export class WorkspaceService {
               this.emitUpdate(existingMonitor);
             }
           }
-        } else {
+        } else if (!overlappingCreates.has(this.creatingWorktreeKey(wt.id))) {
           await this.addNewWorktreeMonitor(wt, isActive, skipInitialGitStatus, true);
         }
       }
@@ -3087,6 +3104,16 @@ export class WorkspaceService {
       return;
     }
 
+    const overlappingCreates = new Set(this.creatingWorktrees);
+    this.discoveryOverlaps.add(overlappingCreates);
+    try {
+      await this.listAndSyncWorktrees(overlappingCreates);
+    } finally {
+      this.discoveryOverlaps.delete(overlappingCreates);
+    }
+  }
+
+  private async listAndSyncWorktrees(overlappingCreates: ReadonlySet<string>): Promise<void> {
     // #6669: list first, then clean up only when a prunable entry is present.
     // Git 2.31+ surfaces externally-deleted worktrees with a `prunable` marker
     // in `worktree list --porcelain`; without a cleanup pass `syncMonitors`
@@ -3114,7 +3141,14 @@ export class WorkspaceService {
       worktrees.find((wt) => wt.isMainWorktree)?.path ?? null
     );
 
-    await this.syncMonitors(worktrees, this.activeWorktreeId, this.mainBranch, undefined, true);
+    await this.syncMonitors(
+      worktrees,
+      this.activeWorktreeId,
+      this.mainBranch,
+      undefined,
+      true,
+      overlappingCreates
+    );
   }
 
   private async refreshAll(automatic: boolean): Promise<void> {
@@ -3259,6 +3293,13 @@ export class WorkspaceService {
     });
   }
 
+  /** Folds the spellings a create's path and git's listing of it can differ by. */
+  private creatingWorktreeKey(worktreePath: string): string {
+    return pathComparisonKey(worktreePath, {
+      caseInsensitive: process.platform === "win32" || process.platform === "darwin",
+    });
+  }
+
   private normalizeCreateWorktreeKeyPath(pathValue: string): string {
     const resolvedPath = pathResolve(pathValue);
     return os.platform() === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
@@ -3356,6 +3397,7 @@ export class WorkspaceService {
     // Hoisted so the catch can clear the pending entry even though
     // absoluteCreatePath is block-scoped to the try.
     let pendingCreateKey: string | null = null;
+    let creatingKeys: string[] = [];
     try {
       markHostPerformance("wtcreate.host-start", { branch: options.newBranch });
       const git = await createHardenedGit(rootPath);
@@ -3412,6 +3454,18 @@ export class WorkspaceService {
       const parentDir = dirname(absoluteCreatePath);
       if (!existsSync(parentDir)) {
         await mkdir(parentDir, { recursive: true });
+      }
+
+      // Both spellings: git resolves a symlinked parent before listing the path,
+      // but may keep a mapped Windows drive that `realpath` expands.
+      const realParentDir = await realpath(parentDir).catch(() => parentDir);
+      creatingKeys = [
+        absoluteCreatePath,
+        pathResolve(realParentDir, basename(absoluteCreatePath)),
+      ].map((candidate) => this.creatingWorktreeKey(candidate));
+      for (const key of creatingKeys) {
+        this.creatingWorktrees.add(key);
+        for (const overlaps of this.discoveryOverlaps) overlaps.add(key);
       }
 
       // Mark the metadata-subdir basename pending so the watcher event our own
@@ -3646,6 +3700,8 @@ export class WorkspaceService {
         startedAt: Date.now(),
       });
       markHostPerformance("wtcreate.monitor-registered", { branch: newBranch });
+
+      for (const key of creatingKeys) this.creatingWorktrees.delete(key);
 
       // Monitor is registered. Drop the pending entry now: any still-buffered
       // create event for this name will be matched by the next drain (the
@@ -3896,6 +3952,12 @@ export class WorkspaceService {
       // Create failed — drop any pending entry so a real external change to
       // that name isn't masked, and cancel its safety valve.
       if (pendingCreateKey) this.topologyWatcher.clearPending(pendingCreateKey);
+      if (creatingKeys.length > 0) {
+        for (const key of creatingKeys) this.creatingWorktrees.delete(key);
+        // Git can fail and still leave the worktree behind (a failing
+        // post-checkout hook), and every pass so far has skipped it.
+        this.topologyWatcher.scheduleReconcile();
+      }
       throw error;
     }
   }

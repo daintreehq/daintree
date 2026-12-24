@@ -327,6 +327,26 @@ describe("WorkspaceClient multi-process manager", () => {
       });
     });
 
+    it("waits far past the default budget, since a large checkout takes minutes (#18571)", async () => {
+      const host = await loadedProject("/project-a");
+      host.sendWithResponse.mockClear();
+      const pending = client.createWorktree("/project-a", {
+        baseBranch: "main",
+        newBranch: "topic",
+        path: "/project-a-topic",
+      });
+      await tick();
+      const [request, timeoutMs] = host.sendWithResponse.mock.calls.at(-1)! as [
+        { requestId: string },
+        number,
+      ];
+      expect(timeoutMs).toBeGreaterThanOrEqual(10 * 60_000);
+      host.resolveRequest(request.requestId, {
+        worktreeId: "/project-a-topic",
+      });
+      await pending;
+    });
+
     it("invents no start commit when the host reported none", async () => {
       const { result } = await createWith({
         worktreeId: "/project-a-topic",

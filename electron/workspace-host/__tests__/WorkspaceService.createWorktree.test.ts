@@ -2695,6 +2695,179 @@ describe("WorkspaceService.createWorktree", () => {
     );
   });
 
+  describe("while the checkout is still running (#18571)", () => {
+    const rootPath = path.resolve("/test/root");
+    const newPath = path.resolve("/test/worktree-slow");
+    const otherPath = path.resolve("/test/worktree-external");
+    let listed: string[];
+    let finishAdd: {
+      resolve: () => void;
+      reject: (error: Error) => void;
+    } | null;
+    let reconcile: ReturnType<typeof vi.fn>;
+
+    const porcelain = () =>
+      [
+        `worktree ${rootPath}\nbranch refs/heads/main\n`,
+        ...listed.map((p) => `worktree ${p}\nbranch refs/heads/${path.basename(p)}\n`),
+      ].join("\n");
+
+    const discover = () => service["discoverAndSyncWorktrees"]();
+    const typesFor = (id: string): string[] =>
+      mockSendEvent.mock.calls
+        .map(([event]: [any]) => event)
+        .filter((event: any) => (event.worktree?.id ?? event.worktreeId) === id)
+        .map((event: any) => event.type);
+
+    beforeEach(() => {
+      listed = [];
+      finishAdd = null;
+      service["git"] = mockSimpleGit as any;
+      service["gitBacked"] = true;
+      service["projectRootPath"] = rootPath;
+      service["listService"].setGit(mockSimpleGit as any, rootPath);
+      reconcile = vi.fn();
+      service["topologyWatcher"].scheduleReconcile = reconcile;
+      // Git registers the worktree first, then spends the rest writing files.
+      mockSimpleGit.raw.mockImplementation((args: string[]) => {
+        if (args[0] !== "worktree") return Promise.resolve(undefined);
+        if (args[1] === "list") return Promise.resolve(porcelain());
+        listed.push(newPath);
+        return new Promise<void>((resolve, reject) => {
+          finishAdd = { resolve, reject };
+        });
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      service.dispose();
+    });
+
+    // Wrapped, because returning the create itself would wait for it.
+    async function startCreate(createPath = newPath): Promise<{ create: Promise<void> }> {
+      const create = service.createWorktree("req-slow", rootPath, {
+        baseBranch: "main",
+        newBranch: "worktree-slow",
+        path: createPath,
+      });
+      await vi.waitFor(() => expect(finishAdd).not.toBeNull());
+      return { create };
+    }
+
+    it("reports nothing for the worktree however long the checkout takes, then registers it", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { create } = await startCreate();
+
+      await vi.advanceTimersByTimeAsync(6_000);
+      await discover();
+      expect(service["monitors"].has(rootPath)).toBe(true);
+      expect(service["monitors"].has(newPath)).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await discover();
+      expect(typesFor(newPath)).toEqual([]);
+
+      finishAdd!.resolve();
+      await create;
+      expect(service["monitors"].has(newPath)).toBe(true);
+      expect(typesFor(newPath)).toContain("worktree-update");
+    });
+
+    it("still picks up worktrees added and removed elsewhere", async () => {
+      const { create } = await startCreate();
+
+      listed.push(otherPath);
+      await discover();
+      expect(service["monitors"].has(otherPath)).toBe(true);
+
+      listed = [newPath];
+      await discover();
+      expect(service["monitors"].has(otherPath)).toBe(false);
+      expect(typesFor(newPath)).toEqual([]);
+
+      finishAdd!.resolve();
+      await create;
+    });
+
+    it("recognizes the worktree under a symlinked parent", async () => {
+      const fsPromisesModule = await import("fs/promises");
+      const alias = path.resolve("/test/alias");
+      vi.mocked(fsPromisesModule.realpath).mockImplementation((p: any) =>
+        Promise.resolve(String(p).replace(alias, path.resolve("/test")))
+      );
+      const { create } = await startCreate(path.join(alias, "worktree-slow"));
+
+      await discover();
+      expect(typesFor(newPath)).toEqual([]);
+
+      finishAdd!.resolve();
+      await create;
+      expect(service["monitors"].has(newPath)).toBe(true);
+    });
+
+    it("installs nothing from a list that a failed create outran", async () => {
+      const { create } = await startCreate();
+      const map = service["listService"].mapToWorktrees.bind(service["listService"]);
+      vi.spyOn(service["listService"], "mapToWorktrees").mockImplementationOnce(async (raw) => {
+        finishAdd!.reject(new Error("fatal: unable to write file"));
+        await create;
+        return map(raw);
+      });
+
+      await discover();
+
+      expect(service["monitors"].has(newPath)).toBe(false);
+      expect(mockSendEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "create-worktree-result",
+          success: false,
+        })
+      );
+    });
+
+    it("keeps a worktree whose create finished after the list was taken", async () => {
+      const { create } = await startCreate();
+      listed = [];
+      const map = service["listService"].mapToWorktrees.bind(service["listService"]);
+      vi.spyOn(service["listService"], "mapToWorktrees").mockImplementationOnce(async (raw) => {
+        finishAdd!.resolve();
+        await create;
+        return map(raw);
+      });
+
+      await discover();
+
+      expect(service["monitors"].has(newPath)).toBe(true);
+      expect(typesFor(newPath)).not.toContain("worktree-removed");
+    });
+
+    it("keeps a worktree whose whole create fits inside one list read", async () => {
+      const map = service["listService"].mapToWorktrees.bind(service["listService"]);
+      vi.spyOn(service["listService"], "mapToWorktrees").mockImplementationOnce(async (raw) => {
+        const { create } = await startCreate();
+        finishAdd!.resolve();
+        await create;
+        return map(raw);
+      });
+
+      await discover();
+
+      expect(service["monitors"].has(newPath)).toBe(true);
+      expect(typesFor(newPath)).not.toContain("worktree-removed");
+    });
+
+    it("shows a worktree git left behind when the create failed", async () => {
+      const { create } = await startCreate();
+      finishAdd!.reject(new Error("post-checkout hook failed"));
+      await create;
+
+      expect(reconcile).toHaveBeenCalled();
+      await discover();
+      expect(service["monitors"].has(newPath)).toBe(true);
+    });
+  });
+
   it("emits a worktree-update before create-worktree-result so the renderer's store picks up the new worktree", async () => {
     // Regression guard for the bug where startWithoutGitStatus never emitted
     // an initial snapshot, leaving freshly-created worktrees invisible in the

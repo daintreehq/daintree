@@ -833,6 +833,20 @@ describe("worktreeStore", () => {
       expect(useWorktreeSelectionStore.getState().pendingCreations.has("/abs/path")).toBe(false);
     });
 
+    it("resolvePendingCreation keeps a failed entry until it is dismissed (#18571)", () => {
+      const store = useWorktreeSelectionStore.getState();
+      store.addPendingCreation("/abs/path", { branch: "feature/foo" });
+      store.failPendingCreation("/abs/path", "Workspace Host crashed");
+      store.resolvePendingCreation("/abs/path");
+      expect(useWorktreeSelectionStore.getState().pendingCreations.get("/abs/path")).toMatchObject({
+        status: "error",
+        error: "Workspace Host crashed",
+      });
+
+      store.dismissPendingCreation("/abs/path");
+      expect(useWorktreeSelectionStore.getState().pendingCreations.size).toBe(0);
+    });
+
     it("resolvePendingCreation is a no-op when no entry matches", () => {
       const before = useWorktreeSelectionStore.getState().pendingCreations;
       useWorktreeSelectionStore.getState().resolvePendingCreation("/unknown");

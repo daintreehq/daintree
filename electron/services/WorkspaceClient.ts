@@ -129,6 +129,14 @@ function dedupeSnapshotsById(states: WorktreeSnapshot[]): WorktreeSnapshot[] {
 const FETCH_WORKTREE_TIMEOUT_MS = 5 * 60_000;
 
 /**
+ * `git worktree add` writes the whole checkout, behind any creates queued ahead
+ * of it. The host catches a git that goes silent, and a host exit rejects at
+ * once, so this only has to outlast a healthy checkout: giving up sooner reports
+ * a failure for a worktree that is still being written (#18571).
+ */
+const CREATE_WORKTREE_TIMEOUT_MS = 60 * 60_000;
+
+/**
  * `git worktree remove` deletes the whole checkout, `node_modules` and all,
  * so it gets the same ceiling a view's delete over its port has.
  */
@@ -1478,12 +1486,15 @@ export class WorkspaceClient extends EventEmitter {
       branch?: string;
       setupState?: WorktreeSetupState;
       startCommit?: string;
-    }>({
-      type: "create-worktree",
-      requestId,
-      rootPath,
-      options,
-    });
+    }>(
+      {
+        type: "create-worktree",
+        requestId,
+        rootPath,
+        options,
+      },
+      CREATE_WORKTREE_TIMEOUT_MS
+    );
     return {
       worktreeId: result.worktreeId ?? options.path,
       // Falling back to the requested name keeps the field populated rather
