@@ -1870,6 +1870,7 @@ export function FileBrowserPane({
               onToggleSidebar={handleToggleSidebar}
               treeSidebarId={treeSidebarId}
               changedFiles={changedFiles}
+              unlistedChangeCount={worktreeChanges?.omittedUntrackedCount}
               onSelectChangedFile={handleSelectChangedFile}
               // The folder-selected state (#11620). `folderPath` and `filePath`
               // are mutually exclusive by construction — both are derived from

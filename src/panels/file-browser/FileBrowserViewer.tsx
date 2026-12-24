@@ -199,6 +199,8 @@ export interface FileBrowserViewerProps {
    * clean, which is the one thing this pane must not do.
    */
   changedFiles: readonly WorkingTreeFileChange[] | null;
+  /** Untracked files git reported that `changedFiles` leaves out. */
+  unlistedChangeCount?: number | undefined;
   /** Opens a file picked from the changed-files summary in this viewer. */
   onSelectChangedFile: (relativePath: string) => void;
   /**
@@ -384,6 +386,7 @@ export function FileBrowserViewer({
   onToggleSidebar,
   treeSidebarId,
   changedFiles,
+  unlistedChangeCount = 0,
   onSelectChangedFile,
   folderPath,
   folderRows,
@@ -1196,7 +1199,11 @@ export function FileBrowserViewer({
     if (changedFiles !== null && changedFiles.length > 0) {
       return (
         <FileBrowserChangeSummary
+          // Another worktree is another list: its scroll, cursor and held rows
+          // must not carry over.
+          key={basePath}
           changes={changedFiles}
+          unlistedCount={unlistedChangeCount}
           onSelect={onSelectChangedFile}
           changeContextMenu={changeContextMenu}
         />
