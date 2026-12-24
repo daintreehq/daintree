@@ -119,12 +119,29 @@ export function transcriptionProviderReady(
 
 type CleanupKeySettings = Pick<VoiceInputSettings, "correctionProvider" | VoiceApiKeyField>;
 
-/** The key the chosen cleanup provider cleans up and rewrites with. */
+/**
+ * The key the chosen built-in provider cleans up and rewrites with. Empty for
+ * an inference endpoint, whose key only main can read.
+ */
 export function cleanupApiKey(settings: CleanupKeySettings): string {
+  if (settings.correctionProvider === "endpoint") return "";
   return settings[cleanupKeyField(settings.correctionProvider)];
 }
 
-/** Whether a cleanup pass or a spoken rewrite has the key its provider needs. */
+/** Whether a cleanup pass or a spoken rewrite has the key its built-in provider needs. */
 export function hasCleanupKey(settings: CleanupKeySettings): boolean {
   return !!cleanupApiKey(settings);
+}
+
+/**
+ * Whether cleanup and spoken rewrites have somewhere to go: a built-in
+ * provider with its key, or a chosen inference endpoint. Whether that endpoint
+ * can still be used is found, and said, when a request needs it.
+ */
+export function cleanupConfigured(
+  settings: CleanupKeySettings & Pick<VoiceInputSettings, "correctionEndpointId">
+): boolean {
+  return settings.correctionProvider === "endpoint"
+    ? !!settings.correctionEndpointId
+    : hasCleanupKey(settings);
 }

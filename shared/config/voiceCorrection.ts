@@ -1,6 +1,6 @@
 import { VOICE_LANGUAGE_AUTO, voiceLanguageName } from "./voiceLanguages.js";
 import type { HeardAsRule } from "../utils/voiceHeardAs.js";
-import type { VoiceTranscriptionProvider } from "../types/ipc/api.js";
+import type { VoiceCleanupEndpointApi, VoiceTranscriptionProvider } from "../types/ipc/api.js";
 import { voiceCleanupProviderOf } from "./voiceCorrectionPolicy.js";
 import {
   CORE_CORRECTION_PROMPT,
@@ -70,8 +70,19 @@ export interface CorrectionInstructions {
 
 export type ContextNamesUse = "tiebreak" | "spelling";
 
-/** The cleanup rules a model cleans up with. */
-export function correctionInstructionsFor(model: string): CorrectionInstructions {
+/**
+ * The cleanup rules a model cleans up with. On an inference endpoint they
+ * follow the API: its model ids are free-form, and none was benchmarked.
+ */
+export function correctionInstructionsFor(
+  model: string,
+  endpointApi?: VoiceCleanupEndpointApi
+): CorrectionInstructions {
+  if (endpointApi) {
+    return endpointApi === "anthropic-messages"
+      ? CLAUDE_CORRECTION_INSTRUCTIONS
+      : CORRECTION_INSTRUCTIONS;
+  }
   if (model === "gpt-6-luna") return LITERAL_CORRECTION_INSTRUCTIONS;
   if (voiceCleanupProviderOf(model) === "anthropic") return CLAUDE_CORRECTION_INSTRUCTIONS;
   return CORRECTION_INSTRUCTIONS;

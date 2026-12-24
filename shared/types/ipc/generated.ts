@@ -5419,6 +5419,10 @@ export interface GeneratedIpcInvokeMap {
     args: [];
     result: boolean;
   };
+  "voice-input:list-cleanup-endpoints": {
+    args: [];
+    result: import("./api.js").VoiceCleanupEndpointOption[];
+  };
   "voice-input:prefetch-corrections": {
     args: [
       payload: {
@@ -5485,6 +5489,10 @@ export interface GeneratedIpcInvokeMap {
   "voice-input:stop-live": {
     args: [request: import("../voice.js").VoiceStopRequest];
     result: boolean;
+  };
+  "voice-input:test-cleanup-endpoint": {
+    args: [];
+    result: import("./api.js").VoiceCleanupTestResult;
   };
   "watchdog:restart": {
     args: [];

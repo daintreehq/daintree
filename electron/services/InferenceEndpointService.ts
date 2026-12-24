@@ -522,6 +522,15 @@ export async function resolveInferenceLaunch(
     );
   }
 
+  const key = await readKey(endpoint);
+  return {
+    env: { ...projection.env, [projection.keyEnv]: key },
+    args: projection.args,
+  };
+}
+
+/** The endpoint's key from the keychain, or a refusal in words for the user. */
+async function readKey(endpoint: StoredInferenceEndpoint): Promise<string> {
   let key: string;
   try {
     key = (await cipher.decrypt(endpoint.keyCipher)).plaintext;
@@ -538,5 +547,20 @@ export async function resolveInferenceLaunch(
       `The key saved for inference endpoint "${endpoint.name}" can't be used. Edit the endpoint and enter its key again`
     );
   }
-  return { env: { ...projection.env, [projection.keyEnv]: key }, args: projection.args };
+  return key;
+}
+
+/**
+ * One endpoint for main to call itself: its public fields and revision as they
+ * are now, and `readKey` for the key that goes with them. Null once removed.
+ */
+export function openInferenceEndpoint(id: string): {
+  endpoint: InferenceEndpointConfig;
+  revision: number;
+  readKey: () => Promise<string>;
+} | null {
+  const stored = readEndpoints().find((endpoint) => endpoint.id === id);
+  if (!stored) return null;
+  const { keyCipher: _key, revision, ...endpoint } = stored;
+  return { endpoint, revision, readKey: () => readKey(stored) };
 }

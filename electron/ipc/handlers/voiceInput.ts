@@ -14,7 +14,9 @@ import type {
 } from "../../services/VoiceCorrectionService.js";
 import type { HandlerDependencies, IpcContext } from "../types.js";
 import type {
+  VoiceCleanupEndpointOption,
   VoiceCleanupFailure,
+  VoiceCleanupTestResult,
   VoiceCorrectionPace,
   VoiceDictionaryEntry,
   VoiceInputSettings,
@@ -53,15 +55,18 @@ import {
   type UtteranceRelease,
 } from "../../services/voiceUtteranceCommands.js";
 import {
+  cleanupEndpointApiOf,
+  isVoiceCleanupEndpointApi,
   isVoiceCleanupModel,
   isVoiceCleanupProvider,
   VOICE_CLEANUP_AI_MODEL,
+  VOICE_CLEANUP_MODELS,
   VOICE_CLEANUP_MODELS_BY_PROVIDER,
 } from "../../../shared/config/voiceCorrectionPolicy.js";
 import type { CorrectionWorktreeContext } from "../../../shared/config/voiceCorrection.js";
 import {
   cleanupApiKey,
-  hasCleanupKey,
+  cleanupConfigured,
   transcribesOnDevice,
 } from "../../../shared/config/voiceProviders.js";
 import {
@@ -567,16 +572,23 @@ interface CorrectReply {
   cleanupFailure?: VoiceCleanupFailure;
 }
 
-// The account a cleanup runs on, as far as its failures go: the key, what it
-// bills and the model it asks for. Hashed, so the latch holds no key.
-function cleanupAccountOf(settings: VoiceInputSettings): string {
+/** A reply still in main, with the account its failure is latched on. */
+interface AccountedReply extends CorrectReply {
+  account?: string;
+}
+
+// The account a cleanup ran on, as far as its failures go: the key, what it
+// bills, the model it asked for and the endpoint it went to, as last edited.
+// Hashed, so the latch holds no key.
+function cleanupAccountOf(used: CleanupTarget): string {
   return createHash("sha256")
     .update(
       JSON.stringify([
-        settings.correctionModel,
-        cleanupApiKey(settings),
-        settings.organizationId ?? null,
-        settings.projectId ?? null,
+        used.model,
+        used.apiKey,
+        used.organizationId ?? null,
+        used.projectId ?? null,
+        used.endpoint ?? null,
       ])
     )
     .digest("hex");
@@ -594,7 +606,13 @@ function askerStillThere(ctx: IpcContext): () => boolean {
     !sender?.isDestroyed() && (!frame || (!frame.isDestroyed() && frame.frameToken === token));
 }
 
-/** What a cleanup sends OpenAI, once its context is read. */
+/** Where a cleanup or rewrite goes, and as whom. */
+type CleanupTarget = Pick<
+  VoiceCorrectionSettings,
+  "model" | "apiKey" | "organizationId" | "projectId" | "endpoint"
+>;
+
+/** What a cleanup sends its provider, once its context is read. */
 interface PreparedCleanup {
   request: VoiceCorrectionRequest;
   settings: VoiceCorrectionSettings;
@@ -602,11 +620,29 @@ interface PreparedCleanup {
   prepMs: number;
 }
 
+/** A cleanup with nowhere to go: its inference endpoint can't be used as it is. */
+interface UnpreparedCleanup {
+  failure: VoiceCleanupFailure;
+}
+
+/** Starts the latch entry of an endpoint that failed before a request had a key and a URL. */
+const UNRESOLVED_ENDPOINT = "endpoint:";
+
+// A failure another try may get past, unlike an account that refused the request.
+function passingFailure({ reason }: VoiceCleanupFailure): boolean {
+  return (
+    reason === "endpoint_unreachable" ||
+    reason === "endpoint_timed_out" ||
+    reason === "endpoint_error" ||
+    reason === "endpoint_unusable_reply"
+  );
+}
+
 /** A cleanup a pause started: what it sent, once read, and its reply. */
 interface PrefetchRun {
   /** The key of what it sent OpenAI; null when its context couldn't be read. */
   inputs: Promise<string | null>;
-  reply: Promise<CorrectReply>;
+  reply: Promise<AccountedReply>;
 }
 
 // The project's file listing is cached once read, but the first read of a
@@ -711,6 +747,9 @@ const WRITABLE_VOICE_FIELDS: Record<keyof VoiceInputSettingsPatch, true> = {
   correctionEnabled: true,
   correctionProvider: true,
   correctionModel: true,
+  correctionEndpointId: true,
+  correctionEndpointApi: true,
+  correctionEndpointModel: true,
   correctionCustomInstructions: true,
   paragraphingStrategy: true,
   resolveFileLinks: true,
@@ -824,13 +863,26 @@ export function getVoiceSettings(): VoiceInputSettings {
   // (a provider changed without its model, a hand edit) becomes that
   // provider's default. A store from before the provider existed reads as
   // OpenAI, whose models it already holds.
-  const staleCorrectionProvider = !isVoiceCleanupProvider(merged.correctionProvider);
+  // An inference endpoint's model is kept apart, so the built-in one waits
+  // for the switch back; an endpoint that has gone stays chosen, since moving
+  // cleanup to OpenAI would send it somewhere the user didn't pick.
+  const onEndpoint = merged.correctionProvider === "endpoint";
+  const staleCorrectionProvider = !onEndpoint && !isVoiceCleanupProvider(merged.correctionProvider);
   if (staleCorrectionProvider) merged.correctionProvider = "openai";
-  const providerModels = VOICE_CLEANUP_MODELS_BY_PROVIDER[merged.correctionProvider];
+  const providerModels =
+    merged.correctionProvider === "endpoint"
+      ? VOICE_CLEANUP_MODELS
+      : VOICE_CLEANUP_MODELS_BY_PROVIDER[merged.correctionProvider];
   const staleCorrectionModel =
     !isVoiceCleanupModel(merged.correctionModel) ||
-    !providerModels.includes(merged.correctionModel);
+    !(providerModels as readonly string[]).includes(merged.correctionModel);
   if (staleCorrectionModel) merged.correctionModel = providerModels[0]!;
+  if (
+    merged.correctionEndpointApi !== undefined &&
+    !isVoiceCleanupEndpointApi(merged.correctionEndpointApi)
+  ) {
+    delete merged.correctionEndpointApi;
+  }
 
   // Normalize malformed recordingMode values in memory only (no write-back).
   if (
@@ -881,10 +933,35 @@ async function getCorrectionService(): Promise<VoiceCorrectionService> {
   return (correctionService ??= new VoiceCorrectionService());
 }
 
-/** Whether a model's cleanup rules say what code names are: Luna's never learned of them. */
-async function cleanupReadsCodeNames(model: string): Promise<boolean> {
+/** Whether the cleanup rules in use say what code names are: Luna's never learned of them. */
+async function cleanupReadsCodeNames(settings: VoiceInputSettings): Promise<boolean> {
   const { correctionInstructionsFor } = await import("../../../shared/config/voiceCorrection.js");
-  return correctionInstructionsFor(model).core.includes("<code_names>");
+  return correctionInstructionsFor(
+    settings.correctionModel,
+    cleanupEndpointApiOf(settings)
+  ).core.includes("<code_names>");
+}
+
+// The endpoint store and its keychain load only once cleanup is on one.
+const endpointService = () => import("../../services/voiceCleanupEndpoint.js");
+
+/** Where cleanup goes now, or why its inference endpoint can't be used. */
+async function resolveCleanupTarget(
+  settings: VoiceInputSettings
+): Promise<{ target: CleanupTarget } | { failure: VoiceCleanupFailure }> {
+  if (settings.correctionProvider === "endpoint") {
+    return (await endpointService()).resolveVoiceCleanupEndpoint(settings);
+  }
+  return { target: builtInTargetOf(settings) };
+}
+
+function builtInTargetOf(settings: VoiceInputSettings): CleanupTarget {
+  return {
+    model: settings.correctionModel,
+    apiKey: cleanupApiKey(settings),
+    organizationId: settings.organizationId,
+    projectId: settings.projectId,
+  };
 }
 
 async function getService(): Promise<VoiceTranscriptionService> {
@@ -1170,6 +1247,7 @@ function findCorrectionPrep(
 // come through here, so the prompt cached ahead is the one the passage sends.
 function correctionSettingsFor(
   settings: VoiceInputSettings,
+  target: CleanupTarget,
   projectInfo: { name?: string; path?: string },
   vocabulary: VoiceDictionaryEntry[],
   commandTarget: VoiceCommandTarget | null,
@@ -1177,8 +1255,7 @@ function correctionSettingsFor(
   transcriber: VoiceTranscriptionProvider | undefined
 ): VoiceCorrectionSettings {
   return {
-    model: settings.correctionModel,
-    apiKey: cleanupApiKey(settings),
+    ...target,
     customDictionary: dictionaryTerms(sessionDictionary(settings.dictionary, vocabulary)),
     knownNames: names,
     ...(repositoryNames.length > 0 ? { repositoryNames } : {}),
@@ -1190,14 +1267,12 @@ function correctionSettingsFor(
     ...(transcriber ? { transcriber } : {}),
     projectName: projectInfo.name,
     projectPath: projectInfo.path,
-    organizationId: settings.organizationId,
-    projectId: settings.projectId,
     ...(commandTarget ? { commandTarget } : {}),
   };
 }
 
 function mayCorrect(settings: VoiceInputSettings): boolean {
-  return settings.correctionEnabled && hasCleanupKey(settings);
+  return settings.correctionEnabled && cleanupConfigured(settings);
 }
 
 export function registerVoiceInputHandlers(deps: HandlerDependencies): () => void {
@@ -1408,8 +1483,11 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       if (reason !== "stopped" || session.intent !== "dictation" || session.ended) return false;
       const settings = getVoiceSettings();
       if (!mayCorrect(settings)) return false;
+      const provider = settings.correctionProvider;
+      // An endpoint is only ever sent the cleanups it was chosen for.
+      if (provider === "endpoint") return true;
       void getCorrectionService()
-        .then((correction) => correction.preconnect(settings.correctionProvider))
+        .then((correction) => correction.preconnect(provider))
         .catch((error: unknown) => {
           logDebug("[VoiceInput] Cleanup preconnect failed", voiceErrorLogFields(error));
         });
@@ -1672,11 +1750,14 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       // or the key removed since the start sends nothing.
       const settings = getVoiceSettings();
       if (session.ended || !mayCorrect(settings)) return;
+      // It primes OpenAI's and Anthropic's prompt caches, which an endpoint isn't asked for.
+      if (settings.correctionProvider === "endpoint") return;
       const correction = await getCorrectionService();
       if (session.ended) return;
       await correction.warm(
         correctionSettingsFor(
           settings,
+          builtInTargetOf(settings),
           projectInfo,
           entries,
           commandTarget,
@@ -1801,7 +1882,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         ? keytermTarget.projectPath
         : null;
     const diffNames: Promise<string[]> = diffNamesRoot
-      ? cleanupReadsCodeNames(settings.correctionModel)
+      ? cleanupReadsCodeNames(settings)
           .then((reads) =>
             reads
               ? withinBudget(
@@ -2706,6 +2787,14 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       dictionary: settings.dictionary,
       language: settings.language,
       account: [cleanupApiKey(settings), settings.organizationId, settings.projectId],
+      endpoint:
+        settings.correctionProvider === "endpoint"
+          ? [
+              settings.correctionEndpointId,
+              settings.correctionEndpointApi,
+              settings.correctionEndpointModel,
+            ]
+          : null,
     });
 
   // Whole-passage cleanup pass. The renderer calls this once after recording
@@ -2728,7 +2817,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       if (!prefetched) {
         const reply = await correctPassage(ctx, request, settings, startedAt);
         // A passage without a session never had a prefetch to find.
-        return settleReply(asker, settings, owner ? { ...reply, prefetch: "not_matched" } : reply);
+        return settleReply(asker, owner ? { ...reply, prefetch: "not_matched" } : reply);
       }
       // The stop reads its own context, as it always would, and takes the run
       // only if the pause sent OpenAI exactly what it would: a terminal that
@@ -2752,16 +2841,20 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       let prefetch: VoicePrefetchMatch = theirs === null ? "prefetch_failed" : "inputs_changed";
       if (mine !== null && mine === theirs) {
         const reply = await adoptPrefetch(ctx, request, prefetched);
-        if (!reply.failed) return settleReply(asker, settings, { ...reply, prefetch: "adopted" });
+        if (!reply.failed) return settleReply(asker, { ...reply, prefetch: "adopted" });
         prefetch = "prefetch_failed";
         // One that failed gets the stop's own try, as if it had never started,
         // unless the account refused it: the same account would again.
-        if (reply.cleanupFailure) return settleReply(asker, settings, { ...reply, prefetch });
+        if (reply.cleanupFailure && !passingFailure(reply.cleanupFailure)) {
+          return settleReply(asker, { ...reply, prefetch });
+        }
       } else {
         prefetched.cancel();
       }
-      const reply = await correctPassage(ctx, request, settings, startedAt, { prepared });
-      return settleReply(asker, settings, { ...reply, prefetch });
+      const reply = await correctPassage(ctx, request, settings, startedAt, {
+        prepared,
+      });
+      return settleReply(asker, { ...reply, prefetch });
     } finally {
       answered();
     }
@@ -2772,14 +2865,16 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
   // account changes (#14963). A prefetch reaches here only once a stop takes it.
   const settleReply = (
     askerThere: () => boolean,
-    settings: VoiceInputSettings,
-    reply: CorrectReply
+    { account = "", ...reply }: AccountedReply
   ): CorrectReply => {
-    const account = cleanupAccountOf(settings);
     const { cleanupFailure, ...rest } = reply;
     if (!cleanupFailure) {
       if (reply.verdict === "replaced" || reply.verdict === "unchanged") {
         toldCleanupFailures.delete(account);
+        // Cleanup works, so an endpoint that couldn't be used before is news again.
+        for (const told of toldCleanupFailures) {
+          if (told.startsWith(UNRESOLVED_ENDPOINT)) toldCleanupFailures.delete(told);
+        }
       }
       return reply;
     }
@@ -2797,7 +2892,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     ctx: IpcContext,
     request: VoiceInputCorrectPayload,
     prefetched: TakenPrefetch<PrefetchRun>
-  ): Promise<CorrectReply> => {
+  ): Promise<AccountedReply> => {
     const sender = ctx.event?.sender;
     const { streamId } = request;
     const forward = (text: string) => {
@@ -2892,9 +2987,10 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     return matchCodeNames(text, cached.index);
   };
 
-  // Everything a cleanup's reply depends on: what goes to OpenAI.
-  const cleanupInputsKey = (prepared: PreparedCleanup) =>
-    prefetchKey(prepared.request, prepared.settings);
+  // Everything a cleanup's reply depends on: what goes to the provider. Null
+  // when nothing would.
+  const cleanupInputsKey = (prepared: PreparedCleanup | UnpreparedCleanup) =>
+    "failure" in prepared ? null : prefetchKey(prepared.request, prepared.settings);
 
   // The context reads a cleanup request is built from, and the request and
   // settings they make.
@@ -2902,7 +2998,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     ctx: IpcContext,
     request: VoiceInputCorrectPayload,
     settings: VoiceInputSettings
-  ): Promise<PreparedCleanup> => {
+  ): Promise<PreparedCleanup | UnpreparedCleanup> => {
     const readStartedAt = performance.now();
     const outsideView = request.outsideView === true;
     // Read while the dictation ran, for a passage that names its session. One
@@ -2955,7 +3051,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     // Read where the repository names were, and only for rules that say what
     // code names are.
     const codeNames =
-      context.codeNameRoot && (await cleanupReadsCodeNames(settings.correctionModel))
+      context.codeNameRoot && (await cleanupReadsCodeNames(settings))
         ? await readCodeNames(
             context.codeNameRoot,
             [...context.repositoryNames, ...(await context.diffNames)],
@@ -2963,6 +3059,9 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
           )
         : [];
     const openingCommand = await openingCommandRead;
+    // Last, so an endpoint edited or removed during the reads above gets nothing.
+    const resolved = await resolveCleanupTarget(settings);
+    if ("failure" in resolved) return resolved;
     return {
       request: {
         rawText: request.rawText,
@@ -2980,6 +3079,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
       },
       settings: correctionSettingsFor(
         settings,
+        resolved.target,
         projectInfo,
         vocabulary,
         commandTarget,
@@ -2997,12 +3097,12 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     startedAt: number,
     options: {
       /** Context already being read for it, by the stop or a prefetch. */
-      prepared?: Promise<PreparedCleanup>;
+      prepared?: Promise<PreparedCleanup | UnpreparedCleanup>;
       /** A prefetch's own stream and cancellation, in place of the view's. */
       onText?: (text: string) => void;
       signal?: AbortSignal;
     } = {}
-  ): Promise<CorrectReply> => {
+  ): Promise<AccountedReply> => {
     // The request is its passage's alone. Only the view that sent it going
     // away cancels it, since the reply would reach no one: no session starting
     // or ending, the passage's own included, ever does.
@@ -3026,6 +3126,19 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
           correctedText: request.rawText,
           failed: true,
           verdict: "failed",
+        };
+      }
+      if ("failure" in prepared) {
+        logWarn("[VoiceInput] Cleanup endpoint can't be used", {
+          reason: prepared.failure.reason,
+        });
+        return {
+          action: "no_change",
+          correctedText: request.rawText,
+          failed: true,
+          verdict: "failed",
+          cleanupFailure: prepared.failure,
+          account: `${UNRESOLVED_ENDPOINT}${settings.correctionEndpointId}:${prepared.failure.reason}`,
         };
       }
       // The text so far goes back only to the view that asked, under the id
@@ -3054,6 +3167,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         correctedText: result.confirmedText,
         ...(result.failed ? { failed: true as const } : {}),
         verdict: result.verdict,
+        account: cleanupAccountOf(prepared.settings),
         ...(result.cleanupFailure ? { cleanupFailure: result.cleanupFailure } : {}),
         timing: {
           prepMs: Math.max(0, sentAt - startedAt),
@@ -3062,7 +3176,10 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         ...(result.phases
           ? {
               pace: {
-                model: settings.correctionModel,
+                model:
+                  settings.correctionProvider === "endpoint"
+                    ? "endpoint"
+                    : settings.correctionModel,
                 effort: result.phases.effort,
                 firstTextMs: prepared.prepMs + result.phases.untilOutputMs,
                 outputMs: result.phases.outputMs,
@@ -3084,7 +3201,7 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
     request: VoiceInputRewritePayload
   ): Promise<VoiceRewriteOutcome> => {
     const settings = getVoiceSettings();
-    if (!hasCleanupKey(settings)) return { status: "unavailable" };
+    if (!cleanupConfigured(settings)) return { status: "unavailable" };
     const answered = holdForCleanup(ctx.webContentsId);
     try {
       return await rewriteSelection(ctx, request, settings);
@@ -3105,16 +3222,34 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
           await readHostPaneProject(hostPane, { timeoutMs: HOST_PROJECT_READ_BUDGET_MS })
         )
       : getProjectInfo(ctx.projectId);
+    const resolved = await resolveCleanupTarget(settings);
+    if ("failure" in resolved) return { status: "failed", cleanupFailure: resolved.failure };
     return correction.rewrite(request, {
-      model: settings.correctionModel,
-      apiKey: cleanupApiKey(settings),
+      ...resolved.target,
       customDictionary: dictionaryTerms(settings.dictionary),
       language: normalizeVoiceLanguage(settings.language),
       projectName: projectInfo.name,
       projectPath: projectInfo.path,
-      organizationId: settings.organizationId,
-      projectId: settings.projectId,
     });
+  };
+
+  // This device's endpoints, where cleanup runs, never a remote host's: the
+  // `inferenceEndpoints` namespace answers for the host a view is on (#14694).
+  const handleListCleanupEndpoints = async (): Promise<VoiceCleanupEndpointOption[]> =>
+    (await endpointService()).listVoiceCleanupEndpoints();
+
+  const handleTestCleanupEndpoint = async (): Promise<VoiceCleanupTestResult> => {
+    const resolved = await (
+      await endpointService()
+    ).resolveVoiceCleanupEndpoint(getVoiceSettings());
+    if ("failure" in resolved) return { status: "failed", failure: resolved.failure };
+    const lifetime = new AbortController();
+    openCorrections.add(lifetime);
+    try {
+      return await (await getCorrectionService()).testEndpoint(resolved.target, lifetime.signal);
+    } finally {
+      openCorrections.delete(lifetime);
+    }
   };
 
   const handleGetLastTerms = async (): Promise<LastDictationTerms | null> => lastDictationTerms;
@@ -3208,6 +3343,14 @@ export function registerVoiceInputHandlers(deps: HandlerDependencies): () => voi
         VoiceInputRewritePayloadSchema,
         handleRewrite,
         { withContext: true }
+      ),
+      listCleanupEndpoints: op(
+        VOICE_INPUT_METHOD_CHANNELS.listCleanupEndpoints,
+        handleListCleanupEndpoints
+      ),
+      testCleanupEndpoint: op(
+        VOICE_INPUT_METHOD_CHANNELS.testCleanupEndpoint,
+        handleTestCleanupEndpoint
       ),
       getLastTerms: op(VOICE_INPUT_METHOD_CHANNELS.getLastTerms, handleGetLastTerms),
       isAppReplaced: op(VOICE_INPUT_METHOD_CHANNELS.isAppReplaced, handleIsAppReplaced),

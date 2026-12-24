@@ -234,6 +234,7 @@ import type {
   AttachIssuePayload,
   IssueAssociation,
   VoiceInputError,
+  VoiceInputSettingsPatch,
   VoiceInputStatus,
   VoiceLiveSessionUpdate,
   VoiceLiveLevel,
@@ -3341,30 +3342,8 @@ function buildElectronApi(): ElectronAPI {
     voiceInput: {
       ...buildVoiceInputPreloadBindings(_unwrappingInvoke),
       getSettings: () => _unwrappingInvoke(CHANNELS.VOICE_INPUT_GET_SETTINGS),
-      setSettings: (
-        patch: Partial<{
-          enabled: boolean;
-          openaiApiKey: string;
-          deepgramApiKey: string;
-          xaiApiKey: string;
-          anthropicApiKey: string;
-          language: string;
-          transcriptionProvider: "openai" | "deepgram" | "grok" | "local";
-          transcriptionModel: "gpt-live-transcribe";
-          correctionEnabled: boolean;
-          correctionProvider: "openai" | "anthropic";
-          correctionModel:
-            | "gpt-6.1-terra"
-            | "gpt-6-luna"
-            | "claude-haiku-5-5"
-            | "claude-sonnet-5-5";
-          correctionCustomInstructions: string;
-          paragraphingStrategy: "spoken-command" | "manual";
-          resolveFileLinks: boolean;
-          deviceId: string;
-          recordingMode: "toggle" | "push-to-talk" | "tap-or-hold";
-        }>
-      ) => _unwrappingInvoke(CHANNELS.VOICE_INPUT_SET_SETTINGS, patch),
+      setSettings: (patch: VoiceInputSettingsPatch) =>
+        _unwrappingInvoke(CHANNELS.VOICE_INPUT_SET_SETTINGS, patch),
       sendAudioChunk: (sessionId: string, chunk: ArrayBuffer) =>
         ipcRenderer.send(CHANNELS.VOICE_INPUT_AUDIO_CHUNK, sessionId, chunk),
       onTranscriptionDelta: (

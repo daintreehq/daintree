@@ -21,6 +21,7 @@ import type { GeneratedElectronAPI } from "./generated-api.js";
 import type { AgentSettings, AgentSettingsEntry, ResumeOnRestart } from "../agentSettings.js";
 import type { AgentPreset } from "../../config/agentRegistry.js";
 import type { VoiceReasoningEffort } from "../../config/voiceCorrection.js";
+import type { InferenceApiFamily } from "../../config/inferenceEndpoints.js";
 import type {
   VoiceInputError,
   VoiceInputStatus,
@@ -3347,7 +3348,8 @@ export type VoiceCorrectionModel =
  * timings only, nothing of the passage.
  */
 export interface VoiceCorrectionPace {
-  model: VoiceCorrectionModel;
+  /** "endpoint" for any model on an inference endpoint, whose ids are free-form. */
+  model: VoiceCorrectionModel | "endpoint";
   effort: VoiceReasoningEffort;
   /** From main taking the request to the reply's first text: the request and its thinking. */
   firstTextMs: number;
@@ -3361,14 +3363,63 @@ export interface VoiceCorrectionPace {
  */
 export type VoiceCorrectionProvider = "openai" | "anthropic";
 
+/** Where cleanup and spoken rewrite go: a built-in provider, or one of this device's saved inference endpoints. */
+export type VoiceCleanupProvider = VoiceCorrectionProvider | "endpoint";
+
+/** The inference endpoint APIs cleanup can speak. */
+export type VoiceCleanupEndpointApi = Extract<
+  InferenceApiFamily,
+  "openai-responses" | "anthropic-messages"
+>;
+
+/** One of this device's inference endpoints as the cleanup provider list shows it: never its key. */
+export interface VoiceCleanupEndpointOption {
+  id: string;
+  name: string;
+  /** The endpoint's default model, used when settings name no other. */
+  model?: string;
+  /**
+   * The APIs it serves that cleanup speaks, the default first. `insecure`
+   * marks one over plain HTTP to another machine, which cleanup won't use.
+   */
+  apis: Array<{ api: VoiceCleanupEndpointApi; insecure: boolean }>;
+}
+
 /**
  * A cleanup failure that will keep happening until the account or its
  * settings change: a code, never the provider's message (#14963).
  */
 export interface VoiceCleanupFailure {
-  reason: "key_rejected" | "billing_required" | "region_refused" | "access_denied";
-  provider: VoiceCorrectionProvider;
+  reason:
+    | "key_rejected"
+    | "billing_required"
+    | "region_refused"
+    | "access_denied"
+    // An inference endpoint's own: settings it can't be used with, then requests it didn't serve.
+    | "endpoint_removed"
+    | "endpoint_api_missing"
+    | "endpoint_insecure"
+    | "endpoint_model_missing"
+    | "endpoint_key_unreadable"
+    | "endpoint_unreachable"
+    | "endpoint_timed_out"
+    | "endpoint_error"
+    | "endpoint_unusable_reply";
+  provider: VoiceCleanupProvider;
+  /** The endpoint's name, while it is still saved. */
+  endpointName?: string;
+  /** The HTTP status the endpoint answered with, for one that refused the request. */
+  status?: number;
 }
+
+/**
+ * What a test cleanup on the chosen inference endpoint came to. The test sends
+ * only a fixed sentence and the core prompt, so the server's own message can
+ * echo nothing the user wrote; no other cleanup keeps one.
+ */
+export type VoiceCleanupTestResult =
+  | { status: "passed"; ms: number }
+  | { status: "failed"; failure: VoiceCleanupFailure; serverMessage?: string };
 
 /**
  * Paragraphing strategy for voice dictation.
@@ -3420,10 +3471,19 @@ export interface VoiceInputSettings {
   transcriptionProvider: VoiceTranscriptionProvider;
   transcriptionModel: VoiceTranscriptionModel;
   correctionEnabled: boolean;
-  /** Which API cleans up and rewrites. Defaults to "openai". */
-  correctionProvider: VoiceCorrectionProvider;
-  /** One of the provider's own models (`VOICE_CLEANUP_MODELS_BY_PROVIDER`). */
+  /** What cleans up and rewrites. Defaults to "openai". */
+  correctionProvider: VoiceCleanupProvider;
+  /**
+   * One of the built-in provider's own models (`VOICE_CLEANUP_MODELS_BY_PROVIDER`).
+   * Unused, and kept, while an inference endpoint is chosen.
+   */
   correctionModel: VoiceCorrectionModel;
+  /** The inference endpoint (#18446) cleanup runs on when the provider is "endpoint": one of this device's. */
+  correctionEndpointId?: string;
+  /** The API the endpoint is asked through. */
+  correctionEndpointApi?: VoiceCleanupEndpointApi;
+  /** A model other than the endpoint's default; empty follows the endpoint. */
+  correctionEndpointModel?: string;
   correctionCustomInstructions: string;
   /** Controls how paragraph breaks are inserted during dictation. Defaults to "spoken-command". */
   paragraphingStrategy: VoiceParagraphingStrategy;

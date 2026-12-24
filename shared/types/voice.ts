@@ -1,4 +1,5 @@
 import type { HostId } from "./remoteHosts.js";
+import type { VoiceCleanupFailure } from "./ipc/api.js";
 
 /**
  * Canonical voice session phase types shared across main process, preload, and renderer.
@@ -300,7 +301,8 @@ export type VoiceRewriteOutcome =
   | { status: "no_change" }
   | { status: "rejected" }
   | { status: "unavailable" }
-  | { status: "failed" };
+  /** `cleanupFailure`: why, when it ran on an inference endpoint. */
+  | { status: "failed"; cleanupFailure?: VoiceCleanupFailure };
 
 /**
  * The lifecycle phase of the transcript within a single voice panel buffer.

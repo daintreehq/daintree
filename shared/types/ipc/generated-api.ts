@@ -2487,6 +2487,9 @@ export interface GeneratedElectronAPI {
     isAppReplaced(
       ...args: IpcInvokeMap["voice-input:is-app-replaced"]["args"]
     ): Promise<IpcInvokeMap["voice-input:is-app-replaced"]["result"]>;
+    listCleanupEndpoints(
+      ...args: IpcInvokeMap["voice-input:list-cleanup-endpoints"]["args"]
+    ): Promise<IpcInvokeMap["voice-input:list-cleanup-endpoints"]["result"]>;
     prefetchCorrections(
       ...args: IpcInvokeMap["voice-input:prefetch-corrections"]["args"]
     ): Promise<IpcInvokeMap["voice-input:prefetch-corrections"]["result"]>;
@@ -2517,6 +2520,9 @@ export interface GeneratedElectronAPI {
     stopLive(
       ...args: IpcInvokeMap["voice-input:stop-live"]["args"]
     ): Promise<IpcInvokeMap["voice-input:stop-live"]["result"]>;
+    testCleanupEndpoint(
+      ...args: IpcInvokeMap["voice-input:test-cleanup-endpoint"]["args"]
+    ): Promise<IpcInvokeMap["voice-input:test-cleanup-endpoint"]["result"]>;
   };
   webview: {
     captureElement(

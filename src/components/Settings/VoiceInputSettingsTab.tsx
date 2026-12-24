@@ -23,6 +23,16 @@ import { SettingsChoicebox } from "./SettingsChoicebox";
 import { SettingsTextarea } from "./SettingsTextarea";
 import { SettingsInput } from "./SettingsInput";
 import {
+  CleanupEndpointModelRow,
+  CleanupEndpointTestRow,
+  cleanupEndpointApiChoices,
+  cleanupEndpointBlocker,
+  cleanupEndpointChoices,
+  cleanupEndpointPatch,
+  cleanupEndpointValue,
+  useVoiceCleanupEndpoints,
+} from "./VoiceCleanupEndpointRows";
+import {
   SettingsDependents,
   SettingsGroup,
   SettingsRow,
@@ -43,9 +53,11 @@ import { KbdChord } from "@/components/ui/Kbd";
 import { voiceErrorLogFields } from "@shared/utils/voiceLogFields";
 import { spokenCommandsAvailable, VOICE_LANGUAGES } from "@shared/config/voiceLanguages";
 import {
+  cleanupEndpointApiOf,
   correctionInstructionsFor,
   VOICE_CLEANUP_AI_MODEL,
   VOICE_CLEANUP_MODELS_BY_PROVIDER,
+  isVoiceCleanupEndpointApi,
   isVoiceCleanupProvider,
 } from "@shared/config/voiceCorrection";
 import {
@@ -65,6 +77,7 @@ import type {
   LocalSpeechModelStatus,
   VoiceInputSettings,
   VoiceInputSettingsPatch,
+  VoiceCleanupEndpointApi,
   VoiceCorrectionModel,
   VoiceCorrectionProvider,
   VoiceDictionaryEntry,
@@ -187,6 +200,9 @@ const SAVE_GROUP_BY_KEY: Partial<Record<PatchKey, SaveGroup>> = {
   correctionEnabled: "correction",
   correctionProvider: "correction",
   correctionModel: "correction",
+  correctionEndpointId: "correction",
+  correctionEndpointApi: "correction",
+  correctionEndpointModel: "correction",
   correctionCustomInstructions: "correction",
   resolveFileLinks: "correction",
 };
@@ -203,6 +219,9 @@ const SETTING_KEYS: readonly PatchKey[] = [
   "correctionEnabled",
   "correctionProvider",
   "correctionModel",
+  "correctionEndpointId",
+  "correctionEndpointApi",
+  "correctionEndpointModel",
   "correctionCustomInstructions",
   "paragraphingStrategy",
   "resolveFileLinks",
@@ -247,6 +266,8 @@ const SETTING_LABEL: Partial<Record<PatchKey, string>> = {
   correctionEnabled: "Clean up transcriptions",
   correctionProvider: "Cleanup provider",
   correctionModel: "Cleanup model",
+  correctionEndpointApi: "Cleanup API",
+  correctionEndpointModel: "Cleanup model",
   correctionCustomInstructions: "Custom instructions",
   resolveFileLinks: "Resolve file references",
 };
@@ -584,7 +605,23 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
       : "Dictate into terminals and inputs using your microphone";
   const isLegacyKey = !!settings.openaiApiKey && !settings.openaiApiKey.startsWith("sk-proj-");
   const cleanupProvider = settings.correctionProvider;
-  const hasCleanupProviderKey = hasCleanupKey(settings);
+  const onEndpoint = cleanupProvider === "endpoint";
+  const cleanupEndpoints = useVoiceCleanupEndpoints(
+    isActive && !isLoading && settings.enabled && settings.correctionEnabled
+  );
+  const cleanupEndpoint = onEndpoint
+    ? cleanupEndpoints.endpoints?.find(({ id }) => id === settings.correctionEndpointId)
+    : undefined;
+  const endpointApi = cleanupEndpointApiOf(settings);
+  const endpointApiChoices = cleanupEndpointApiChoices(cleanupEndpoint, settings);
+  const cleanupBlocker =
+    cleanupProvider === "endpoint"
+      ? cleanupEndpointBlocker(cleanupEndpoints.endpoints, settings)
+      : hasCleanupKey(settings)
+        ? null
+        : cleanupProvider === "openai" && provider === "openai"
+          ? "Cleanup runs on OpenAI. Add the OpenAI API key under Speech-to-text to use it."
+          : `Cleanup runs on ${VOICE_CLEANUP_PROVIDER_INFO[cleanupProvider].name}. Add an ${cleanupKeyIssuer(cleanupProvider)} API key above to use it.`;
   const commandsAvailable = spokenCommandsAvailable(settings.language);
   const paragraphing = settings.paragraphingStrategy ?? "spoken-command";
   const effectiveParagraphing: VoiceParagraphingStrategy = commandsAvailable
@@ -954,10 +991,17 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
       {settings.enabled && (
         <SettingsSection
           title="AI text correction"
-          description={`Short dictations are corrected when you stop; long ones are corrected a stretch at a time as you go. The cleanup model fixes technical terms, punctuation and filler words, resolves self-corrections, and lays out spoken lists. The text, the prompts you recently sent from the same terminal and its recent output (both with credential-like lines removed), the repository's package, folder and dependency names, and the worktree's issue or PR title are sent to ${CLEANUP_PROVIDER_PRIVACY[cleanupProvider]}.`}
+          description={`Short dictations are corrected when you stop; long ones are corrected a stretch at a time as you go. The cleanup model fixes technical terms, punctuation and filler words, resolves self-corrections, and lays out spoken lists. The text, the prompts you recently sent from the same terminal and its recent output (both with credential-like lines removed), the repository's package, folder and dependency names, and the worktree's issue or PR title are sent to ${cleanupProvider === "endpoint" ? `your inference endpoint${cleanupEndpoint ? ` "${cleanupEndpoint.name}"` : ""}` : CLEANUP_PROVIDER_PRIVACY[cleanupProvider]}.`}
           id="voice-ai-correction"
         >
           {saveError("correction")}
+          {settings.correctionEnabled && cleanupEndpoints.error && (
+            <SettingsLoadErrorBanner
+              title="Couldn't load inference endpoints"
+              message={cleanupEndpoints.error}
+              onRetry={cleanupEndpoints.retry}
+            />
+          )}
           <SettingsGroup>
             <SettingsSwitchCard
               id="voice-ai-correction-enable"
@@ -974,14 +1018,34 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
                 <SettingsSelect
                   id="voice-cleanup-provider"
                   label="Cleanup provider"
-                  description={CLEANUP_PROVIDER_NOTE[cleanupProvider]}
-                  options={CLEANUP_PROVIDER_OPTIONS}
-                  value={cleanupProvider}
+                  description={
+                    cleanupProvider === "endpoint"
+                      ? "Cleanup and spoken rewrites run on this computer's saved endpoint, with its own key. Add or edit endpoints under CLI agents."
+                      : CLEANUP_PROVIDER_NOTE[cleanupProvider]
+                  }
+                  options={[
+                    ...CLEANUP_PROVIDER_OPTIONS,
+                    ...cleanupEndpointChoices(cleanupEndpoints.endpoints, settings),
+                  ]}
+                  value={
+                    onEndpoint
+                      ? cleanupEndpointValue(settings.correctionEndpointId ?? "")
+                      : cleanupProvider
+                  }
                   onValueChange={(next) => {
-                    if (!isVoiceCleanupProvider(next) || next === cleanupProvider) return;
+                    if (next === cleanupProvider) return;
+                    if (!isVoiceCleanupProvider(next)) {
+                      const patch = cleanupEndpointPatch(next, cleanupEndpoints.endpoints);
+                      if (patch) void update(patch);
+                      return;
+                    }
+                    const models = VOICE_CLEANUP_MODELS_BY_PROVIDER[next];
                     void update({
                       correctionProvider: next,
-                      correctionModel: VOICE_CLEANUP_MODELS_BY_PROVIDER[next][0],
+                      // Back from an endpoint, the model picked before it still stands.
+                      correctionModel: models.includes(settings.correctionModel)
+                        ? settings.correctionModel
+                        : models[0]!,
                     });
                   }}
                   isModified={cleanupProvider !== DEFAULT_SETTINGS.correctionProvider}
@@ -993,7 +1057,22 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
                   }
                 />
 
-                {coversCleanup ? (
+                {cleanupProvider === "endpoint" ? (
+                  endpointApiChoices.length > 0 && (
+                    <SettingsSelect
+                      label="Cleanup API"
+                      description="The API the endpoint is asked through, which also picks the cleanup rules"
+                      controlWidth="wide"
+                      options={endpointApiChoices}
+                      value={endpointApi ?? ""}
+                      onValueChange={(api) => {
+                        if (isVoiceCleanupEndpointApi(api)) {
+                          void update({ correctionEndpointApi: api });
+                        }
+                      }}
+                    />
+                  )
+                ) : coversCleanup ? (
                   <SettingsRow
                     label="OpenAI API key"
                     description="The key under Speech-to-text covers transcription and cleanup. There's nothing more to add."
@@ -1006,37 +1085,47 @@ export function VoiceInputSettingsTab({ isActive = true }: VoiceInputSettingsTab
 
             {settings.correctionEnabled && (
               <SettingsDependents
-                disabled={!hasCleanupProviderKey}
-                reason={
-                  cleanupProvider === "openai" && provider === "openai"
-                    ? "Cleanup runs on OpenAI. Add the OpenAI API key under Speech-to-text to use it."
-                    : `Cleanup runs on ${VOICE_CLEANUP_PROVIDER_INFO[cleanupProvider].name}. Add an ${cleanupKeyIssuer(cleanupProvider)} API key above to use it.`
-                }
+                disabled={cleanupBlocker !== null}
+                reason={cleanupBlocker ?? undefined}
               >
-                <SettingsChoicebox
-                  id="voice-cleanup-model"
-                  label="Cleanup model"
-                  description="Spoken rewrites of a selection use it too"
-                  value={settings.correctionModel}
-                  onChange={(model) => void update({ correctionModel: model })}
-                  options={cleanupModelChoices(cleanupProvider)}
-                  isModified={
-                    settings.correctionModel !==
-                    VOICE_CLEANUP_MODELS_BY_PROVIDER[cleanupProvider][0]
-                  }
-                  onReset={() =>
-                    void update({
-                      correctionModel: VOICE_CLEANUP_MODELS_BY_PROVIDER[cleanupProvider][0],
-                    })
-                  }
-                />
+                {cleanupProvider === "endpoint" ? (
+                  <>
+                    <CleanupEndpointModelRow
+                      key={`model:${settings.correctionEndpointId}:${settings.correctionEndpointModel}:${cleanupEndpoint?.model}`}
+                      defaultModel={cleanupEndpoint?.model}
+                      model={settings.correctionEndpointModel ?? ""}
+                      onChange={(model) => void update({ correctionEndpointModel: model })}
+                    />
+                    <CleanupEndpointTestRow
+                      key={`test:${settings.correctionEndpointId}:${endpointApi}:${settings.correctionEndpointModel}`}
+                    />
+                  </>
+                ) : (
+                  <SettingsChoicebox
+                    id="voice-cleanup-model"
+                    label="Cleanup model"
+                    description="Spoken rewrites of a selection use it too"
+                    value={settings.correctionModel}
+                    onChange={(model) => void update({ correctionModel: model })}
+                    options={cleanupModelChoices(cleanupProvider)}
+                    isModified={
+                      settings.correctionModel !==
+                      VOICE_CLEANUP_MODELS_BY_PROVIDER[cleanupProvider][0]
+                    }
+                    onReset={() =>
+                      void update({
+                        correctionModel: VOICE_CLEANUP_MODELS_BY_PROVIDER[cleanupProvider][0],
+                      })
+                    }
+                  />
+                )}
 
                 <CustomInstructionsRow
                   value={settings.correctionCustomInstructions}
                   onChange={(v) => void update({ correctionCustomInstructions: v })}
                 />
 
-                <CorePromptRow model={settings.correctionModel} />
+                <CorePromptRow model={settings.correctionModel} endpointApi={endpointApi} />
               </SettingsDependents>
             )}
 
@@ -1542,13 +1631,23 @@ function CustomInstructionsRow({
 
 // ── Core prompt row ──
 
-function CorePromptRow({ model }: { model: string }) {
+function CorePromptRow({
+  model,
+  endpointApi,
+}: {
+  model: string;
+  endpointApi: VoiceCleanupEndpointApi | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
 
   return (
     <SettingsRow
       label="Core prompt"
-      description="Your project name and custom dictionary are included automatically. Prompt caching keeps costs minimal."
+      description={
+        endpointApi
+          ? "Your project name and custom dictionary are included automatically"
+          : "Your project name and custom dictionary are included automatically. Prompt caching keeps costs minimal."
+      }
       layout="stacked"
       control={
         <div className="space-y-2">
@@ -1568,7 +1667,7 @@ function CorePromptRow({ model }: { model: string }) {
           </Button>
           {expanded && (
             <pre className="bg-surface-canvas border border-border-default rounded-[var(--radius-md)] px-3 py-2 text-xs font-mono text-text-secondary whitespace-pre-wrap overflow-y-auto max-h-48 select-text">
-              {correctionInstructionsFor(model).core}
+              {correctionInstructionsFor(model, endpointApi).core}
             </pre>
           )}
         </div>

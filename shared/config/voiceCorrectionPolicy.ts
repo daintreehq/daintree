@@ -1,4 +1,9 @@
-import type { VoiceCorrectionModel, VoiceCorrectionProvider } from "../types/ipc/api.js";
+import type {
+  VoiceCleanupEndpointApi,
+  VoiceCorrectionModel,
+  VoiceCorrectionProvider,
+  VoiceInputSettings,
+} from "../types/ipc/api.js";
 
 // The cleanup settings and limits, kept apart from the prompts voiceCorrection.ts
 // builds so the renderer can read them without bundling the prompt text.
@@ -48,7 +53,29 @@ export function isVoiceCleanupProvider(value: unknown): value is VoiceCorrection
   return (VOICE_CLEANUP_PROVIDERS as readonly unknown[]).includes(value);
 }
 
-/** Which API a cleanup model is sent to. Any model id outside Claude's goes to OpenAI. */
+/** The inference endpoint APIs cleanup can speak, the default first. */
+export const VOICE_CLEANUP_ENDPOINT_APIS = [
+  "openai-responses",
+  "anthropic-messages",
+] as const satisfies readonly VoiceCleanupEndpointApi[];
+
+export function isVoiceCleanupEndpointApi(value: unknown): value is VoiceCleanupEndpointApi {
+  return (VOICE_CLEANUP_ENDPOINT_APIS as readonly unknown[]).includes(value);
+}
+
+/** The API cleanup asks its inference endpoint through; undefined on a built-in provider. */
+export function cleanupEndpointApiOf(
+  settings: Pick<VoiceInputSettings, "correctionProvider" | "correctionEndpointApi">
+): VoiceCleanupEndpointApi | undefined {
+  if (settings.correctionProvider !== "endpoint") return undefined;
+  return settings.correctionEndpointApi ?? VOICE_CLEANUP_ENDPOINT_APIS[0];
+}
+
+/**
+ * Which built-in API a cleanup model is sent to. Any model id outside Claude's
+ * goes to OpenAI. An inference endpoint's API is stated in settings instead:
+ * its model ids say nothing about it.
+ */
 export function voiceCleanupProviderOf(model: string): VoiceCorrectionProvider {
   return model.startsWith("claude-") ? "anthropic" : "openai";
 }

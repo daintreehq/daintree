@@ -125,6 +125,7 @@ function createVoiceInputApi(overrides: Partial<typeof window.electron.voiceInpu
     requestMicPermission: vi.fn().mockResolvedValue(undefined),
     openMicSettings: vi.fn(),
     validateApiKey: vi.fn().mockResolvedValue({ valid: true }),
+    listCleanupEndpoints: vi.fn().mockResolvedValue([]),
     getLastTerms: vi.fn().mockResolvedValue(null),
     onStatus: vi.fn(() => () => {}),
     onSessionEnded: vi.fn(() => () => {}),
