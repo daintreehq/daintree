@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 import { VirtuosoMockContext } from "react-virtuoso";
 import type { GitStatus } from "@shared/types/git";
@@ -247,36 +247,90 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     await waitFor(() => expect(screen.getByText("499 files")).toBeTruthy());
   });
 
-  it.each([
-    [
-      "its file changes status",
-      (changes: WorkingTreeFileChange[]) => (
+  describe("when a row leaves with its menu open", () => {
+    // Three rows of overscan above the scroller's top edge, as mid-scroll.
+    const FIRST_IN_VIEW = 3;
+    const SCROLLER_TOP = 100;
+    const PAST_RECOVERY_MS = 50;
+
+    afterEach(() => vi.restoreAllMocks());
+
+    async function openMenuOnRow30(by: "keyboard" | "mouse") {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: HTMLElement
+      ) {
+        const index = this.closest<HTMLElement>("[data-item-index]")?.dataset.itemIndex;
+        if (index !== undefined) {
+          const top = SCROLLER_TOP + (Number(index) - FIRST_IN_VIEW) * ROW_HEIGHT;
+          return new DOMRect(0, top, 300, ROW_HEIGHT);
+        }
+        return this.hasAttribute("data-virtuoso-scroller")
+          ? new DOMRect(0, SCROLLER_TOP, 300, VIEWPORT_HEIGHT / 2)
+          : new DOMRect(0, 0, 300, VIEWPORT_HEIGHT);
+      });
+      const changes = changeSet(1_000);
+      const target = changes[30]!;
+      const view = renderBare(<Viewport height={VIEWPORT_HEIGHT * 2}>{summary(changes)}</Viewport>);
+      const row = rowFor(target)!;
+      act(() => row.focus());
+      if (by === "keyboard") fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+      else fireEvent.contextMenu(row);
+      await screen.findByText(`Menu for ${target.relativePath}`);
+      return { changes, target, view, row };
+    }
+
+    it.each(["keyboard", "mouse"] as const)(
+      "moves focus to the first row in view after a status change (%s)",
+      async (by) => {
+        const { changes, target, view, row } = await openMenuOnRow30(by);
+        const focus = vi.spyOn(HTMLElement.prototype, "focus");
+
+        view.rerender(
+          <Viewport height={VIEWPORT_HEIGHT * 2}>
+            {summary(changes.map((c) => (c === target ? change(c.relativePath, "modified") : c)))}
+          </Viewport>
+        );
+
+        await waitFor(() => expect(row.isConnected).toBe(false));
+        await waitFor(() => expect(focusedLabel()).toContain(changes[FIRST_IN_VIEW]!.relativePath));
+        // Only a keyboard user is owed the ring.
+        expect(focus.mock.lastCall?.[0]).toEqual(
+          by === "mouse" ? { preventScroll: true, focusVisible: false } : { preventScroll: true }
+        );
+        fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+        await waitFor(() =>
+          expect(focusedLabel()).toContain(changes[FIRST_IN_VIEW + 1]!.relativePath)
+        );
+      }
+    );
+
+    it("picks from the newest rows when the pane shrinks past it", async () => {
+      const { changes, view, row } = await openMenuOnRow30("keyboard");
+      // Held back while the menu is open, and gone once the list is let go.
+      const next = changes.filter((_, i) => i !== FIRST_IN_VIEW);
+
+      view.rerender(<Viewport height={VIEWPORT_HEIGHT / 2}>{summary(next)}</Viewport>);
+
+      await waitFor(() => expect(row.isConnected).toBe(false));
+      await waitFor(() => expect(focusedLabel()).toContain(next[FIRST_IN_VIEW]!.relativePath));
+    });
+
+    it("leaves focus alone when something else has taken it", async () => {
+      const { changes, target, view, row } = await openMenuOnRow30("keyboard");
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+
+      view.rerender(
         <Viewport height={VIEWPORT_HEIGHT * 2}>
-          {summary(changes.map((c, i) => (i === 30 ? change(c.relativePath, "modified") : c)))}
+          {summary(changes.filter((c) => c !== target))}
         </Viewport>
-      ),
-    ],
-    [
-      "the pane shrinks past it",
-      (changes: WorkingTreeFileChange[]) => (
-        <Viewport height={VIEWPORT_HEIGHT / 2}>{summary(changes)}</Viewport>
-      ),
-    ],
-  ])("keeps the keyboard in the list when a row leaves with its menu open: %s", async (_, next) => {
-    const changes = changeSet(1_000);
-    const target = changes[30]!;
-    const view = renderBare(<Viewport height={VIEWPORT_HEIGHT * 2}>{summary(changes)}</Viewport>);
-    const row = rowFor(target)!;
-    act(() => row.focus());
-    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
-    await screen.findByText(`Menu for ${target.relativePath}`);
+      );
+      act(() => elsewhere.focus());
 
-    view.rerender(next(changes));
-
-    await waitFor(() => expect(row.isConnected).toBe(false));
-    await waitFor(() => expect(rows()).toContain(document.activeElement));
-    const from = rows().findIndex((r) => r === document.activeElement);
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-    await waitFor(() => expect(focusedLabel()).toContain(changes[from + 1]!.relativePath));
+      await waitFor(() => expect(row.isConnected).toBe(false));
+      await act(() => new Promise((resolve) => setTimeout(resolve, PAST_RECOVERY_MS)));
+      expect(document.activeElement).toBe(elsewhere);
+      elsewhere.remove();
+    });
   });
 });

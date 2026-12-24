@@ -11,7 +11,8 @@ import { getGitStatusPresentation } from "@/lib/gitStatusPresentation";
 import { getWorkingTreeChangeKey, type WorkingTreeFileChange } from "@/lib/workingTreeDiff";
 import { PALETTE_ROW_FOCUS_CLASS, ROW_MENU_TARGET_CLASS } from "@/components/ui/paletteRowStyles";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { restoreFocusIfStranded } from "@/components/ui/overlay-focus-restore";
+import { isFocusStranded } from "@/components/ui/overlay-focus-restore";
+import { armTooltipFocusSuppression } from "@/lib/tooltipFocusSuppression";
 import {
   isFileRowMenuKey,
   openFileRowMenuFromKeyboard,
@@ -304,13 +305,25 @@ export function FileBrowserChangeSummary({
   // Onto the first row in view rather than the list's own tab stop, which may be
   // far away: recovering focus must not scroll the reader somewhere else.
   const recoverFocus = useCallback((ringless: boolean) => {
-    const list = listRef.current;
-    if (!list) return;
-    const { top } = list.getBoundingClientRect();
-    const inView = Array.from(list.querySelectorAll<HTMLElement>("[data-roving-row]")).find(
-      (row) => row.getBoundingClientRect().top >= top
-    );
-    restoreFocusIfStranded(inView ?? null, { ringless });
+    const recover = () => {
+      const scroller = listRef.current?.querySelector("[data-virtuoso-scroller]");
+      if (!scroller || !isFocusStranded()) return;
+      const { top, bottom } = scroller.getBoundingClientRect();
+      const inView = Array.from(scroller.querySelectorAll<HTMLElement>("[data-roving-row]")).find(
+        (row) => {
+          const rowTop = row.getBoundingClientRect().top;
+          return rowTop >= top && rowTop < bottom;
+        }
+      );
+      if (!inView) return;
+      armTooltipFocusSuppression();
+      inView.focus(
+        ringless ? { preventScroll: true, focusVisible: false } : { preventScroll: true }
+      );
+    };
+    // A task queued after the menu's own close task, so whatever it restores
+    // wins, and the rows are the ones left once the held list was let go.
+    queueMicrotask(() => setTimeout(recover, 0));
   }, []);
   const rowKeys = useMemo(() => shown.changes.map(getWorkingTreeChangeKey), [shown]);
   const revealRow = useCallback((position: number) => {
