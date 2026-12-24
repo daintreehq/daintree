@@ -1009,24 +1009,23 @@ export function NewWorktreeDialog({
       setIncludeIssueInFirstPrompt(snapIncludeIssue);
     }
 
-    if (placeholderPath) {
-      selectionStore.addPendingCreation(placeholderPath, {
-        branch: fullBranchName,
-        issue: snapIssue,
-        openedForIssue: isIssueCreate,
-        pr: snapInitialPR ?? null,
-        baseBranch: snapBaseBranch,
-        branchMode: snapBranchMode,
-        fromRemote: snapFromRemote,
-        worktreeMode: snapWorktreeMode,
-        recipeId: snapRecipeId,
-        agentId: snapFirstAgent?.id ?? null,
-        // The user's own words; a Retry reads the issue afresh.
-        prompt: snapFirstPrompt,
-        includeIssue: snapIncludeIssue,
-        ...(snapOpenOnMachine ? { openOnMachine: true } : {}),
-      });
-    }
+    const pendingDraft = {
+      branch: fullBranchName,
+      issue: snapIssue,
+      openedForIssue: isIssueCreate,
+      pr: snapInitialPR ?? null,
+      baseBranch: snapBaseBranch,
+      branchMode: snapBranchMode,
+      fromRemote: snapFromRemote,
+      worktreeMode: snapWorktreeMode,
+      recipeId: snapRecipeId,
+      agentId: snapFirstAgent?.id ?? null,
+      // The user's own words; a Retry reads the issue afresh.
+      prompt: snapFirstPrompt,
+      includeIssue: snapIncludeIssue,
+      ...(snapOpenOnMachine ? { openOnMachine: true } : {}),
+    };
+    if (placeholderPath) selectionStore.addPendingCreation(placeholderPath, pendingDraft);
 
     onClose();
 
@@ -1330,10 +1329,13 @@ export function NewWorktreeDialog({
       } catch (err: unknown) {
         const message = formatErrorMessage(err, "Couldn't create worktree");
         if (placeholderPath) {
-          const { failPendingCreation } = useWorktreeSelectionStore.getState();
+          const { addPendingCreation, failPendingCreation } = useWorktreeSelectionStore.getState();
           if (err instanceof Error && isUnknownOutcomeError(err.cause)) {
             failPendingCreation(placeholderPath, message, { outcomeUnknown: true });
           } else {
+            // An update for a worktree the failed create left behind can arrive
+            // first and take the row down. This does nothing while the row is up.
+            addPendingCreation(placeholderPath, pendingDraft);
             failPendingCreation(placeholderPath, message);
           }
         } else {

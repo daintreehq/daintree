@@ -956,6 +956,18 @@ describe("NewWorktreeDialog — pending creation wiring", () => {
       expect.stringContaining("still running"),
       { outcomeUnknown: true }
     );
+    expect(mockAddPendingCreation).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the row back before failing it, in case an update took it down (#18571)", async () => {
+    mockDispatch.mockResolvedValue({ ok: false, error: { message: "git exited with null" } });
+    await submitNewBranch();
+
+    expect(mockAddPendingCreation).toHaveBeenCalledTimes(2);
+    expect(mockAddPendingCreation.mock.calls[1]).toEqual(mockAddPendingCreation.mock.calls[0]);
+    expect(mockAddPendingCreation.mock.invocationCallOrder[1]).toBeLessThan(
+      mockFailPendingCreation.mock.invocationCallOrder[0]!
+    );
   });
 
   it.each([
