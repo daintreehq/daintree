@@ -11,6 +11,7 @@ import { getGitStatusPresentation } from "@/lib/gitStatusPresentation";
 import { getWorkingTreeChangeKey, type WorkingTreeFileChange } from "@/lib/workingTreeDiff";
 import { PALETTE_ROW_FOCUS_CLASS, ROW_MENU_TARGET_CLASS } from "@/components/ui/paletteRowStyles";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { restoreFocusIfStranded } from "@/components/ui/overlay-focus-restore";
 import {
   isFileRowMenuKey,
   openFileRowMenuFromKeyboard,
@@ -67,6 +68,8 @@ interface ChangeRowContext extends Pick<
   /** Keeps the list as it is while this row's menu is open. */
   holdList: (rowKey: string) => void;
   releaseList: (rowKey: string) => void;
+  /** Takes the focus an open menu can't give back to a row that has gone. */
+  recoverFocus: (ringless: boolean) => void;
   onSelect: FileBrowserChangeSummaryProps["onSelect"];
   changeContextMenu: FileBrowserChangeSummaryProps["changeContextMenu"];
 }
@@ -74,7 +77,8 @@ interface ChangeRowContext extends Pick<
 function ChangeRow({ change, ctx }: { change: WorkingTreeFileChange; ctx: ChangeRowContext }) {
   const rowKey = getWorkingTreeChangeKey(change);
   const isTabStop = ctx.tabStopKey === rowKey;
-  const { reportTabStopMounted, releaseList } = ctx;
+  const { reportTabStopMounted, releaseList, recoverFocus } = ctx;
+  const openMenuRef = useRef<"keyboard" | "pointer" | null>(null);
   // The list has to know when the row holding the tab stop has scrolled
   // out of the DOM, so the list itself can stand in for it.
   useEffect(() => {
@@ -82,8 +86,17 @@ function ChangeRow({ change, ctx }: { change: WorkingTreeFileChange; ctx: Change
     reportTabStopMounted(true);
     return () => reportTabStopMounted(false);
   }, [isTabStop, reportTabStopMounted]);
-  // A row that goes away with its menu open never gets the menu's close.
-  useEffect(() => () => releaseList(rowKey), [releaseList, rowKey]);
+  // A row can still go away with its menu open: its file changed status, or the
+  // pane shrank past it. The menu then has no row to return focus to.
+  useEffect(
+    () => () => {
+      releaseList(rowKey);
+      const openedBy = openMenuRef.current;
+      openMenuRef.current = null;
+      if (openedBy !== null) recoverFocus(openedBy === "pointer");
+    },
+    [releaseList, recoverFocus, rowKey]
+  );
 
   const presentation = getGitStatusPresentation(change.status);
   // A deleted file has nothing on disk to read. It stays listed — the
@@ -102,7 +115,9 @@ function ChangeRow({ change, ctx }: { change: WorkingTreeFileChange; ctx: Change
   return (
     <ContextMenu
       onOpenChange={(open) => {
-        if (open) ctx.holdList(rowKey);
+        if (!open) return;
+        openMenuRef.current ??= "pointer";
+        ctx.holdList(rowKey);
       }}
     >
       <Tooltip>
@@ -131,6 +146,7 @@ function ChangeRow({ change, ctx }: { change: WorkingTreeFileChange; ctx: Change
                       if (!isFileRowMenuKey(event)) return;
                       event.preventDefault();
                       event.stopPropagation();
+                      openMenuRef.current = "keyboard";
                       openFileRowMenuFromKeyboard(event.currentTarget);
                     }
                   : undefined
@@ -192,7 +208,12 @@ function ChangeRow({ change, ctx }: { change: WorkingTreeFileChange; ctx: Change
       {menuItems && (
         // Released here rather than on `onOpenChange(false)`: focus comes back to
         // the row after the exit animation, and the row has to still be there.
-        <ContextMenuContent onCloseAutoFocus={() => releaseList(rowKey)}>
+        <ContextMenuContent
+          onCloseAutoFocus={() => {
+            openMenuRef.current = null;
+            releaseList(rowKey);
+          }}
+        >
           {menuItems}
         </ContextMenuContent>
       )}
@@ -279,6 +300,18 @@ export function FileBrowserChangeSummary({
     (rowKey: string) => setHeld((current) => (current?.rowKey === rowKey ? null : current)),
     []
   );
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // Onto the first row in view rather than the list's own tab stop, which may be
+  // far away: recovering focus must not scroll the reader somewhere else.
+  const recoverFocus = useCallback((ringless: boolean) => {
+    const list = listRef.current;
+    if (!list) return;
+    const { top } = list.getBoundingClientRect();
+    const inView = Array.from(list.querySelectorAll<HTMLElement>("[data-roving-row]")).find(
+      (row) => row.getBoundingClientRect().top >= top
+    );
+    restoreFocusIfStranded(inView ?? null, { ringless });
+  }, []);
   const rowKeys = useMemo(() => shown.changes.map(getWorkingTreeChangeKey), [shown]);
   const revealRow = useCallback((position: number) => {
     virtuosoRef.current?.scrollIntoView({ index: position, behavior: "auto" });
@@ -292,6 +325,7 @@ export function FileBrowserChangeSummary({
       unlistedCount: shown.unlistedCount,
       holdList,
       releaseList,
+      recoverFocus,
       onSelect,
       changeContextMenu,
       tabStopKey,
@@ -304,6 +338,7 @@ export function FileBrowserChangeSummary({
       shown.unlistedCount,
       holdList,
       releaseList,
+      recoverFocus,
       onSelect,
       changeContextMenu,
       tabStopKey,
@@ -314,7 +349,7 @@ export function FileBrowserChangeSummary({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 px-4 pb-2 pt-4">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-sm font-medium text-text-primary">{LIST_LABEL}</h2>

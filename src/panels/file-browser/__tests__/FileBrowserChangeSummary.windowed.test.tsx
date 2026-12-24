@@ -246,4 +246,37 @@ describe("FileBrowserChangeSummary with a huge change set (#18570)", () => {
     view.rerender(summary(changes.slice(1, 500)));
     await waitFor(() => expect(screen.getByText("499 files")).toBeTruthy());
   });
+
+  it.each([
+    [
+      "its file changes status",
+      (changes: WorkingTreeFileChange[]) => (
+        <Viewport height={VIEWPORT_HEIGHT * 2}>
+          {summary(changes.map((c, i) => (i === 30 ? change(c.relativePath, "modified") : c)))}
+        </Viewport>
+      ),
+    ],
+    [
+      "the pane shrinks past it",
+      (changes: WorkingTreeFileChange[]) => (
+        <Viewport height={VIEWPORT_HEIGHT / 2}>{summary(changes)}</Viewport>
+      ),
+    ],
+  ])("keeps the keyboard in the list when a row leaves with its menu open: %s", async (_, next) => {
+    const changes = changeSet(1_000);
+    const target = changes[30]!;
+    const view = renderBare(<Viewport height={VIEWPORT_HEIGHT * 2}>{summary(changes)}</Viewport>);
+    const row = rowFor(target)!;
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+    await screen.findByText(`Menu for ${target.relativePath}`);
+
+    view.rerender(next(changes));
+
+    await waitFor(() => expect(row.isConnected).toBe(false));
+    await waitFor(() => expect(rows()).toContain(document.activeElement));
+    const from = rows().findIndex((r) => r === document.activeElement);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    await waitFor(() => expect(focusedLabel()).toContain(changes[from + 1]!.relativePath));
+  });
 });
