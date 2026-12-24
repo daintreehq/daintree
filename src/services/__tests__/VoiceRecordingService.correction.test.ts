@@ -2253,6 +2253,31 @@ describe("VoiceRecordingService — a cleanup failure that will recur (#14963)",
     expect(new Set(messages).size).toBe(reasons.length);
   });
 
+  it("names the endpoint that failed and never another provider", async () => {
+    const { service, dictate, draft, flush } = await setup();
+    correct.mockResolvedValueOnce({
+      action: "no_change",
+      correctedText: "fix the parsr",
+      failed: true,
+      verdict: "failed",
+      cleanupFailure: {
+        reason: "endpoint_error",
+        provider: "endpoint",
+        endpointName: "Rack",
+        status: 422,
+      },
+    });
+    dictate("panel-1", "fix the parsr");
+    await service.stop();
+    await flush();
+
+    expect(draft("panel-1")).toBe("fix the parsr");
+    const [toast] = told();
+    expect(toast!.message).toContain('"Rack"');
+    expect(toast!.message).toContain("HTTP 422");
+    expect(toast!.message).not.toMatch(/OpenAI|Anthropic/);
+  });
+
   it("stays quiet for a failure main didn't hand the notice", async () => {
     const { service, dictate, draft, flush } = await setup();
     const untold: Array<() => Promise<CorrectResult>> = [

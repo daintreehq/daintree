@@ -62,7 +62,7 @@ const BASE = {
 };
 
 function install(
-  settings: Partial<typeof BASE>,
+  settings: Partial<typeof BASE> & Record<string, unknown>,
   overrides: Record<string, unknown> = {},
   dictionaryOverrides: Record<string, unknown> = {}
 ) {
@@ -1340,5 +1340,142 @@ describe("VoiceInputSettingsTab dictionary", () => {
 
     // The in-flight save landed, so rolling back must not undo it.
     await waitFor(() => expect(learn.getAttribute("aria-checked")).toBe("false"));
+  });
+});
+
+describe("VoiceInputSettingsTab cleanup on an inference endpoint (#18569)", () => {
+  const GATEWAY = {
+    id: "gw",
+    name: "Gateway",
+    model: "glm-5",
+    apis: [
+      { api: "openai-responses", insecure: false },
+      { api: "anthropic-messages", insecure: false },
+    ],
+  };
+  const onGateway = {
+    correctionEnabled: true,
+    correctionProvider: "endpoint",
+    correctionEndpointId: "gw",
+    correctionEndpointApi: "openai-responses",
+    correctionEndpointModel: "",
+  };
+  const withEndpoints = (
+    endpoints: unknown[],
+    settings: Record<string, unknown> = onGateway,
+    more: Record<string, unknown> = {}
+  ) => install(settings, { listCleanupEndpoints: vi.fn().mockResolvedValue(endpoints), ...more });
+  const openProviders = async () => {
+    const trigger = await screen.findByRole("combobox", { name: "Cleanup provider" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+  };
+
+  it("lists saved endpoints, and saves the pick as one patch that keeps the built-in model", async () => {
+    const { setSettings } = withEndpoints(
+      [
+        GATEWAY,
+        { id: "chat", name: "Chat only", apis: [] },
+        { id: "lan", name: "LAN box", apis: [{ api: "openai-responses", insecure: true }] },
+      ],
+      { correctionEnabled: true, openaiApiKey: "sk-test" }
+    );
+    render(<VoiceInputSettingsTab />);
+    await openProviders();
+
+    const gateway = await screen.findByRole("option", { name: /Gateway/ });
+    for (const name of [/Chat only/, /LAN box/]) {
+      expect(screen.getByRole("option", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+    fireEvent.keyDown(gateway, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(setSettings).toHaveBeenCalledWith({
+        correctionProvider: "endpoint",
+        correctionEndpointId: "gw",
+        correctionEndpointApi: "openai-responses",
+        correctionEndpointModel: "",
+      })
+    );
+  });
+
+  it("fills the model with the endpoint's default and saves another when the field is left", async () => {
+    const { setSettings } = withEndpoints([GATEWAY]);
+    render(<VoiceInputSettingsTab />);
+    await screen.findByRole("combobox", { name: "Cleanup API" });
+    const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Cleanup model" });
+    expect(field().value).toBe("glm-5");
+
+    fireEvent.change(field(), { target: { value: "bad id!" } });
+    fireEvent.blur(field());
+    expect(setSettings).not.toHaveBeenCalled();
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(field(), { target: { value: "qwen/qwen4:32b" } });
+    fireEvent.blur(field());
+    await waitFor(() =>
+      expect(setSettings).toHaveBeenCalledWith({ correctionEndpointModel: "qwen/qwen4:32b" })
+    );
+    expect(field().value).toBe("qwen/qwen4:32b");
+  });
+
+  it("goes back to the built-in model picked before", async () => {
+    const { setSettings } = withEndpoints([GATEWAY], {
+      ...onGateway,
+      correctionModel: "claude-sonnet-5-5",
+    });
+    render(<VoiceInputSettingsTab />);
+    await openProviders();
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Anthropic" }), { key: "Enter" });
+    await waitFor(() =>
+      expect(setSettings).toHaveBeenCalledWith({
+        correctionProvider: "anthropic",
+        correctionModel: "claude-sonnet-5-5",
+      })
+    );
+  });
+
+  it("keeps a removed endpoint chosen and says cleanup needs another", async () => {
+    const { setSettings } = withEndpoints([], { ...onGateway, openaiApiKey: "sk-test" });
+    render(<VoiceInputSettingsTab />);
+
+    expect(await screen.findByText(/has been removed/)).toBeTruthy();
+    const trigger = screen.getByRole("combobox", { name: "Cleanup provider" });
+    expect(trigger.textContent).toContain("Removed endpoint");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Test" }).disabled).toBe(true);
+    expect(setSettings).not.toHaveBeenCalled();
+  });
+
+  it("asks for a model when neither the endpoint nor the user names one", async () => {
+    withEndpoints([{ ...GATEWAY, model: undefined }]);
+    render(<VoiceInputSettingsTab />);
+    expect(await screen.findByText(/has no default model/)).toBeTruthy();
+  });
+
+  it("names the endpoint as where the text goes, and keeps the file-reference key row", async () => {
+    withEndpoints([GATEWAY], { ...onGateway, transcriptionProvider: "deepgram" });
+    const { container } = render(<VoiceInputSettingsTab />);
+    expect(await screen.findByText(/are sent to your inference endpoint "Gateway"/)).toBeTruthy();
+    expect(container.querySelector("#voice-ai-correction #voice-stt-openai-key")).not.toBeNull();
+  });
+
+  it("shows what the server said when a test fails", async () => {
+    withEndpoints([GATEWAY], onGateway, {
+      testCleanupEndpoint: vi.fn().mockResolvedValue({
+        status: "failed",
+        failure: {
+          reason: "endpoint_error",
+          provider: "endpoint",
+          endpointName: "Gateway",
+          status: 422,
+        },
+        serverMessage: "Unknown field: text.format",
+      }),
+    });
+    render(<VoiceInputSettingsTab />);
+    await screen.findByRole("combobox", { name: "Cleanup API" });
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    const shown = await screen.findAllByText(/HTTP 422.*Unknown field: text\.format/);
+    expect(shown.length).toBeGreaterThan(0);
   });
 });

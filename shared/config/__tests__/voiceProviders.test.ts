@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   VOICE_TRANSCRIPTION_PROVIDERS,
   cleanupApiKey,
+  cleanupConfigured,
   cleanupKeyField,
   hasCleanupKey,
   hasTranscriptionKey,
@@ -106,5 +107,21 @@ describe("voiceProviders", () => {
     expect(hasCleanupKey(settings)).toBe(false);
     expect(hasCleanupKey({ ...settings, anthropicApiKey: "sk-ant-1" })).toBe(true);
     expect(cleanupApiKey({ ...settings, correctionProvider: "openai" })).toBe("sk-1");
+  });
+
+  it("runs cleanup on a chosen endpoint with no provider key, and never lends it one", () => {
+    const settings = {
+      openaiApiKey: "sk-1",
+      deepgramApiKey: "",
+      xaiApiKey: "",
+      anthropicApiKey: "sk-ant-1",
+      correctionProvider: "endpoint",
+    } as const;
+    expect(cleanupApiKey(settings)).toBe("");
+    expect(cleanupConfigured(settings)).toBe(false);
+    expect(cleanupConfigured({ ...settings, openaiApiKey: "", correctionEndpointId: "gw" })).toBe(
+      true
+    );
+    expect(cleanupConfigured({ ...settings, correctionProvider: "openai" })).toBe(true);
   });
 });

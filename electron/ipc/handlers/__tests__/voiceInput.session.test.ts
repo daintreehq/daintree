@@ -37,6 +37,13 @@ const shared = vi.hoisted(() => ({
   endDrain: null as null | (() => void),
   /** Cleanup turned on in the voice settings. */
   correctionEnabled: false,
+  /** More voice settings, such as cleanup on an inference endpoint. */
+  voiceSettings: {} as Record<string, unknown>,
+  /** What the endpoint resolver answers, and the settings each cleanup was sent with. */
+  endpoint: vi.fn(),
+  sentSettings: [] as unknown[],
+  preconnects: 0,
+  warms: 0,
   /** Dictation turned on in the voice settings; a saved patch writes it. */
   enabled: true,
   /** Every cleanup request that reached the correction service, still open. */
@@ -119,15 +126,21 @@ vi.mock("../../../services/VoiceTranscriptionService.js", () => ({
 
 vi.mock("../../../services/VoiceCorrectionService.js", () => ({
   VoiceCorrectionService: function VoiceCorrectionService(this: Record<string, unknown>) {
-    this.warm = () => Promise.resolve();
-    this.preconnect = () => {};
+    this.warm = () => {
+      shared.warms++;
+      return Promise.resolve();
+    };
+    this.preconnect = () => {
+      shared.preconnects++;
+    };
     // Settles as failed once its signal aborts, as a real request does.
     this.correct = function (
       request: { rawText: string },
-      _settings: unknown,
+      settings: unknown,
       signal?: AbortSignal,
       onText?: (text: string) => void
     ) {
+      shared.sentSettings.push(settings);
       return new Promise((resolve) => {
         const fail = () =>
           resolve({ action: "no_change", confirmedText: request.rawText, failed: true });
@@ -165,6 +178,11 @@ vi.mock("../../../services/VoiceCorrectionService.js", () => ({
   },
 }));
 
+vi.mock("../../../services/voiceCleanupEndpoint.js", () => ({
+  resolveVoiceCleanupEndpoint: shared.endpoint,
+  listVoiceCleanupEndpoints: vi.fn(() => []),
+}));
+
 vi.mock("../../../services/projectVoiceDictionary.js", () => ({
   readProjectVoiceDictionary: vi.fn(() => shared.vocabulary ?? Promise.resolve([])),
 }));
@@ -196,6 +214,7 @@ vi.mock("../../../store.js", () => ({
             deepgramApiKey: "dg-test",
             transcriptionProvider: shared.transcriptionProvider,
             correctionEnabled: shared.correctionEnabled,
+            ...shared.voiceSettings,
           }
         : undefined
     ),
@@ -390,6 +409,11 @@ describe("voiceInput — session identity", () => {
     shared.endDrain = null;
     shared.correctionEnabled = false;
     shared.cleanups = [];
+    shared.voiceSettings = {};
+    shared.endpoint.mockReset();
+    shared.sentSettings = [];
+    shared.preconnects = 0;
+    shared.warms = 0;
     shared.openaiApiKey = "sk-test";
     shared.vocabulary = null;
     shared.assembleKeyterms = null;
@@ -1506,6 +1530,108 @@ describe("voiceInput — session identity", () => {
 
       expect(shared.cleanups).toEqual([]);
     });
+  });
+
+  describe("cleanup on an inference endpoint (#18569)", () => {
+    const target = (over: Record<string, unknown> = {}) => ({
+      target: {
+        model: "glm-5",
+        apiKey: "sk-gw",
+        endpoint: {
+          name: "Gateway",
+          api: "openai-responses",
+          url: "https://gw.example.com/v1/responses",
+          revision: 1,
+          ...over,
+        },
+      },
+    });
+    const removed = { failure: { reason: "endpoint_removed", provider: "endpoint" } };
+    const nextRequest = async (rawText: string) => {
+      const pending = () => shared.cleanups.filter((c) => c.rawText === rawText);
+      await vi.waitFor(() => expect(pending().length).toBeGreaterThan(0));
+      const request = pending()[0]!;
+      shared.cleanups.splice(shared.cleanups.indexOf(request), 1);
+      return request;
+    };
+
+    beforeEach(() => {
+      shared.correctionEnabled = true;
+      shared.openaiApiKey = "";
+      shared.voiceSettings = { correctionProvider: "endpoint", correctionEndpointId: "gw" };
+      shared.endpoint.mockResolvedValue(target());
+    });
+
+    it("cleans up on the endpoint with no provider key, and neither warms nor preconnects", async () => {
+      await start(ownerA, "a");
+      await stop(ownerA, "a");
+      const reply = correct(ownerA, "a", "fix the bug");
+      (await nextRequest("fix the bug")).finish("Fix the bug.", {
+        untilOutputMs: 10,
+        outputMs: 5,
+        effort: "low",
+      });
+
+      expect(await reply).toMatchObject({
+        correctedText: "Fix the bug.",
+        pace: { model: "endpoint" },
+      });
+      expect(await reply).not.toHaveProperty("account");
+      expect(shared.sentSettings[0]).toMatchObject(target().target);
+      expect(shared.preconnects + shared.warms).toBe(0);
+    });
+
+    it("keeps the words and says why once when the endpoint is gone, with other keys at hand", async () => {
+      shared.openaiApiKey = "sk-test";
+      shared.endpoint.mockResolvedValue(removed);
+      await start(ownerA, "a");
+      await stop(ownerA, "a");
+
+      const first = await correct(ownerA, "a", "fix the bug");
+      expect(first).toMatchObject({
+        action: "no_change",
+        correctedText: "fix the bug",
+        failed: true,
+        cleanupFailure: removed.failure,
+      });
+      expect(first).not.toHaveProperty("account");
+      expect(await correct(ownerA, "a", "again")).not.toHaveProperty("cleanupFailure");
+      expect(shared.sentSettings).toEqual([]);
+
+      // Working again makes the next time news.
+      shared.endpoint.mockResolvedValue(target());
+      const worked = correct(ownerA, "a", "working");
+      (await nextRequest("working")).keep();
+      await worked;
+      shared.endpoint.mockResolvedValue(removed);
+      expect(await correct(ownerA, "a", "gone again")).toHaveProperty("cleanupFailure");
+    });
+
+    it.each([
+      ["unchanged", 1, 1],
+      ["edited since the pause", 2, 2],
+    ])(
+      "adopts a pause's cleanup only from the endpoint as it is: %s",
+      async (_l, revision, sent) => {
+        await start(ownerA, "a");
+        getHandler(CHANNELS.VOICE_INPUT_PREFETCH_CORRECTIONS)(
+          { sender: ownerA },
+          { sessionId: "a", requests: [{ rawText: "fix the bug", sessionId: "a" }] }
+        );
+        const early = await nextRequest("fix the bug");
+        shared.endpoint.mockResolvedValue(target({ revision }));
+        await stop(ownerA, "a");
+        const reply = correct(ownerA, "a", "fix the bug");
+        if (sent === 2) (await nextRequest("fix the bug")).finish("From the edited one.");
+        else early.finish("From the pause.");
+
+        expect(await reply).toMatchObject({
+          correctedText: sent === 2 ? "From the edited one." : "From the pause.",
+          prefetch: sent === 2 ? "inputs_changed" : "adopted",
+        });
+        expect(shared.sentSettings).toHaveLength(sent);
+      }
+    );
   });
 
   describe("a cleanup failure that will recur (#14963)", () => {

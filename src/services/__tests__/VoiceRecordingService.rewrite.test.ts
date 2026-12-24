@@ -596,6 +596,24 @@ describe("VoiceRecordingService — rewrite selection by voice (#14635)", () => 
       instruction: "shorter",
     });
     expect(failed.apply).toHaveBeenCalledWith("Shorter.");
+
+    const unreachable = fakeSelection("make me shorter");
+    rewrite.mockResolvedValueOnce({
+      status: "failed",
+      cleanupFailure: {
+        reason: "endpoint_unreachable",
+        provider: "endpoint",
+        endpointName: "Rack",
+      },
+    });
+    recordInstruction(unreachable);
+    say("shorter");
+    await service.stop();
+    await flush();
+    expect(unreachable.apply).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('"Rack" couldn\'t be reached') })
+    );
   });
 
   // The rewrite key's press follows the recording mode like the dictation key (#14626).
