@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render as renderBare, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { GitStatus } from "@shared/types/git";
 import type { WorkingTreeFileChange } from "@/lib/workingTreeDiff";
 import { FileBrowserChangeSummary } from "../FileBrowserChangeSummary";
 import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { VirtuosoMockContext } from "react-virtuoso";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -29,6 +30,24 @@ vi.mock("@/components/ui/tooltip", () => ({
     asChild?: boolean;
   }) => cloneElement(children, props),
 }));
+
+const ROW_HEIGHT = 24;
+const VIEWPORT_HEIGHT = 480;
+
+// The real virtualizer over a synthetic viewport, since jsdom measures nothing.
+function Viewport({ children }: { children: ReactNode }) {
+  return (
+    <VirtuosoMockContext.Provider
+      value={{ itemHeight: ROW_HEIGHT, viewportHeight: VIEWPORT_HEIGHT }}
+    >
+      {children}
+    </VirtuosoMockContext.Provider>
+  );
+}
+
+function render(ui: ReactElement) {
+  return renderBare(ui, { wrapper: Viewport });
+}
 
 function change(
   relativePath: string,
@@ -147,7 +166,10 @@ describe("FileBrowserChangeSummary", () => {
     // would collapse them and React would warn about duplicates.
     renderSummary([change("src/app.ts", "modified"), change("src/app.ts", "added")]);
 
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    const rows = screen.getAllByRole("button");
+    expect(rows).toHaveLength(2);
+    // The cursor tells them apart too: one tab stop, not one per shared path.
+    expect(rows.filter((row) => row.tabIndex === 0)).toEqual([rows[0]]);
   });
 });
 

@@ -149,6 +149,7 @@ const {
       path: "/repo",
       changes: null as { path: string; status: string }[] | null,
       changesRootPath: "/repo",
+      omittedUntrackedCount: undefined as number | undefined,
       // What the watcher leaves out because git ignores it (#18350).
       watchExclusions: undefined as { dirs: readonly string[] } | undefined,
     },
@@ -258,6 +259,7 @@ vi.mock("@/hooks/useWorktreeStore", () => ({
                       : {
                           changes: worktreeMock.changes,
                           rootPath: worktreeMock.changesRootPath,
+                          omittedUntrackedCount: worktreeMock.omittedUntrackedCount,
                         }),
                   },
           },
@@ -752,6 +754,7 @@ beforeEach(() => {
   worktreeMock.path = "/repo";
   worktreeMock.changes = null;
   worktreeMock.changesRootPath = "/repo";
+  worktreeMock.omittedUntrackedCount = undefined;
   worktreeMock.watchExclusions = undefined;
   treeProps.gitStatusIndex = undefined;
   lifecycleListeners.clear();
@@ -3052,8 +3055,9 @@ describe("FileBrowserPane git status derivation", () => {
   /** The realpath-resolved root git reports, distinct from the worktree path. */
   function setChanges(
     changes: { path: string; status: string }[],
-    opts: { worktreePath?: string; changesRootPath?: string } = {}
+    opts: { worktreePath?: string; changesRootPath?: string; omittedUntrackedCount?: number } = {}
   ) {
+    worktreeMock.omittedUntrackedCount = opts.omittedUntrackedCount;
     worktreeTicks.git = 100;
     worktreeMock.path = opts.worktreePath ?? "/repo";
     worktreeMock.changesRootPath = opts.changesRootPath ?? worktreeMock.path;
@@ -3198,6 +3202,13 @@ describe("FileBrowserPane git status derivation", () => {
 
     await waitFor(() => expect(treeProps.gitStatusIndex).toBeTruthy());
     expect(readMock).not.toHaveBeenCalled();
+  });
+
+  it("counts the untracked files a capped snapshot leaves out", async () => {
+    setChanges([{ path: "/repo/src/app.ts", status: "untracked" }], { omittedUntrackedCount: 800 });
+    renderPane();
+
+    expect(await screen.findByText("801 files")).toBeTruthy();
   });
 
   it("says the worktree is clean only on a populated, empty snapshot", async () => {
