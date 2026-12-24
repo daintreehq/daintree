@@ -3,8 +3,8 @@ import { scratchName, useScratchStore } from "@/store/scratchStore";
 import { isScratchWorkspaceId } from "@shared/utils/workspaceIds";
 import { usePanelStore } from "@/store/panelStore";
 import {
+  cleanupConfigured,
   cleanupKeyIssuer,
-  hasCleanupKey,
   hasTranscriptionKey,
   transcribesOnDevice,
 } from "@shared/config/voiceProviders";
@@ -81,7 +81,7 @@ import {
   VOICE_REPLAY_AUDIO_LOST_CODE,
   VOICE_STOP_AUDIO_LOST_CODE,
   type VoiceCleanupFailure,
-  type VoiceCorrectionModel,
+  type VoiceCorrectionPace,
   type VoiceDictionaryEntry,
   type VoiceInputSettings,
   type VoiceInputStatus,
@@ -127,6 +127,7 @@ import {
   type GlobalAssistantDictation,
 } from "@/services/globalAssistantDictation";
 import { logDebug, logInfo, logWarn, logError } from "@/utils/logger";
+import { describeCleanupEndpointFailure } from "@shared/utils/voiceCleanupFailure";
 import { voiceErrorLogFields } from "@shared/utils/voiceLogFields";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import { notify } from "@/lib/notify";
@@ -328,9 +329,12 @@ function speaksInCanopyComposer(target: VoiceRecordingTarget): boolean {
   return isCanopyReplyTarget(target);
 }
 
-function cleanupFailureMessage({ reason, provider }: VoiceCleanupFailure): string {
+function cleanupFailureMessage(
+  { reason, provider, endpointName, status }: VoiceCleanupFailure,
+  kept = "so dictation is kept as you said it."
+): string {
+  if (provider === "endpoint") return endpointFailureMessage(reason, endpointName, status, kept);
   const issuer = cleanupKeyIssuer(provider);
-  const kept = "so dictation is kept as you said it.";
   switch (reason) {
     case "key_rejected":
       return `${issuer} rejected the API key, ${kept} Update the key in voice settings.`;
@@ -340,7 +344,19 @@ function cleanupFailureMessage({ reason, provider }: VoiceCleanupFailure): strin
       return `${issuer} isn't available in your region, ${kept} Choose another cleanup provider in voice settings.`;
     case "access_denied":
       return `The cleanup model isn't available to this ${issuer} key, ${kept} Check the key's access or choose another model in voice settings.`;
+    default:
+      return `Cleanup failed, ${kept}`;
   }
+}
+
+function endpointFailureMessage(
+  reason: VoiceCleanupFailure["reason"],
+  endpointName: string | undefined,
+  status: number | undefined,
+  kept: string
+): string {
+  const why = describeCleanupEndpointFailure({ reason, endpointName, status });
+  return `${why}, ${kept} Test it or choose another cleanup provider in voice settings.`;
 }
 
 /**
@@ -1062,10 +1078,12 @@ class VoiceRecordingService {
   private pendingRewrites = new Set<PendingRewrite>();
   // Null until the settings have been read: a rewrite then goes ahead and main
   // reports a missing key.
-  private hasCleanupKey: boolean | null = null;
-  private cleanupKeyIssuer = "OpenAI";
+  private cleanupConfigured: boolean | null = null;
+  /** What a rewrite is missing when cleanup isn't configured. */
+  private cleanupNeeds = "an OpenAI API key";
+  private cleanupFix = "Add an OpenAI API key";
   // Until the settings have been read, the default's pace.
-  private cleanupModel: VoiceCorrectionModel = VOICE_CLEANUP_AI_MODEL;
+  private cleanupModel: VoiceCorrectionPace["model"] = VOICE_CLEANUP_AI_MODEL;
   // Each session's summary until its line is logged, by session id (#14617).
   private timelines = new Map<string, VoiceSessionTimeline>();
   // Starts that reopened a waiting send before their session, and so their
@@ -1856,9 +1874,17 @@ class VoiceRecordingService {
     this.selectedDeviceId = settings.deviceId ?? "";
     this.selectedDeviceLabel = settings.deviceLabel ?? "";
     this.recordingMode = settings.recordingMode ?? "tap-or-hold";
-    this.hasCleanupKey = hasCleanupKey(settings);
-    this.cleanupKeyIssuer = cleanupKeyIssuer(settings.correctionProvider);
-    this.cleanupModel = settings.correctionModel;
+    this.cleanupConfigured = cleanupConfigured(settings);
+    const cleanupProvider = settings.correctionProvider;
+    this.cleanupNeeds =
+      cleanupProvider === "endpoint"
+        ? "an inference endpoint"
+        : `an ${cleanupKeyIssuer(cleanupProvider)} API key`;
+    this.cleanupFix =
+      cleanupProvider === "endpoint"
+        ? "Choose a saved inference endpoint"
+        : `Add ${this.cleanupNeeds}`;
+    this.cleanupModel = cleanupProvider === "endpoint" ? "endpoint" : settings.correctionModel;
     this.transcriptionProvider = settings.transcriptionProvider;
     this.globalDictionary = settings.dictionary ?? [];
     this.heardAsRules = createHeardAsRewriter(collectHeardAsRules(this.globalDictionary));
@@ -1876,7 +1902,7 @@ class VoiceRecordingService {
     // Keep correction state in sync for live-segment dimming
     useVoiceRecordingStore
       .getState()
-      .setCorrectionEnabled(!!(settings.correctionEnabled && hasCleanupKey(settings)));
+      .setCorrectionEnabled(!!(settings.correctionEnabled && cleanupConfigured(settings)));
     useVoiceRecordingStore
       .getState()
       .setLearnFromCorrections(settings.learnFromCorrections !== false);
@@ -4725,10 +4751,10 @@ class VoiceRecordingService {
         selection.release();
         useVoiceRecordingStore
           .getState()
-          .announce(`Rewriting by voice needs an ${this.cleanupKeyIssuer} API key.`);
+          .announce(`Rewriting by voice needs ${this.cleanupNeeds}.`);
         this.reportStartFailure(
           "Rewrite unavailable",
-          `Add an ${this.cleanupKeyIssuer} API key in voice settings to rewrite selected text by voice.`,
+          `${this.cleanupFix} in voice settings to rewrite selected text by voice.`,
           this.settingsAction()
         );
         return;
@@ -4739,7 +4765,9 @@ class VoiceRecordingService {
         notify({
           type: "error",
           title: "Rewrite failed",
-          message: "The request failed or timed out. The selection is unchanged.",
+          message: outcome.cleanupFailure
+            ? cleanupFailureMessage(outcome.cleanupFailure, "so the selection is unchanged.")
+            : "The request failed or timed out. The selection is unchanged.",
           replaceKey: "voice-rewrite",
           context: { eventKind: "connectivity" },
           action: this.retryAction(() =>
@@ -5663,12 +5691,12 @@ class VoiceRecordingService {
       this.reportNothingToRewrite("Select text in an agent's prompt to rewrite it by voice.");
       return;
     }
-    if (this.hasCleanupKey === false) {
-      const issuer = this.cleanupKeyIssuer;
-      useVoiceRecordingStore.getState().announce(`Rewriting by voice needs an ${issuer} API key.`);
+    if (this.cleanupConfigured === false) {
+      const needs = this.cleanupNeeds;
+      useVoiceRecordingStore.getState().announce(`Rewriting by voice needs ${needs}.`);
       this.reportStartFailure(
         "Rewrite unavailable",
-        `Add an ${issuer} API key in voice settings to rewrite selected text by voice.`,
+        `${this.cleanupFix} in voice settings to rewrite selected text by voice.`,
         this.settingsAction()
       );
       return;

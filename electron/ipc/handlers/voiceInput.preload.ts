@@ -15,6 +15,8 @@ export const VOICE_INPUT_METHOD_CHANNELS = {
   setPausedLive: "voice-input:set-paused-live",
   prefetchCorrections: "voice-input:prefetch-corrections",
   rewrite: "voice-input:rewrite",
+  listCleanupEndpoints: "voice-input:list-cleanup-endpoints",
+  testCleanupEndpoint: "voice-input:test-cleanup-endpoint",
   getLastTerms: "voice-input:get-last-terms",
   isAppReplaced: "voice-input:is-app-replaced",
   restartReplacedApp: "voice-input:restart-replaced-app",

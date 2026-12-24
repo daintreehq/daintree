@@ -991,6 +991,8 @@ export const CHANNELS = {
   VOICE_INPUT_SET_PAUSED_LIVE: "voice-input:set-paused-live",
   VOICE_INPUT_PAUSE_REQUESTED: "voice-input:pause-requested",
   VOICE_INPUT_SESSION_VOCABULARY: "voice-input:session-vocabulary",
+  VOICE_INPUT_LIST_CLEANUP_ENDPOINTS: "voice-input:list-cleanup-endpoints",
+  VOICE_INPUT_TEST_CLEANUP_ENDPOINT: "voice-input:test-cleanup-endpoint",
   VOICE_INPUT_GET_LOCAL_MODEL: "voice-input:get-local-model",
   VOICE_INPUT_DOWNLOAD_LOCAL_MODEL: "voice-input:download-local-model",
   VOICE_INPUT_CANCEL_LOCAL_MODEL: "voice-input:cancel-local-model",

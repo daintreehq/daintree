@@ -14,6 +14,14 @@ export function claudeHeaders(apiKey: string): Record<string, string> {
   return { "x-api-key": apiKey, "anthropic-version": CLAUDE_API_VERSION };
 }
 
+/** An inference endpoint takes its key as a bearer token, as Claude Code sends it one. */
+export function claudeEndpointHeaders(apiKey: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${apiKey}`,
+    "anthropic-version": CLAUDE_API_VERSION,
+  };
+}
+
 interface ClaudeTextBlock {
   type: "text";
   text: string;
@@ -40,34 +48,38 @@ function thinkingFor(model: string, effort: VoiceReasoningEffort) {
  * passage), the last prompt block is the second: a cleanup after one more send
  * finds the earlier write within the API's lookback and reads it, until the
  * window of prompts moves on.
+ *
+ * With `effort` null, for an inference endpoint, it asks for the schema alone:
+ * no thinking, effort or caching, which a compatible server may refuse. Its
+ * model may still think, so the room for that stays.
  */
 export function claudeRequestBody(options: {
   model: string;
-  effort: VoiceReasoningEffort;
+  effort: VoiceReasoningEffort | null;
   system: string;
   user: string | readonly string[];
   schema: object;
   maxTokens: number;
 }) {
   const { model, effort, system, user, schema, maxTokens } = options;
-  const { thinking, effort: requestEffort } = thinkingFor(model, effort);
+  const caching = effort !== null;
   const content: string | ClaudeTextBlock[] =
     typeof user === "string"
       ? user
       : user.map((text, index) => ({
           type: "text",
           text,
-          ...(index === user.length - 2 ? { cache_control: CACHE_BREAKPOINT } : {}),
+          ...(caching && index === user.length - 2 ? { cache_control: CACHE_BREAKPOINT } : {}),
         }));
   return {
     model,
     max_tokens: maxTokens + (effort === "none" ? 0 : THINKING_HEADROOM_TOKENS),
-    thinking,
+    ...(effort === null ? {} : { thinking: thinkingFor(model, effort).thinking }),
     output_config: {
-      effort: requestEffort,
+      ...(effort === null ? {} : { effort: thinkingFor(model, effort).effort }),
       format: { type: "json_schema", schema },
     },
-    system: [{ type: "text", text: system, cache_control: CACHE_BREAKPOINT }],
+    system: caching ? [{ type: "text", text: system, cache_control: CACHE_BREAKPOINT }] : system,
     messages: [{ role: "user", content }],
   };
 }
@@ -86,19 +98,24 @@ export interface ClaudeMessage {
   usage?: ClaudeUsage;
 }
 
+/** A reply's token count, or undefined for anything else: these are logged, and a server can put text in one. */
+export function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 /** Usage as the OpenAI requests count it: cached and cache-written tokens inside the input. */
 export function readClaudeUsage(usage: ClaudeUsage | undefined) {
-  if (typeof usage?.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
-    return undefined;
-  }
-  const cachedTokens = usage.cache_read_input_tokens ?? 0;
-  const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0;
+  const inputTokens = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
+  const cachedTokens = tokenCount(usage?.cache_read_input_tokens) ?? 0;
+  const cacheWriteTokens = tokenCount(usage?.cache_creation_input_tokens) ?? 0;
   return {
-    inputTokens: usage.input_tokens + cachedTokens + cacheWriteTokens,
+    inputTokens: inputTokens + cachedTokens + cacheWriteTokens,
     cachedTokens,
     cacheWriteTokens,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: usage.output_tokens_details?.thinking_tokens ?? 0,
+    outputTokens,
+    reasoningTokens: tokenCount(usage?.output_tokens_details?.thinking_tokens) ?? 0,
   };
 }
 

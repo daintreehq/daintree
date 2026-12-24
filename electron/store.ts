@@ -424,6 +424,9 @@ export interface StoreSchema {
     correctionEnabled: boolean;
     correctionProvider: string;
     correctionModel: string;
+    correctionEndpointId?: string;
+    correctionEndpointApi?: string;
+    correctionEndpointModel?: string;
     correctionCustomInstructions: string;
     paragraphingStrategy: string;
     resolveFileLinks: boolean;

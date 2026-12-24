@@ -22,6 +22,8 @@ export interface SettingsSelectOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  /** Listed and reachable by keyboard, but not choosable; `description` says why. */
+  unavailable?: boolean;
   /** Marks the option the setting falls back to, drawn as a trailing "Default" beside its label. */
   isDefault?: boolean;
   /** A brand mark shown beside the label in the list and, once picked, in the trigger. */
@@ -99,12 +101,18 @@ export function SettingsSelect({
 
   const scopeBadge = scope ? <Badge size="xs">{SCOPE_LABEL[scope]}</Badge> : null;
 
+  // Typing at the closed trigger picks by name, past the item's own guard.
+  const choose = (next: string) => {
+    if (!options.some((option) => option.value === next && option.unavailable)) onValueChange(next);
+  };
+
   const items = options.map((option) => (
     <SelectItem
       key={option.value}
       value={option.value}
       description={option.description}
       disabled={option.disabled}
+      unavailable={option.unavailable}
       meta={option.isDefault ? "Default" : undefined}
     >
       {option.icon ? (
@@ -145,7 +153,7 @@ export function SettingsSelect({
         control={({ labelId, descriptionId: rowDescriptionId, disabled: rowDisabled }) => (
           <Select
             value={value}
-            onValueChange={onValueChange}
+            onValueChange={choose}
             onOpenChange={onOpenChange}
             disabled={rowDisabled}
             name={name}
@@ -195,7 +203,7 @@ export function SettingsSelect({
       </div>
       <Select
         value={value}
-        onValueChange={onValueChange}
+        onValueChange={choose}
         onOpenChange={onOpenChange}
         disabled={disabled}
         name={name}

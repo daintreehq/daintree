@@ -2004,8 +2004,19 @@ export const SETTINGS_REGISTRY = [
         id: "voice-cleanup-provider",
         section: "AI text correction",
         title: "Cleanup provider",
-        description: "OpenAI or Anthropic for cleanup and spoken rewrites",
-        keywords: ["provider", "openai", "claude", "anthropic", "cleanup", "correction"],
+        description:
+          "OpenAI, Anthropic or a saved inference endpoint for cleanup and spoken rewrites",
+        keywords: [
+          "provider",
+          "openai",
+          "claude",
+          "anthropic",
+          "cleanup",
+          "correction",
+          "endpoint",
+          "gateway",
+          "self-hosted",
+        ],
         requiresEnabled: VOICE_AI_REQUIRES_ENABLED,
       },
       {

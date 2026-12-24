@@ -20,7 +20,9 @@ import {
   type VoiceReasoningEffort,
 } from "../../shared/config/voiceCorrection.js";
 import type {
+  VoiceCleanupEndpointApi,
   VoiceCleanupFailure,
+  VoiceCleanupTestResult,
   VoiceCorrectionProvider,
   VoiceTranscriptionProvider,
 } from "../../shared/types/ipc/api.js";
@@ -47,6 +49,8 @@ import {
   ClaudeStreamReader,
   claudeErrorCode,
   claudeBillingRefused,
+  claudeEndpointHeaders,
+  tokenCount,
   claudeHeaders,
   claudeMessageText,
   claudeRequestBody,
@@ -104,11 +108,16 @@ const PRECONNECT_TIMEOUT_MS = 3000;
 // A streamed cleanup's headers come back within a second; one that hasn't
 // answered by now has stalled rather than slowed, so it goes out once more.
 const STALL_MS = 4000;
+// What a test cleanup sends an inference endpoint: nothing of the user's.
+const TEST_PASSAGE = "um run the the tests again please";
+const SERVER_MESSAGE_MAX_CHARS = 300;
 // Busy, failing or rate limiting: worth one more try. 529 is Anthropic's overloaded.
 const RETRY_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529]);
 // Undici's message for a request that never reached the server, as opposed to
 // one fetch refused to build.
 const FETCH_FAILED = "fetch failed";
+// And the one for a connection dropped partway through a reply.
+const NETWORK_ERRORS = new Set([FETCH_FAILED, "terminated"]);
 const PRECONNECT_WAIT_MS = 250;
 // Fetch keeps an idle socket for four seconds; one this fresh will still be
 // there for a passage sent now.
@@ -217,8 +226,29 @@ export interface VoiceRewriteRequest {
   instruction: string;
 }
 
+/** The inference endpoint a cleanup goes to, in place of a built-in provider (#18569). */
+export interface VoiceCorrectionEndpoint {
+  name: string;
+  api: VoiceCleanupEndpointApi;
+  /** The full URL requests are posted to. */
+  url: string;
+  /** The endpoint's revision when read, so a reply is never taken for one from before an edit. */
+  revision: number;
+}
+
 export interface VoiceCorrectionSettings {
   model: string;
+  /**
+   * Absent for a built-in provider, whose API follows the model. With one, the
+   * API is the endpoint's, whatever its model is called, and requests leave out
+   * the reasoning, caching and tier fields a compatible server may refuse.
+   */
+  endpoint?: VoiceCorrectionEndpoint;
+  /**
+   * Whether `endpoint` is still as it was read. Asked before anything goes to
+   * it again: a retry must not reach a server the user has since removed.
+   */
+  stillCurrent?: () => boolean;
   /** Overrides `cleanupReasoningEffortFor` for every passage, the warm-up and rewrite. */
   reasoningEffort?: VoiceReasoningEffort;
   /** Cleanup rules in place of the model's own (`correctionInstructionsFor`): the cleanup benchmark's prompt variants. */
@@ -318,15 +348,15 @@ interface ResponsesUsage {
 }
 
 function readUsage(usage: ResponsesUsage | undefined): VoiceCorrectionUsage | undefined {
-  if (typeof usage?.input_tokens !== "number" || typeof usage.output_tokens !== "number") {
-    return undefined;
-  }
+  const inputTokens = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  if (inputTokens === undefined || outputTokens === undefined) return undefined;
   return {
-    inputTokens: usage.input_tokens,
-    cachedTokens: usage.input_tokens_details?.cached_tokens ?? 0,
-    cacheWriteTokens: usage.input_tokens_details?.cache_write_tokens ?? 0,
-    outputTokens: usage.output_tokens,
-    reasoningTokens: usage.output_tokens_details?.reasoning_tokens ?? 0,
+    inputTokens,
+    cachedTokens: tokenCount(usage?.input_tokens_details?.cached_tokens) ?? 0,
+    cacheWriteTokens: tokenCount(usage?.input_tokens_details?.cache_write_tokens) ?? 0,
+    outputTokens,
+    reasoningTokens: tokenCount(usage?.output_tokens_details?.reasoning_tokens) ?? 0,
   };
 }
 
@@ -340,6 +370,11 @@ interface RequestTrace {
   usage?: VoiceCorrectionUsage;
   /** The effort the passage went out with, which its pace sample is filed under. */
   effort?: VoiceReasoningEffort;
+  /**
+   * Set only by a test, which sends nothing of the user's: takes the server's
+   * own words for a failure, which could otherwise echo what was dictated.
+   */
+  onServerMessage?: (message: string) => void;
 }
 
 interface CorrectionApiResult {
@@ -470,6 +505,9 @@ function cleanupEffortOf(
   settings: VoiceCorrectionSettings,
   passage?: CleanupPassage
 ): VoiceReasoningEffort {
+  // Never sent to an endpoint: it sizes the deadline and files the pace, for a
+  // model that may well reason unasked.
+  if (settings.endpoint) return "low";
   return settings.reasoningEffort ?? cleanupReasoningEffortFor(settings.model, passage);
 }
 
@@ -505,30 +543,95 @@ function persistentFailureOf(
   return undefined;
 }
 
+/** Which API's format a request and its reply are in. */
+interface Wire {
+  api: VoiceCorrectionProvider;
+  /** An inference endpoint, whose replies are only as well-behaved as its server. */
+  custom: boolean;
+}
+
+function wireOf(settings: Pick<VoiceCorrectionSettings, "model" | "endpoint">): Wire {
+  const { endpoint, model } = settings;
+  return {
+    api: endpoint
+      ? endpoint.api === "anthropic-messages"
+        ? "anthropic"
+        : "openai"
+      : voiceCleanupProviderOf(model),
+    custom: endpoint !== undefined,
+  };
+}
+
+const OPENAI_WIRE: Wire = { api: "openai", custom: false };
+
+/** The words an error body carries, in the shapes compatible servers write one. */
+function serverMessageOf(body: unknown): string | undefined {
+  if (typeof body === "string") return body;
+  if (typeof body !== "object" || body === null) return undefined;
+  const { error, message, detail } = body as Record<string, unknown>;
+  const nested = (error as { message?: unknown } | null | undefined)?.message;
+  const found = [nested, error, message, detail].find((value) => typeof value === "string");
+  if (typeof found === "string") return found;
+  return detail === undefined ? undefined : JSON.stringify(detail);
+}
+
+/** A server's message fit to show: one short line, without the key it may quote back. */
+function presentServerMessage(message: string, apiKey: string): string {
+  // Any of its characters may come back percent-encoded, in either case of hex.
+  const key = [...apiKey]
+    .map((char) => {
+      const hex = [...Buffer.from(char)]
+        .map((byte) => `%${byte.toString(16).padStart(2, "0")}`)
+        .join("");
+      const either = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+      return `(?:${char.replace(/[\\^$.*+?()[\]{}|/]/, "\\$&")}|${either})`;
+    })
+    .join("");
+  let text = message
+    .replace(new RegExp(key, "gu"), "[key]")
+    .replaceAll(Buffer.from(apiKey).toString("base64"), "[key]");
+  // eslint-disable-next-line no-control-regex
+  text = text.replace(/[\s\x00-\x1f\x7f]+/g, " ").trim();
+  return text.length > SERVER_MESSAGE_MAX_CHARS
+    ? `${text.slice(0, SERVER_MESSAGE_MAX_CHARS)}…`
+    : text;
+}
+
 class CleanupRequestError extends Error {
+  readonly code: string | undefined;
   readonly persistent: VoiceCleanupFailure["reason"] | undefined;
 
   constructor(
     readonly status: number,
-    readonly code: string | undefined,
-    provider: VoiceCorrectionProvider = "openai",
+    sentCode: string | undefined,
+    wire: Wire = OPENAI_WIRE,
     billingRefused = false
   ) {
-    super(
-      `${provider === "anthropic" ? "Anthropic" : "OpenAI"} API error: ${status}${code ? ` (${code})` : ""}`
-    );
+    // Codes are logged, and an endpoint could write anything in one: only those known here are kept.
+    const code =
+      wire.custom && persistentFailureOf(0, sentCode) === undefined ? undefined : sentCode;
+    const name = wire.custom ? "Endpoint" : wire.api === "anthropic" ? "Anthropic" : "OpenAI";
+    super(`${name} API error: ${status}${code ? ` (${code})` : ""}`);
+    this.code = code;
     this.persistent = billingRefused ? "billing_required" : persistentFailureOf(status, code);
   }
 
   static async fromResponse(
     response: Response,
-    provider: VoiceCorrectionProvider = "openai"
+    wire: Wire = OPENAI_WIRE,
+    onServerMessage?: (message: string) => void
   ): Promise<CleanupRequestError> {
     let code: string | undefined;
     let billingRefused = false;
     try {
-      const body = (await response.json()) as { error?: { code?: unknown; type?: unknown } };
-      if (provider === "anthropic") {
+      const body = (await response.json()) as {
+        error?: { code?: unknown; type?: unknown };
+      };
+      if (onServerMessage) {
+        const message = serverMessageOf(body);
+        if (message) onServerMessage(message);
+      }
+      if (wire.api === "anthropic") {
         code = claudeErrorCode(body);
         billingRefused = claudeBillingRefused(body);
       } else {
@@ -539,7 +642,7 @@ class CleanupRequestError extends Error {
     } catch {
       // Non-JSON error body: the status alone is enough.
     }
-    return new CleanupRequestError(response.status, code, provider, billingRefused);
+    return new CleanupRequestError(response.status, code, wire, billingRefused);
   }
 }
 
@@ -550,6 +653,34 @@ class CorrectionDiscardedError extends Error {
     super(`Correction reply ${code}`);
     this.name = "CorrectionDiscardedError";
   }
+}
+
+/**
+ * Why a cleanup on an inference endpoint failed, in a code. Unlike the
+ * built-in providers' passing failures, each is worth saying: the server is the
+ * user's own to fix. Undefined for a model that declined one passage.
+ */
+function endpointFailureOf(
+  error: unknown,
+  endpoint: VoiceCorrectionEndpoint
+): VoiceCleanupFailure | undefined {
+  const at = { provider: "endpoint" as const, endpointName: endpoint.name };
+  if (error instanceof CleanupRequestError) {
+    return {
+      ...at,
+      reason: error.persistent ?? "endpoint_error",
+      // An error inside a stream comes after its 200.
+      ...(error.status >= 300 ? { status: error.status } : {}),
+    };
+  }
+  if (error instanceof DOMException && error.name === "TimeoutError") {
+    return { ...at, reason: "endpoint_timed_out" };
+  }
+  if (error instanceof TypeError && NETWORK_ERRORS.has(error.message)) {
+    return { ...at, reason: "endpoint_unreachable" };
+  }
+  if (error instanceof CorrectionDiscardedError && error.code === "refused") return undefined;
+  return { ...at, reason: "endpoint_unusable_reply" };
 }
 
 // A user message block OpenAI may cache the prompt up to.
@@ -601,7 +732,11 @@ function settleClaudeReply(message: ClaudeMessage): SettledReply {
   };
 }
 
-function openAIStreamReader(status: number): StreamReader<CorrectionReply> {
+function openAIStreamReader(
+  status: number,
+  wire: Wire,
+  onServerMessage?: (message: string) => void
+): StreamReader<CorrectionReply> {
   // The first text part only, as a whole reply is read.
   let part: string | null = null;
   let reply: CorrectionReply | null = null;
@@ -617,7 +752,9 @@ function openAIStreamReader(status: number): StreamReader<CorrectionReply> {
         reply = event.response ?? {};
       } else if (event.type === "response.failed" || event.type === "error") {
         const code = event.response?.error?.code ?? event.error?.code ?? event.code;
-        throw new CleanupRequestError(status, typeof code === "string" ? code : undefined);
+        const message = serverMessageOf(event.response ?? event);
+        if (message) onServerMessage?.(message);
+        throw new CleanupRequestError(status, typeof code === "string" ? code : undefined, wire);
       }
       return null;
     },
@@ -625,16 +762,22 @@ function openAIStreamReader(status: number): StreamReader<CorrectionReply> {
   };
 }
 
-function claudeStreamReader(status: number): StreamReader<ClaudeMessage> {
+function claudeStreamReader(
+  status: number,
+  wire: Wire,
+  onServerMessage?: (message: string) => void
+): StreamReader<ClaudeMessage> {
   const reader = new ClaudeStreamReader();
   return {
     take(raw) {
       const event = raw as ClaudeStreamEvent;
       if (event.type === "error") {
+        const message = serverMessageOf(event);
+        if (message) onServerMessage?.(message);
         throw new CleanupRequestError(
           status,
           claudeErrorCode(event),
-          "anthropic",
+          wire,
           claudeBillingRefused(event)
         );
       }
@@ -816,6 +959,12 @@ export class VoiceCorrectionService {
       }
       const rejection = error instanceof CleanupRequestError ? error : undefined;
       const reason = rejection?.persistent;
+      const cleanupFailure = settings.endpoint
+        ? endpointFailureOf(error, settings.endpoint)
+        : reason && {
+            reason,
+            provider: voiceCleanupProviderOf(settings.model),
+          };
       logWarn(`${P} Correction failed, using raw text`, {
         ...voiceErrorLogFields(error),
         status: rejection?.status,
@@ -830,9 +979,7 @@ export class VoiceCorrectionService {
         failed: true,
         verdict:
           error instanceof DOMException && error.name === "TimeoutError" ? "timed_out" : "failed",
-        ...(reason
-          ? { cleanupFailure: { reason, provider: voiceCleanupProviderOf(settings.model) } }
-          : {}),
+        ...(cleanupFailure ? { cleanupFailure } : {}),
       };
     }
   }
@@ -902,10 +1049,13 @@ export class VoiceCorrectionService {
   }
 
   /** The user turn as the Responses API takes it, every prompt block a cache breakpoint. */
-  private openAIUserContent(turn: UserTurn, model: string): UserContent {
+  private openAIUserContent(
+    turn: UserTurn,
+    { model, endpoint }: Pick<VoiceCorrectionSettings, "model" | "endpoint">
+  ): UserContent {
     if (typeof turn === "string") return turn;
     // Only models known to take the field: another may refuse the request.
-    const marked = isVoiceCleanupModel(model);
+    const marked = !endpoint && isVoiceCleanupModel(model);
     return turn.map((text, index) => ({
       type: "input_text",
       text,
@@ -916,11 +1066,29 @@ export class VoiceCorrectionService {
   }
 
   private endpointFor(
-    settings: Pick<VoiceCorrectionSettings, "model" | "apiKey" | "organizationId" | "projectId">
+    settings: Pick<
+      VoiceCorrectionSettings,
+      "model" | "apiKey" | "organizationId" | "projectId" | "endpoint"
+    >
   ): {
     url: string;
     headers: Record<string, string>;
+    redirect?: "manual";
   } {
+    const { endpoint } = settings;
+    if (endpoint) {
+      const auth =
+        endpoint.api === "anthropic-messages"
+          ? claudeEndpointHeaders(settings.apiKey)
+          : buildOpenAIHeaders(settings.apiKey);
+      return {
+        url: endpoint.url,
+        headers: { "Content-Type": "application/json", ...auth },
+        // Followed, a redirect would take the passage, and maybe the key, to a host
+        // nobody chose. Its status fails the request instead.
+        redirect: "manual",
+      };
+    }
     const auth =
       voiceCleanupProviderOf(settings.model) === "anthropic"
         ? { url: CLAUDE_MESSAGES_URL, headers: claudeHeaders(settings.apiKey) }
@@ -1071,19 +1239,20 @@ export class VoiceCorrectionService {
     const deadline = createTimeoutSignal(timeoutMs);
     const startedAt = performance.now();
     try {
-      const provider = voiceCleanupProviderOf(settings.model);
+      const wire = wireOf(settings);
+      const { endpoint } = settings;
       const system = buildRewriteSystemPrompt({ language: settings.language });
       const user = `<selection>\n${selectedText}\n</selection>\n\n<instruction>\n${instruction}\n</instruction>`;
-      const { url, headers } = this.endpointFor(settings);
+      const { url, ...init } = this.endpointFor(settings);
       const response = await fetch(url, {
         method: "POST",
-        headers,
+        ...init,
         signal: deadline.signal,
         body: JSON.stringify(
-          provider === "anthropic"
+          wire.api === "anthropic"
             ? claudeRequestBody({
                 model: settings.model,
-                effort,
+                effort: endpoint ? null : effort,
                 system,
                 user,
                 schema: REWRITE_RESULT_SCHEMA,
@@ -1095,10 +1264,14 @@ export class VoiceCorrectionService {
                   { role: "developer", content: system },
                   { role: "user", content: user },
                 ],
-                prompt_cache_key: REWRITE_CACHE_PREFIX,
-                service_tier: "auto",
                 store: false,
-                reasoning: { effort },
+                ...(endpoint
+                  ? {}
+                  : {
+                      prompt_cache_key: REWRITE_CACHE_PREFIX,
+                      service_tier: "auto",
+                      reasoning: { effort },
+                    }),
                 text: {
                   format: {
                     type: "json_schema",
@@ -1111,11 +1284,11 @@ export class VoiceCorrectionService {
               }
         ),
       });
-      if (!response.ok) throw await CleanupRequestError.fromResponse(response, provider);
+      if (!response.ok) throw await CleanupRequestError.fromResponse(response, wire);
 
       const data: unknown = await response.json();
       const reply =
-        provider === "anthropic"
+        wire.api === "anthropic"
           ? settleClaudeReply(data as ClaudeMessage)
           : settleOpenAIReply(data as CorrectionReply);
       if (reply.cutOff !== null) throw new CorrectionDiscardedError("incomplete");
@@ -1161,7 +1334,11 @@ export class VoiceCorrectionService {
         code: rejection?.code,
         elapsedMs: Math.round(performance.now() - startedAt),
       });
-      return { status: "failed" };
+      const cleanupFailure = settings.endpoint && endpointFailureOf(error, settings.endpoint);
+      return {
+        status: "failed",
+        ...(cleanupFailure ? { cleanupFailure } : {}),
+      };
     } finally {
       deadline.dispose();
     }
@@ -1293,7 +1470,7 @@ export class VoiceCorrectionService {
     // only to rules that say what they are: Luna's never learned of code names
     // or pauses, and the cleanup benchmark's frozen rules of any. Read from the
     // rules alone, so custom instructions can't switch them on.
-    const rules = settings.instructions ?? correctionInstructionsFor(settings.model);
+    const rules = this.rulesFor(settings);
     const pauses =
       rules.core.includes(PAUSE_MARK) && canMarkPauses(request.rawText)
         ? markablePauses(request.rawText, request.pauses ?? [])
@@ -1347,6 +1524,12 @@ export class VoiceCorrectionService {
     );
   }
 
+  private rulesFor(settings: VoiceCorrectionSettings): CorrectionInstructions {
+    return (
+      settings.instructions ?? correctionInstructionsFor(settings.model, settings.endpoint?.api)
+    );
+  }
+
   private buildSystemPrompt(settings: VoiceCorrectionSettings): string {
     const {
       customDictionary,
@@ -1361,7 +1544,7 @@ export class VoiceCorrectionService {
     } = settings;
 
     const target = settings.commandTarget;
-    const rules = settings.instructions ?? correctionInstructionsFor(settings.model);
+    const rules = this.rulesFor(settings);
     const context: CorrectionPromptContext = {
       ...(target
         ? {
@@ -1398,10 +1581,11 @@ export class VoiceCorrectionService {
     userMessage: UserTurn,
     maxOutputTokens: number
   ): object {
-    if (voiceCleanupProviderOf(settings.model) === "anthropic") {
+    const { endpoint } = settings;
+    if (wireOf(settings).api === "anthropic") {
       return claudeRequestBody({
         model: settings.model,
-        effort,
+        effort: endpoint ? null : effort,
         system: systemPrompt,
         user: userMessage,
         schema: CORRECTION_RESULT_SCHEMA,
@@ -1415,15 +1599,22 @@ export class VoiceCorrectionService {
       // eligible for OpenAI prompt caching. See issue #9746.
       input: [
         { role: "developer", content: systemPrompt },
-        { role: "user", content: this.openAIUserContent(userMessage, settings.model) },
+        {
+          role: "user",
+          content: this.openAIUserContent(userMessage, settings),
+        },
       ],
-      prompt_cache_key: this.buildPromptCacheKey(settings),
-      service_tier: "auto",
       // Every request is one-shot: nothing reads a response back or continues
       // one, so OpenAI has no reason to keep it as application state.
       store: false,
-      // Explicit effort: the dictation models default to "medium" when omitted.
-      reasoning: { effort },
+      ...(endpoint
+        ? {}
+        : {
+            prompt_cache_key: this.buildPromptCacheKey(settings),
+            service_tier: "auto",
+            // Explicit effort: the dictation models default to "medium" when omitted.
+            reasoning: { effort },
+          }),
       text: {
         format: {
           type: "json_schema",
@@ -1450,7 +1641,8 @@ export class VoiceCorrectionService {
           settings.organizationId ?? null,
           settings.projectId ?? null,
           settings.model,
-          voiceCleanupProviderOf(settings.model) === "anthropic" ? effort : null,
+          wireOf(settings).api === "anthropic" ? effort : null,
+          ...(settings.endpoint ? [settings.endpoint] : []),
           this.buildPromptCacheKey(settings),
           systemPrompt,
         ])
@@ -1497,11 +1689,11 @@ export class VoiceCorrectionService {
     // away the socket it opened.
     const deadline = createTimeoutSignal(WARM_TIMEOUT_MS);
     const sentAt = performance.now();
-    const { url, headers } = this.endpointFor(settings);
+    const { url, ...init } = this.endpointFor(settings);
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers,
+        ...init,
         signal: deadline.signal,
         body: JSON.stringify(
           this.correctionBody(
@@ -1522,6 +1714,51 @@ export class VoiceCorrectionService {
     } finally {
       deadline.dispose();
       this.warming.delete(identity);
+    }
+  }
+
+  /**
+   * Runs one real cleanup of a fixed sentence on an inference endpoint, so its
+   * settings can show whether the server takes the request, in its own words
+   * when it doesn't. The prompt is the core rules alone: with nothing of the
+   * user's in it, an echo gives away nothing but the key, which is taken out.
+   */
+  async testEndpoint(
+    {
+      model,
+      apiKey,
+      endpoint,
+      stillCurrent,
+    }: Pick<VoiceCorrectionSettings, "model" | "apiKey" | "endpoint" | "stillCurrent">,
+    signal?: AbortSignal
+  ): Promise<VoiceCleanupTestResult> {
+    if (!endpoint) throw new Error("No inference endpoint to test");
+    let serverMessage: string | undefined;
+    const startedAt = performance.now();
+    try {
+      await this.callApi(
+        { rawText: TEST_PASSAGE },
+        { model, apiKey, endpoint, stillCurrent, customDictionary: [] },
+        {
+          onServerMessage: (message) => {
+            serverMessage = presentServerMessage(message, apiKey);
+          },
+        },
+        signal,
+        () => undefined
+      );
+      return { status: "passed", ms: Math.round(performance.now() - startedAt) };
+    } catch (error) {
+      logWarn(`${P} Endpoint test failed`, voiceErrorLogFields(error));
+      return {
+        status: "failed",
+        failure: endpointFailureOf(error, endpoint) ?? {
+          reason: "endpoint_unusable_reply",
+          provider: "endpoint",
+          endpointName: endpoint.name,
+        },
+        ...(serverMessage ? { serverMessage } : {}),
+      };
     }
   }
 
@@ -1586,7 +1823,9 @@ export class VoiceCorrectionService {
       ...this.correctionBody(settings, effort, systemPrompt, userMessage, maxOutputTokens),
       ...(onText ? { stream: true } : {}),
     });
-    const probe = this.preconnecting.get(voiceCleanupProviderOf(settings.model));
+    const probe = settings.endpoint
+      ? undefined
+      : this.preconnecting.get(voiceCleanupProviderOf(settings.model));
     if (probe) {
       await this.awaitPreconnect(probe);
       // Nothing went out, so there is no round trip to report.
@@ -1601,7 +1840,8 @@ export class VoiceCorrectionService {
         trace.firstOutputAt = undefined;
         // Only a streamed reply answers before it's written, so only its
         // silence means a stall; a whole reply's headers wait for all of it.
-        const stall = onText ? createTimeoutSignal(STALL_MS) : null;
+        // An endpoint may be loading its model, and starting over loses that.
+        const stall = onText && !settings.endpoint ? createTimeoutSignal(STALL_MS) : null;
         let answered = false;
         try {
           const result = await this.sendCorrection(
@@ -1635,6 +1875,7 @@ export class VoiceCorrectionService {
           const unreached =
             !answered && error instanceof TypeError && error.message === FETCH_FAILED;
           if (attempt > 1 || !(stalled || busy || unreached)) throw error;
+          if (settings.stillCurrent?.() === false) throw error;
           logWarn(`${P} Correction request retried`, {
             reason: stalled ? "stalled" : busy ? "status" : "network",
             status: rejection?.status,
@@ -1660,23 +1901,29 @@ export class VoiceCorrectionService {
     marked: boolean,
     onAnswered: () => void
   ): Promise<VoiceCorrectionProposal> {
-    const provider = voiceCleanupProviderOf(settings.model);
-    const { url, headers } = this.endpointFor(settings);
-    const response = await fetch(url, { method: "POST", headers, signal, body });
+    const wire = wireOf(settings);
+    const { url, ...init } = this.endpointFor(settings);
+    const response = await fetch(url, {
+      method: "POST",
+      ...init,
+      signal,
+      body,
+    });
     onAnswered();
 
     if (!response.ok) {
-      throw await CleanupRequestError.fromResponse(response, provider);
+      throw await CleanupRequestError.fromResponse(response, wire, trace.onServerMessage);
     }
 
-    const reply = await this.readReply(response, provider, onText, marked, trace);
+    const reply = await this.readReply(response, wire, onText, marked, trace);
     // A reply thrown away below was still billed.
     trace.usage = reply.usage;
     // A cut-off reply can still parse, so check the status before the body:
     // the passage is corrected whole or not at all.
     if (reply.cutOff !== null) {
       logDebug(`${P} Correction reply cut off`, {
-        reason: reply.cutOff,
+        // An endpoint's own words for it, so not logged.
+        reason: settings.endpoint ? undefined : reply.cutOff,
         maxOutputTokens,
         rawLen: request.rawText.length,
       });
@@ -1712,19 +1959,19 @@ export class VoiceCorrectionService {
 
   private async readReply(
     response: Response,
-    provider: VoiceCorrectionProvider,
+    wire: Wire,
     onText: ((text: string) => void) | undefined,
     stripMarks: boolean,
     trace: RequestTrace
   ): Promise<SettledReply> {
-    if (provider === "anthropic") {
+    if (wire.api === "anthropic") {
       return settleClaudeReply(
         onText
           ? await this.readCorrectionStream(
               response,
               onText,
               stripMarks,
-              claudeStreamReader(response.status),
+              claudeStreamReader(response.status, wire, trace.onServerMessage),
               trace
             )
           : ((await response.json()) as ClaudeMessage)
@@ -1736,7 +1983,7 @@ export class VoiceCorrectionService {
             response,
             onText,
             stripMarks,
-            openAIStreamReader(response.status),
+            openAIStreamReader(response.status, wire, trace.onServerMessage),
             trace
           )
         : ((await response.json()) as CorrectionReply)

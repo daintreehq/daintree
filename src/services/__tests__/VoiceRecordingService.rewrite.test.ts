@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { VoiceCleanupFailure } from "@shared/types";
 
 // Drives the real voice and draft stores through a rewrite session (#14635):
 // the spoken instruction never reaches the draft, and the model's result lands
@@ -79,7 +80,8 @@ type CompletePayload = {
 };
 type RewriteOutcome =
   | { status: "replace"; text: string }
-  | { status: "no_change" | "rejected" | "unavailable" | "failed" };
+  | { status: "no_change" | "rejected" | "unavailable" }
+  | { status: "failed"; cleanupFailure?: VoiceCleanupFailure };
 
 const callbacks: {
   delta: ((payload: DeltaPayload) => void) | null;
@@ -596,6 +598,24 @@ describe("VoiceRecordingService — rewrite selection by voice (#14635)", () => 
       instruction: "shorter",
     });
     expect(failed.apply).toHaveBeenCalledWith("Shorter.");
+
+    const unreachable = fakeSelection("make me shorter");
+    rewrite.mockResolvedValueOnce({
+      status: "failed",
+      cleanupFailure: {
+        reason: "endpoint_unreachable",
+        provider: "endpoint",
+        endpointName: "Rack",
+      },
+    });
+    recordInstruction(unreachable);
+    say("shorter");
+    await service.stop();
+    await flush();
+    expect(unreachable.apply).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('"Rack" couldn\'t be reached') })
+    );
   });
 
   // The rewrite key's press follows the recording mode like the dictation key (#14626).

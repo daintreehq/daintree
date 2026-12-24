@@ -20,7 +20,7 @@ import {
   isVoiceCleanupModel,
   type VoiceReasoningEffort,
 } from "@shared/config/voiceCorrectionPolicy";
-import type { VoiceCorrectionModel, VoiceCorrectionPace } from "@shared/types/ipc/api";
+import type { VoiceCorrectionPace } from "@shared/types/ipc/api";
 
 const STORAGE_PREFIX = "daintree-voice-cleanup-pace:";
 // One fit of whole cleanups across every model and effort, which can't be
@@ -154,7 +154,7 @@ function readPace(key: string, effort: VoiceReasoningEffort): Pace {
 
 /** The expected time for a cleanup at `effort` on `model` of a passage `chars` long. */
 export function estimateCorrectionMs(
-  model: VoiceCorrectionModel,
+  model: VoiceCorrectionPace["model"],
   effort: VoiceReasoningEffort,
   chars: number
 ): number {
@@ -166,7 +166,8 @@ export function estimateCorrectionMs(
 /** Counts a passage `chars` long whose cleanup came back, by what it ran on and how long each part took. */
 export function recordCorrectionPace(chars: number, sample: VoiceCorrectionPace): void {
   const { model, effort, firstTextMs, outputMs } = sample;
-  if (chars <= 0 || !isVoiceCleanupModel(model) || !EFFORTS.includes(effort)) return;
+  if (chars <= 0 || !EFFORTS.includes(effort)) return;
+  if (model !== "endpoint" && !isVoiceCleanupModel(model)) return;
   const valid = (ms: number) => Number.isFinite(ms) && ms >= 0 && ms <= MAX_SAMPLE_MS;
   if (!valid(firstTextMs) || !valid(outputMs)) return;
   const key = `${model}:${effort}`;
