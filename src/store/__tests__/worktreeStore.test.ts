@@ -741,6 +741,18 @@ describe("worktreeStore", () => {
       expect(pendingCreations.get("/abs/other")?.progress).toBeUndefined();
     });
 
+    it("doesn't fall back to queued when another request for the path starts waiting", () => {
+      const store = useWorktreeSelectionStore.getState();
+      store.addPendingCreation("/abs/path", { branch: "feature/foo" });
+      const progress = () =>
+        useWorktreeSelectionStore.getState().pendingCreations.get("/abs/path")?.progress;
+      store.updatePendingCreationProgress("/abs/path", { stage: "queued" });
+      expect(progress()).toEqual({ stage: "queued" });
+      store.updatePendingCreationProgress("/abs/path", { stage: "checkout", percent: 42 });
+      store.updatePendingCreationProgress("/abs/path", { stage: "queued" });
+      expect(progress()).toEqual({ stage: "checkout", percent: 42 });
+    });
+
     it("ignores progress for an unknown path or a creation that already failed", () => {
       const store = useWorktreeSelectionStore.getState();
       store.addPendingCreation("/abs/path", { branch: "feature/foo" });
@@ -757,6 +769,7 @@ describe("worktreeStore", () => {
       });
       store.updatePendingCreationProgress("/abs/unknown", { stage: "queued" });
       expect(useWorktreeSelectionStore.getState().pendingCreations).toBe(before);
+      expect(before.get("/abs/path")?.progress).toBeUndefined();
     });
 
     it("keeps the retry draft through a failure so Retry can restore it", () => {

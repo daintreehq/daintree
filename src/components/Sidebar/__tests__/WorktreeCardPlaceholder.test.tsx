@@ -147,15 +147,38 @@ describe("WorktreeCardPlaceholder", () => {
       expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
     });
 
-    it.each(["queued", "fetching", "checkout"] as const)(
-      "names an unmeasured %s stage without inventing a percentage",
-      (stage) => {
-        const { container } = render(rowAt(SKELETON_HINT_FIRST_THRESHOLD_MS, { stage }));
-        expect(container.textContent).not.toMatch(/creating…/i);
-        expect(container.textContent).not.toMatch(/\d+\s*%/);
-        expect(screen.queryByRole("progressbar")).toBeNull();
-      }
-    );
+    it.each([
+      ["queued", "Queued…"],
+      ["fetching", "Fetching base…"],
+      ["checkout", "Writing files…"],
+      ["filtering", "Processing files…"],
+    ] as const)("names an unmeasured %s stage without inventing a percentage", (stage, label) => {
+      const { container } = render(rowAt(SKELETON_HINT_FIRST_THRESHOLD_MS, { stage }));
+      expect(container.textContent).toContain(label);
+      expect(container.textContent).not.toMatch(/\d+\s*%/);
+      expect(screen.queryByRole("progressbar")).toBeNull();
+    });
+
+    it("doesn't call a worktree ready once its last file is written", () => {
+      const { container } = render(
+        rowAt(CREATE_PROGRESS_GATE_MS, { stage: "checkout", percent: 100 })
+      );
+      expect(container.textContent).toContain("Finishing…");
+      expect(container.textContent).not.toContain("100%");
+    });
+
+    it("starts the wait over when a resubmission reuses the row", () => {
+      const progress = { stage: "checkout", percent: 42 } as const;
+      const { container, rerender } = render(rowAt(CREATE_PROGRESS_GATE_MS, progress));
+      expect(container.textContent).toContain("42%");
+      rerender(rowAt(0, progress));
+      expect(container.textContent).toContain("Creating…");
+      expect(container.textContent).not.toContain("%");
+      act(() => {
+        vi.advanceTimersByTime(CREATE_PROGRESS_GATE_MS);
+      });
+      expect(container.textContent).toContain("42%");
+    });
 
     it("speaks at a new stage or quarter, not at every percent", () => {
       const at = (percent: number) =>
@@ -168,8 +191,13 @@ describe("WorktreeCardPlaceholder", () => {
         spoken.add(status.textContent);
       }
       expect(spoken.size).toBe(1);
-      rerender(at(50));
-      expect(spoken.has(status.textContent)).toBe(false);
+      for (const percent of [50, 75, 100]) {
+        rerender(at(percent));
+        spoken.add(status.textContent);
+      }
+      rerender(rowAt(CREATE_PROGRESS_GATE_MS, { stage: "filtering", percent: 26 }));
+      spoken.add(status.textContent);
+      expect(spoken.size).toBe(5);
     });
   });
 

@@ -17,7 +17,11 @@ function nextV(): WorktreeEventVersion {
   return { epoch: TEST_EPOCH, seq: ++_seq };
 }
 
-type PortEventName = "worktree-update" | "worktree-removed" | "worktree-activated";
+type PortEventName =
+  | "worktree-update"
+  | "worktree-removed"
+  | "worktree-activated"
+  | "worktree-create-progress";
 
 const listeners = new Map<PortEventName, Set<(data: unknown) => void>>();
 
@@ -920,15 +924,18 @@ describe("WorktreeStoreProvider — same-path re-creation (#11994)", () => {
 
     // A newer host's stage has no name here, so the last known one stays.
     act(() => {
-      emit("worktree-create-progress", {
-        type: "worktree-create-progress",
-        path: "wt-1",
-        progress: { stage: "teleporting" },
-      });
+      for (const progress of [{ stage: "teleporting" }, { stage: "constructor" }, null]) {
+        emit("worktree-create-progress", {
+          type: "worktree-create-progress",
+          path: "wt-1",
+          progress,
+        });
+      }
     });
-    expect(useWorktreeSelectionStore.getState().pendingCreations.get("wt-1")?.progress?.stage).toBe(
-      "checkout"
-    );
+    expect(useWorktreeSelectionStore.getState().pendingCreations.get("wt-1")?.progress).toEqual({
+      stage: "checkout",
+      percent: 42,
+    });
   });
 
   it("leaves the placeholder standing when the update is rejected as stale", async () => {

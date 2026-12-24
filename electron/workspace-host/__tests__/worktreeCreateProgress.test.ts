@@ -36,7 +36,7 @@ describe("createCheckoutProgressReader", () => {
   });
 
   it("reports only the newest of several lines in one chunk", () => {
-    read("Updating files:   1% (1/100)\rUpdating files:   2% (2/100)\r");
+    read("Updating files:   1% (1/100)\rUpdating files:   2% (2/100)\rwarning: other output\n");
     expect(reported.map((p) => p.percent)).toEqual([2]);
   });
 

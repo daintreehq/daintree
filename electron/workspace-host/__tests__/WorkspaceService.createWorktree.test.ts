@@ -336,6 +336,33 @@ describe("WorkspaceService.createWorktree", () => {
       ]);
     });
 
+    it("relays the checkout that follows a branch-name collision", async () => {
+      let attach!: (command: string, stdout: EventEmitter, stderr: EventEmitter) => void;
+      mockSimpleGit.outputHandler.mockImplementation((handler: typeof attach) => {
+        attach = handler;
+      });
+      mockSimpleGit.raw.mockImplementation(async (args: string[]) => {
+        if (args[0] !== "worktree") return undefined;
+        const stderr = new EventEmitter();
+        attach("git", new EventEmitter(), stderr);
+        if (args[1] !== "add") return "";
+        if (args.includes("-b")) throw new Error("fatal: a branch named 'taken' already exists");
+        stderr.emit("data", Buffer.from("Updating files:  57% (57/100)\r"));
+        return undefined;
+      });
+
+      await service.createWorktree("req-collision", "/test/root", {
+        baseBranch: "main",
+        newBranch: "taken",
+        path: "/test/worktree",
+      });
+
+      expect(progressEvents().at(-1)).toMatchObject({
+        path: "/test/worktree",
+        progress: { stage: "checkout", percent: 57 },
+      });
+    });
+
     it("says a creation is queued while another one in the repository runs", async () => {
       let finishFirst!: () => void;
       mockSimpleGit.raw.mockImplementationOnce(
@@ -2202,6 +2229,10 @@ describe("WorkspaceService.createWorktree", () => {
       expect(result?.error).not.toContain(token);
       expect(lastWorktreeAddCall(mockSimpleGit.raw)).toBeUndefined();
       expect(pendingSpy).not.toHaveBeenCalled();
+      // The stage is named before the fetch it covers, not once it settles.
+      expect(events.filter((event) => event.type === "worktree-create-progress")).toEqual([
+        expect.objectContaining({ progress: { stage: "fetching" } }),
+      ]);
     });
 
     it("refuses a remote base that names no configured remote, without fetching", async () => {

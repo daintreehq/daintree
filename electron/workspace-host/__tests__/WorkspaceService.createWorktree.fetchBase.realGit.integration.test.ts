@@ -213,6 +213,8 @@ describe("WorkspaceService.createWorktree with fetchBase (#15733)", () => {
     git(producer, "commit", "-q", "-m", "slow files");
     git(producer, "push", "-q", "origin", "HEAD:main");
     git(worker, "config", "filter.slow.smudge", "sleep 0.7 && cat");
+    // Without this, git checks the file out unfiltered when the command fails.
+    git(worker, "config", "filter.slow.required", "true");
 
     const { result, worktreePath, events } = await create({
       baseBranch: "origin/main",
@@ -228,8 +230,10 @@ describe("WorkspaceService.createWorktree with fetchBase (#15733)", () => {
       { stage: "fetching" },
       { stage: "checkout" },
     ]);
-    const percents = reports.slice(2).map((e) => e.progress.percent ?? -1);
-    expect(percents.length).toBeGreaterThan(1);
+    const measured = reports.slice(2);
+    expect(measured.every((e) => e.progress.stage === "checkout")).toBe(true);
+    const percents = measured.map((e) => e.progress.percent ?? -1);
+    expect(new Set(percents).size).toBeGreaterThan(1);
     expect(percents).toEqual([...percents].sort((a, b) => a - b));
     expect(percents.at(-1)).toBe(100);
   }, 30_000);
