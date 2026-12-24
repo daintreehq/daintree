@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { ClientAppError } from "@/utils/clientAppError";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, act, fireEvent, within } from "@testing-library/react";
 import { useState } from "react";
@@ -255,12 +256,14 @@ const mockSetPendingWorktree = vi.fn();
 const mockSelectWorktree = vi.fn();
 const mockAddPendingCreation = vi.fn();
 const mockFailPendingCreation = vi.fn();
+const mockResolvePendingCreation = vi.fn();
 vi.mock("@/store/worktreeStore", () => {
   const selectionState = () => ({
     setPendingWorktree: mockSetPendingWorktree,
     selectWorktree: mockSelectWorktree,
     addPendingCreation: mockAddPendingCreation,
     failPendingCreation: mockFailPendingCreation,
+    resolvePendingCreation: mockResolvePendingCreation,
     activeWorktreeId: null,
   });
   return {
@@ -917,6 +920,58 @@ describe("NewWorktreeDialog — pending creation wiring", () => {
       "/test/root-worktrees/feature/test",
       expect.stringContaining("permission denied")
     );
+  });
+
+  async function submitNewBranch(): Promise<void> {
+    renderDialog();
+    await advanceTimersGradually(500);
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("branch-name-input"), {
+        target: { value: "feature/test" },
+      });
+    });
+    await advanceTimersGradually(500);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("create-worktree-button"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  it("marks a row whose create may still finish on its host (#18571)", async () => {
+    mockDispatch.mockResolvedValue({
+      ok: false,
+      error: {
+        message: "The operation is still running on the host",
+        details: new ClientAppError(
+          "OUTCOME_UNKNOWN",
+          "The operation is still running on the host"
+        ),
+      },
+    });
+    await submitNewBranch();
+    expect(mockFailPendingCreation).toHaveBeenCalledWith(
+      "/test/root-worktrees/feature/test",
+      expect.stringContaining("still running"),
+      { outcomeUnknown: true }
+    );
+  });
+
+  it.each([
+    ["clears the row itself when the worktree's id is another path", "/real/feature/test", 1],
+    ["leaves the row to the worktree's update when the paths match", undefined, 0],
+  ])("%s (#18571)", async (_label, worktreeId, calls) => {
+    mockDispatch.mockResolvedValue({
+      ok: true,
+      result: {
+        worktreeId: worktreeId ?? "/test/root-worktrees/feature/test",
+        branch: "feature/test",
+      },
+    });
+    await submitNewBranch();
+    expect(mockSelectWorktree).toHaveBeenCalled();
+    expect(mockResolvePendingCreation).toHaveBeenCalledTimes(calls);
   });
 
   describe("on a Windows host", () => {

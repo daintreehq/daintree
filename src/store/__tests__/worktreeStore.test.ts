@@ -847,6 +847,18 @@ describe("worktreeStore", () => {
       expect(useWorktreeSelectionStore.getState().pendingCreations.size).toBe(0);
     });
 
+    it("resolvePendingCreation clears a row whose outcome was never learned (#18571)", () => {
+      const store = useWorktreeSelectionStore.getState();
+      store.addPendingCreation("/abs/path", { branch: "feature/foo" });
+      store.failPendingCreation("/abs/path", "Still running", { outcomeUnknown: true });
+      expect(useWorktreeSelectionStore.getState().pendingCreations.get("/abs/path")?.status).toBe(
+        "error"
+      );
+
+      store.resolvePendingCreation("/abs/path");
+      expect(useWorktreeSelectionStore.getState().pendingCreations.size).toBe(0);
+    });
+
     it("resolvePendingCreation is a no-op when no entry matches", () => {
       const before = useWorktreeSelectionStore.getState().pendingCreations;
       useWorktreeSelectionStore.getState().resolvePendingCreation("/unknown");
@@ -910,6 +922,9 @@ describe("worktreeStore", () => {
         const entry = useWorktreeSelectionStore.getState().pendingCreations.get(typed);
         expect(entry?.status).toBe("error");
         expect(entry?.error).toBe("already exists");
+
+        useWorktreeSelectionStore.getState().resolvePendingCreation(reported);
+        expect(useWorktreeSelectionStore.getState().pendingCreations.has(typed)).toBe(true);
 
         useWorktreeSelectionStore.getState().dismissPendingCreation(reported);
         expect(useWorktreeSelectionStore.getState().pendingCreations.size).toBe(0);

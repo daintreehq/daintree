@@ -23,6 +23,7 @@ import {
   createAuthenticatedGit,
   createBoundRepositoryGit,
   createHardenedGit,
+  createStrictExitGit,
 } from "../utils/hardenedGit.js";
 import { runWithCappedStdout } from "../utils/cappedGitOutput.js";
 import { readRemotesWithStatus } from "../utils/baseCompareRef.js";
@@ -661,14 +662,17 @@ export class WorkspaceService {
    * worktree before it writes the files, so a list read meanwhile contains it,
    * and a monitor installed from that list would report every unwritten file as
    * deleted (#18571). `performCreateWorktree` installs the monitor itself.
+   *
+   * Counted, because creates from two roots of one repository queue separately:
+   * the one git refuses must not release the path the other is still writing.
    */
-  private readonly creatingWorktrees = new Set<string>();
+  private readonly creatingWorktrees = new Map<string, number>();
   /**
-   * One set per discovery in progress, holding every create that overlapped it.
+   * One set per worktree list being read and applied, holding every create that overlapped it.
    * The create may be over by the time its list is applied, and the list is
    * still wrong about that worktree.
    */
-  private readonly discoveryOverlaps = new Set<Set<string>>();
+  private readonly listOverlaps = new Set<Set<string>>();
 
   /**
    * Host-run identity, minted once per WorkspaceService instance — i.e. once
@@ -1245,18 +1249,28 @@ export class WorkspaceService {
         );
       }
 
-      const rawWorktrees = await this.listService.list();
-      const worktrees = await this.listService.mapToWorktrees(rawWorktrees);
-      this.statusTiming.markEnumerated();
-      this.forgeRemoteDetector.setMainWorktreePath(
-        worktrees.find((wt) => wt.isMainWorktree)?.path ?? null
-      );
+      const worktrees = await this.trackingCreates(async (overlappingCreates) => {
+        const rawWorktrees = await this.listService.list();
+        const listed = await this.listService.mapToWorktrees(rawWorktrees);
+        this.statusTiming.markEnumerated();
+        this.forgeRemoteDetector.setMainWorktreePath(
+          listed.find((wt) => wt.isMainWorktree)?.path ?? null
+        );
 
-      // Before the sync, so the holders it reconciles against are this
-      // project's and every monitor it creates starts with its attachments.
-      await this.attachmentService.load(projectRootPath);
+        // Before the sync, so the holders it reconciles against are this
+        // project's and every monitor it creates starts with its attachments.
+        await this.attachmentService.load(projectRootPath);
 
-      await this.syncMonitors(worktrees, this.activeWorktreeId, this.mainBranch, undefined, true);
+        await this.syncMonitors(
+          listed,
+          this.activeWorktreeId,
+          this.mainBranch,
+          undefined,
+          true,
+          overlappingCreates
+        );
+        return listed;
+      });
 
       await this.topologyWatcher.startWatcher();
       // Started independently of startWatcher() — that method no-ops when
@@ -1319,7 +1333,7 @@ export class WorkspaceService {
     mainBranch: string,
     monitorConfig?: MonitorConfig,
     skipInitialGitStatus: boolean = false,
-    overlappingCreates: ReadonlySet<string> = this.creatingWorktrees
+    overlappingCreates: Pick<ReadonlySet<string>, "has"> = this.creatingWorktrees
   ): Promise<void> {
     // The only place a monitor is ever constructed, and therefore the only
     // place that can arm the self-deletion hazard for a folder with no
@@ -3104,12 +3118,21 @@ export class WorkspaceService {
       return;
     }
 
-    const overlappingCreates = new Set(this.creatingWorktrees);
-    this.discoveryOverlaps.add(overlappingCreates);
+    await this.trackingCreates((overlappingCreates) =>
+      this.listAndSyncWorktrees(overlappingCreates)
+    );
+  }
+
+  /** Runs `readAndApply` with a live set of the creates that overlap it. */
+  private async trackingCreates<T>(
+    readAndApply: (overlappingCreates: ReadonlySet<string>) => Promise<T>
+  ): Promise<T> {
+    const overlappingCreates = new Set(this.creatingWorktrees.keys());
+    this.listOverlaps.add(overlappingCreates);
     try {
-      await this.listAndSyncWorktrees(overlappingCreates);
+      return await readAndApply(overlappingCreates);
     } finally {
-      this.discoveryOverlaps.delete(overlappingCreates);
+      this.listOverlaps.delete(overlappingCreates);
     }
   }
 
@@ -3300,6 +3323,21 @@ export class WorkspaceService {
     });
   }
 
+  private markCreating(keys: readonly string[]): void {
+    for (const key of keys) {
+      this.creatingWorktrees.set(key, (this.creatingWorktrees.get(key) ?? 0) + 1);
+      for (const overlaps of this.listOverlaps) overlaps.add(key);
+    }
+  }
+
+  private unmarkCreating(keys: readonly string[]): void {
+    for (const key of keys) {
+      const remaining = (this.creatingWorktrees.get(key) ?? 0) - 1;
+      if (remaining > 0) this.creatingWorktrees.set(key, remaining);
+      else this.creatingWorktrees.delete(key);
+    }
+  }
+
   private normalizeCreateWorktreeKeyPath(pathValue: string): string {
     const resolvedPath = pathResolve(pathValue);
     return os.platform() === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
@@ -3401,6 +3439,9 @@ export class WorkspaceService {
     try {
       markHostPerformance("wtcreate.host-start", { branch: options.newBranch });
       const git = await createHardenedGit(rootPath);
+      // A git killed partway through the checkout has to fail the create, where
+      // the plain client would report the partial tree as finished.
+      const addGit = await createStrictExitGit(rootPath);
       const { baseBranch, path } = options;
       let { newBranch } = options;
       let { fromRemote = false, useExistingBranch = false } = options;
@@ -3463,10 +3504,7 @@ export class WorkspaceService {
         absoluteCreatePath,
         pathResolve(realParentDir, basename(absoluteCreatePath)),
       ].map((candidate) => this.creatingWorktreeKey(candidate));
-      for (const key of creatingKeys) {
-        this.creatingWorktrees.add(key);
-        for (const overlaps of this.discoveryOverlaps) overlaps.add(key);
-      }
+      this.markCreating(creatingKeys);
 
       // Mark the metadata-subdir basename pending so the watcher event our own
       // `git worktree add` produces is recognized and dropped — without
@@ -3477,7 +3515,7 @@ export class WorkspaceService {
       // `--end-of-options` after the subcommand flags so any leading-dash ref
       // or path that slipped past validation is treated as positional.
       const addReusingBranch = () =>
-        git.raw(["worktree", "add", "--end-of-options", path, newBranch]);
+        addGit.raw(["worktree", "add", "--end-of-options", path, newBranch]);
       // Remote names, read once and only when a remote base is actually in
       // play. The tracking decision below is the only thing that needs them,
       // and the local-base path — the overwhelming majority, and the one that
@@ -3526,7 +3564,7 @@ export class WorkspaceService {
 
       const addNewBranch = async () => {
         const tracking = (await shouldTrackBase(newBranch)) ? "--track" : "--no-track";
-        return git.raw([
+        return addGit.raw([
           "worktree",
           "add",
           "-b",
@@ -3701,7 +3739,8 @@ export class WorkspaceService {
       });
       markHostPerformance("wtcreate.monitor-registered", { branch: newBranch });
 
-      for (const key of creatingKeys) this.creatingWorktrees.delete(key);
+      this.unmarkCreating(creatingKeys);
+      creatingKeys = [];
 
       // Monitor is registered. Drop the pending entry now: any still-buffered
       // create event for this name will be matched by the next drain (the
@@ -3953,7 +3992,7 @@ export class WorkspaceService {
       // that name isn't masked, and cancel its safety valve.
       if (pendingCreateKey) this.topologyWatcher.clearPending(pendingCreateKey);
       if (creatingKeys.length > 0) {
-        for (const key of creatingKeys) this.creatingWorktrees.delete(key);
+        this.unmarkCreating(creatingKeys);
         // Git can fail and still leave the worktree behind (a failing
         // post-checkout hook), and every pass so far has skipped it.
         this.topologyWatcher.scheduleReconcile();

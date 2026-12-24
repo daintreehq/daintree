@@ -305,8 +305,9 @@ describe("WorkspaceClient multi-process manager", () => {
       });
       await tick();
       const request = host.getLastRequest()!;
+      const timeoutMs = host.sendWithResponse.mock.calls.at(-1)![1];
       host.resolveRequest(request.requestId, answer);
-      return { request, result: await pending };
+      return { request, timeoutMs, result: await pending };
     }
 
     it("forwards fetchBase and passes the host's start commit on", async () => {
@@ -327,24 +328,9 @@ describe("WorkspaceClient multi-process manager", () => {
       });
     });
 
-    it("waits far past the default budget, since a large checkout takes minutes (#18571)", async () => {
-      const host = await loadedProject("/project-a");
-      host.sendWithResponse.mockClear();
-      const pending = client.createWorktree("/project-a", {
-        baseBranch: "main",
-        newBranch: "topic",
-        path: "/project-a-topic",
-      });
-      await tick();
-      const [request, timeoutMs] = host.sendWithResponse.mock.calls.at(-1)! as [
-        { requestId: string },
-        number,
-      ];
-      expect(timeoutMs).toBeGreaterThanOrEqual(10 * 60_000);
-      host.resolveRequest(request.requestId, {
-        worktreeId: "/project-a-topic",
-      });
-      await pending;
+    it("gives the request an hour, since a large checkout takes minutes (#18571)", async () => {
+      const { timeoutMs } = await createWith({ worktreeId: "/project-a-topic" });
+      expect(timeoutMs).toBe(60 * 60_000);
     });
 
     it("invents no start commit when the host reported none", async () => {
