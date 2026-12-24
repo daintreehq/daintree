@@ -63,9 +63,11 @@ describe("WorkspaceService.createWorktree with fetchBase (#15733)", () => {
   const services: WorkspaceService[] = [];
   let seq = 0;
 
-  async function create(
-    options: Omit<CreateWorktreeOptions, "path">
-  ): Promise<{ result: CreateResult; worktreePath: string }> {
+  async function create(options: Omit<CreateWorktreeOptions, "path">): Promise<{
+    result: CreateResult;
+    worktreePath: string;
+    events: WorkspaceHostEvent[];
+  }> {
     const events: WorkspaceHostEvent[] = [];
     const { WorkspaceService } = await import("../WorkspaceService.js");
     const service = new WorkspaceService((event) => {
@@ -79,7 +81,7 @@ describe("WorkspaceService.createWorktree with fetchBase (#15733)", () => {
       (e): e is CreateResult => e.type === "create-worktree-result" && e.requestId === requestId
     );
     expect(result).toBeDefined();
-    return { result: result!, worktreePath };
+    return { result: result!, worktreePath, events };
   }
 
   beforeEach(() => {
@@ -201,4 +203,38 @@ describe("WorkspaceService.createWorktree with fetchBase (#15733)", () => {
     expect(git(worktreePath, "rev-parse", "HEAD")).toBe(freshCommit);
     expect(git(worker, "rev-parse", "refs/heads/topic")).toBe(staleCommit);
   });
+
+  // Git holds progress back for two seconds, so a slow smudge filter stands in
+  // for a checkout of tens of thousands of files.
+  it("reports the fetch, then git's own advancing checkout percentage (#18572)", async () => {
+    writeFileSync(path.join(producer, ".gitattributes"), "*.slow filter=slow\n");
+    for (let i = 0; i < 6; i++) writeFileSync(path.join(producer, `${i}.slow`), `${i}\n`);
+    git(producer, "add", ".");
+    git(producer, "commit", "-q", "-m", "slow files");
+    git(producer, "push", "-q", "origin", "HEAD:main");
+    git(worker, "config", "filter.slow.smudge", "sleep 0.7 && cat");
+    // Without this, git checks the file out unfiltered when the command fails.
+    git(worker, "config", "filter.slow.required", "true");
+
+    const { result, worktreePath, events } = await create({
+      baseBranch: "origin/main",
+      newBranch: "topic",
+      fromRemote: true,
+      fetchBase: true,
+    });
+
+    expect(result.success).toBe(true);
+    const reports = events.filter((e) => e.type === "worktree-create-progress");
+    expect(new Set(reports.map((e) => e.path))).toEqual(new Set([worktreePath]));
+    expect(reports.slice(0, 2).map((e) => e.progress)).toEqual([
+      { stage: "fetching" },
+      { stage: "checkout" },
+    ]);
+    const measured = reports.slice(2);
+    expect(measured.every((e) => e.progress.stage === "checkout")).toBe(true);
+    const percents = measured.map((e) => e.progress.percent ?? -1);
+    expect(new Set(percents).size).toBeGreaterThan(1);
+    expect(percents).toEqual([...percents].sort((a, b) => a - b));
+    expect(percents.at(-1)).toBe(100);
+  }, 30_000);
 });

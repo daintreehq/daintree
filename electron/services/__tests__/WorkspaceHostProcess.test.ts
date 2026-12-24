@@ -589,7 +589,19 @@ describe("WorkspaceHostProcess", () => {
     host.dispose();
   });
 
-  it("swallows fetch-auth-failure-confirmed — no host-event, no Unknown-event warn (#10778)", async () => {
+  it.each([
+    {
+      type: "fetch-auth-failure-confirmed",
+      reason: "auth-failed",
+      repoName: "project",
+      remote: "origin",
+    },
+    {
+      type: "worktree-create-progress",
+      path: "/tmp/project-worktrees/feature",
+      progress: { stage: "checkout", percent: 42 },
+    },
+  ])("swallows $type — no host-event, no Unknown-event warn (#10778)", async (event) => {
     const { WorkspaceHostProcess } = await loadModule();
     const host = new WorkspaceHostProcess("/tmp/project", {
       maxRestartAttempts: 3,
@@ -602,12 +614,7 @@ describe("WorkspaceHostProcess", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const child = mockChildren[0] as MockUtilityChild;
-    child.emit("message", {
-      type: "fetch-auth-failure-confirmed",
-      reason: "auth-failed",
-      repoName: "project",
-      remote: "origin",
-    });
+    child.emit("message", event);
 
     // Renderer-only event (delivered via DIRECT_RENDERER_EVENTS): it must not be
     // relayed as host-event, and must not trip the default "Unknown event" warn.

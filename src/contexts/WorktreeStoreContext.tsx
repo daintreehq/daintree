@@ -11,6 +11,7 @@ import type { WorktreeSnapshot, WorktreeTick, WorktreeEventVersion } from "@shar
 import { isAwaitingClone } from "@shared/types/project";
 import { applyWorktreeTick, worktreeTickMatches } from "@shared/utils/worktreeSnapshotTick";
 import type { CIStatusState } from "@shared/types/forge";
+import type { WorktreeCreateProgress } from "@shared/types/git";
 import type { PluginWorktreeLinked } from "@shared/types/plugin";
 import {
   useWorktreeSelectionStore,
@@ -109,6 +110,34 @@ interface WorktreeRemovedEvent {
   epoch: string;
   seq: number;
   generation?: number;
+}
+
+const CREATE_STAGES: Record<WorktreeCreateProgress["stage"], true> = {
+  queued: true,
+  fetching: true,
+  checkout: true,
+  filtering: true,
+};
+
+function isCreateStage(value: unknown): value is WorktreeCreateProgress["stage"] {
+  return typeof value === "string" && Object.hasOwn(CREATE_STAGES, value);
+}
+
+/** A host on another machine can be a different version, so a stage this view can't name is dropped. */
+function readCreateProgress(
+  data: unknown
+): { path: string; progress: WorktreeCreateProgress } | null {
+  if (typeof data !== "object" || data === null) return null;
+  if (!("path" in data) || typeof data.path !== "string") return null;
+  if (!("progress" in data) || typeof data.progress !== "object" || !data.progress) return null;
+  const { progress } = data;
+  if (!("stage" in progress) || !isCreateStage(progress.stage)) return null;
+  const percent =
+    "percent" in progress && typeof progress.percent === "number" ? progress.percent : undefined;
+  return {
+    path: data.path,
+    progress: { stage: progress.stage, ...(percent === undefined ? {} : { percent }) },
+  };
 }
 
 interface PRDetectedEvent {
@@ -503,6 +532,16 @@ export function WorktreeStoreProvider({ children }: { children: ReactNode }) {
             seq: event.seq,
           });
         });
+      })
+    );
+
+    cleanups.push(
+      worktreePort.onEvent("worktree-create-progress", (data) => {
+        const report = readCreateProgress(data);
+        if (!report) return;
+        useWorktreeSelectionStore
+          .getState()
+          .updatePendingCreationProgress(report.path, report.progress);
       })
     );
 

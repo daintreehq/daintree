@@ -29,6 +29,7 @@ vi.mock("../../utils/logger.js", async (importOriginal) => ({
 type SweepHost = { sweepPrunableWorktreeEntries: () => Promise<void> };
 
 const mockSimpleGit = {
+  outputHandler: vi.fn(),
   raw: vi.fn(),
   checkIsRepo: vi.fn().mockResolvedValue(true),
   branch: vi.fn().mockResolvedValue({ current: "main" }),
