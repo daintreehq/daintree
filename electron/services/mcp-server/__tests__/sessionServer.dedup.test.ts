@@ -7,10 +7,12 @@ vi.mock("electron", () => ({
 }));
 
 import { createSessionServer, type SessionServerDeps } from "../sessionServer.js";
+import { supersedeLaunchesUnder } from "../sessionCallDedup.js";
 import { SessionStore as RealSessionStore } from "../sessionStore.js";
 import {
   MCP_DEDUP_KEY_COLLISION_CODE,
   MCP_DEDUP_ALLOWLIST,
+  MCP_DEDUP_TTL_MS,
   minimumPermittingTier,
 } from "../shared.js";
 import {
@@ -869,7 +871,10 @@ describe("a cached launch whose panel has closed (#18577)", () => {
   const LAUNCH = { agentId: "antigravity", name: "X", prompt: "Do the work" };
 
   /** Opens a panel for each creation call; a close reports the panel it named, if it is open. */
-  function harness(result: Record<string, unknown> = {}) {
+  function harness(
+    result: Record<string, unknown> = {},
+    overrides: Partial<SessionServerDeps> = {}
+  ) {
     let opened = 0;
     const panels = new Set<string>();
     const gone = new Set<string>();
@@ -895,6 +900,7 @@ describe("a cached launch whose panel has closed (#18577)", () => {
       appendAuditRecord,
       // Idle, so the close of its own panel runs without asking.
       readTerminalCloseContext: async () => null,
+      ...overrides,
     });
     const session = (sessionId: string) => {
       seedLiveSession(store, sessionId, "full");
@@ -1030,34 +1036,87 @@ describe("a cached launch whose panel has closed (#18577)", () => {
     expect(launches()).toHaveLength(1);
   });
 
+  const NAMED = { ...LAUNCH, requestedId: "mine" };
+  const OTHER_WORK = { ...NAMED, prompt: "Something else" };
+
   it.each(["s-1", "s-2"])(
-    "never answers a launch with a later panel %s opened under its id",
+    "keeps %s from launching under an id a remembered launch still names",
     async (later) => {
-      const { store, held, launches, call, open, session } = harness();
-      const older = { ...LAUNCH, requestedId: "mine", requestKey: "older" };
-      const newer = { ...LAUNCH, requestedId: "mine", prompt: "Something else" };
+      const { gone, launches, call, open, session } = harness();
       const other = later === "s-1" ? { call, open } : session(later);
 
-      await open("agent.launch", older);
-      const untouched = await open("agent.launch", { ...LAUNCH, name: "Y" });
-      store.noteTrashed("mine");
+      await open("agent.launch", NAMED);
+      // Its command finished and the panel went, so the id itself is free.
+      gone.add("mine");
+      const refused = await other.call("agent.launch", OTHER_WORK);
 
-      let release: () => void = () => {};
-      held.launch = new Promise((resolve) => (release = resolve));
-      const launching = other.open("agent.launch", newer);
-      await vi.waitFor(() => expect(launches()).toHaveLength(3));
-      // Its spawn opens the id again, in whichever workspace.
-      store.trashedTerminals.delete("mine");
-      expect(toolErrorPayload(await call("agent.launch", older)).code).toBe("NOT_FOUND");
-      release();
-      await launching;
+      expect(toolErrorPayload(refused).code).toBe("VALIDATION_ERROR");
+      expect(toolErrorPayload(refused).message).toContain("'mine'");
+      expect(launches()).toHaveLength(1);
 
-      expect(toolErrorPayload(await call("agent.launch", older)).code).toBe("NOT_FOUND");
-      expect(await other.open("agent.launch", newer)).toBe("mine");
-      expect(await open("agent.launch", { ...LAUNCH, name: "Y" })).toBe(untouched);
-      expect(launches()).toHaveLength(3);
+      // The repeat is told the way out that works for an id it chose.
+      const repeat = toolErrorPayload(await call("agent.launch", NAMED));
+      expect(repeat.code).toBe("NOT_FOUND");
+      expect(repeat.message).toContain("without `requestedId`");
+      expect(await open("agent.launch", { ...LAUNCH, requestKey: "again" })).not.toBe("mine");
     }
   );
+
+  it("frees the id once the caller closes the panel, or the answer expires", async () => {
+    const { launches, call, open } = harness();
+    await open("agent.launch", NAMED);
+    await call("terminal.close", { terminalId: "mine" });
+    expect(await open("agent.launch", OTHER_WORK)).toBe("mine");
+
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + MCP_DEDUP_TTL_MS + 1);
+    try {
+      expect(await open("agent.launch", { ...NAMED, prompt: "A third" })).toBe("mine");
+    } finally {
+      now.mockRestore();
+    }
+    expect(launches()).toHaveLength(3);
+  });
+
+  it("holds the id until a launch still waiting for its reply is remembered", async () => {
+    let reply!: () => void;
+    const promise = new Promise((resolve) => {
+      reply = () => resolve({ terminalId: "mine", outcome: "exited" });
+    });
+    const bind = vi.fn();
+    const wait = () => ({ bind, cancel: vi.fn(), promise });
+    const { gone, launches, call, session } = harness({}, {
+      replyWaiter: { wait },
+    } as unknown as Partial<SessionServerDeps>);
+    const waiting = call("agent.launch", { ...NAMED, waitForReply: true });
+    // Dispatched, and now only its reply is outstanding.
+    await vi.waitFor(() => expect(bind).toHaveBeenCalledWith("mine", undefined));
+    gone.add("mine");
+
+    const other = session("s-2");
+    expect(toolErrorPayload(await other.call("agent.launch", OTHER_WORK)).code).toBe(
+      "VALIDATION_ERROR"
+    );
+    reply();
+    await waiting;
+    expect(toolErrorPayload(await other.call("agent.launch", OTHER_WORK)).code).toBe(
+      "VALIDATION_ERROR"
+    );
+    expect(launches()).toHaveLength(1);
+  });
+
+  it("neither replays nor runs again a launch whose id a plugin's panel took", async () => {
+    const { store, launches, call, open } = harness();
+    await open("agent.launch", NAMED);
+    const untouched = await open("agent.launch", LAUNCH);
+    supersedeLaunchesUnder(store, "mine");
+
+    expect(toolErrorPayload(await call("agent.launch", NAMED)).code).toBe("NOT_FOUND");
+    // Closing the plugin's panel is not closing this launch's own.
+    await call("terminal.close", { terminalId: "mine" });
+    expect(toolErrorPayload(await call("agent.launch", NAMED)).code).toBe("NOT_FOUND");
+    expect(await open("agent.launch", LAUNCH)).toBe(untouched);
+    expect(launches()).toHaveLength(2);
+  });
 
   it("does not make a second worktree for a closed agent, and says where the first one is", async () => {
     const { store, launches, call, open } = harness({ worktreeId: "/repo-wt" });

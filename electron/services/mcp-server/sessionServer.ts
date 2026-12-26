@@ -286,7 +286,7 @@ import {
   TERMINAL_LIST_TOOL,
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
-import { lookupCallDedup, registerCallDedup, supersedeLaunchesUnder } from "./sessionCallDedup.js";
+import { lookupCallDedup, registerCallDedup, isLaunchRemembered } from "./sessionCallDedup.js";
 import { createCallApprovals } from "./sessionCallApproval.js";
 import { announceCallStarted, settleCall } from "./sessionCallSettlement.js";
 
@@ -2965,10 +2965,21 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
+          // Freed, but a duplicate would still be answered with it (#18577).
+          if (requestedId !== undefined && isLaunchRemembered(sessionStore, requestedId)) {
+            const message =
+              `An earlier launch opened its panel under '${requestedId}' within the last few ` +
+              `minutes, so '${actionId}' will not reuse the id yet. Nothing was launched. Omit ` +
+              `the requested id, or choose another.`;
+            outcome = {
+              kind: "result",
+              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
+            };
+            return buildToolError({ code: "VALIDATION_ERROR", message });
+          }
           // The composite's own launch runs through here again and holds the id.
           if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
             launchingRequestedIds.add(requestedId);
-            supersedeLaunchesUnder(sessionStore, requestedId);
             releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
           }
         }
@@ -5267,14 +5278,9 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
-        if (releaseRequestedId !== undefined) {
-          const release = releaseRequestedId;
+        if (releaseRequestedId !== undefined && outcome?.kind === "throw") {
+          setTimeout(releaseRequestedId, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
           releaseRequestedId = undefined;
-          if (outcome?.kind === "throw") {
-            setTimeout(release, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
-          } else {
-            release();
-          }
         }
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
@@ -5338,6 +5344,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         () => (outcome?.kind === "result" ? outcome.value : undefined)
       );
     }
+    // After the registration above, so the id is held until the answer naming
+    // it is kept, a waited reply included.
+    const releaseId = () => releaseRequestedId?.();
+    void answerPromise.then(releaseId, releaseId);
 
     return (await answerPromise) as CallToolResult;
   };

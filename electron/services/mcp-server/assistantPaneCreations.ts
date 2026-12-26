@@ -767,6 +767,14 @@ export function supersedeAssistantPane(terminalId: string, workspaceId?: string 
   }
 }
 
+const pluginLaunchListeners = new Set<(terminalId: string) => void>();
+
+/** Told of each panel a plugin's launch opened, which no MCP session made (#18577). */
+export function onPluginLaunch(listener: (terminalId: string) => void): () => void {
+  pluginLaunchListeners.add(listener);
+  return () => pluginLaunchListeners.delete(listener);
+}
+
 /** A plugin's `agent.launch` started a pane in `workspaceId`, under an id it chose or not (#16845). */
 export function supersedeByPluginLaunch(
   actionId: string,
@@ -776,7 +784,9 @@ export function supersedeByPluginLaunch(
   if (actionId !== AGENT_LAUNCH_ACTION_ID || !result.ok) return;
   const launched = result.result as { terminalId?: unknown } | null;
   const terminalId = launched?.terminalId;
-  if (typeof terminalId === "string") supersedeAssistantPane(terminalId, workspaceId);
+  if (typeof terminalId !== "string") return;
+  for (const listener of pluginLaunchListeners) listener(terminalId);
+  supersedeAssistantPane(terminalId, workspaceId);
 }
 
 /** The person put the pane in the trash: no restart gives it back to anyone. */

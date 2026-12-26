@@ -39,6 +39,7 @@ import {
   relayConversationKey,
   relayOwnershipPrincipal,
 } from "../mcp-server/resourceOwnership.js";
+import { supersedeByPluginLaunch } from "../mcp-server/assistantPaneCreations.js";
 import { getAgentAvailabilityStore } from "../AgentAvailabilityStore.js";
 import { getMcpServerServiceRef, setPtyClientRef } from "../../window/serviceRefs.js";
 import { events } from "../events.js";
@@ -267,6 +268,34 @@ describe("McpServerService terminal hand-over (#12490)", () => {
 
     gone.add("terminal-7");
     expect(store.isTerminalClosed("terminal-7")).toBe(true);
+  });
+
+  it("retires a launch's remembered answer when a plugin's launch takes its id (#18577)", () => {
+    const opened = (terminalId: string) => ({ terminalId, endsWithPanel: true });
+    const entry = (terminalId: string) => ({
+      result: { content: [] },
+      expiresAt: Date.now() + 60_000,
+      argsHash: terminalId,
+      opened: opened(terminalId) as { terminalId: string; superseded?: boolean } & ReturnType<
+        typeof opened
+      >,
+    });
+    const taken = entry("terminal-7");
+    const other = entry("terminal-8");
+    const cache = service._sessionStore.dedupResultCache;
+    cache.set("s-1", new Map([["a", taken]]));
+    cache.set("s-2", new Map([["b", other]]));
+    try {
+      const launched = (launchedAs: string | null) =>
+        ({ ok: true, result: { terminalId: launchedAs } }) as const;
+      supersedeByPluginLaunch("agent.launch", launched(null), "project-b");
+      expect(taken.opened.superseded).toBeUndefined();
+      supersedeByPluginLaunch("agent.launch", launched("terminal-7"), "project-b");
+      expect(taken.opened.superseded).toBe(true);
+      expect(other.opened.superseded).toBeUndefined();
+    } finally {
+      cache.clear();
+    }
   });
 
   it("ends when the handed-over terminal is trashed", () => {

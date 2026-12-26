@@ -55,14 +55,32 @@ export function forgetClosedLaunches(
   const cache = sessionStore.dedupResultCache.get(sessionId);
   if (cache === undefined) return;
   for (const [key, { opened }] of cache) {
-    if (opened?.endsWithPanel === true && closedIds.includes(opened.terminalId)) cache.delete(key);
+    if (opened === undefined || !opened.endsWithPanel || opened.superseded === true) continue;
+    if (closedIds.includes(opened.terminalId)) cache.delete(key);
   }
 }
 
 /**
- * A launch was admitted under `terminalId`, which no live terminal holds: every
- * session's earlier launch under it opened another panel, in whichever
- * workspace, and is never answered with this one (#18577).
+ * Whether an answer still kept for a duplicate names `terminalId`. No other
+ * launch may take the id meanwhile, or that answer would come to name a panel
+ * its call never opened (#18577).
+ */
+export function isLaunchRemembered(
+  sessionStore: Pick<SessionStore, "dedupResultCache">,
+  terminalId: string
+): boolean {
+  const now = Date.now();
+  for (const cache of sessionStore.dedupResultCache.values()) {
+    for (const { opened, expiresAt } of cache.values()) {
+      if (opened?.terminalId === terminalId && expiresAt > now) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A plugin's launch, which {@link isLaunchRemembered} can't refuse, opened a
+ * panel under `terminalId`: every earlier launch under it opened another.
  */
 export function supersedeLaunchesUnder(
   sessionStore: Pick<SessionStore, "dedupResultCache">,
@@ -75,10 +93,15 @@ export function supersedeLaunchesUnder(
   }
 }
 
-function closedPanelRefusal({ actionId, requestKey }: CallFacts, opened: DedupOpenedPanel) {
+function closedPanelRefusal({ actionId, args, requestKey }: CallFacts, opened: DedupOpenedPanel) {
+  const namesPanel = (args as { requestedId?: unknown } | null | undefined)?.requestedId != null;
   const again =
     "repeat the call with a new `requestKey` argument (any short string)" +
-    (requestKey !== undefined ? "." : ", or change any other argument.");
+    (namesPanel
+      ? " and without `requestedId`, or with another one."
+      : requestKey !== undefined
+        ? "."
+        : ", or change any other argument.");
   const next =
     PANEL_LAUNCH_TOOLS.get(actionId)?.panelOnly === true
       ? `To launch again, ${again}`

@@ -31,7 +31,7 @@ export interface DedupOpenedPanel {
   worktreeId?: string;
   /** The panel is all the call made and no `requestKey` pins it: closing it ends the call. */
   endsWithPanel: boolean;
-  /** A later launch took the id, so whatever is open under it is not this call's panel. */
+  /** A plugin launched under the id since, so what is open there is not this call's panel. */
   superseded?: boolean;
 }
 
