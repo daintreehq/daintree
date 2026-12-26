@@ -797,6 +797,12 @@ describe("useFileRowMenuItems — Open in browser (#18578)", () => {
     }
   );
 
+  it("offers it for a page with no changes", async () => {
+    const menu = await openMenu({ row: { ...PAGE, status: null } });
+
+    expect(labels(menu)).toContain("Open in browser");
+  });
+
   it("opens the clicked file and stays quiet on success", async () => {
     const menu = await openMenu({ row: PAGE });
 

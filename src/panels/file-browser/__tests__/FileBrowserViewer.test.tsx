@@ -1345,10 +1345,8 @@ describe("FileBrowserViewer Open in browser for an HTML file (#18578)", () => {
     vi.restoreAllMocks();
   });
 
-  // `button` at width, `menuitem` once folded under "More actions".
-  async function expectOpensInBrowser(role: "button" | "menuitem") {
+  async function expectOpensInBrowser(open: HTMLElement) {
     dispatchMock.mockClear();
-    const open = screen.getByRole(role, { name: "Open in browser" });
     await act(async () => {
       fireEvent.click(open);
     });
@@ -1359,15 +1357,20 @@ describe("FileBrowserViewer Open in browser for an HTML file (#18578)", () => {
     );
   }
 
-  it.each(["Source", "Rendered", "Diff"] as const)("offers it in %s", async (mode) => {
+  it.each([
+    ["Source", "code-viewer-mock"],
+    ["Rendered", "html-viewer-mock"],
+    ["Diff", "diff-viewer-mock"],
+  ] as const)("offers it in %s", async (mode, body) => {
     readMock.mockResolvedValue(HTML_READ);
+    useDiffContentMock.mockReturnValue({ content: "@@ -1 +1 @@", stale: false, retry: vi.fn() });
     renderViewer("/repo/page.html", { changedFiles: [change("page.html")] });
     await screen.findByTestId("code-viewer-mock");
 
     await clickMode(mode);
-    expect(screen.getByRole("radio", { name: mode }).getAttribute("aria-checked")).toBe("true");
+    await screen.findByTestId(body);
 
-    await expectOpensInBrowser("button");
+    await expectOpensInBrowser(screen.getByRole("button", { name: "Open in browser" }));
   });
 
   it("keeps it under More actions when the toolbar is narrow", async () => {
@@ -1381,7 +1384,11 @@ describe("FileBrowserViewer Open in browser for an HTML file (#18578)", () => {
     expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open in browser" })).toBeNull();
 
-    await expectOpensInBrowser("menuitem");
+    // The fold is the one menu holding Reveal; the tree's options menu isn't.
+    const folded = screen
+      .getByRole("menuitem", { name: revealCopy().label })
+      .closest<HTMLElement>('[role="menu"]')!;
+    await expectOpensInBrowser(within(folded).getByRole("menuitem", { name: "Open in browser" }));
   });
 });
 
