@@ -287,6 +287,7 @@ import {
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
 import { lookupCallDedup, registerCallDedup, isLaunchRemembered } from "./sessionCallDedup.js";
+import { holdLaunchId, isLaunchIdHeld } from "./launchIds.js";
 import { createCallApprovals } from "./sessionCallApproval.js";
 import { announceCallStarted, settleCall } from "./sessionCallSettlement.js";
 
@@ -544,23 +545,6 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
   "workflow.startWorkOnIssue",
 ]);
-
-/**
- * Caller-named ids a launch is dispatching under, across every session, and
- * how many calls hold each: a one-call launch and its own launch step (#18314). Two launches under one id at once would both pass the
- * in-use check before either pane is tracked, and the one whose spawn is
- * refused would be recorded as owning the other's pane, past a restart too.
- */
-const launchingRequestedIds = new Map<string, number>();
-
-function holdRequestedId(requestedId: string): () => void {
-  launchingRequestedIds.set(requestedId, (launchingRequestedIds.get(requestedId) ?? 0) + 1);
-  return () => {
-    const left = (launchingRequestedIds.get(requestedId) ?? 1) - 1;
-    if (left > 0) launchingRequestedIds.set(requestedId, left);
-    else launchingRequestedIds.delete(requestedId);
-  };
-}
 
 /**
  * How long a caller-named id stays held after its launch's dispatch failed
@@ -2967,7 +2951,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           if (
             requestedId !== undefined &&
             (deps.isTerminalIdInUse(requestedId) ||
-              (requestedId !== heldRequestedId && launchingRequestedIds.has(requestedId)))
+              (requestedId !== heldRequestedId && isLaunchIdHeld(requestedId)))
           ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
@@ -2993,7 +2977,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // The composite holds it from here too: its launch comes only after
           // setup, and another taking the id meanwhile would leave a worktree
           // with no agent.
-          if (requestedId !== undefined) releaseRequestedId = holdRequestedId(requestedId);
+          if (requestedId !== undefined) releaseRequestedId = holdLaunchId(requestedId);
         }
 
         // One unit of work in one call (#15738): the create, the setup wait
@@ -5293,7 +5277,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
-        if (releaseRequestedId !== undefined && outcome?.kind === "throw") {
+        // The renderer may still be launching under it. The composite launches
+        // nothing itself, and its launch step holds the id on its own.
+        if (
+          releaseRequestedId !== undefined &&
+          outcome?.kind === "throw" &&
+          actionId === AGENT_LAUNCH_TOOL
+        ) {
           setTimeout(releaseRequestedId, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
           releaseRequestedId = undefined;
         }

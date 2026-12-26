@@ -9,7 +9,6 @@ import {
   buildDedupKey,
   canonicalArgsHash,
   readDedupCache,
-  type DedupInFlightEntry,
   type DedupOpenedPanel,
   type CallToolResultLike,
 } from "./sessionDedup.js";
@@ -56,8 +55,7 @@ export function forgetClosedLaunches(
   const cache = sessionStore.dedupResultCache.get(sessionId);
   if (cache === undefined) return;
   for (const [key, { opened }] of cache) {
-    if (opened === undefined || !opened.endsWithPanel || opened.superseded === true) continue;
-    if (closedIds.includes(opened.terminalId)) cache.delete(key);
+    if (opened?.endsWithPanel === true && closedIds.includes(opened.terminalId)) cache.delete(key);
   }
 }
 
@@ -77,24 +75,6 @@ export function isLaunchRemembered(
     }
   }
   return false;
-}
-
-/**
- * A plugin's launch, which {@link isLaunchRemembered} can't refuse, opened a
- * panel under `terminalId`: every earlier launch under it opened another.
- */
-export function supersedeLaunchesUnder(
-  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight">,
-  terminalId: string
-): void {
-  for (const inFlight of sessionStore.dedupInFlight.values()) {
-    for (const entry of inFlight.values()) (entry.takenIds ??= new Set()).add(terminalId);
-  }
-  for (const cache of sessionStore.dedupResultCache.values()) {
-    for (const { opened } of cache.values()) {
-      if (opened?.terminalId === terminalId) opened.superseded = true;
-    }
-  }
 }
 
 function closedPanelRefusal({ actionId, args, requestKey }: CallFacts, opened: DedupOpenedPanel) {
@@ -178,8 +158,7 @@ export function lookupCallDedup(
         }
         const { opened } = cachedEntry;
         const refusal =
-          opened !== undefined &&
-          (opened.superseded === true || sessionStore.isTerminalClosed(opened.terminalId))
+          opened !== undefined && sessionStore.isTerminalClosed(opened.terminalId)
             ? closedPanelRefusal(facts, opened)
             : undefined;
         try {
@@ -279,8 +258,7 @@ export function registerCallDedup(
   const ownedInFlight = inFlight;
   const cleanupKey = dedupKey;
   const ownedArgsHash = argsHash;
-  const inFlightEntry: DedupInFlightEntry = { promise: answerPromise, argsHash: ownedArgsHash };
-  ownedInFlight.set(cleanupKey, inFlightEntry);
+  ownedInFlight.set(cleanupKey, { promise: answerPromise, argsHash: ownedArgsHash });
 
   answerPromise.then(
     (result) => {
@@ -304,9 +282,6 @@ export function registerCallDedup(
           sessionStore.dedupResultCache.set(sessionId, cache);
         }
         const opened = openedPanelOf(facts, dispatched());
-        if (opened !== undefined && inFlightEntry.takenIds?.has(opened.terminalId) === true) {
-          opened.superseded = true;
-        }
         cache.set(cleanupKey, {
           result,
           expiresAt: Date.now() + MCP_DEDUP_TTL_MS,

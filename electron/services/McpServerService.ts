@@ -57,9 +57,9 @@ import {
   attachAssistantPaneCreationLedger,
   forgetTrashedAssistantPane,
   isKeptAssistantPane,
-  onPluginLaunch,
 } from "./mcp-server/assistantPaneCreations.js";
-import { supersedeLaunchesUnder } from "./mcp-server/sessionCallDedup.js";
+import { addRememberedLaunchCheck } from "./mcp-server/launchIds.js";
+import { isLaunchRemembered } from "./mcp-server/sessionCallDedup.js";
 import { attachAssistantPaneCreationStore } from "./mcp-server/assistantPaneCreationStore.js";
 import type { TerminalAdoptionRecord } from "./mcp-server/terminalAdoption.js";
 import { LOCAL_HOST_ID } from "../../shared/types/remoteHosts.js";
@@ -454,7 +454,7 @@ export class McpServerService {
     this.persistentListeners.push(offLifecycle);
 
     this.persistentListeners.push(
-      onPluginLaunch((terminalId) => supersedeLaunchesUnder(this.sessionStore, terminalId))
+      addRememberedLaunchCheck((id) => isLaunchRemembered(this.sessionStore, id))
     );
 
     const offExited = events.on("terminal:exited", (payload) => {

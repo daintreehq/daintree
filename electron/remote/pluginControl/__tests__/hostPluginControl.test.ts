@@ -18,6 +18,7 @@ import {
   type HostPluginControlDeps,
   type HostPluginStanding,
 } from "../hostPluginControl.js";
+import { holdLaunchId } from "../../../services/mcp-server/launchIds.js";
 import { pluginCredentialFor, pluginSenderIdFor } from "../linkMethods.js";
 
 const SHELL_SECRET = "s".repeat(43);
@@ -338,6 +339,24 @@ describe("agents a Shell plugin launched on a host (#16767)", () => {
       dispatch("agent.launch", { agentId: "claude", requestedId: "chosen" })
     );
     expect(h.control.launchedBy("chosen")).toBeNull();
+  });
+
+  it("runs no launch under an id another launch holds (#18577)", async () => {
+    const viewless = vi.fn(async () => ({
+      ok: true as const,
+      result: { launched: true, terminalId: "chosen" },
+    }));
+    const h = harness({ viewless });
+    const launch = () =>
+      h.control.dispatch(
+        CALLER,
+        dispatch("agent.launch", { agentId: "claude", requestedId: "chosen" })
+      );
+    const release = holdLaunchId("chosen");
+    expect(await launch()).toMatchObject({ ok: false, error: { code: "VALIDATION_ERROR" } });
+    expect(viewless).not.toHaveBeenCalled();
+    release();
+    expect(await launch()).toMatchObject({ ok: true });
   });
 
   it("stops at the drive lease: another screen driving the project gets driven-elsewhere", async () => {

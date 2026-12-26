@@ -10,6 +10,7 @@ vi.mock("electron", () => ({
 
 import { getViewlessHelpBaseManifest } from "../baseManifest.js";
 import { SESSION_OWNERSHIP_NOTE } from "../sessionCallOwnership.js";
+import { isLaunchIdHeld } from "../launchIds.js";
 import { createSessionServer } from "../sessionServer.js";
 import { RELAY_CALL_ID_META_KEY } from "../shared.js";
 import { relayNoticePane, type TerminalNotifyHandlers } from "../terminalNotify.js";
@@ -439,6 +440,26 @@ describe("agent.launchInNewWorktree through the session server (#15738)", () => 
     // Neither hold outlives the calls: only the kept answers kept the id.
     store.dedupResultCache.clear();
     expect((await take()).isError).toBeUndefined();
+  });
+
+  it("lets the id go at once when the call was invalid, not when its launch went unanswered (#18577)", async () => {
+    const { dispatchAction, server } = harness({
+      "worktree.createWithRecipe": created,
+      "worktree.waitUntilReady": ready,
+      "agent.launch": () => Promise.reject(new Error("Action dispatch timed out: agent.launch")),
+    });
+    const call = (source: unknown) =>
+      callTool(server, {
+        name: "agent.launchInNewWorktree",
+        arguments: { source, agentId: "claude", prompt: "Fix it", requestedId: "unit-2" },
+      });
+
+    await expect(call("nonsense")).rejects.toThrow();
+    expect(isLaunchIdHeld("unit-2")).toBe(false);
+
+    await call(SOURCE);
+    expect(dispatchAction.mock.calls.at(-1)![0]).toBe("agent.launch");
+    expect(isLaunchIdHeld("unit-2")).toBe(true);
   });
 
   it("refuses notify with no pane to type it into before anything is created", async () => {

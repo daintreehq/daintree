@@ -31,15 +31,11 @@ export interface DedupOpenedPanel {
   worktreeId?: string;
   /** The panel is all the call made and no `requestKey` pins it: closing it ends the call. */
   endsWithPanel: boolean;
-  /** A plugin launched under the id since, so what is open there is not this call's panel. */
-  superseded?: boolean;
 }
 
 export interface DedupInFlightEntry {
   promise: Promise<CallToolResultLike>;
   argsHash: string;
-  /** Ids plugins launched under meanwhile; this call's panel may be one that had ended. */
-  takenIds?: Set<string>;
 }
 
 /**
