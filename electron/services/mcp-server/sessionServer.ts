@@ -2965,8 +2965,13 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
-          // Freed, but a duplicate would still be answered with it (#18577).
-          if (requestedId !== undefined && isLaunchRemembered(sessionStore, requestedId)) {
+          // Freed, but a duplicate would still be answered with it (#18577). Not
+          // asked again of the id the composite was admitted with and has held.
+          if (
+            requestedId !== undefined &&
+            requestedId !== heldRequestedId &&
+            isLaunchRemembered(sessionStore, requestedId)
+          ) {
             const message =
               `An earlier launch opened its panel under '${requestedId}' within the last few ` +
               `minutes, so '${actionId}' will not reuse the id yet. Nothing was launched. Omit ` +

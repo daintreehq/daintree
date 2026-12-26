@@ -442,6 +442,40 @@ describe("agent.launchInNewWorktree through the session server (#15738)", () => 
     expect((await take()).isError).toBeUndefined();
   });
 
+  it("launches under its id though another launch began during setup (#18577)", async () => {
+    let finishSetup!: () => void;
+    const setup = new Promise((resolve) => (finishSetup = () => resolve(ready)));
+    let finishOther!: () => void;
+    const other = new Promise(
+      (resolve) => (finishOther = () => resolve({ result: { ok: true, result: null } }))
+    );
+    const { dispatchAction, server, store } = harness(
+      {
+        "worktree.createWithRecipe": created,
+        "worktree.waitUntilReady": () => setup,
+        "agent.launch": launched,
+        "terminal.new": () => other,
+      },
+      "full"
+    );
+    // An earlier terminal ran under the id and is long gone.
+    vi.spyOn(store, "isTerminalClosed").mockImplementation((id) => id === "unit-3");
+    const dispatched = (id: string) => dispatchAction.mock.calls.filter((c) => c[0] === id).length;
+
+    const launching = callTool(server, {
+      name: "agent.launchInNewWorktree",
+      arguments: { source: SOURCE, agentId: "claude", prompt: "Fix it", requestedId: "unit-3" },
+    });
+    await vi.waitFor(() => expect(dispatched("worktree.waitUntilReady")).toBe(1));
+    const opening = callTool(server, { name: "terminal.new", arguments: {} });
+    await vi.waitFor(() => expect(dispatched("terminal.new")).toBe(1));
+    finishSetup();
+
+    expect((await launching).structuredContent).toMatchObject({ terminalId: "unit-3" });
+    finishOther();
+    await opening;
+  });
+
   it("lets the id go at once when the call was invalid, not when its launch went unanswered (#18577)", async () => {
     const { dispatchAction, server } = harness({
       "worktree.createWithRecipe": created,
