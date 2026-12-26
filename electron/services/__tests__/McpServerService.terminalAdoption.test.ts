@@ -242,16 +242,28 @@ describe("McpServerService terminal hand-over (#12490)", () => {
     expect(ownership.creatorOf("terminal", "kept-1")).toBeUndefined();
   });
 
-  it("knows a launched terminal is closed while in the trash, and once it is gone (#18577)", () => {
+  it("knows a launched terminal is closed from the trash until it opens again, and once it is gone (#18577)", () => {
     const store = service._sessionStore;
     expect(store.isTerminalClosed("terminal-7")).toBe(false);
 
-    for (const left of ["terminal:restored", "terminal:trash-cleared"] as const) {
-      events.emit("terminal:trashed", { id: "terminal-7", expiresAt: 1 });
-      expect(store.isTerminalClosed("terminal-7")).toBe(true);
-      events.emit(left, { id: "terminal-7", expiresAt: 1 });
-      expect(store.isTerminalClosed("terminal-7")).toBe(false);
-    }
+    const trash = () => events.emit("terminal:trashed", { id: "terminal-7", expiresAt: 1 });
+    trash();
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
+    // Its grace ran out, and it is still shutting down.
+    events.emit("terminal:trash-cleared", { id: "terminal-7", expiresAt: 1 });
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
+
+    events.emit("terminal:restored", { id: "terminal-7" });
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
+
+    trash();
+    events.emit("terminal:lifecycle", {
+      type: "spawned",
+      terminalId: "terminal-7",
+      kind: "agent",
+      timestamp: 1,
+    });
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
 
     gone.add("terminal-7");
     expect(store.isTerminalClosed("terminal-7")).toBe(true);

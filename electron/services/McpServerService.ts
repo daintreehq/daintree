@@ -425,20 +425,25 @@ export class McpServerService {
       this.sessionStore.terminalAdoption.release(payload.id);
       // Nor does a restart give it back to the conversation that launched it (#16845).
       forgetTrashedAssistantPane(payload.id);
-      this.sessionStore.trashedTerminals.add(payload.id);
+      this.sessionStore.noteTrashed(payload.id);
     });
     this.persistentListeners.push(offTrashed);
 
-    for (const left of ["terminal:restored", "terminal:trash-cleared"] as const) {
-      this.persistentListeners.push(
-        events.on(left, (payload) => this.sessionStore.trashedTerminals.delete(payload.id))
-      );
-    }
+    // Not on `terminal:trash-cleared`: an expired one is still shutting down then.
+    this.persistentListeners.push(
+      events.on("terminal:restored", (payload) =>
+        this.sessionStore.trashedTerminals.delete(payload.id)
+      )
+    );
 
     // A terminal starting under an id in another project ends what an earlier
     // run kept for that id's pane elsewhere (#16845).
     const offLifecycle = events.on("terminal:lifecycle", (observation) => {
-      if (observation.type !== "spawned" || observation.projectId === undefined) return;
+      if (observation.type !== "spawned") return;
+      // A new panel under the id, or its pane respawned after a host crash,
+      // whose host forgot the trash and would announce no restore.
+      this.sessionStore.trashedTerminals.delete(observation.terminalId);
+      if (observation.projectId === undefined) return;
       this.sessionStore.resourceOwnership.supersedeRestoredOutside(
         observation.terminalId,
         observation.projectId

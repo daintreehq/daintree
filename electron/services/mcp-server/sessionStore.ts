@@ -26,6 +26,9 @@ import { WorkerCreationHistory } from "./workerCreationHistory.js";
 import { getSystemSleepService } from "../SystemSleepService.js";
 import { ToolListRouteWatch } from "./toolListRouteWatch.js";
 
+/** Far more than the dedup window sees; ids past it are read off the pty client alone. */
+const MAX_TRASHED_TERMINALS = 1024;
+
 export interface SessionStoreOptions {
   /**
    * Told how creation records come and go (#16845), so what an Assistant's
@@ -177,7 +180,7 @@ export class SessionStore {
   // return the original result). Cleared on drain and idle expiry.
   readonly dedupInFlight = new Map<string, Map<string, DedupInFlightEntry>>();
   readonly dedupResultCache = new Map<string, Map<string, DedupCacheEntry>>();
-  /** Terminals in the trash now, whose launches are no longer replayed (#18577). */
+  /** Terminals trashed and not opened since, whose launches are no longer replayed (#18577). */
   readonly trashedTerminals = new Set<string>();
   private readonly isTerminalGoneFn: (terminalId: string) => boolean;
   /**
@@ -287,7 +290,15 @@ export class SessionStore {
     this.dedupResultCache.delete(sessionId);
   }
 
-  /** Whether the terminal is in the trash, or has ended with nothing of it kept. */
+  noteTrashed(terminalId: string): void {
+    this.trashedTerminals.delete(terminalId);
+    this.trashedTerminals.add(terminalId);
+    if (this.trashedTerminals.size <= MAX_TRASHED_TERMINALS) return;
+    const oldest = this.trashedTerminals.values().next().value;
+    if (oldest !== undefined) this.trashedTerminals.delete(oldest);
+  }
+
+  /** Whether the terminal was trashed and not opened since, or ended with nothing of it kept. */
   isTerminalClosed(terminalId: string): boolean {
     return this.trashedTerminals.has(terminalId) || this.isTerminalGoneFn(terminalId);
   }
