@@ -24,6 +24,12 @@ const PANEL_LAUNCH_TOOLS: ReadonlyMap<string, { panelOnly: boolean }> = new Map(
   ["workflow.startWorkOnIssue", { panelOnly: false }],
 ]);
 
+/** Of those, the ones whose panel id the renderer picks. */
+const RENDERER_NAMED_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
+  "terminal.new",
+  "workflow.startWorkOnIssue",
+]);
+
 function openedPanelOf(
   { actionId, requestKey }: CallFacts,
   value: ActionDispatchResult | undefined
@@ -60,14 +66,21 @@ export function forgetClosedLaunches(
 }
 
 /**
- * Whether an answer still kept for a duplicate names `terminalId`. No other
- * launch may take the id meanwhile, or that answer would come to name a panel
- * its call never opened (#18577).
+ * Whether an answer still kept for a duplicate names `terminalId`, or one still
+ * to come may: a launch whose id only its answer tells can have opened, and
+ * lost, a panel under any id that has since closed. No other launch may take
+ * the id meanwhile, or that answer would come to name a panel its call never
+ * opened (#18577).
  */
 export function isLaunchRemembered(
-  sessionStore: Pick<SessionStore, "dedupResultCache">,
+  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "isTerminalClosed">,
   terminalId: string
 ): boolean {
+  for (const inFlight of sessionStore.dedupInFlight.values()) {
+    for (const { opensUnknownId } of inFlight.values()) {
+      if (opensUnknownId === true && sessionStore.isTerminalClosed(terminalId)) return true;
+    }
+  }
   const now = Date.now();
   for (const cache of sessionStore.dedupResultCache.values()) {
     for (const { opened, expiresAt } of cache.values()) {
@@ -95,8 +108,9 @@ function closedPanelRefusal({ actionId, args, requestKey }: CallFacts, opened: D
   return {
     code: "NOT_FOUND" as const,
     message:
-      `Nothing was launched. This repeats an earlier '${actionId}' call, and the panel that call opened, ` +
-      `'${opened.terminalId}', has since closed or its process has ended. ${next}`,
+      `Nothing was launched. This repeats an earlier '${actionId}' call, which did run: the panel it opened, ` +
+      `'${opened.terminalId}', has since closed or its process has ended. If terminal.list still shows that ` +
+      `panel, its output is there. ${next}`,
     details: { actionId, terminalId: opened.terminalId },
   };
 }
@@ -258,7 +272,11 @@ export function registerCallDedup(
   const ownedInFlight = inFlight;
   const cleanupKey = dedupKey;
   const ownedArgsHash = argsHash;
-  ownedInFlight.set(cleanupKey, { promise: answerPromise, argsHash: ownedArgsHash });
+  ownedInFlight.set(cleanupKey, {
+    promise: answerPromise,
+    argsHash: ownedArgsHash,
+    ...(RENDERER_NAMED_LAUNCH_TOOLS.has(facts.actionId) ? { opensUnknownId: true } : {}),
+  });
 
   answerPromise.then(
     (result) => {

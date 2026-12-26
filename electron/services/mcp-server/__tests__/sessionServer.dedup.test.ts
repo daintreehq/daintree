@@ -1076,6 +1076,32 @@ describe("a cached launch whose panel has closed (#18577)", () => {
     expect(launches()).toHaveLength(3);
   });
 
+  it.each(["terminal.new", "workflow.startWorkOnIssue"])(
+    "keeps launches off a closed panel's id while a %s that may have opened it is unanswered",
+    async (tool) => {
+      const { gone, held, launches, call, open, session } = harness();
+      const other = session("s-2");
+      let release: () => void = () => {};
+      held.launch = new Promise((resolve) => (release = resolve));
+      const pending = call(tool, { issueNumber: 7, agentId: "claude" });
+      await vi.waitFor(() => expect(launches()).toHaveLength(1));
+      const id = `${tool}-1`;
+      gone.add(id);
+
+      const take = { ...OTHER_WORK, requestedId: id };
+      expect(toolErrorPayload(await other.call("agent.launch", take)).code).toBe(
+        "VALIDATION_ERROR"
+      );
+      expect(launches()).toHaveLength(1);
+      // An id nothing ran under can't be that launch's, so it isn't in the way.
+      const free = open("agent.launch", NAMED);
+      await vi.waitFor(() => expect(launches()).toHaveLength(2));
+      release();
+      await pending;
+      expect(await free).toBe("mine");
+    }
+  );
+
   it("holds the id until a launch still waiting for its reply is remembered", async () => {
     let reply!: () => void;
     const promise = new Promise((resolve) => {

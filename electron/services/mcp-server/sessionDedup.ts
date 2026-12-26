@@ -36,6 +36,8 @@ export interface DedupOpenedPanel {
 export interface DedupInFlightEntry {
   promise: Promise<CallToolResultLike>;
   argsHash: string;
+  /** A launch whose panel id the renderer picks, so main learns it only from the answer. */
+  opensUnknownId?: boolean;
 }
 
 /**

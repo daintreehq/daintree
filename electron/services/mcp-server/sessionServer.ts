@@ -2938,7 +2938,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         ) {
           (args as Record<string, unknown>).requestedId = shortAgentTerminalId(
             readStringArg(args, "agentId"),
-            deps.isTerminalIdInUse
+            (id) =>
+              deps.isTerminalIdInUse(id) ||
+              isLaunchIdHeld(id) ||
+              isLaunchRemembered(sessionStore, id)
           );
         }
         if (AGENT_NAMING_LAUNCH_TOOLS.has(actionId)) {
