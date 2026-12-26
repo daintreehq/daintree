@@ -404,6 +404,43 @@ describe("agent.launchInNewWorktree through the session server (#15738)", () => 
     expect(dispatchAction).toHaveBeenCalledTimes(dispatched);
   });
 
+  it("holds the id it was given from before the worktree is made to its answer (#18577)", async () => {
+    let finishSetup!: () => void;
+    const setup = new Promise((resolve) => (finishSetup = () => resolve(ready)));
+    const { dispatchAction, server, store, deps } = harness({
+      "worktree.createWithRecipe": created,
+      "worktree.waitUntilReady": () => setup,
+      "agent.launch": launched,
+    });
+    seedLiveSession(store, "s-2", "core");
+    const other = createSessionServer("s-2", deps);
+    const take = () =>
+      callTool(other, {
+        name: "agent.launch",
+        arguments: { agentId: "claude", prompt: "Other work", requestedId: "unit-1" },
+      });
+    const dispatched = (id: string) => dispatchAction.mock.calls.filter((c) => c[0] === id).length;
+
+    const launching = callTool(server, {
+      name: "agent.launchInNewWorktree",
+      arguments: { source: SOURCE, agentId: "claude", prompt: "Fix it", requestedId: "unit-1" },
+    });
+    await vi.waitFor(() => expect(dispatched("worktree.waitUntilReady")).toBe(1));
+    expect(toolErrorPayload(await take()).code).toBe("VALIDATION_ERROR");
+    expect(dispatched("agent.launch")).toBe(0);
+
+    finishSetup();
+    const answer = await launching;
+    expect(answer.isError).toBeUndefined();
+    expect(answer.structuredContent).toMatchObject({ terminalId: "unit-1" });
+    expect(toolErrorPayload(await take()).code).toBe("VALIDATION_ERROR");
+    expect(dispatched("agent.launch")).toBe(1);
+
+    // Neither hold outlives the calls: only the kept answers kept the id.
+    store.dedupResultCache.clear();
+    expect((await take()).isError).toBeUndefined();
+  });
+
   it("refuses notify with no pane to type it into before anything is created", async () => {
     const { dispatchAction, server } = harness({});
 

@@ -546,12 +546,21 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Caller-named ids an `agent.launch` is dispatching under, across every
- * session (#18314). Two launches under one id at once would both pass the
+ * Caller-named ids a launch is dispatching under, across every session, and
+ * how many calls hold each: a one-call launch and its own launch step (#18314). Two launches under one id at once would both pass the
  * in-use check before either pane is tracked, and the one whose spawn is
  * refused would be recorded as owning the other's pane, past a restart too.
  */
-const launchingRequestedIds = new Set<string>();
+const launchingRequestedIds = new Map<string, number>();
+
+function holdRequestedId(requestedId: string): () => void {
+  launchingRequestedIds.set(requestedId, (launchingRequestedIds.get(requestedId) ?? 0) + 1);
+  return () => {
+    const left = (launchingRequestedIds.get(requestedId) ?? 1) - 1;
+    if (left > 0) launchingRequestedIds.set(requestedId, left);
+    else launchingRequestedIds.delete(requestedId);
+  };
+}
 
 /**
  * How long a caller-named id stays held after its launch's dispatch failed
@@ -1064,7 +1073,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // run, so a worktree several share is read once. Apart from `batchItem`,
     // whose presence alone changes how an item asks. Never reachable from a
     // client either.
-    closedPanes?: Map<string, ClosingAgentPane>
+    closedPanes?: Map<string, ClosingAgentPane>,
+    // The id a one-call launch holds for its own launch step (#18577). Apart
+    // from `batchItem` for the same reason, and never a client's either.
+    heldRequestedId?: string
   ): Promise<CallToolResult> => {
     const actionId = request.params.name;
     const { args, requestKey } = parseToolArguments(request.params.arguments);
@@ -2954,7 +2966,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               : undefined;
           if (
             requestedId !== undefined &&
-            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+            (deps.isTerminalIdInUse(requestedId) ||
+              (requestedId !== heldRequestedId && launchingRequestedIds.has(requestedId)))
           ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
@@ -2977,11 +2990,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
-          // The composite's own launch runs through here again and holds the id.
-          if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
-            launchingRequestedIds.add(requestedId);
-            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
-          }
+          // The composite holds it from here too: its launch comes only after
+          // setup, and another taking the id meanwhile would leave a worktree
+          // with no agent.
+          if (requestedId !== undefined) releaseRequestedId = holdRequestedId(requestedId);
         }
 
         // One unit of work in one call (#15738): the create, the setup wait
@@ -3033,12 +3045,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 }
               : undefined;
           try {
+            const heldId = readStringArg(args, "requestedId");
             const answer = await runLaunchInNewWorktree(args, {
               callTool: (name, stepArgs) =>
                 handleCallTool(
                   { method: "tools/call", params: { name, arguments: stepArgs } },
                   extra,
-                  stepOptions
+                  stepOptions,
+                  undefined,
+                  heldId
                 ),
               signal: extra.signal,
               ...(dedupKey !== undefined

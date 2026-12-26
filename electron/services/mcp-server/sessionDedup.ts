@@ -38,6 +38,8 @@ export interface DedupOpenedPanel {
 export interface DedupInFlightEntry {
   promise: Promise<CallToolResultLike>;
   argsHash: string;
+  /** Ids plugins launched under meanwhile; this call's panel may be one that had ended. */
+  takenIds?: Set<string>;
 }
 
 /**

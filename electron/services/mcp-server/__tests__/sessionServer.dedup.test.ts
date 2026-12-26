@@ -1077,6 +1077,32 @@ describe("a cached launch whose panel has closed (#18577)", () => {
     expect(launches()).toHaveLength(3);
   });
 
+  it.each([false, true])(
+    "keeps a launch waiting for its reply out of a plugin's panel (same id: %s)",
+    async (sameId) => {
+      let reply!: () => void;
+      const promise = new Promise((resolve) => {
+        reply = () => resolve({ terminalId: "mine", outcome: "exited" });
+      });
+      const bind = vi.fn();
+      const { store, launches, call } = harness({}, {
+        replyWaiter: { wait: () => ({ bind, cancel: vi.fn(), promise }) },
+      } as unknown as Partial<SessionServerDeps>);
+      const waited = { ...NAMED, waitForReply: true };
+      const waiting = call("agent.launch", waited);
+      await vi.waitFor(() => expect(bind).toHaveBeenCalledWith("mine", undefined));
+      // Its agent exited, and the plugin's launch took the id before the reply was read.
+      supersedeLaunchesUnder(store, sameId ? "mine" : "another");
+      reply();
+      expect((await waiting).isError).toBeUndefined();
+
+      const repeat = await call("agent.launch", waited);
+      if (sameId) expect(toolErrorPayload(repeat).code).toBe("NOT_FOUND");
+      else expect(repeat.isError).toBeUndefined();
+      expect(launches()).toHaveLength(1);
+    }
+  );
+
   it("holds the id until a launch still waiting for its reply is remembered", async () => {
     let reply!: () => void;
     const promise = new Promise((resolve) => {
