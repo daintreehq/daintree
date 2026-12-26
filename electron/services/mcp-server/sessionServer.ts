@@ -1942,7 +1942,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       }
       sessionStore.resourceOwnership.release(ownershipOwner, "terminal", terminalId, record);
       return noteClosedTerminals(
-        { sessionId, sessionStore, ownershipOwner, callMark },
+        { sessionId, sessionStore, ownershipOwner },
         envelope,
         () => generation
       );
@@ -2119,7 +2119,6 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     if (dedup.kind === "return") return dedup.result;
     if (dedup.kind === "await") return await dedup.promise;
     const { dedupKey, argsHash } = dedup.value;
-    const callMark = sessionStore.closedPanels.mark();
 
     let outcome: CallOutcome | undefined;
     let confirmationDecision:
@@ -4721,7 +4720,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 closed
               );
               noteClosedTerminals(
-                { sessionId, sessionStore, ownershipOwner, callMark },
+                { sessionId, sessionStore, ownershipOwner },
                 closed,
                 () => generation
               );
@@ -5039,10 +5038,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           const notedForWait = globalCloseAdmitted
             ? settleGlobalCloseLedger(envelope, closeGenerations.get(ownedResourceId!))
             : CLOSE_TOOLS.has(actionId)
-              ? noteClosedTerminals(
-                  { sessionId, sessionStore, ownershipOwner, callMark },
-                  envelope,
-                  (id) => closeGenerations.get(id)
+              ? noteClosedTerminals({ sessionId, sessionStore, ownershipOwner }, envelope, (id) =>
+                  closeGenerations.get(id)
                 )
               : undefined;
           // Each process says whether that wait will take it (#18471).
@@ -5326,8 +5323,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     if (dedupKey !== undefined) {
       registerCallDedup(
         sessionStore,
-        sessionId,
-        actionId,
+        facts,
         dedupKey,
         argsHash!,
         answerPromise,

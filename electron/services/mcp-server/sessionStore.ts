@@ -17,7 +17,6 @@ import {
   MCP_SSE_IDLE_TIMEOUT_MS,
   MCP_TIER_ELEVATION_TTL_MS,
 } from "./shared.js";
-import { ClosedPanels } from "./closedPanels.js";
 import type { DedupCacheEntry, DedupInFlightEntry } from "./sessionDedup.js";
 import { GrantCache, type GrantLifecycleEmitter } from "./grantCache.js";
 import { HelpToolReadiness } from "./helpToolReadiness.js";
@@ -178,8 +177,9 @@ export class SessionStore {
   // return the original result). Cleared on drain and idle expiry.
   readonly dedupInFlight = new Map<string, Map<string, DedupInFlightEntry>>();
   readonly dedupResultCache = new Map<string, Map<string, DedupCacheEntry>>();
-  /** Panels closed since they opened, whose launches' cached answers are stale (#18577). */
-  readonly closedPanels: ClosedPanels;
+  /** Terminals in the trash now, whose launches are no longer replayed (#18577). */
+  readonly trashedTerminals = new Set<string>();
+  private readonly isTerminalGoneFn: (terminalId: string) => boolean;
   /**
    * Per-`(sessionId, toolId)` time-bounded grants — replaces the sticky
    * `sessionTierMap` elevation pathway for the "Approve once" flow (#8442).
@@ -273,7 +273,7 @@ export class SessionStore {
     this.onTierDecayedFn = options.onTierDecayed ?? (() => {});
     this.resourceOwnership = new ResourceOwnershipLedger(options.ownershipObserver);
     this.grantCache = new GrantCache({ emit: options.emitGrantLifecycle });
-    this.closedPanels = new ClosedPanels(options.isTerminalGone);
+    this.isTerminalGoneFn = options.isTerminalGone ?? (() => false);
     this.workerCreations = new WorkerCreationHistory(
       options.launchGenerationOf,
       undefined,
@@ -285,6 +285,11 @@ export class SessionStore {
   clearDedupState(sessionId: string): void {
     this.dedupInFlight.delete(sessionId);
     this.dedupResultCache.delete(sessionId);
+  }
+
+  /** Whether the terminal is in the trash, or has ended with nothing of it kept. */
+  isTerminalClosed(terminalId: string): boolean {
+    return this.trashedTerminals.has(terminalId) || this.isTerminalGoneFn(terminalId);
   }
 
   /** Whether a live transport of any kind owns `sessionId`. */

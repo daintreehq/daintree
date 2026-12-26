@@ -16,48 +16,59 @@ import type { SessionStore } from "./sessionStore.js";
 import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { CallAuditWriter, CallFacts, CallGate } from "./sessionCallFacts.js";
 
-/**
- * Tools whose whole effect is the panel, so a repeat after the caller closed
- * it is a new launch. The others also make a worktree, which running them
- * again would double.
- */
-const PANEL_ONLY_LAUNCH_TOOLS: ReadonlySet<string> = new Set(["agent.launch", "terminal.new"]);
-
-/** Tools that answer with the one panel they opened. */
-const PANEL_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
-  ...PANEL_ONLY_LAUNCH_TOOLS,
-  "agent.launchInNewWorktree",
-  "workflow.startWorkOnIssue",
+/** Tools whose answer names the one panel they opened, and whether it is all they made. */
+const PANEL_LAUNCH_TOOLS: ReadonlyMap<string, { panelOnly: boolean }> = new Map([
+  ["agent.launch", { panelOnly: true }],
+  ["terminal.new", { panelOnly: true }],
+  ["agent.launchInNewWorktree", { panelOnly: false }],
+  ["workflow.startWorkOnIssue", { panelOnly: false }],
 ]);
 
 function openedPanelOf(
-  actionId: string,
-  value: ActionDispatchResult | undefined,
-  mark: number
+  { actionId, requestKey }: CallFacts,
+  value: ActionDispatchResult | undefined
 ): DedupOpenedPanel | undefined {
-  if (!PANEL_LAUNCH_TOOLS.has(actionId) || value?.ok !== true) return undefined;
+  const tool = PANEL_LAUNCH_TOOLS.get(actionId);
+  if (tool === undefined || value?.ok !== true) return undefined;
   const result = value.result as { terminalId?: unknown; worktreeId?: unknown } | null | undefined;
   const terminalId = result?.terminalId;
   if (typeof terminalId !== "string" || terminalId.length === 0) return undefined;
   const worktreeId = result?.worktreeId;
   return {
     terminalId,
-    mark,
+    endsWithPanel: tool.panelOnly && requestKey === undefined,
     ...(typeof worktreeId === "string" ? { worktreeId } : {}),
   };
 }
 
-function closedPanelRefusal(actionId: string, opened: DedupOpenedPanel, keyed: boolean) {
+/**
+ * Drop this session's launches whose panels it just closed itself, so the same
+ * call again is a new launch and not a retry (#18577). Only its own close says
+ * that: a panel also closes when its command finishes, and a late retry of that
+ * call must not run the command twice.
+ */
+export function forgetClosedLaunches(
+  sessionStore: Pick<SessionStore, "dedupResultCache">,
+  sessionId: string,
+  closedIds: readonly unknown[]
+): void {
+  const cache = sessionStore.dedupResultCache.get(sessionId);
+  if (cache === undefined) return;
+  for (const [key, { opened }] of cache) {
+    if (opened?.endsWithPanel === true && closedIds.includes(opened.terminalId)) cache.delete(key);
+  }
+}
+
+function closedPanelRefusal({ actionId, requestKey }: CallFacts, opened: DedupOpenedPanel) {
   const again =
     "repeat the call with a new `requestKey` argument (any short string)" +
-    (keyed ? "." : ", or change any other argument.");
-  const next = PANEL_ONLY_LAUNCH_TOOLS.has(actionId)
-    ? `To launch again, ${again}`
-    : `${
-        opened.worktreeId !== undefined
-          ? `Closing it left its worktree '${opened.worktreeId}' in place`
-          : "Closing it left the worktree in place"
-      }: unless that was deleted since, start an agent there with agent.launch and its worktreeId. To run everything again, ${again}`;
+    (requestKey !== undefined ? "." : ", or change any other argument.");
+  const next =
+    PANEL_LAUNCH_TOOLS.get(actionId)?.panelOnly === true
+      ? `To launch again, ${again}`
+      : `Closing it left ${
+          opened.worktreeId !== undefined ? `its worktree '${opened.worktreeId}'` : "the worktree"
+        } in place: unless that was deleted since, start an agent there with agent.launch and its worktreeId. To run everything again, ${again}`;
   return {
     code: "NOT_FOUND" as const,
     message:
@@ -77,7 +88,7 @@ export type CallDedupLookup =
   | { readonly kind: "await"; readonly promise: Promise<CallToolResultLike> };
 
 export function lookupCallDedup(
-  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "closedPanels">,
+  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "isTerminalClosed">,
   facts: CallFacts,
   appendAuditRecord: CallAuditWriter
 ): CallDedupLookup {
@@ -95,41 +106,7 @@ export function lookupCallDedup(
 
     const resultCache = sessionStore.dedupResultCache.get(sessionId);
     if (resultCache) {
-      let cachedEntry = readDedupCache(resultCache, dedupKey, Date.now());
-      const opened = cachedEntry?.argsHash === argsHash ? cachedEntry.opened : undefined;
-      const closed =
-        opened && sessionStore.closedPanels.closedSince(opened.terminalId, opened.mark);
-      if (opened !== undefined && closed !== undefined) {
-        // Only a close the caller made says it wants another. A panel also goes
-        // to the trash when its command finishes, and a late retry of that call
-        // must not run the command twice.
-        if (
-          closed.bySession === sessionId &&
-          requestKey === undefined &&
-          PANEL_ONLY_LAUNCH_TOOLS.has(actionId)
-        ) {
-          // Left in the cache for the launch to replace: one that is refused, or
-          // fails, must not lose the answer an undone close makes good again.
-          cachedEntry = undefined;
-        } else {
-          const error = closedPanelRefusal(actionId, opened, requestKey !== undefined);
-          try {
-            appendAuditRecord({
-              toolId: actionId,
-              sessionId,
-              tier,
-              args,
-              durationMs: Date.now() - startedAt,
-              startedAt,
-              outcome: { kind: "result", value: { ok: false, error } },
-              capturedTurnId,
-            });
-          } catch (err) {
-            console.error("[MCP] Failed to append audit record:", err);
-          }
-          return { kind: "return", result: buildToolError(error) };
-        }
-      }
+      const cachedEntry = readDedupCache(resultCache, dedupKey, Date.now());
       if (cachedEntry) {
         if (cachedEntry.argsHash !== argsHash) {
           try {
@@ -156,6 +133,11 @@ export function lookupCallDedup(
             }),
           };
         }
+        const { opened } = cachedEntry;
+        const refusal =
+          opened !== undefined && sessionStore.isTerminalClosed(opened.terminalId)
+            ? closedPanelRefusal(facts, opened)
+            : undefined;
         try {
           appendAuditRecord({
             toolId: actionId,
@@ -164,13 +146,19 @@ export function lookupCallDedup(
             args,
             durationMs: Date.now() - startedAt,
             startedAt,
-            outcome: { kind: "dedup" },
+            outcome:
+              refusal !== undefined
+                ? { kind: "result", value: { ok: false, error: refusal } }
+                : { kind: "dedup" },
             capturedTurnId,
           });
         } catch (err) {
           console.error("[MCP] Failed to append audit record:", err);
         }
-        return { kind: "return", result: cachedEntry.result };
+        return {
+          kind: "return",
+          result: refusal !== undefined ? buildToolError(refusal) : cachedEntry.result,
+        };
       }
     }
 
@@ -230,16 +218,15 @@ export function lookupCallDedup(
  * settles.
  */
 export function registerCallDedup(
-  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "closedPanels">,
-  sessionId: string,
-  actionId: string,
+  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight">,
+  facts: CallFacts,
   dedupKey: string,
   argsHash: string,
   answerPromise: Promise<CallToolResultLike>,
   succeeded: () => boolean,
   dispatched: () => ActionDispatchResult | undefined
 ): void {
-  const mark = sessionStore.closedPanels.mark();
+  const { sessionId } = facts;
   let inFlight = sessionStore.dedupInFlight.get(sessionId);
   if (!inFlight) {
     inFlight = new Map();
@@ -271,10 +258,7 @@ export function registerCallDedup(
           cache = new Map();
           sessionStore.dedupResultCache.set(sessionId, cache);
         }
-        const opened = openedPanelOf(actionId, dispatched(), mark);
-        if (opened !== undefined) sessionStore.closedPanels.noteLaunched(opened.terminalId, mark);
-        // Out first, so an answer that replaces a stale one is evicted by its own age.
-        cache.delete(cleanupKey);
+        const opened = openedPanelOf(facts, dispatched());
         cache.set(cleanupKey, {
           result,
           expiresAt: Date.now() + MCP_DEDUP_TTL_MS,

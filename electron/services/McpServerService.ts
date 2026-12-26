@@ -425,14 +425,15 @@ export class McpServerService {
       this.sessionStore.terminalAdoption.release(payload.id);
       // Nor does a restart give it back to the conversation that launched it (#16845).
       forgetTrashedAssistantPane(payload.id);
-      this.sessionStore.closedPanels.noteTrashed(payload.id);
+      this.sessionStore.trashedTerminals.add(payload.id);
     });
     this.persistentListeners.push(offTrashed);
 
-    const offRestored = events.on("terminal:restored", (payload) => {
-      this.sessionStore.closedPanels.noteRestored(payload.id);
-    });
-    this.persistentListeners.push(offRestored);
+    for (const left of ["terminal:restored", "terminal:trash-cleared"] as const) {
+      this.persistentListeners.push(
+        events.on(left, (payload) => this.sessionStore.trashedTerminals.delete(payload.id))
+      );
+    }
 
     // A terminal starting under an id in another project ends what an earlier
     // run kept for that id's pane elsewhere (#16845).

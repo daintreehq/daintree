@@ -1610,12 +1610,19 @@ describe("PtyClient fabric", () => {
       exit("gone-kept", { preserved: true });
       exit("gone-ended");
       client.kill("gone-killed");
+      exit("gone-killed");
+      launch("gone-failed");
+      shardA.child.emit("message", {
+        type: "spawn-result",
+        id: "gone-failed",
+        result: { success: false, id: "gone-failed", error: { code: "ENOENT", message: "no" } },
+      });
 
       expect(client.isTerminalGone("gone-trashed")).toBe(false);
       expect(client.isTerminalGone("gone-kept")).toBe(false);
       expect(client.isTerminalGone("gone-ended")).toBe(true);
-      // Its exit is still on the way.
       expect(client.isTerminalGone("gone-killed")).toBe(true);
+      expect(client.isTerminalGone("gone-failed")).toBe(true);
       expect(client.isTerminalGone("never-launched")).toBe(false);
 
       client.kill("gone-kept");

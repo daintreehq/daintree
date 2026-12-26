@@ -13,6 +13,7 @@ import { noteAssistantToolAnswer } from "../scheduledRuns/assistantWorkerLaunche
 import type { OwnedMainExecutors, SessionServerDeps } from "./sessionServerDepsContract.js";
 import { isHandedBackUntouched } from "./sessionServerDepsContract.js";
 import { TERMINAL_READ_LAST_MESSAGE_OWNED_TOOL } from "./sessionToolIds.js";
+import { forgetClosedLaunches } from "./sessionCallDedup.js";
 import type { SessionStore } from "./sessionStore.js";
 
 /**
@@ -677,11 +678,9 @@ export function noteClosedTerminals(
     readonly sessionId: string;
     readonly sessionStore: Pick<
       SessionStore,
-      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap" | "closedPanels"
+      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap" | "dedupResultCache"
     >;
     readonly ownershipOwner: string;
-    /** Where in `closedPanels`' order the closing call started. */
-    readonly callMark: number;
   },
   envelope: DispatchEnvelope,
   generationOf: (terminalId: string) => number | undefined
@@ -693,12 +692,7 @@ export function noteClosedTerminals(
   if (typeof result !== "object" || result === null || Array.isArray(result)) return none;
   const closedIds = (result as { closedIds?: unknown }).closedIds;
   if (!Array.isArray(closedIds) || closedIds.length === 0) return none;
-  // Here rather than on the host's trash event, which can arrive after the
-  // caller has its answer and launches again (#18577).
-  for (const id of closedIds) {
-    if (typeof id === "string")
-      sessionStore.closedPanels.noteClosedBy(id, sessionId, call.callMark);
-  }
+  forgetClosedLaunches(sessionStore, sessionId, closedIds);
   if (
     !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner) &&
     !sessionStore.hasLiveTransport(sessionId)

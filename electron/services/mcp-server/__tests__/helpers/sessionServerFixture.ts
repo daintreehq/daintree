@@ -5,7 +5,6 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { ActionManifestEntry, ActionId } from "../../../../../shared/types/actions.js";
 import type { createSessionServer, SessionServerDeps } from "../../sessionServer.js";
 import type { SessionStore, SessionStore as RealSessionStore } from "../../sessionStore.js";
-import { ClosedPanels } from "../../closedPanels.js";
 import { GrantCache } from "../../grantCache.js";
 import { ResourceOwnershipLedger } from "../../resourceOwnership.js";
 import { MCP_EXTERNAL_BASE_MANIFEST } from "../../generated/mcpExternalBaseManifest.js";
@@ -94,7 +93,7 @@ export function fakeSessionStore(tier: "core" | "full" | "external" = "core"): S
     resourceSubscriptions: new Map(),
     dedupInFlight: new Map(),
     dedupResultCache: new Map(),
-    closedPanels: new ClosedPanels(),
+    isTerminalClosed: vi.fn(() => false),
     grantCache,
     // A real ledger rather than a stub: it is plain in-memory Maps with no
     // timers, and the recording hook runs on every dispatch, so a mock here

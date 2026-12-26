@@ -68,15 +68,17 @@ describe("McpServerService terminal hand-over (#12490)", () => {
   const service = new McpServerService();
   const terminals = new Map<string, string | null>();
   const generations = new Map<string, number>();
+  const gone = new Set<string>();
 
   beforeEach(() => {
+    gone.clear();
     terminals.clear();
     generations.clear();
     terminals.set("terminal-1", "project-a");
     terminals.set("pane-orch", "project-a");
     generations.set("terminal-1", 3);
     setPtyClientRef({
-      isTerminalGone: () => false,
+      isTerminalGone: (id: string) => gone.has(id),
       hasTerminal: (id: string) => terminals.has(id),
       getTerminalProjectId: (id: string) => terminals.get(id) ?? null,
       getLaunchGeneration: (id: string) => generations.get(id) ?? null,
@@ -240,20 +242,19 @@ describe("McpServerService terminal hand-over (#12490)", () => {
     expect(ownership.creatorOf("terminal", "kept-1")).toBeUndefined();
   });
 
-  it("knows a launch's panel is closed while it is in the trash (#18577)", () => {
-    const { closedPanels } = (
-      service as unknown as {
-        sessionStore: { closedPanels: import("../mcp-server/closedPanels.js").ClosedPanels };
-      }
-    ).sessionStore;
-    const opened = closedPanels.mark();
-    expect(closedPanels.closedSince("terminal-7", opened)).toBeUndefined();
+  it("knows a launched terminal is closed while in the trash, and once it is gone (#18577)", () => {
+    const store = service._sessionStore;
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
 
-    events.emit("terminal:trashed", { id: "terminal-7", expiresAt: Date.now() + 60_000 });
-    expect(closedPanels.closedSince("terminal-7", opened)).toMatchObject({ bySession: undefined });
+    for (const left of ["terminal:restored", "terminal:trash-cleared"] as const) {
+      events.emit("terminal:trashed", { id: "terminal-7", expiresAt: 1 });
+      expect(store.isTerminalClosed("terminal-7")).toBe(true);
+      events.emit(left, { id: "terminal-7", expiresAt: 1 });
+      expect(store.isTerminalClosed("terminal-7")).toBe(false);
+    }
 
-    events.emit("terminal:restored", { id: "terminal-7" });
-    expect(closedPanels.closedSince("terminal-7", opened)).toBeUndefined();
+    gone.add("terminal-7");
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
   });
 
   it("ends when the handed-over terminal is trashed", () => {

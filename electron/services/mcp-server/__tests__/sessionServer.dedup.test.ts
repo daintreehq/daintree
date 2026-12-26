@@ -866,266 +866,181 @@ describe("a cached launch whose panel has closed (#18577)", () => {
     }
   });
 
-  const LAUNCH = {
-    agentId: "antigravity",
-    name: "X",
-    prompt: "Do the work",
-  };
+  const LAUNCH = { agentId: "antigravity", name: "X", prompt: "Do the work" };
 
-  /** Opens `<tool>-<n>` for each creation call and closes whatever a close names. */
-  function harness(
-    sessionId: string,
-    result: (id: string) => Record<string, unknown> = () => ({}),
-    onOpened?: (id: string) => void | Promise<void>,
-    onClosed?: (id: string) => void
-  ) {
-    const gone = new Set<string>();
+  /** Opens a panel for each creation call; a close reports the panel it named, if it is open. */
+  function harness(result: Record<string, unknown> = {}) {
     let opened = 0;
+    const panels = new Set<string>();
+    const gone = new Set<string>();
+    const held: { launch?: Promise<void> } = {};
     const dispatchAction = vi.fn(async (actionId: string, args: unknown) => {
       if (actionId === "terminal.close") {
         const { terminalId } = args as { terminalId: string };
-        onClosed?.(terminalId);
-        return { result: { ok: true, result: { closedIds: [terminalId] } } };
+        const closedIds = panels.delete(terminalId) ? [terminalId] : [];
+        return { result: { ok: true, result: { closedIds } } };
       }
       const requested = (args as { requestedId?: string }).requestedId;
       const terminalId = requested ?? `${actionId}-${++opened}`;
-      await onOpened?.(terminalId);
-      return {
-        result: { ok: true, result: { terminalId, ...result(terminalId) } },
-      };
+      panels.add(terminalId);
+      await held.launch;
+      return { result: { ok: true, result: { terminalId, ...result } } };
     });
     const appendAuditRecord = vi.fn();
-    const sessionStore = new RealSessionStore(() => {}, { isTerminalGone: (id) => gone.has(id) });
-    stores.push(sessionStore);
-    seedLiveSession(sessionStore, sessionId, "full");
+    const store = new RealSessionStore(() => {}, { isTerminalGone: (id) => gone.has(id) });
+    stores.push(store);
     const deps = fakeDeps({
-      sessionStore,
+      sessionStore: store,
       dispatchAction: dispatchAction as never,
+      appendAuditRecord,
       // Idle, so the close of its own panel runs without asking.
       readTerminalCloseContext: async () => null,
-      appendAuditRecord,
     });
-    sessionStore.sessionOriginMap.set(sessionId, "help");
-    const server = createSessionServer(sessionId, deps);
-    const launches = () => dispatchAction.mock.calls.filter(([id]) => id !== "terminal.close");
-    const call = async (name: string, args: Record<string, unknown>) =>
-      (await callTool(server, { name, arguments: { ...args } })) as {
-        isError?: boolean;
-        content: Array<{ text: string }>;
+    const session = (sessionId: string) => {
+      seedLiveSession(store, sessionId, "full");
+      store.sessionOriginMap.set(sessionId, "help");
+      const server = createSessionServer(sessionId, deps);
+      const call = async (name: string, args: Record<string, unknown>) =>
+        (await callTool(server, { name, arguments: { ...args } })) as {
+          isError?: boolean;
+          content: Array<{ text: string }>;
+        };
+      const open = async (name: string, args: Record<string, unknown>) => {
+        const answer = await call(name, args);
+        expect(answer.isError, answer.content[0].text).toBeUndefined();
+        return (JSON.parse(answer.content[0].text) as { terminalId: string }).terminalId;
       };
-    const open = async (name: string, args: Record<string, unknown>) => {
-      const answer = await call(name, args);
-      expect(answer.isError, answer.content[0].text).toBeUndefined();
-      return (JSON.parse(answer.content[0].text) as { terminalId: string }).terminalId;
+      return { call, open };
     };
-    return { sessionStore, gone, launches, call, open, appendAuditRecord };
+    const launches = () => dispatchAction.mock.calls.filter(([id]) => id !== "terminal.close");
+    return { store, gone, held, launches, appendAuditRecord, session, ...session("s-1") };
   }
 
   it.each([
     ["agent.launch", LAUNCH],
     ["terminal.new", { spawnedBy: { kind: "user" } }],
   ])("runs an identical %s again once the caller closed its panel", async (tool, args) => {
-    const { launches, call, open } = harness("closed-1");
+    const { store, launches, call, open } = harness();
 
     const first = await open(tool, args);
     await call("terminal.close", { terminalId: first });
+    // The host's trash event, still the old panel's.
+    store.trashedTerminals.add(first);
     const second = await open(tool, args);
-    const replayed = await open(tool, args);
 
     expect(second).not.toBe(first);
     expect(launches()).toHaveLength(2);
     // The new panel is open, so its own retry is still absorbed.
-    expect(replayed).toBe(second);
-  });
-
-  it("still replays the launch when the close closed a different panel", async () => {
-    const { launches, call, open } = harness("closed-2");
-
-    const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: "someone-else" });
-
-    expect(await open("agent.launch", LAUNCH)).toBe(first);
-    expect(launches()).toHaveLength(1);
-  });
-
-  it("keeps the caller's close when the host's trash event lands after its answer", async () => {
-    const { sessionStore, launches, call, open } = harness("closed-3");
-
-    const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: first });
-    sessionStore.closedPanels.noteTrashed(first);
-
-    expect(await open("agent.launch", LAUNCH)).not.toBe(first);
+    expect(await open(tool, args)).toBe(second);
     expect(launches()).toHaveLength(2);
   });
 
-  it.each([
-    ["went to the trash", "trashed"],
-    ["was closed by another session", "other"],
-    ["ended with nothing of it kept", "gone"],
-  ])("refuses the repeat, naming the panel, when it %s", async (_how, how) => {
-    const { sessionStore, gone, launches, call, open, appendAuditRecord } = harness("closed-4");
+  it("still replays the launch when the caller closed a different panel", async () => {
+    const { launches, call, open } = harness();
 
     const first = await open("agent.launch", LAUNCH);
-    const { closedPanels } = sessionStore;
-    if (how === "trashed") closedPanels.noteTrashed(first);
-    else if (how === "other") closedPanels.noteClosedBy(first, "another", closedPanels.mark());
-    else gone.add(first);
-    const second = await call("agent.launch", LAUNCH);
-
-    expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
-    expect(toolErrorPayload(second).message).toContain(first);
-    expect(toolErrorPayload(second).message).toContain("requestKey");
-    expect(launches()).toHaveLength(1);
-    expect(appendAuditRecord.mock.calls.at(-1)![0]).toMatchObject({
-      toolId: "agent.launch",
-      outcome: {
-        kind: "result",
-        value: { ok: false, error: { code: "NOT_FOUND" } },
-      },
-    });
-
-    expect(await open("agent.launch", { ...LAUNCH, requestKey: "again" })).not.toBe(first);
-  });
-
-  it("replays the launch again once its panel is back from the trash", async () => {
-    const { sessionStore, launches, call, open } = harness("closed-5");
-
-    const first = await open("agent.launch", LAUNCH);
-    sessionStore.closedPanels.noteTrashed(first);
-    expect((await call("agent.launch", LAUNCH)).isError).toBe(true);
-    sessionStore.closedPanels.noteRestored(first);
+    const other = await open("agent.launch", { ...LAUNCH, name: "Y" });
+    await call("terminal.close", { terminalId: other });
 
     expect(await open("agent.launch", LAUNCH)).toBe(first);
-    expect(launches()).toHaveLength(1);
+    expect(await open("agent.launch", { ...LAUNCH, name: "Y" })).not.toBe(other);
+    expect(launches()).toHaveLength(3);
   });
 
-  it("never runs one explicit requestKey twice, even after its panel closed", async () => {
-    const { launches, call, open } = harness("closed-6");
-    const keyed = { ...LAUNCH, requestKey: "rk" };
-
-    const first = await open("agent.launch", keyed);
+  it("shares one replacement between two repeats at once", async () => {
+    const { held, launches, call, open } = harness();
+    const first = await open("agent.launch", LAUNCH);
     await call("terminal.close", { terminalId: first });
 
-    expect(toolErrorPayload(await call("agent.launch", keyed)).code).toBe("NOT_FOUND");
-    expect(launches()).toHaveLength(1);
+    let release: () => void = () => {};
+    held.launch = new Promise((resolve) => (release = resolve));
+    const repeats = [open("agent.launch", LAUNCH), open("agent.launch", LAUNCH)];
+    await vi.waitFor(() => expect(launches()).toHaveLength(2));
+    release();
+    const [one, other] = await Promise.all(repeats);
+
+    expect(one).toBe(other);
+    expect(one).not.toBe(first);
+    expect(launches()).toHaveLength(2);
   });
 
-  it("does not make a second worktree for a closed agent, and says where the first one is", async () => {
-    const { launches, call, open } = harness("closed-7", () => ({
-      worktreeId: "/repo-wt",
-    }));
-    const args = { issueNumber: 7, agentId: "claude" };
+  it.each(["is in the trash", "has ended"])(
+    "refuses the repeat, naming the panel, when it %s without the caller closing it",
+    async (how) => {
+      const { store, gone, launches, call, open, appendAuditRecord } = harness();
 
-    const first = await open("workflow.startWorkOnIssue", args);
-    await call("terminal.close", { terminalId: first });
-    const second = await call("workflow.startWorkOnIssue", args);
+      const first = await open("agent.launch", LAUNCH);
+      (how === "has ended" ? gone : store.trashedTerminals).add(first);
+      const second = await call("agent.launch", LAUNCH);
 
-    expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
-    expect(toolErrorPayload(second).message).toContain("/repo-wt");
-    expect(launches()).toHaveLength(1);
-  });
+      expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
+      expect(toolErrorPayload(second).message).toContain(`'${first}'`);
+      expect(toolErrorPayload(second).message).toContain("change any other argument");
+      expect(launches()).toHaveLength(1);
+      expect(appendAuditRecord.mock.calls.at(-1)![0]).toMatchObject({
+        toolId: "agent.launch",
+        outcome: { kind: "result", value: { ok: false, error: { code: "NOT_FOUND" } } },
+      });
 
-  it("does not replay a launch whose panel closed before the launch answered", async () => {
-    const { sessionStore, launches, call } = harness("closed-8", undefined, (id) =>
-      sessionStore.closedPanels.noteTrashed(id)
-    );
+      // The way out it names.
+      expect(await open("agent.launch", { ...LAUNCH, requestKey: "again" })).not.toBe(first);
+    }
+  );
 
-    await call("agent.launch", LAUNCH);
+  it("does not take another session's close for the caller asking for a new launch", async () => {
+    const { store, launches, call, open, session } = harness();
+
+    const first = await open("agent.launch", LAUNCH);
+    // The other session launched nothing alike, so its close is of a panel it adopted.
+    store.resourceOwnership.record("s-2", [{ kind: "terminal", id: first }]);
+    const closed = await session("s-2").call("terminal.close", { terminalId: first });
+    expect(closed.content[0].text).toContain(first);
+    store.trashedTerminals.add(first);
 
     expect(toolErrorPayload(await call("agent.launch", LAUNCH)).code).toBe("NOT_FOUND");
     expect(launches()).toHaveLength(1);
   });
 
-  it("judges each launch under a reused id by its own panel", async () => {
-    const { sessionStore, launches, call, open } = harness("closed-9");
-    const older = { ...LAUNCH, requestedId: "mine", requestKey: "older" };
-    const newer = { ...LAUNCH, requestedId: "mine", prompt: "Something else" };
-
-    await open("agent.launch", older);
-    await call("terminal.close", { terminalId: "mine" });
-    sessionStore.closedPanels.noteTrashed("mine");
-    await open("agent.launch", newer);
-
-    expect(await open("agent.launch", newer)).toBe("mine");
-    // The id is open again, but not on the panel this call opened.
-    expect(toolErrorPayload(await call("agent.launch", older)).code).toBe("NOT_FOUND");
-
-    // The first panel's close was the caller's; this one is not.
-    sessionStore.closedPanels.noteTrashed("mine");
-    expect(toolErrorPayload(await call("agent.launch", newer)).code).toBe("NOT_FOUND");
-    expect(launches()).toHaveLength(2);
-  });
-
-  it("leaves a panel open that was restored before its close answered", async () => {
-    const { launches, call, open } = harness("closed-10", undefined, undefined, (id) => {
-      stores.at(-1)!.closedPanels.noteTrashed(id);
-      stores.at(-1)!.closedPanels.noteRestored(id);
-    });
+  it("replays the launch again once its panel is back from the trash", async () => {
+    const { store, launches, call, open } = harness();
 
     const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: first });
+    store.trashedTerminals.add(first);
+    expect((await call("agent.launch", LAUNCH)).isError).toBe(true);
+    store.trashedTerminals.delete(first);
 
     expect(await open("agent.launch", LAUNCH)).toBe(first);
     expect(launches()).toHaveLength(1);
   });
 
-  it("keeps the caller's close when the host's trash event came before it answered", async () => {
-    const { launches, call, open } = harness("closed-11", undefined, undefined, (id) =>
-      stores.at(-1)!.closedPanels.noteTrashed(id)
-    );
-
-    const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: first });
-
-    expect(await open("agent.launch", LAUNCH)).not.toBe(first);
-    expect(launches()).toHaveLength(2);
-  });
-
-  it("keeps the first answer when the launch replacing it fails", async () => {
-    let failing = false;
-    const { sessionStore, call, open } = harness("closed-12", undefined, () => {
-      if (failing) throw new Error("spawn failed");
-    });
-
-    const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: first });
-    failing = true;
-    expect((await call("agent.launch", LAUNCH)).isError).toBe(true);
-    sessionStore.closedPanels.noteRestored(first);
-
-    expect(await open("agent.launch", LAUNCH)).toBe(first);
-  });
-
-  it("shares one replacement between two repeats at once", async () => {
-    let release: () => void = () => {};
-    let held = Promise.resolve();
-    const { launches, call, open } = harness("closed-13", undefined, () => held);
-
-    const first = await open("agent.launch", LAUNCH);
-    await call("terminal.close", { terminalId: first });
-    held = new Promise((resolve) => (release = resolve));
-    const repeats = [open("agent.launch", LAUNCH), open("agent.launch", LAUNCH)];
-    await vi.waitFor(() => expect(launches()).toHaveLength(2));
-    release();
-    const [a, z] = await Promise.all(repeats);
-
-    expect(a).toBe(z);
-    expect(a).not.toBe(first);
-    expect(launches()).toHaveLength(2);
-  });
-
-  it("still calls a changed argument under a closed panel's key a collision", async () => {
-    const { launches, call, open } = harness("closed-14");
+  it("never runs one explicit requestKey twice, even after the caller closed its panel", async () => {
+    const { store, launches, call, open } = harness();
     const keyed = { ...LAUNCH, requestKey: "rk" };
 
     const first = await open("agent.launch", keyed);
     await call("terminal.close", { terminalId: first });
+    store.trashedTerminals.add(first);
     const refused = await call("agent.launch", keyed);
     const changed = await call("agent.launch", { ...keyed, prompt: "Something else" });
 
+    expect(toolErrorPayload(refused).code).toBe("NOT_FOUND");
+    // Under the same key that would be a collision, not a way out.
     expect(toolErrorPayload(refused).message).not.toContain("change any other argument");
     expect(toolErrorPayload(changed).code).toBe(MCP_DEDUP_KEY_COLLISION_CODE);
+    expect(launches()).toHaveLength(1);
+  });
+
+  it("does not make a second worktree for a closed agent, and says where the first one is", async () => {
+    const { store, launches, call, open } = harness({ worktreeId: "/repo-wt" });
+    const args = { issueNumber: 7, agentId: "claude" };
+
+    const first = await open("workflow.startWorkOnIssue", args);
+    await call("terminal.close", { terminalId: first });
+    store.trashedTerminals.add(first);
+    const second = await call("workflow.startWorkOnIssue", args);
+
+    expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
+    expect(toolErrorPayload(second).message).toContain("'/repo-wt'");
     expect(launches()).toHaveLength(1);
   });
 });

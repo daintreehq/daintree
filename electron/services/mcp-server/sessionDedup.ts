@@ -29,8 +29,8 @@ export interface DedupOpenedPanel {
   terminalId: string;
   /** The worktree the answer names, for the refusal's wording. */
   worktreeId?: string;
-  /** Where in `ClosedPanels`' order the call started. */
-  mark: number;
+  /** The panel is all the call made and no `requestKey` pins it: closing it ends the call. */
+  endsWithPanel: boolean;
 }
 
 export interface DedupInFlightEntry {
