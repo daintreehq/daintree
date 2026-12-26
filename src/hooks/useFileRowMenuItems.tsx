@@ -27,6 +27,7 @@ import { copyContextWithFeedback } from "@/hooks/useWorktreeActions";
 import { useRevealCopy } from "@/components/FileViewer/revealCopy";
 import { beginRevealConfirm, runTransientReveal } from "@/components/FileViewer/revealFeedback";
 import { isFileContentsCopyCandidate } from "@/components/FileViewer/filePreviewKinds";
+import { FILE_OPEN_ACTION_COPY, fileOpenTarget } from "@/components/FileViewer/fileViewPolicy";
 import { INSERT_FILE_REFERENCE_COMBO } from "@/panels/file-browser/fileReference";
 import { comboToAriaKeyshortcuts } from "@/lib/kbdShortcut";
 import { isMac } from "@/lib/platform";
@@ -46,6 +47,8 @@ import { pluginManifestIdFromInstanceKey } from "@shared/types/plugin";
 const ICON_CLASS = "w-3.5 h-3.5 mr-2";
 
 const INSERT_LABEL = "Insert file reference";
+
+const OPEN_IN_BROWSER = FILE_OPEN_ACTION_COPY.browser;
 
 /**
  * Statuses with a committed state to go back to. `untracked` has none — its
@@ -367,6 +370,10 @@ export function useFileRowMenuItems(surface: FileRowMenuSurface): FileRowMenuCon
   );
 
   const reveal = useRevealCopy();
+  // A reveal that copies the host path is one whose file isn't on this
+  // computer, so no browser here can open it either. Read off the reveal so the
+  // two can't disagree, and so this follows a connection reported late.
+  const canOpenFilesHere = reveal.copiedAnnouncement === null;
   const insertAriaKeyshortcuts = comboToAriaKeyshortcuts(INSERT_FILE_REFERENCE_COMBO, isMac());
 
   const handleCopyFileContents = useCallback(
@@ -409,6 +416,17 @@ export function useFileRowMenuItems(surface: FileRowMenuSurface): FileRowMenuCon
         }
       ),
     [reveal, worktreeId]
+  );
+
+  const handleOpenInBrowser = useCallback(
+    (absolutePath: string) =>
+      runRowAction(
+        "file.openInBrowser",
+        { path: absolutePath },
+        "Couldn't open in browser",
+        worktreeId
+      ),
+    [worktreeId]
   );
 
   // The actions ask for the confirm, so a retry re-asks — with a fresh
@@ -479,6 +497,8 @@ export function useFileRowMenuItems(surface: FileRowMenuSurface): FileRowMenuCon
       // already makes for its viewer selection (`isSelectedChangedFile`).
       const showOpenCurrent = !isDirectory && status !== "deleted";
       const showOpenFile = showOpenCurrent && options?.showOpenFile !== false;
+      const showOpenInBrowser =
+        showOpenCurrent && canOpenFilesHere && fileOpenTarget(absolutePath) === "browser";
       const advertiseInsertShortcut = options?.insertFileReferenceShortcut === true;
       // Rides the same "there is a current file on disk" gate, then drops the
       // kinds with no text to put on a clipboard. Extension-only by necessity —
@@ -542,6 +562,12 @@ export function useFileRowMenuItems(surface: FileRowMenuSurface): FileRowMenuCon
                   <FileText className={ICON_CLASS} />
                   Open file
                 </ContextMenuActionItem>
+              )}
+              {showOpenInBrowser && (
+                <ContextMenuItem onSelect={() => handleOpenInBrowser(absolutePath)}>
+                  <OPEN_IN_BROWSER.icon className={ICON_CLASS} />
+                  {OPEN_IN_BROWSER.label}
+                </ContextMenuItem>
               )}
               <ContextMenuActionItem actionId="file.openInEditor" args={{ path: absolutePath }}>
                 <ExternalLink className={ICON_CLASS} />
@@ -718,6 +744,8 @@ export function useFileRowMenuItems(surface: FileRowMenuSurface): FileRowMenuCon
       insert,
       insertAriaKeyshortcuts,
       reveal,
+      canOpenFilesHere,
+      handleOpenInBrowser,
       handleCopyContext,
       handleCopyFileContents,
       handleReveal,

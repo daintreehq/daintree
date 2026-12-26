@@ -1340,6 +1340,51 @@ describe("FileBrowserViewer idle body", () => {
   });
 });
 
+describe("FileBrowserViewer Open in browser for an HTML file (#18578)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  // `button` at width, `menuitem` once folded under "More actions".
+  async function expectOpensInBrowser(role: "button" | "menuitem") {
+    dispatchMock.mockClear();
+    const open = screen.getByRole(role, { name: "Open in browser" });
+    await act(async () => {
+      fireEvent.click(open);
+    });
+    expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+      "file.openInBrowser",
+      { path: "/repo/page.html" },
+      { source: "user" }
+    );
+  }
+
+  it.each(["Source", "Rendered", "Diff"] as const)("offers it in %s", async (mode) => {
+    readMock.mockResolvedValue(HTML_READ);
+    renderViewer("/repo/page.html", { changedFiles: [change("page.html")] });
+    await screen.findByTestId("code-viewer-mock");
+
+    await clickMode(mode);
+    expect(screen.getByRole("radio", { name: mode }).getAttribute("aria-checked")).toBe("true");
+
+    await expectOpensInBrowser("button");
+  });
+
+  it("keeps it under More actions when the toolbar is narrow", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 320, 30)
+    );
+    readMock.mockResolvedValue(HTML_READ);
+    renderViewer("/repo/page.html");
+    await screen.findByTestId("code-viewer-mock");
+
+    expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open in browser" })).toBeNull();
+
+    await expectOpensInBrowser("menuitem");
+  });
+});
+
 // A changed file's diff, inline beside Source (#13195). Files sit at the root
 // because the harness hands `relativePath` the file name.
 describe("FileBrowserViewer Diff mode (#13195)", () => {
