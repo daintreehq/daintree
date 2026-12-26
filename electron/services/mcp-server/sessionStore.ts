@@ -45,6 +45,8 @@ export interface SessionStoreOptions {
    * process (#18318), the one a restored pane's record speaks for.
    */
   restoreGenerationOf?: (terminalId: string) => number | null;
+  /** Whether a launched terminal has ended with nothing of it kept (#18577). */
+  isTerminalGone?: (terminalId: string) => boolean;
   /**
    * Lifecycle emitter wired through to the {@link GrantCache} so audit
    * entries and renderer broadcasts fire for every `issued`/`expired`/
@@ -177,7 +179,7 @@ export class SessionStore {
   readonly dedupInFlight = new Map<string, Map<string, DedupInFlightEntry>>();
   readonly dedupResultCache = new Map<string, Map<string, DedupCacheEntry>>();
   /** Panels closed since they opened, whose launches' cached answers are stale (#18577). */
-  readonly closedPanels = new ClosedPanels();
+  readonly closedPanels: ClosedPanels;
   /**
    * Per-`(sessionId, toolId)` time-bounded grants — replaces the sticky
    * `sessionTierMap` elevation pathway for the "Approve once" flow (#8442).
@@ -271,6 +273,7 @@ export class SessionStore {
     this.onTierDecayedFn = options.onTierDecayed ?? (() => {});
     this.resourceOwnership = new ResourceOwnershipLedger(options.ownershipObserver);
     this.grantCache = new GrantCache({ emit: options.emitGrantLifecycle });
+    this.closedPanels = new ClosedPanels(options.isTerminalGone);
     this.workerCreations = new WorkerCreationHistory(
       options.launchGenerationOf,
       undefined,

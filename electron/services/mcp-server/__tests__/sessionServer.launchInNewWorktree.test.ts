@@ -394,12 +394,13 @@ describe("agent.launchInNewWorktree through the session server (#15738)", () => 
     const first = await callTool(server, call);
     const { terminalId } = first.structuredContent as { terminalId: string };
     const dispatched = dispatchAction.mock.calls.length;
-    store.closedPanels.note(terminalId, "s-1");
+    store.closedPanels.noteClosedBy(terminalId, "s-1", store.closedPanels.mark());
     const second = await callTool(server, call);
 
     expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
     expect(toolErrorPayload(second).message).toContain(WORKTREE);
-    expect(toolErrorPayload(second).message).toContain("agent.launch");
+    expect(toolErrorPayload(second).message).toContain(`'${terminalId}'`);
+    expect(toolErrorPayload(second).message).toContain("with agent.launch and its worktreeId");
     expect(dispatchAction).toHaveBeenCalledTimes(dispatched);
   });
 

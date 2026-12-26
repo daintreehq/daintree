@@ -1596,6 +1596,35 @@ describe("PtyClient fabric", () => {
       client.dispose();
     });
 
+    it("calls a terminal gone only once it ended with nothing of it kept (#18577)", () => {
+      const client = createFabricClient();
+      const launch = (id: string) =>
+        client.spawn(id, { cwd: "/a", cols: 80, rows: 24, projectId: "project-a" });
+      for (const id of ["gone-trashed", "gone-kept", "gone-ended", "gone-killed"]) launch(id);
+      const shardA = projectShard("project-a");
+      shardA.child.emit("message", { type: "ready" });
+      const exit = (id: string, extra = {}) =>
+        shardA.child.emit("message", { type: "exit", id, exitCode: 0, ...extra });
+
+      client.trash("gone-trashed");
+      exit("gone-kept", { preserved: true });
+      exit("gone-ended");
+      client.kill("gone-killed");
+
+      expect(client.isTerminalGone("gone-trashed")).toBe(false);
+      expect(client.isTerminalGone("gone-kept")).toBe(false);
+      expect(client.isTerminalGone("gone-ended")).toBe(true);
+      // Its exit is still on the way.
+      expect(client.isTerminalGone("gone-killed")).toBe(true);
+      expect(client.isTerminalGone("never-launched")).toBe(false);
+
+      client.kill("gone-kept");
+      expect(client.isTerminalGone("gone-kept")).toBe(true);
+      launch("gone-ended");
+      expect(client.isTerminalGone("gone-ended")).toBe(false);
+      client.dispose();
+    });
+
     it("releases a preserved exit's shard once its host reports the entry removed (#16811)", async () => {
       const client = createFabricClient();
       client.spawn("t1", { cwd: "/a", cols: 80, rows: 24, projectId: "project-a" });

@@ -47,22 +47,22 @@ function openedPanelOf(
   };
 }
 
-const RUN_AGAIN =
-  "repeat the call with a new `requestKey` argument (any short string), or change any other argument.";
-
-function closedPanelRefusal(actionId: string, opened: DedupOpenedPanel) {
+function closedPanelRefusal(actionId: string, opened: DedupOpenedPanel, keyed: boolean) {
+  const again =
+    "repeat the call with a new `requestKey` argument (any short string)" +
+    (keyed ? "." : ", or change any other argument.");
   const next = PANEL_ONLY_LAUNCH_TOOLS.has(actionId)
-    ? `To launch again, ${RUN_AGAIN}`
+    ? `To launch again, ${again}`
     : `${
         opened.worktreeId !== undefined
-          ? `Its worktree '${opened.worktreeId}' was not closed with it`
-          : "The worktree it made was not closed with it"
-      }: to start an agent there, call agent.launch with that worktreeId. To run everything again, ${RUN_AGAIN}`;
+          ? `Closing it left its worktree '${opened.worktreeId}' in place`
+          : "Closing it left the worktree in place"
+      }: unless that was deleted since, start an agent there with agent.launch and its worktreeId. To run everything again, ${again}`;
   return {
     code: "NOT_FOUND" as const,
     message:
       `Nothing was launched. This repeats an earlier '${actionId}' call, and the panel that call opened, ` +
-      `'${opened.terminalId}', has since closed. ${next}`,
+      `'${opened.terminalId}', has since closed or its process has ended. ${next}`,
     details: { actionId, terminalId: opened.terminalId },
   };
 }
@@ -108,10 +108,11 @@ export function lookupCallDedup(
           requestKey === undefined &&
           PANEL_ONLY_LAUNCH_TOOLS.has(actionId)
         ) {
-          resultCache.delete(dedupKey);
+          // Left in the cache for the launch to replace: one that is refused, or
+          // fails, must not lose the answer an undone close makes good again.
           cachedEntry = undefined;
         } else {
-          const error = closedPanelRefusal(actionId, opened);
+          const error = closedPanelRefusal(actionId, opened, requestKey !== undefined);
           try {
             appendAuditRecord({
               toolId: actionId,
@@ -271,12 +272,9 @@ export function registerCallDedup(
           sessionStore.dedupResultCache.set(sessionId, cache);
         }
         const opened = openedPanelOf(actionId, dispatched(), mark);
-        if (
-          opened !== undefined &&
-          sessionStore.closedPanels.closedSince(opened.terminalId, mark) === undefined
-        ) {
-          sessionStore.closedPanels.noteOpen(opened.terminalId);
-        }
+        if (opened !== undefined) sessionStore.closedPanels.noteLaunched(opened.terminalId, mark);
+        // Out first, so an answer that replaces a stale one is evicted by its own age.
+        cache.delete(cleanupKey);
         cache.set(cleanupKey, {
           result,
           expiresAt: Date.now() + MCP_DEDUP_TTL_MS,

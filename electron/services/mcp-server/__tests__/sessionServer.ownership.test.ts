@@ -694,7 +694,7 @@ describe("session-scoped resource ownership (#11909)", () => {
       };
 
       noteClosedTerminals(
-        { sessionId: "s-gone", sessionStore: store, ownershipOwner: "s-gone" },
+        { sessionId: "s-gone", sessionStore: store, ownershipOwner: "s-gone", callMark: 0 },
         closed,
         () => 7
       );
@@ -703,7 +703,7 @@ describe("session-scoped resource ownership (#11909)", () => {
       store.resourceOwnership.bindPrincipal("s-pane", "principal-q");
       const principal = store.resourceOwnership.ownerOf("s-pane");
       noteClosedTerminals(
-        { sessionId: "s-pane", sessionStore: store, ownershipOwner: principal },
+        { sessionId: "s-pane", sessionStore: store, ownershipOwner: principal, callMark: 0 },
         closed,
         () => 7
       );

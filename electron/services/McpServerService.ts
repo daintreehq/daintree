@@ -339,6 +339,7 @@ export class McpServerService {
         // The run a restored pane's record speaks for (#18318).
         restoreGenerationOf: (terminalId) =>
           getPtyClient()?.getRestoreGeneration(terminalId) ?? null,
+        isTerminalGone: (terminalId) => getPtyClient()?.isTerminalGone(terminalId) ?? false,
         dropAbuseState: (sessionId) => abusePolicy.dropSession(sessionId),
         // The live bearer register is owned by `httpLifecycle` (created
         // below). The closure defers the reference until teardown time, by
@@ -424,12 +425,12 @@ export class McpServerService {
       this.sessionStore.terminalAdoption.release(payload.id);
       // Nor does a restart give it back to the conversation that launched it (#16845).
       forgetTrashedAssistantPane(payload.id);
-      this.sessionStore.closedPanels.note(payload.id);
+      this.sessionStore.closedPanels.noteTrashed(payload.id);
     });
     this.persistentListeners.push(offTrashed);
 
     const offRestored = events.on("terminal:restored", (payload) => {
-      this.sessionStore.closedPanels.noteOpen(payload.id);
+      this.sessionStore.closedPanels.noteRestored(payload.id);
     });
     this.persistentListeners.push(offRestored);
 

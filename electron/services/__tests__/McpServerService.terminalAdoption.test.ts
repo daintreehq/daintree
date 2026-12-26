@@ -76,6 +76,7 @@ describe("McpServerService terminal hand-over (#12490)", () => {
     terminals.set("pane-orch", "project-a");
     generations.set("terminal-1", 3);
     setPtyClientRef({
+      isTerminalGone: () => false,
       hasTerminal: (id: string) => terminals.has(id),
       getTerminalProjectId: (id: string) => terminals.get(id) ?? null,
       getLaunchGeneration: (id: string) => generations.get(id) ?? null,
@@ -246,6 +247,7 @@ describe("McpServerService terminal hand-over (#12490)", () => {
       }
     ).sessionStore;
     const opened = closedPanels.mark();
+    expect(closedPanels.closedSince("terminal-7", opened)).toBeUndefined();
 
     events.emit("terminal:trashed", { id: "terminal-7", expiresAt: Date.now() + 60_000 });
     expect(closedPanels.closedSince("terminal-7", opened)).toMatchObject({ bySession: undefined });

@@ -680,6 +680,8 @@ export function noteClosedTerminals(
       "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap" | "closedPanels"
     >;
     readonly ownershipOwner: string;
+    /** Where in `closedPanels`' order the closing call started. */
+    readonly callMark: number;
   },
   envelope: DispatchEnvelope,
   generationOf: (terminalId: string) => number | undefined
@@ -694,7 +696,8 @@ export function noteClosedTerminals(
   // Here rather than on the host's trash event, which can arrive after the
   // caller has its answer and launches again (#18577).
   for (const id of closedIds) {
-    if (typeof id === "string") sessionStore.closedPanels.note(id, sessionId);
+    if (typeof id === "string")
+      sessionStore.closedPanels.noteClosedBy(id, sessionId, call.callMark);
   }
   if (
     !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner) &&
