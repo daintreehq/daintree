@@ -5324,6 +5324,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
       registerCallDedup(
         sessionStore,
         sessionId,
+        actionId,
         dedupKey,
         argsHash!,
         answerPromise,
@@ -5333,7 +5334,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           outcome?.kind === "result" &&
           (outcome.value.ok ||
             (actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL &&
-              outcome.value.error.code === "PARTIAL_SUCCESS"))
+              outcome.value.error.code === "PARTIAL_SUCCESS")),
+        () => (outcome?.kind === "result" ? outcome.value : undefined)
       );
     }
 

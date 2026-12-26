@@ -380,6 +380,29 @@ describe("agent.launchInNewWorktree through the session server (#15738)", () => 
     ]);
   });
 
+  it("names the worktree instead of making another when the agent it launched has closed (#18577)", async () => {
+    const { dispatchAction, server, store } = harness({
+      "worktree.createWithRecipe": created,
+      "worktree.waitUntilReady": ready,
+      "agent.launch": launched,
+    });
+    const call = {
+      name: "agent.launchInNewWorktree",
+      arguments: { source: SOURCE, agentId: "claude", prompt: "Fix it" },
+    };
+
+    const first = await callTool(server, call);
+    const { terminalId } = first.structuredContent as { terminalId: string };
+    const dispatched = dispatchAction.mock.calls.length;
+    store.closedPanels.note(terminalId, "s-1");
+    const second = await callTool(server, call);
+
+    expect(toolErrorPayload(second).code).toBe("NOT_FOUND");
+    expect(toolErrorPayload(second).message).toContain(WORKTREE);
+    expect(toolErrorPayload(second).message).toContain("agent.launch");
+    expect(dispatchAction).toHaveBeenCalledTimes(dispatched);
+  });
+
   it("refuses notify with no pane to type it into before anything is created", async () => {
     const { dispatchAction, server } = harness({});
 

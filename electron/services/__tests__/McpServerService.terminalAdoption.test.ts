@@ -239,6 +239,21 @@ describe("McpServerService terminal hand-over (#12490)", () => {
     expect(ownership.creatorOf("terminal", "kept-1")).toBeUndefined();
   });
 
+  it("knows a launch's panel is closed while it is in the trash (#18577)", () => {
+    const { closedPanels } = (
+      service as unknown as {
+        sessionStore: { closedPanels: import("../mcp-server/closedPanels.js").ClosedPanels };
+      }
+    ).sessionStore;
+    const opened = closedPanels.mark();
+
+    events.emit("terminal:trashed", { id: "terminal-7", expiresAt: Date.now() + 60_000 });
+    expect(closedPanels.closedSince("terminal-7", opened)).toMatchObject({ bySession: undefined });
+
+    events.emit("terminal:restored", { id: "terminal-7" });
+    expect(closedPanels.closedSince("terminal-7", opened)).toBeUndefined();
+  });
+
   it("ends when the handed-over terminal is trashed", () => {
     adopt();
 

@@ -17,6 +17,7 @@ import {
   MCP_SSE_IDLE_TIMEOUT_MS,
   MCP_TIER_ELEVATION_TTL_MS,
 } from "./shared.js";
+import { ClosedPanels } from "./closedPanels.js";
 import type { DedupCacheEntry, DedupInFlightEntry } from "./sessionDedup.js";
 import { GrantCache, type GrantLifecycleEmitter } from "./grantCache.js";
 import { HelpToolReadiness } from "./helpToolReadiness.js";
@@ -175,6 +176,8 @@ export class SessionStore {
   // return the original result). Cleared on drain and idle expiry.
   readonly dedupInFlight = new Map<string, Map<string, DedupInFlightEntry>>();
   readonly dedupResultCache = new Map<string, Map<string, DedupCacheEntry>>();
+  /** Panels closed since they opened, whose launches' cached answers are stale (#18577). */
+  readonly closedPanels = new ClosedPanels();
   /**
    * Per-`(sessionId, toolId)` time-bounded grants — replaces the sticky
    * `sessionTierMap` elevation pathway for the "Approve once" flow (#8442).

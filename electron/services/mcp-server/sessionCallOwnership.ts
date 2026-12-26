@@ -677,7 +677,7 @@ export function noteClosedTerminals(
     readonly sessionId: string;
     readonly sessionStore: Pick<
       SessionStore,
-      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap"
+      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap" | "closedPanels"
     >;
     readonly ownershipOwner: string;
   },
@@ -691,6 +691,11 @@ export function noteClosedTerminals(
   if (typeof result !== "object" || result === null || Array.isArray(result)) return none;
   const closedIds = (result as { closedIds?: unknown }).closedIds;
   if (!Array.isArray(closedIds) || closedIds.length === 0) return none;
+  // Here rather than on the host's trash event, which can arrive after the
+  // caller has its answer and launches again (#18577).
+  for (const id of closedIds) {
+    if (typeof id === "string") sessionStore.closedPanels.note(id, sessionId);
+  }
   if (
     !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner) &&
     !sessionStore.hasLiveTransport(sessionId)
