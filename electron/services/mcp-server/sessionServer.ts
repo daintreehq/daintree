@@ -286,7 +286,7 @@ import {
   TERMINAL_LIST_TOOL,
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
-import { lookupCallDedup, registerCallDedup } from "./sessionCallDedup.js";
+import { lookupCallDedup, registerCallDedup, supersedeLaunchesUnder } from "./sessionCallDedup.js";
 import { createCallApprovals } from "./sessionCallApproval.js";
 import { announceCallStarted, settleCall } from "./sessionCallSettlement.js";
 
@@ -2968,6 +2968,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           // The composite's own launch runs through here again and holds the id.
           if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
             launchingRequestedIds.add(requestedId);
+            supersedeLaunchesUnder(sessionStore, requestedId);
             releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
           }
         }

@@ -59,6 +59,22 @@ export function forgetClosedLaunches(
   }
 }
 
+/**
+ * A launch was admitted under `terminalId`, which no live terminal holds: every
+ * session's earlier launch under it opened another panel, in whichever
+ * workspace, and is never answered with this one (#18577).
+ */
+export function supersedeLaunchesUnder(
+  sessionStore: Pick<SessionStore, "dedupResultCache">,
+  terminalId: string
+): void {
+  for (const cache of sessionStore.dedupResultCache.values()) {
+    for (const { opened } of cache.values()) {
+      if (opened?.terminalId === terminalId) opened.superseded = true;
+    }
+  }
+}
+
 function closedPanelRefusal({ actionId, requestKey }: CallFacts, opened: DedupOpenedPanel) {
   const again =
     "repeat the call with a new `requestKey` argument (any short string)" +
@@ -135,7 +151,8 @@ export function lookupCallDedup(
         }
         const { opened } = cachedEntry;
         const refusal =
-          opened !== undefined && sessionStore.isTerminalClosed(opened.terminalId)
+          opened !== undefined &&
+          (opened.superseded === true || sessionStore.isTerminalClosed(opened.terminalId))
             ? closedPanelRefusal(facts, opened)
             : undefined;
         try {

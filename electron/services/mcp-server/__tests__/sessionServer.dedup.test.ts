@@ -1030,6 +1030,35 @@ describe("a cached launch whose panel has closed (#18577)", () => {
     expect(launches()).toHaveLength(1);
   });
 
+  it.each(["s-1", "s-2"])(
+    "never answers a launch with a later panel %s opened under its id",
+    async (later) => {
+      const { store, held, launches, call, open, session } = harness();
+      const older = { ...LAUNCH, requestedId: "mine", requestKey: "older" };
+      const newer = { ...LAUNCH, requestedId: "mine", prompt: "Something else" };
+      const other = later === "s-1" ? { call, open } : session(later);
+
+      await open("agent.launch", older);
+      const untouched = await open("agent.launch", { ...LAUNCH, name: "Y" });
+      store.noteTrashed("mine");
+
+      let release: () => void = () => {};
+      held.launch = new Promise((resolve) => (release = resolve));
+      const launching = other.open("agent.launch", newer);
+      await vi.waitFor(() => expect(launches()).toHaveLength(3));
+      // Its spawn opens the id again, in whichever workspace.
+      store.trashedTerminals.delete("mine");
+      expect(toolErrorPayload(await call("agent.launch", older)).code).toBe("NOT_FOUND");
+      release();
+      await launching;
+
+      expect(toolErrorPayload(await call("agent.launch", older)).code).toBe("NOT_FOUND");
+      expect(await other.open("agent.launch", newer)).toBe("mine");
+      expect(await open("agent.launch", { ...LAUNCH, name: "Y" })).toBe(untouched);
+      expect(launches()).toHaveLength(3);
+    }
+  );
+
   it("does not make a second worktree for a closed agent, and says where the first one is", async () => {
     const { store, launches, call, open } = harness({ worktreeId: "/repo-wt" });
     const args = { issueNumber: 7, agentId: "claude" };

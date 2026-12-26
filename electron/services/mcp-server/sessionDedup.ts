@@ -31,6 +31,8 @@ export interface DedupOpenedPanel {
   worktreeId?: string;
   /** The panel is all the call made and no `requestKey` pins it: closing it ends the call. */
   endsWithPanel: boolean;
+  /** A later launch took the id, so whatever is open under it is not this call's panel. */
+  superseded?: boolean;
 }
 
 export interface DedupInFlightEntry {
