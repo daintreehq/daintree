@@ -1340,6 +1340,58 @@ describe("FileBrowserViewer idle body", () => {
   });
 });
 
+describe("FileBrowserViewer Open in browser for an HTML file (#18578)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function expectOpensInBrowser(open: HTMLElement) {
+    dispatchMock.mockClear();
+    await act(async () => {
+      fireEvent.click(open);
+    });
+    expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+      "file.openInBrowser",
+      { path: "/repo/page.html" },
+      { source: "user" }
+    );
+  }
+
+  it.each([
+    ["Source", "code-viewer-mock"],
+    ["Rendered", "html-viewer-mock"],
+    ["Diff", "diff-viewer-mock"],
+  ] as const)("offers it in %s", async (mode, body) => {
+    readMock.mockResolvedValue(HTML_READ);
+    useDiffContentMock.mockReturnValue({ content: "@@ -1 +1 @@", stale: false, retry: vi.fn() });
+    renderViewer("/repo/page.html", { changedFiles: [change("page.html")] });
+    await screen.findByTestId("code-viewer-mock");
+
+    await clickMode(mode);
+    await screen.findByTestId(body);
+
+    await expectOpensInBrowser(screen.getByRole("button", { name: "Open in browser" }));
+  });
+
+  it("keeps it under More actions when the toolbar is narrow", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 320, 30)
+    );
+    readMock.mockResolvedValue(HTML_READ);
+    renderViewer("/repo/page.html");
+    await screen.findByTestId("code-viewer-mock");
+
+    expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open in browser" })).toBeNull();
+
+    // The fold is the one menu holding Reveal; the tree's options menu isn't.
+    const folded = screen
+      .getByRole("menuitem", { name: revealCopy().label })
+      .closest<HTMLElement>('[role="menu"]')!;
+    await expectOpensInBrowser(within(folded).getByRole("menuitem", { name: "Open in browser" }));
+  });
+});
+
 // A changed file's diff, inline beside Source (#13195). Files sit at the root
 // because the harness hands `relativePath` the file name.
 describe("FileBrowserViewer Diff mode (#13195)", () => {

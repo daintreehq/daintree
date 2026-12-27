@@ -12,6 +12,7 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
+import type { HostConnection } from "@shared/types/remoteHosts";
 import type { PluginContextMenuItemEntry } from "@/hooks/usePluginContextMenuItems";
 import type {
   InsertFileReference,
@@ -758,6 +759,130 @@ describe("useFileRowMenuItems — Copy host path in a remote window (#15722)", (
     expect(useAnnouncerStore.getState().polite).toBeNull();
     expect(getCopyFlash()).toBeNull();
     expect(notifyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("useFileRowMenuItems — Open in browser (#18578)", () => {
+  const PAGE = {
+    absolutePath: "/repo/docs/page.html",
+    relativePath: "docs/page.html",
+    name: "page.html",
+  };
+
+  function onHost(connection: HostConnection | null): void {
+    window.__DAINTREE_HOST_ID__ = { id: "studio-01" };
+    setHostPlatformInfo({ platform: "linux", connection });
+  }
+
+  afterEach(() => {
+    cleanup();
+    delete (window as { __DAINTREE_HOST_ID__?: unknown }).__DAINTREE_HOST_ID__;
+    _resetHostPlatformForTests();
+  });
+
+  it.each(["page.html", "page.htm", "PAGE.HTML", "Page.Htm"])(
+    "offers it beside Open in editor for %s",
+    async (name) => {
+      const menu = await openMenu({
+        row: { absolutePath: `/repo/docs/${name}`, relativePath: `docs/${name}`, name },
+      });
+
+      expect(structure(menu).slice(0, 5)).toEqual([
+        "Open diff",
+        "Open file",
+        "Open in browser",
+        "Open in editor",
+        "Reveal in Finder",
+      ]);
+    }
+  );
+
+  it("offers it for a page with no changes", async () => {
+    const menu = await openMenu({ row: { ...PAGE, status: null } });
+
+    expect(labels(menu)).toContain("Open in browser");
+  });
+
+  it("opens the clicked file and stays quiet on success", async () => {
+    const menu = await openMenu({ row: PAGE });
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in browser" }));
+    await act(async () => {});
+
+    expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+      "file.openInBrowser",
+      { path: PAGE.absolutePath },
+      { source: "context-menu" }
+    );
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("stays where the surface already shows the file", async () => {
+    const menu = await openMenu({ row: PAGE, options: { showOpenFile: false } });
+
+    expect(labels(menu)).not.toContain("Open file");
+    expect(labels(menu)).toContain("Open in browser");
+  });
+
+  it.each([
+    ["a non-HTML file", {}],
+    // The toolbars' other OS handoff: opens, but not in a browser.
+    ["a PDF", { absolutePath: "/repo/a.pdf", relativePath: "a.pdf", name: "a.pdf" }],
+    ["a deleted page", { ...PAGE, status: "deleted" as const }],
+    ["a folder named like a page", { ...PAGE, isDirectory: true, status: null }],
+  ])("leaves it out for %s", async (_case, row) => {
+    const menu = await openMenu({ row });
+
+    expect(labels(menu)).not.toContain("Open in browser");
+  });
+
+  it("toasts a failed open, and Retry opens the same file again", async () => {
+    dispatchMock.mockResolvedValueOnce({ ok: false, error: { message: "No application" } });
+    const menu = await openMenu({ row: PAGE });
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open in browser" }));
+
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledTimes(1));
+    const [payload] = notifyMock.mock.calls[0]!;
+    expect(payload.type).toBe("error");
+    expect(payload.title).toBe("Couldn't open in browser");
+    expect(payload.message).toBe("No application");
+    expect(payload.action?.label).toBe("Retry");
+
+    dispatchMock.mockClear();
+    payload.action!.onClick();
+    await waitFor(() =>
+      expect(dispatchMock).toHaveBeenCalledExactlyOnceWith(
+        "file.openInBrowser",
+        { path: PAGE.absolutePath },
+        { source: "context-menu" }
+      )
+    );
+  });
+
+  it("leaves it out on an SSH host, whose files a browser here can't open", async () => {
+    onHost({ kind: "ssh", target: "greg@studio-01" });
+    const menu = await openMenu({ row: PAGE });
+
+    expect(labels(menu)).not.toContain("Open in browser");
+    expect(labels(menu)).toContain("Open in editor");
+  });
+
+  it("offers it for a WSL distro, whose files open from this PC", async () => {
+    onHost({ kind: "wsl", distro: "Ubuntu" });
+    const menu = await openMenu({ row: PAGE });
+
+    expect(labels(menu)).toContain("Open in browser");
+  });
+
+  it("follows the connection main reports after the menu first rendered", async () => {
+    onHost(null);
+    const menu = await openMenu({ row: PAGE });
+    expect(labels(menu)).not.toContain("Open in browser");
+
+    act(() => setHostPlatformInfo({ connection: { kind: "wsl", distro: "Ubuntu" } }));
+
+    expect(labels(menu)).toContain("Open in browser");
   });
 });
 
