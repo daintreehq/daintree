@@ -13,6 +13,7 @@ import { noteAssistantToolAnswer } from "../scheduledRuns/assistantWorkerLaunche
 import type { OwnedMainExecutors, SessionServerDeps } from "./sessionServerDepsContract.js";
 import { isHandedBackUntouched } from "./sessionServerDepsContract.js";
 import { TERMINAL_READ_LAST_MESSAGE_OWNED_TOOL } from "./sessionToolIds.js";
+import { forgetClosedLaunches } from "./sessionCallDedup.js";
 import type { SessionStore } from "./sessionStore.js";
 
 /**
@@ -677,7 +678,7 @@ export function noteClosedTerminals(
     readonly sessionId: string;
     readonly sessionStore: Pick<
       SessionStore,
-      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap"
+      "resourceOwnership" | "hasLiveTransport" | "sessionWorkspaceMap" | "dedupResultCache"
     >;
     readonly ownershipOwner: string;
   },
@@ -691,6 +692,7 @@ export function noteClosedTerminals(
   if (typeof result !== "object" || result === null || Array.isArray(result)) return none;
   const closedIds = (result as { closedIds?: unknown }).closedIds;
   if (!Array.isArray(closedIds) || closedIds.length === 0) return none;
+  forgetClosedLaunches(sessionStore, sessionId, closedIds);
   if (
     !sessionStore.resourceOwnership.isPrincipalOwner(ownershipOwner) &&
     !sessionStore.hasLiveTransport(sessionId)

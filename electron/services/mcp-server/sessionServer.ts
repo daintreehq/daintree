@@ -286,7 +286,8 @@ import {
   TERMINAL_LIST_TOOL,
   type RendererOwnedResourceTool,
 } from "./sessionCallOwnership.js";
-import { lookupCallDedup, registerCallDedup } from "./sessionCallDedup.js";
+import { lookupCallDedup, registerCallDedup, isLaunchRemembered } from "./sessionCallDedup.js";
+import { holdLaunchId, isLaunchIdHeld } from "./launchIds.js";
 import { createCallApprovals } from "./sessionCallApproval.js";
 import { announceCallStarted, settleCall } from "./sessionCallSettlement.js";
 
@@ -544,14 +545,6 @@ const AGENT_NAMING_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
   AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL,
   "workflow.startWorkOnIssue",
 ]);
-
-/**
- * Caller-named ids an `agent.launch` is dispatching under, across every
- * session (#18314). Two launches under one id at once would both pass the
- * in-use check before either pane is tracked, and the one whose spawn is
- * refused would be recorded as owning the other's pane, past a restart too.
- */
-const launchingRequestedIds = new Set<string>();
 
 /**
  * How long a caller-named id stays held after its launch's dispatch failed
@@ -1064,7 +1057,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     // run, so a worktree several share is read once. Apart from `batchItem`,
     // whose presence alone changes how an item asks. Never reachable from a
     // client either.
-    closedPanes?: Map<string, ClosingAgentPane>
+    closedPanes?: Map<string, ClosingAgentPane>,
+    // The id a one-call launch holds for its own launch step (#18577). Apart
+    // from `batchItem` for the same reason, and never a client's either.
+    heldRequestedId?: string
   ): Promise<CallToolResult> => {
     const actionId = request.params.name;
     const { args, requestKey } = parseToolArguments(request.params.arguments);
@@ -2942,7 +2938,10 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         ) {
           (args as Record<string, unknown>).requestedId = shortAgentTerminalId(
             readStringArg(args, "agentId"),
-            deps.isTerminalIdInUse
+            (id) =>
+              deps.isTerminalIdInUse(id) ||
+              isLaunchIdHeld(id) ||
+              isLaunchRemembered(sessionStore, id)
           );
         }
         if (AGENT_NAMING_LAUNCH_TOOLS.has(actionId)) {
@@ -2954,7 +2953,8 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
               : undefined;
           if (
             requestedId !== undefined &&
-            (deps.isTerminalIdInUse(requestedId) || launchingRequestedIds.has(requestedId))
+            (deps.isTerminalIdInUse(requestedId) ||
+              (requestedId !== heldRequestedId && isLaunchIdHeld(requestedId)))
           ) {
             const message =
               `A terminal with id '${requestedId}' already exists, so '${actionId}' will not ` +
@@ -2965,11 +2965,27 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
             };
             return buildToolError({ code: "VALIDATION_ERROR", message });
           }
-          // The composite's own launch runs through here again and holds the id.
-          if (requestedId !== undefined && actionId === AGENT_LAUNCH_TOOL) {
-            launchingRequestedIds.add(requestedId);
-            releaseRequestedId = () => launchingRequestedIds.delete(requestedId);
+          // Freed, but a duplicate would still be answered with it (#18577). Not
+          // asked again of the id the composite was admitted with and has held.
+          if (
+            requestedId !== undefined &&
+            requestedId !== heldRequestedId &&
+            isLaunchRemembered(sessionStore, requestedId)
+          ) {
+            const message =
+              `An earlier launch opened its panel under '${requestedId}' within the last few ` +
+              `minutes, so '${actionId}' will not reuse the id yet. Nothing was launched. Omit ` +
+              `the requested id, or choose another.`;
+            outcome = {
+              kind: "result",
+              value: { ok: false, error: { code: "VALIDATION_ERROR", message } },
+            };
+            return buildToolError({ code: "VALIDATION_ERROR", message });
           }
+          // The composite holds it from here too: its launch comes only after
+          // setup, and another taking the id meanwhile would leave a worktree
+          // with no agent.
+          if (requestedId !== undefined) releaseRequestedId = holdLaunchId(requestedId);
         }
 
         // One unit of work in one call (#15738): the create, the setup wait
@@ -3021,12 +3037,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
                 }
               : undefined;
           try {
+            const heldId = readStringArg(args, "requestedId");
             const answer = await runLaunchInNewWorktree(args, {
               callTool: (name, stepArgs) =>
                 handleCallTool(
                   { method: "tools/call", params: { name, arguments: stepArgs } },
                   extra,
-                  stepOptions
+                  stepOptions,
+                  undefined,
+                  heldId
                 ),
               signal: extra.signal,
               ...(dedupKey !== undefined
@@ -5266,14 +5285,15 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
         pendingNotify = undefined;
         settleRestartHold?.(false);
         settleRestartHold = undefined;
-        if (releaseRequestedId !== undefined) {
-          const release = releaseRequestedId;
+        // The renderer may still be launching under it. The composite launches
+        // nothing itself, and its launch step holds the id on its own.
+        if (
+          releaseRequestedId !== undefined &&
+          outcome?.kind === "throw" &&
+          actionId === AGENT_LAUNCH_TOOL
+        ) {
+          setTimeout(releaseRequestedId, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
           releaseRequestedId = undefined;
-          if (outcome?.kind === "throw") {
-            setTimeout(release, UNANSWERED_LAUNCH_ID_HOLD_MS).unref?.();
-          } else {
-            release();
-          }
         }
         settleCall({ appendAuditRecord, notifyToolCallSettled }, facts, {
           outcome,
@@ -5323,7 +5343,7 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
     if (dedupKey !== undefined) {
       registerCallDedup(
         sessionStore,
-        sessionId,
+        facts,
         dedupKey,
         argsHash!,
         answerPromise,
@@ -5333,9 +5353,14 @@ export function createSessionServer(sessionId: string, deps: SessionServerDeps):
           outcome?.kind === "result" &&
           (outcome.value.ok ||
             (actionId === AGENT_LAUNCH_IN_NEW_WORKTREE_TOOL &&
-              outcome.value.error.code === "PARTIAL_SUCCESS"))
+              outcome.value.error.code === "PARTIAL_SUCCESS")),
+        () => (outcome?.kind === "result" ? outcome.value : undefined)
       );
     }
+    // After the registration above, so the id is held until the answer naming
+    // it is kept, a waited reply included.
+    const releaseId = () => releaseRequestedId?.();
+    void answerPromise.then(releaseId, releaseId);
 
     return (await answerPromise) as CallToolResult;
   };

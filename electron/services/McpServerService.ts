@@ -58,6 +58,8 @@ import {
   forgetTrashedAssistantPane,
   isKeptAssistantPane,
 } from "./mcp-server/assistantPaneCreations.js";
+import { addRememberedLaunchCheck } from "./mcp-server/launchIds.js";
+import { isLaunchRemembered } from "./mcp-server/sessionCallDedup.js";
 import { attachAssistantPaneCreationStore } from "./mcp-server/assistantPaneCreationStore.js";
 import type { TerminalAdoptionRecord } from "./mcp-server/terminalAdoption.js";
 import { LOCAL_HOST_ID } from "../../shared/types/remoteHosts.js";
@@ -339,6 +341,7 @@ export class McpServerService {
         // The run a restored pane's record speaks for (#18318).
         restoreGenerationOf: (terminalId) =>
           getPtyClient()?.getRestoreGeneration(terminalId) ?? null,
+        isTerminalGone: (terminalId) => getPtyClient()?.isTerminalGone(terminalId) ?? false,
         dropAbuseState: (sessionId) => abusePolicy.dropSession(sessionId),
         // The live bearer register is owned by `httpLifecycle` (created
         // below). The closure defers the reference until teardown time, by
@@ -424,19 +427,35 @@ export class McpServerService {
       this.sessionStore.terminalAdoption.release(payload.id);
       // Nor does a restart give it back to the conversation that launched it (#16845).
       forgetTrashedAssistantPane(payload.id);
+      this.sessionStore.noteTrashed(payload.id);
     });
     this.persistentListeners.push(offTrashed);
+
+    // Not on `terminal:trash-cleared`: an expired one is still shutting down then.
+    this.persistentListeners.push(
+      events.on("terminal:restored", (payload) =>
+        this.sessionStore.trashedTerminals.delete(payload.id)
+      )
+    );
 
     // A terminal starting under an id in another project ends what an earlier
     // run kept for that id's pane elsewhere (#16845).
     const offLifecycle = events.on("terminal:lifecycle", (observation) => {
-      if (observation.type !== "spawned" || observation.projectId === undefined) return;
+      if (observation.type !== "spawned") return;
+      // A new panel under the id, or its pane respawned after a host crash,
+      // whose host forgot the trash and would announce no restore.
+      this.sessionStore.trashedTerminals.delete(observation.terminalId);
+      if (observation.projectId === undefined) return;
       this.sessionStore.resourceOwnership.supersedeRestoredOutside(
         observation.terminalId,
         observation.projectId
       );
     });
     this.persistentListeners.push(offLifecycle);
+
+    this.persistentListeners.push(
+      addRememberedLaunchCheck((id) => isLaunchRemembered(this.sessionStore, id))
+    );
 
     const offExited = events.on("terminal:exited", (payload) => {
       this.turnOutcomeService.dropTerminal(payload.terminalId);

@@ -81,6 +81,7 @@ import {
   attachAssistantPaneCreationPersistence,
   isKeptAssistantPane,
 } from "../../mcp-server/assistantPaneCreations.js";
+import { holdLaunchId, isLaunchIdHeld } from "../../mcp-server/launchIds.js";
 import type { LoadedPlugin } from "../PluginServiceTypes.js";
 
 const PLUGIN_ID = "acme.orchestrator";
@@ -390,6 +391,25 @@ describe("host.agents input on agents the plugin launched (#14018)", () => {
       status: "not-found",
     });
     expect(pty.submit).not.toHaveBeenCalled();
+  });
+
+  it("sends no launch under an id another launch holds (#18577)", async () => {
+    const h = makeHarness();
+    const release = holdLaunchId("chosen");
+    const { host } = createHost(h.deps, PLUGIN_ID, UNBOUND_PLUGIN_HOST_BINDING);
+    const dispatch = () =>
+      host.dispatch("agent.launch", { agentId: "claude", requestedId: "chosen" });
+    h.sendDispatchToRenderer.mockResolvedValue(launchResult("chosen"));
+
+    await expect(dispatch()).resolves.toMatchObject({
+      ok: false,
+      error: { code: "VALIDATION_ERROR" },
+    });
+    expect(h.sendDispatchToRenderer).not.toHaveBeenCalled();
+
+    release();
+    await expect(dispatch()).resolves.toMatchObject({ ok: true });
+    expect(isLaunchIdHeld("chosen")).toBe(false);
   });
 
   it("records nothing for a launch that resolves after the plugin unloaded", async () => {

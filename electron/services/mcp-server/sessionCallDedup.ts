@@ -9,10 +9,111 @@ import {
   buildDedupKey,
   canonicalArgsHash,
   readDedupCache,
+  type DedupOpenedPanel,
   type CallToolResultLike,
 } from "./sessionDedup.js";
 import type { SessionStore } from "./sessionStore.js";
+import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { CallAuditWriter, CallFacts, CallGate } from "./sessionCallFacts.js";
+
+/** Tools whose answer names the one panel they opened, and whether it is all they made. */
+const PANEL_LAUNCH_TOOLS: ReadonlyMap<string, { panelOnly: boolean }> = new Map([
+  ["agent.launch", { panelOnly: true }],
+  ["terminal.new", { panelOnly: true }],
+  ["agent.launchInNewWorktree", { panelOnly: false }],
+  ["workflow.startWorkOnIssue", { panelOnly: false }],
+]);
+
+/** Of those, the ones whose panel id the renderer picks. */
+const RENDERER_NAMED_LAUNCH_TOOLS: ReadonlySet<string> = new Set([
+  "terminal.new",
+  "workflow.startWorkOnIssue",
+]);
+
+function openedPanelOf(
+  { actionId, requestKey }: CallFacts,
+  value: ActionDispatchResult | undefined
+): DedupOpenedPanel | undefined {
+  const tool = PANEL_LAUNCH_TOOLS.get(actionId);
+  if (tool === undefined || value?.ok !== true) return undefined;
+  const result = value.result as { terminalId?: unknown; worktreeId?: unknown } | null | undefined;
+  const terminalId = result?.terminalId;
+  if (typeof terminalId !== "string" || terminalId.length === 0) return undefined;
+  const worktreeId = result?.worktreeId;
+  return {
+    terminalId,
+    endsWithPanel: tool.panelOnly && requestKey === undefined,
+    ...(typeof worktreeId === "string" ? { worktreeId } : {}),
+  };
+}
+
+/**
+ * Drop this session's launches whose panels it just closed itself, so the same
+ * call again is a new launch and not a retry (#18577). Only its own close says
+ * that: a panel also closes when its command finishes, and a late retry of that
+ * call must not run the command twice.
+ */
+export function forgetClosedLaunches(
+  sessionStore: Pick<SessionStore, "dedupResultCache">,
+  sessionId: string,
+  closedIds: readonly unknown[]
+): void {
+  const cache = sessionStore.dedupResultCache.get(sessionId);
+  if (cache === undefined) return;
+  for (const [key, { opened }] of cache) {
+    if (opened?.endsWithPanel === true && closedIds.includes(opened.terminalId)) cache.delete(key);
+  }
+}
+
+/**
+ * Whether an answer still kept for a duplicate names `terminalId`, or one still
+ * to come may: a launch whose id only its answer tells can have opened, and
+ * lost, a panel under any id that has since closed. No other launch may take
+ * the id meanwhile, or that answer would come to name a panel its call never
+ * opened (#18577).
+ */
+export function isLaunchRemembered(
+  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "isTerminalClosed">,
+  terminalId: string
+): boolean {
+  for (const inFlight of sessionStore.dedupInFlight.values()) {
+    for (const { opensUnknownId } of inFlight.values()) {
+      if (opensUnknownId === true && sessionStore.isTerminalClosed(terminalId)) return true;
+    }
+  }
+  const now = Date.now();
+  for (const cache of sessionStore.dedupResultCache.values()) {
+    for (const { opened, expiresAt } of cache.values()) {
+      if (opened?.terminalId === terminalId && expiresAt > now) return true;
+    }
+  }
+  return false;
+}
+
+function closedPanelRefusal({ actionId, args, requestKey }: CallFacts, opened: DedupOpenedPanel) {
+  const namesPanel = (args as { requestedId?: unknown } | null | undefined)?.requestedId != null;
+  const again =
+    "repeat the call with a new `requestKey` argument (any short string)" +
+    (namesPanel
+      ? " and without `requestedId`, or with another one."
+      : requestKey !== undefined
+        ? "."
+        : ", or change any other argument.");
+  const next =
+    PANEL_LAUNCH_TOOLS.get(actionId)?.panelOnly === true
+      ? `To launch again, ${again}`
+      : `Closing it left ${
+          opened.worktreeId !== undefined ? `its worktree '${opened.worktreeId}'` : "the worktree"
+        } in place: unless that was deleted since, start an agent there with agent.launch and its worktreeId. To run everything again, ${again}`;
+  return {
+    code: "NOT_FOUND" as const,
+    message:
+      `Nothing was launched. This repeats an earlier '${actionId}' call, which did run: the panel it opened, ` +
+      `'${opened.terminalId}', has since closed or its process has ended. If terminal.list still shows that ` +
+      `panel, its output is there. ${next}`,
+    details: { actionId, terminalId: opened.terminalId },
+  };
+}
 
 /**
  * A duplicate of a creation call this session already made, answered without
@@ -24,7 +125,7 @@ export type CallDedupLookup =
   | { readonly kind: "await"; readonly promise: Promise<CallToolResultLike> };
 
 export function lookupCallDedup(
-  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight">,
+  sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight" | "isTerminalClosed">,
   facts: CallFacts,
   appendAuditRecord: CallAuditWriter
 ): CallDedupLookup {
@@ -69,6 +170,11 @@ export function lookupCallDedup(
             }),
           };
         }
+        const { opened } = cachedEntry;
+        const refusal =
+          opened !== undefined && sessionStore.isTerminalClosed(opened.terminalId)
+            ? closedPanelRefusal(facts, opened)
+            : undefined;
         try {
           appendAuditRecord({
             toolId: actionId,
@@ -77,13 +183,19 @@ export function lookupCallDedup(
             args,
             durationMs: Date.now() - startedAt,
             startedAt,
-            outcome: { kind: "dedup" },
+            outcome:
+              refusal !== undefined
+                ? { kind: "result", value: { ok: false, error: refusal } }
+                : { kind: "dedup" },
             capturedTurnId,
           });
         } catch (err) {
           console.error("[MCP] Failed to append audit record:", err);
         }
-        return { kind: "return", result: cachedEntry.result };
+        return {
+          kind: "return",
+          result: refusal !== undefined ? buildToolError(refusal) : cachedEntry.result,
+        };
       }
     }
 
@@ -138,17 +250,20 @@ export function lookupCallDedup(
 
 /**
  * Share this call's answer with its duplicates while it runs, and keep it for
- * {@link MCP_DEDUP_TTL_MS} once it succeeds (#7531). `succeeded` is read when
- * the answer settles.
+ * {@link MCP_DEDUP_TTL_MS} once it succeeds (#7531). `succeeded` and
+ * `dispatched`, what the action itself reported, are read when the answer
+ * settles.
  */
 export function registerCallDedup(
   sessionStore: Pick<SessionStore, "dedupResultCache" | "dedupInFlight">,
-  sessionId: string,
+  facts: CallFacts,
   dedupKey: string,
   argsHash: string,
   answerPromise: Promise<CallToolResultLike>,
-  succeeded: () => boolean
+  succeeded: () => boolean,
+  dispatched: () => ActionDispatchResult | undefined
 ): void {
+  const { sessionId } = facts;
   let inFlight = sessionStore.dedupInFlight.get(sessionId);
   if (!inFlight) {
     inFlight = new Map();
@@ -157,7 +272,11 @@ export function registerCallDedup(
   const ownedInFlight = inFlight;
   const cleanupKey = dedupKey;
   const ownedArgsHash = argsHash;
-  ownedInFlight.set(cleanupKey, { promise: answerPromise, argsHash: ownedArgsHash });
+  ownedInFlight.set(cleanupKey, {
+    promise: answerPromise,
+    argsHash: ownedArgsHash,
+    ...(RENDERER_NAMED_LAUNCH_TOOLS.has(facts.actionId) ? { opensUnknownId: true } : {}),
+  });
 
   answerPromise.then(
     (result) => {
@@ -180,10 +299,12 @@ export function registerCallDedup(
           cache = new Map();
           sessionStore.dedupResultCache.set(sessionId, cache);
         }
+        const opened = openedPanelOf(facts, dispatched());
         cache.set(cleanupKey, {
           result,
           expiresAt: Date.now() + MCP_DEDUP_TTL_MS,
           argsHash: ownedArgsHash,
+          ...(opened !== undefined ? { opened } : {}),
         });
         // FIFO-evict the oldest entries when the per-session cap is
         // exceeded. Map iteration is insertion-order, so the first key

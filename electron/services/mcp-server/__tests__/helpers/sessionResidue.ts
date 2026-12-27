@@ -8,6 +8,7 @@ import type { SessionStore } from "../../sessionStore.js";
  * is per-session state that retirement must clear.
  */
 export const RETAINED_COLLECTIONS: Readonly<Record<string, string>> = {
+  trashedTerminals: "terminal ids, capped, whichever session launched them (#18577)",
   "helpToolReadiness.expected":
     "help-session keys: what a CLI was served outlives its transport, dropped with the bearer (#18553)",
   "resourceOwnership.livePrincipals":

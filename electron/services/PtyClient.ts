@@ -2113,6 +2113,17 @@ export class PtyClient extends EventEmitter {
     return this.pendingSpawns.has(id);
   }
 
+  /**
+   * Whether a terminal launched under `id` has ended and the host kept nothing
+   * of it. False for one that is running, in the trash, or exited with its final
+   * screen kept, and for an id nothing was ever launched under.
+   */
+  isTerminalGone(id: string): boolean {
+    if (this.pendingSpawns.has(id)) return false;
+    if (getLifecycleLedger().currentGeneration(id) === undefined) return false;
+    return !this.terminalOwners.has(id);
+  }
+
   /** Every terminal id main is tracking, for a snapshot taken before a bulk close. */
   getTrackedTerminalIds(): string[] {
     return [...this.pendingSpawns.keys()];

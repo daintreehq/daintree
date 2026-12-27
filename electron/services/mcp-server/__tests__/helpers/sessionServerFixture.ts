@@ -93,6 +93,7 @@ export function fakeSessionStore(tier: "core" | "full" | "external" = "core"): S
     resourceSubscriptions: new Map(),
     dedupInFlight: new Map(),
     dedupResultCache: new Map(),
+    isTerminalClosed: vi.fn(() => false),
     grantCache,
     // A real ledger rather than a stub: it is plain in-memory Maps with no
     // timers, and the recording hook runs on every dispatch, so a mock here

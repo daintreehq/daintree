@@ -21,11 +21,23 @@ export interface DedupCacheEntry {
   result: CallToolResultLike;
   expiresAt: number;
   argsHash: string;
+  /** The one panel the call opened, so its answer isn't replayed once that closed (#18577). */
+  opened?: DedupOpenedPanel;
+}
+
+export interface DedupOpenedPanel {
+  terminalId: string;
+  /** The worktree the answer names, for the refusal's wording. */
+  worktreeId?: string;
+  /** The panel is all the call made and no `requestKey` pins it: closing it ends the call. */
+  endsWithPanel: boolean;
 }
 
 export interface DedupInFlightEntry {
   promise: Promise<CallToolResultLike>;
   argsHash: string;
+  /** A launch whose panel id the renderer picks, so main learns it only from the answer. */
+  opensUnknownId?: boolean;
 }
 
 /**

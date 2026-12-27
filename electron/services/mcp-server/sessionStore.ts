@@ -26,6 +26,9 @@ import { WorkerCreationHistory } from "./workerCreationHistory.js";
 import { getSystemSleepService } from "../SystemSleepService.js";
 import { ToolListRouteWatch } from "./toolListRouteWatch.js";
 
+/** Far more than the dedup window sees; ids past it are read off the pty client alone. */
+const MAX_TRASHED_TERMINALS = 1024;
+
 export interface SessionStoreOptions {
   /**
    * Told how creation records come and go (#16845), so what an Assistant's
@@ -44,6 +47,8 @@ export interface SessionStoreOptions {
    * process (#18318), the one a restored pane's record speaks for.
    */
   restoreGenerationOf?: (terminalId: string) => number | null;
+  /** Whether a launched terminal has ended with nothing of it kept (#18577). */
+  isTerminalGone?: (terminalId: string) => boolean;
   /**
    * Lifecycle emitter wired through to the {@link GrantCache} so audit
    * entries and renderer broadcasts fire for every `issued`/`expired`/
@@ -175,6 +180,9 @@ export class SessionStore {
   // return the original result). Cleared on drain and idle expiry.
   readonly dedupInFlight = new Map<string, Map<string, DedupInFlightEntry>>();
   readonly dedupResultCache = new Map<string, Map<string, DedupCacheEntry>>();
+  /** Terminals trashed and not opened since, whose launches are no longer replayed (#18577). */
+  readonly trashedTerminals = new Set<string>();
+  private readonly isTerminalGoneFn: (terminalId: string) => boolean;
   /**
    * Per-`(sessionId, toolId)` time-bounded grants — replaces the sticky
    * `sessionTierMap` elevation pathway for the "Approve once" flow (#8442).
@@ -268,6 +276,7 @@ export class SessionStore {
     this.onTierDecayedFn = options.onTierDecayed ?? (() => {});
     this.resourceOwnership = new ResourceOwnershipLedger(options.ownershipObserver);
     this.grantCache = new GrantCache({ emit: options.emitGrantLifecycle });
+    this.isTerminalGoneFn = options.isTerminalGone ?? (() => false);
     this.workerCreations = new WorkerCreationHistory(
       options.launchGenerationOf,
       undefined,
@@ -279,6 +288,19 @@ export class SessionStore {
   clearDedupState(sessionId: string): void {
     this.dedupInFlight.delete(sessionId);
     this.dedupResultCache.delete(sessionId);
+  }
+
+  noteTrashed(terminalId: string): void {
+    this.trashedTerminals.delete(terminalId);
+    this.trashedTerminals.add(terminalId);
+    if (this.trashedTerminals.size <= MAX_TRASHED_TERMINALS) return;
+    const oldest = this.trashedTerminals.values().next().value;
+    if (oldest !== undefined) this.trashedTerminals.delete(oldest);
+  }
+
+  /** Whether the terminal was trashed and not opened since, or ended with nothing of it kept. */
+  isTerminalClosed(terminalId: string): boolean {
+    return this.trashedTerminals.has(terminalId) || this.isTerminalGoneFn(terminalId);
   }
 
   /** Whether a live transport of any kind owns `sessionId`. */

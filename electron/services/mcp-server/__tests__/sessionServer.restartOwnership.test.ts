@@ -9,6 +9,7 @@ vi.mock("electron", () => ({
 
 import { createSessionServer, type SessionServerDeps } from "../sessionServer.js";
 import { SessionStore as RealSessionStore } from "../sessionStore.js";
+import { MCP_DEDUP_TTL_MS } from "../shared.js";
 import {
   helpConversationKey,
   helpOwnershipPrincipal,
@@ -265,7 +266,7 @@ describe("an Assistant's panes across a restart (#16845)", () => {
     );
   });
 
-  it("holds a caller-named id while its launch dispatches, then lets it go", async () => {
+  it("holds a caller-named id while its launch dispatches, then until its answer is forgotten", async () => {
     const run = startRun();
     let finish!: () => void;
     run.dispatchAction.mockImplementationOnce(
@@ -301,12 +302,21 @@ describe("an Assistant's panes across a restart (#16845)", () => {
 
     finish();
     expect((await launching).isError).toBeUndefined();
-    // Settled: a launch under the id is the in-use check's to judge again.
-    const again = await callTool(second, {
-      name: "agent.launch",
-      arguments: { agentId: "claude", requestedId: "batch-7" },
-    });
-    expect(again.isError).toBeUndefined();
+    const again = () =>
+      callTool(second, {
+        name: "agent.launch",
+        arguments: { agentId: "claude", requestedId: "batch-7" },
+      });
+    // Settled, but a repeat of the first launch would still be answered with
+    // the id, so no other launch takes it until that answer expires (#18577).
+    expect(toolErrorPayload(await again()).code).toBe("VALIDATION_ERROR");
+    expect(run.dispatchAction).toHaveBeenCalledTimes(1);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + MCP_DEDUP_TTL_MS + 1);
+    try {
+      expect((await again()).isError).toBeUndefined();
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("holds a caller-named id a while after its launch went unanswered", async () => {

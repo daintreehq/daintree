@@ -23,6 +23,7 @@ import {
 import type { ViewlessActionRequest } from "../../services/viewless/ViewlessActionExecutor.js";
 import type { LinkSession } from "../link/session.js";
 import { supersedeByPluginLaunch } from "../../services/mcp-server/assistantPaneCreations.js";
+import { withPluginLaunchId } from "../../services/mcp-server/launchIds.js";
 import type { MetricsSessionContext, MetricsSessionSource } from "../metrics/hostMetricsHost.js";
 import {
   PLUGIN_CONTROL_CALL_MS,
@@ -280,9 +281,11 @@ export function createHostPluginControl(deps: HostPluginControlDeps) {
       return failure("NOT_FOUND", `This host has no project "${payload.projectId}".`);
     }
     const standing = deps.standing(payload.projectId, caller.linkSessionId, false);
-    return standing.kind === "own-view"
-      ? inView(standing.endpoint, payload)
-      : withoutView(caller, payload, standing);
+    return withPluginLaunchId(payload.actionId, payload.args, async () =>
+      standing.kind === "own-view"
+        ? inView(standing.endpoint, payload)
+        : withoutView(caller, payload, standing)
+    );
   };
 
   return {

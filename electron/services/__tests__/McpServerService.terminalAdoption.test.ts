@@ -39,6 +39,7 @@ import {
   relayConversationKey,
   relayOwnershipPrincipal,
 } from "../mcp-server/resourceOwnership.js";
+import { withPluginLaunchId } from "../mcp-server/launchIds.js";
 import { getAgentAvailabilityStore } from "../AgentAvailabilityStore.js";
 import { getMcpServerServiceRef, setPtyClientRef } from "../../window/serviceRefs.js";
 import { events } from "../events.js";
@@ -68,14 +69,17 @@ describe("McpServerService terminal hand-over (#12490)", () => {
   const service = new McpServerService();
   const terminals = new Map<string, string | null>();
   const generations = new Map<string, number>();
+  const gone = new Set<string>();
 
   beforeEach(() => {
+    gone.clear();
     terminals.clear();
     generations.clear();
     terminals.set("terminal-1", "project-a");
     terminals.set("pane-orch", "project-a");
     generations.set("terminal-1", 3);
     setPtyClientRef({
+      isTerminalGone: (id: string) => gone.has(id),
       hasTerminal: (id: string) => terminals.has(id),
       getTerminalProjectId: (id: string) => terminals.get(id) ?? null,
       getLaunchGeneration: (id: string) => generations.get(id) ?? null,
@@ -237,6 +241,65 @@ describe("McpServerService terminal hand-over (#12490)", () => {
     });
 
     expect(ownership.creatorOf("terminal", "kept-1")).toBeUndefined();
+  });
+
+  it("knows a launched terminal is closed from the trash until it opens again, and once it is gone (#18577)", () => {
+    const store = service._sessionStore;
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
+
+    const trash = () => events.emit("terminal:trashed", { id: "terminal-7", expiresAt: 1 });
+    trash();
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
+    // Its grace ran out, and it is still shutting down.
+    events.emit("terminal:trash-cleared", { id: "terminal-7", expiresAt: 1 });
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
+
+    events.emit("terminal:restored", { id: "terminal-7" });
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
+
+    trash();
+    events.emit("terminal:lifecycle", {
+      type: "spawned",
+      terminalId: "terminal-7",
+      kind: "agent",
+      timestamp: 1,
+    });
+    expect(store.isTerminalClosed("terminal-7")).toBe(false);
+
+    gone.add("terminal-7");
+    expect(store.isTerminalClosed("terminal-7")).toBe(true);
+  });
+
+  it("keeps a plugin's launch off an id a kept launch answer names (#18577)", async () => {
+    const cache = service._sessionStore.dedupResultCache;
+    cache.set(
+      "s-1",
+      new Map([
+        [
+          "k",
+          {
+            result: { content: [] },
+            expiresAt: Date.now() + 60_000,
+            argsHash: "h",
+            opened: { terminalId: "terminal-7", endsWithPanel: true },
+          },
+        ],
+      ])
+    );
+    const dispatch = vi.fn(async () => ({ ok: true as const, result: null }));
+    const launch = (requestedId: string) =>
+      withPluginLaunchId("agent.launch", { agentId: "claude", requestedId }, dispatch);
+    try {
+      expect(await launch("terminal-7")).toMatchObject({
+        ok: false,
+        error: { code: "VALIDATION_ERROR" },
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(await launch("terminal-8")).toMatchObject({ ok: true });
+    } finally {
+      cache.clear();
+    }
+    expect(await launch("terminal-7")).toMatchObject({ ok: true });
   });
 
   it("ends when the handed-over terminal is trashed", () => {
