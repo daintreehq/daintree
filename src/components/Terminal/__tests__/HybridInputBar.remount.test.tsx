@@ -117,12 +117,13 @@ async function settle() {
 interface BarOptions {
   isolated?: boolean;
   strict?: boolean;
+  submitText?: HybridInputBarProps["submitText"];
 }
 
 function bar(
   terminalId: string,
   onSend: HybridInputBarProps["onSend"],
-  { isolated = false, strict = false }: BarOptions = {}
+  { isolated = false, strict = false, submitText }: BarOptions = {}
 ) {
   const tree = (
     <TooltipProvider>
@@ -133,6 +134,7 @@ function bar(
           agentId="claude"
           onSend={onSend}
           isolated={isolated}
+          submitText={submitText}
         />
       </WorktreeStoreContext.Provider>
     </TooltipProvider>
@@ -372,5 +374,85 @@ describe("HybridInputBar across a remount (#16883)", () => {
     const second = await mount();
 
     expect(second.view.state.field(imageChipField)).toEqual([]);
+  });
+});
+
+describe("HybridInputBar rebuilt while its send is on its way (#18161)", () => {
+  async function sendAcrossRemount(accepted: boolean, whileSending?: (view: EditorView) => void) {
+    let answer: (taken: boolean) => void = () => {};
+    const submitText = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const first = await mount({ submitText });
+    await act(async () => {
+      first.view.dispatch({ changes: { from: 0, insert: "ship it" }, userEvent: "input.type" });
+    });
+    await first.pressEnter();
+    expect(submitText).toHaveBeenCalledTimes(1);
+
+    first.unmount();
+    const second = await mount({ submitText });
+    expect(second.view.state.doc.toString()).toBe("ship it");
+    if (whileSending) await act(async () => whileSending(second.view));
+    await act(async () => answer(accepted));
+    await settle();
+    return {
+      shown: second.view.state.doc.toString(),
+      draft: useTerminalInputStore.getState().getDraftInput("term-1"),
+    };
+  }
+
+  it("empties the composer that shows the sent prompt now", async () => {
+    expect(await sendAcrossRemount(true)).toEqual({ shown: "", draft: "" });
+  });
+
+  it("keeps the prompt when the terminal turned it down", async () => {
+    expect(await sendAcrossRemount(false)).toEqual({ shown: "ship it", draft: "ship it" });
+  });
+
+  it("keeps what was typed in the new composer meanwhile", async () => {
+    const typed = "ship it, then rest";
+    const after = await sendAcrossRemount(true, (view) =>
+      view.dispatch({ changes: { from: 7, insert: ", then rest" }, userEvent: "input.type" })
+    );
+    expect(after).toEqual({ shown: typed, draft: typed });
+  });
+
+  it("keeps typing in the new composer that the draft store hasn't caught up with", async () => {
+    let answer: (taken: boolean) => void = () => {};
+    const submitText = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const first = await mount({ submitText });
+    await act(async () => {
+      first.view.dispatch({ changes: { from: 0, insert: "ship it" }, userEvent: "input.type" });
+    });
+    await first.pressEnter();
+    first.unmount();
+    const second = await mount({ submitText });
+    await act(async () => {
+      second.view.dispatch({ changes: { from: 7, insert: " now" }, userEvent: "input.type" });
+      expect(useTerminalInputStore.getState().getDraftInput("term-1")).toBe("ship it");
+      answer(true);
+    });
+    await settle();
+    expect(second.view.state.doc.toString()).toBe("ship it now");
+    expect(useTerminalInputStore.getState().getDraftInput("term-1")).toBe("ship it now");
+  });
+
+  it("empties the sent draft, and only that, when the composer moved to another tab", async () => {
+    let answer: (taken: boolean) => void = () => {};
+    const submitText = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    useTerminalInputStore.getState().setDraftInput("term-2", "the other tab's draft");
+    const { view, pressEnter, show } = await mount({ submitText });
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, insert: "ship it" }, userEvent: "input.type" });
+    });
+    await pressEnter();
+
+    const other = await show("term-2");
+    await act(async () => answer(true));
+    await settle();
+
+    expect(other.state.doc.toString()).toBe("the other tab's draft");
+    expect(useTerminalInputStore.getState().getDraftInput("term-2")).toBe("the other tab's draft");
+    expect(useTerminalInputStore.getState().getDraftInput("term-1")).toBe("");
+    expect((await show("term-1")).state.doc.toString()).toBe("");
   });
 });

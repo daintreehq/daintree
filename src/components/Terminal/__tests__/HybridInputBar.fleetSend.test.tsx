@@ -48,8 +48,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { WorktreeStoreContext } from "@/contexts/WorktreeStoreContext";
 import { createWorktreeStore, setCurrentViewStore } from "@/store/createWorktreeStore";
 import { usePanelStore } from "@/store/panelStore";
-import { useTerminalInputStore } from "@/store/terminalInputStore";
+import { subscribeDraftSettled, useTerminalInputStore } from "@/store/terminalInputStore";
 import { useFleetArmingStore } from "@/store/fleetArmingStore";
+import { subscribeFleetDraftHoldRelease } from "@/store/fleetDraftHoldRelease";
 import { useFleetBroadcastProgressStore } from "@/store/fleetBroadcastProgressStore";
 import { useFleetFailureStore } from "@/store/fleetFailureStore";
 import { useFleetRunStore } from "@/store/fleetRunStore";
@@ -472,6 +473,250 @@ describe("HybridInputBar's fleet send", () => {
     expect(submitMock.mock.calls.map(([, text]) => text)).toEqual(["/compact", "/compact"]);
     expect(view.state.doc.toString()).toBe("/compa then summarize");
     expect(draft("term-1")).toBe("/compa then summarize");
+  });
+});
+
+/** Both armed panes' composers, as the grid mounts them. */
+async function mountBoth() {
+  const store = createWorktreeStore();
+  const result = render(
+    <TooltipProvider>
+      <WorktreeStoreContext.Provider value={store}>
+        {["term-1", "term-2"].map((id) => (
+          <HybridInputBar
+            key={id}
+            terminalId={id}
+            cwd={WT_ID}
+            agentId="claude"
+            onSend={() => Promise.resolve(true)}
+          />
+        ))}
+      </WorktreeStoreContext.Provider>
+    </TooltipProvider>
+  );
+  await act(async () => {});
+  const views = [...result.container.querySelectorAll<HTMLElement>(".cm-editor")].map((el) =>
+    EditorView.findFromDOM(el)!
+  );
+  const settle = async () => {
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const type = async (view: EditorView, text: string) => {
+    await act(async () => {
+      const end = view.state.doc.length;
+      view.dispatch({
+        changes: { from: end, insert: text },
+        selection: { anchor: end + text.length },
+        userEvent: "input.type",
+      });
+    });
+    await settle();
+  };
+  const pressEnter = async (view: EditorView) => {
+    await act(async () => {
+      runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter" }), "editor");
+    });
+    await settle();
+  };
+  const shown = () => ({
+    editors: views.map((view) => view.state.doc.toString()),
+    drafts: ["term-1", "term-2"].map((id) =>
+      useTerminalInputStore.getState().getDraftInput(id, undefined)
+    ),
+  });
+  return { views, type, pressEnter, settle, shown };
+}
+
+describe("HybridInputBar's fleet send settling after the user moved on (#18161)", () => {
+  const EMPTY = { editors: ["", ""], drafts: ["", ""] };
+
+  it("leaves the sent prompt in no pane when another armed pane was selected meanwhile", async () => {
+    const submits = holdSubmits();
+    const { views, type, pressEnter, settle, shown } = await mountBoth();
+    try {
+      await type(views[0]!, "to everyone");
+      await pressEnter(views[0]!);
+      expect(submits.count).toBe(2);
+      act(() => usePanelStore.setState({ focusedId: "term-2" }));
+      await settle();
+    } finally {
+      await act(async () => submits.release());
+    }
+    await settle();
+    expect(shown()).toEqual(EMPTY);
+  });
+
+  it("says every pane's draft is settled, so a saved copy of the mirrored prompt goes too", async () => {
+    const { views, type, pressEnter, shown } = await mountBoth();
+    await type(views[0]!, "to everyone");
+    const settled: string[] = [];
+    const stop = subscribeDraftSettled((id) => settled.push(id));
+    try {
+      await pressEnter(views[0]!);
+    } finally {
+      stop();
+    }
+    expect(shown()).toEqual(EMPTY);
+    expect([...new Set(settled)].sort()).toEqual(["term-1", "term-2"]);
+  });
+
+  it("leaves the sent prompt in no pane when the fleet was cleared meanwhile, as a project switch does", async () => {
+    const stop = subscribeFleetDraftHoldRelease();
+    const submits = holdSubmits();
+    const { views, type, pressEnter, settle, shown } = await mountBoth();
+    try {
+      await type(views[0]!, "to everyone");
+      await pressEnter(views[0]!);
+      act(() => useFleetArmingStore.getState().clear());
+      await settle();
+    } finally {
+      await act(async () => submits.release());
+      stop();
+    }
+    await settle();
+    expect(shown()).toEqual(EMPTY);
+  });
+
+  it.each(["private notes", "to everyone"])(
+    "leaves a pane that left the fleet meanwhile its own draft (%s)",
+    async (own) => {
+      useTerminalInputStore.getState().setDraftInput("term-2", own, undefined);
+      const stop = subscribeFleetDraftHoldRelease();
+      const submits = holdSubmits();
+      const { views, type, pressEnter, settle, shown } = await mountBoth();
+      try {
+        await type(views[0]!, "to");
+        await type(views[0]!, " everyone");
+        expect(shown().drafts).toEqual(["to everyone", "to everyone"]);
+        await pressEnter(views[0]!);
+        expect(submits.count).toBe(2);
+        act(() => useFleetArmingStore.getState().clear());
+        await settle();
+        expect(shown().drafts).toEqual(["to everyone", own]);
+      } finally {
+        await act(async () => submits.release());
+        stop();
+      }
+      await settle();
+      expect(shown()).toEqual({ editors: ["", own], drafts: ["", own] });
+    }
+  );
+
+  it("clears the panes still armed when the sender got its own draft back meanwhile", async () => {
+    useFleetArmingStore.getState().clear();
+    usePanelStore.setState((state) => ({
+      panelsById: { ...state.panelsById, "term-3": agent("term-3") },
+      panelIds: [...state.panelIds, "term-3"],
+      panelIdsByWorktreeId: { [WT_ID]: [...state.panelIds, "term-3"] },
+    }));
+    const inputs = useTerminalInputStore.getState();
+    // The sender followed another pane first, over a draft of its own.
+    inputs.setDraftInput("term-1", "mine", undefined);
+    const stop = subscribeFleetDraftHoldRelease();
+    usePanelStore.setState({ focusedId: "term-2" });
+    useFleetArmingStore.getState().armIds(["term-1", "term-2", "term-3"]);
+    const submits = holdSubmits();
+    const { views, type, pressEnter, settle, shown } = await mountBoth();
+    try {
+      await type(views[1]!, "to ");
+      act(() => usePanelStore.setState({ focusedId: "term-1" }));
+      await settle();
+      await type(views[0]!, "everyone");
+      await pressEnter(views[0]!);
+      expect(submits.count).toBe(3);
+      act(() => usePanelStore.setState({ focusedId: "term-2" }));
+      await settle();
+      act(() => useFleetArmingStore.getState().armIds(["term-2", "term-3"]));
+      await settle();
+      expect(shown().drafts).toEqual(["mine", "to everyone"]);
+    } finally {
+      await act(async () => submits.release());
+      stop();
+    }
+    await settle();
+    expect(shown()).toEqual({ editors: ["mine", ""], drafts: ["mine", ""] });
+    expect(useTerminalInputStore.getState().getDraftInput("term-3", undefined)).toBe("");
+  });
+
+  it("clears the other panes of text sent before the sender's own draft was saved", async () => {
+    const submits = holdSubmits();
+    const { views, type, settle, shown } = await mountBoth();
+    try {
+      await type(views[0]!, "to everyone");
+      await act(async () => {
+        const view = views[0]!;
+        view.dispatch({
+          changes: { from: view.state.doc.length, insert: "!" },
+          userEvent: "input.type",
+        });
+        expect(shown().drafts).toEqual(["to everyone", "to everyone!"]);
+        runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter" }), "editor");
+      });
+      await settle();
+      expect(submits.count).toBe(2);
+      act(() => usePanelStore.setState({ focusedId: "term-2" }));
+      await settle();
+    } finally {
+      await act(async () => submits.release());
+    }
+    await settle();
+    expect(shown()).toEqual(EMPTY);
+  });
+
+  it("clears a slash command picked from the menu out of the pane selected meanwhile", async () => {
+    const submits = holdSubmits();
+    const { views, type, pressEnter, settle, shown } = await mountBoth();
+    try {
+      views[0]!.contentDOM.focus();
+      await type(views[0]!, "/compa");
+      await pressEnter(views[0]!);
+      expect(submitMock.mock.calls.map(([, text]) => text)).toEqual(["/compact", "/compact"]);
+      act(() => usePanelStore.setState({ focusedId: "term-2" }));
+      await settle();
+      expect(shown().drafts).toEqual(["/compa", "/compa"]);
+    } finally {
+      await act(async () => submits.release());
+    }
+    await settle();
+    expect(shown()).toEqual(EMPTY);
+  });
+
+  it("empties a composer rebuilt while its broadcast was on its way", async () => {
+    const submits = holdSubmits();
+    const first = await mount();
+    await first.type("to everyone");
+    await first.pressEnter();
+    await first.settle();
+    expect(submits.count).toBe(2);
+    cleanup();
+    const second = await mount();
+    expect(second.view.state.doc.toString()).toBe("to everyone");
+    await act(async () => submits.release());
+    await second.settle();
+    expect(second.view.state.doc.toString()).toBe("");
+    expect(second.draft("term-1")).toBe("");
+    expect(second.draft("term-2")).toBe("");
+  });
+
+  it("leaves the sent prompt in no pane when another pane was selected and the fleet then cleared", async () => {
+    const stop = subscribeFleetDraftHoldRelease();
+    const submits = holdSubmits();
+    const { views, type, pressEnter, settle, shown } = await mountBoth();
+    try {
+      await type(views[0]!, "to everyone");
+      await pressEnter(views[0]!);
+      act(() => usePanelStore.setState({ focusedId: "term-2" }));
+      await settle();
+      act(() => useFleetArmingStore.getState().clear());
+      await settle();
+    } finally {
+      await act(async () => submits.release());
+      stop();
+    }
+    await settle();
+    expect(shown()).toEqual(EMPTY);
   });
 });
 

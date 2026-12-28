@@ -216,6 +216,7 @@ import {
   registerComposerDraftWriter,
   takeLandedCorrection,
   typedPastCorrection,
+  writeComposerDraftThrough,
 } from "@/services/voiceCorrectionLanding";
 import {
   SCRATCH_REFUSAL_CAPTION,
@@ -1414,8 +1415,18 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
       });
     }, [terminalId, isolated, projectId]);
 
+    // A send settles later than it began, and by then this composer can be gone
+    // or show another tab's draft: its editor speaks only for the draft it shows.
+    const isShowingDraft = useCallback(
+      (draftTerminalId: string, draftProjectId: string | undefined) =>
+        editorViewRef.current !== null &&
+        draftKeyRef.current === makeDraftKey(draftTerminalId, draftProjectId),
+      []
+    );
+
     const { sendText: sendResolvedText, recordSent } = useTokenResolution({
       latestRef,
+      isShowingDraft,
       applyEditorValue,
       setIsExpanded,
       setActiveCompletionContext,
@@ -1438,6 +1449,9 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
     useEffect(
       () =>
         registerComposerDraftWriter(terminalId, projectId, () => {
+          // Moved to another tab, before this effect's cleanup runs: the
+          // editor's text is that tab's.
+          if (draftKeyRef.current !== makeDraftKey(terminalId, projectId)) return;
           const view = editorViewRef.current;
           // Another screen's or the fleet primary's draft: the store holds it.
           if (!view || wasFollowingDriverRef.current || wasFleetFollowerRef.current) return;
@@ -1559,13 +1573,56 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
     const guardSentDraft = useCallback(
       (projectIdAtSend: string | undefined) =>
         draftUnchangedSince(
-          () => editorViewRef.current?.state.doc.toString() ?? latestRef.current?.value,
-          () => useTerminalInputStore.getState().getDraftInput(terminalId, projectIdAtSend),
+          () =>
+            isShowingDraft(terminalId, projectIdAtSend)
+              ? editorViewRef.current?.state.doc.toString()
+              : undefined,
+          () => {
+            // Another composer may show this draft by now, a render ahead of the store.
+            if (!isShowingDraft(terminalId, projectIdAtSend)) {
+              writeComposerDraftThrough(terminalId, projectIdAtSend);
+            }
+            return useTerminalInputStore.getState().getDraftInput(terminalId, projectIdAtSend);
+          },
           useTerminalInputStore.getState().externalDraftRevision !==
             appliedExternalDraftRevisionRef.current
         ),
-      [editorViewRef, terminalId]
+      [editorViewRef, terminalId, isShowingDraft]
     );
+
+    /**
+     * Taken as a fleet send begins: the other armed panes the mirror gave
+     * `sent`, as the editor reads. The returned call brings each still holding
+     * exactly it to what the send left. The mirror does that only from the
+     * selected pane, so once another is selected, it would keep the sent
+     * prompt. A pane whose hold is gone has left the fleet and has its own
+     * draft back, even one that reads the same.
+     */
+    const trackMirroredDrafts = (projectIdAtSend: string | undefined, sent: string) => {
+      const read = (id: string) =>
+        useTerminalInputStore.getState().getDraftInput(id, projectIdAtSend);
+      const holdOf = (id: string) =>
+        useTerminalInputStore.getState().fleetDraftHolds.get(makeDraftKey(id, projectIdAtSend));
+      const followers =
+        sent === ""
+          ? []
+          : [...useFleetArmingStore.getState().armedIds]
+              .filter((id) => id !== terminalId && read(id) === sent)
+              .map((id) => ({ id, hold: holdOf(id) }));
+      return (left: string) => {
+        if (left === sent) return;
+        let changed = false;
+        for (const { id, hold } of followers) {
+          if (hold === undefined || holdOf(id) !== hold) continue;
+          writeComposerDraftThrough(id, projectIdAtSend);
+          if (read(id) !== sent) continue;
+          // Announced, unlike the mirror's own writes, so a saved copy goes too.
+          useTerminalInputStore.getState().setDraftInput(id, left, projectIdAtSend);
+          changed = true;
+        }
+        if (changed) useTerminalInputStore.getState().bumpExternalDraftRevision();
+      };
+    };
 
     // The Expanded Editor hands the caret back to the bar when its exit
     // animation ends: a hand-back from a send that closed it waits for that.
@@ -1697,6 +1754,13 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
       });
     };
 
+    const clearSentDraft = () => {
+      clearDraftInput(terminalId, projectId);
+      if (isShowingDraft(terminalId, projectId)) resetEditorDoc();
+      // Whichever composer shows the draft now takes the store's word for it.
+      else useTerminalInputStore.getState().bumpExternalDraftRevision();
+    };
+
     // Whether the composer took the draft, settled once any awaited expansion
     // or submission has: a voice send completes its progress only then.
     // A dictated send whose composer unmounted while it waited still goes
@@ -1740,10 +1804,14 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
             if (editorAheadOfStore()) return;
             const kept = getLoadedVoiceRecordingService()?.keepHeldBackDictation(split) ?? null;
             if (kept === null) return;
-            applyEditorValue(kept, {
-              selection: EditorSelection.create([EditorSelection.cursor(kept.length)]),
-              resetHistory: true,
-            });
+            if (isShowingDraft(terminalId, latest?.projectId)) {
+              applyEditorValue(kept, {
+                selection: EditorSelection.create([EditorSelection.cursor(kept.length)]),
+                resetHistory: true,
+              });
+            } else {
+              useTerminalInputStore.getState().bumpExternalDraftRevision();
+            }
             noteDraftCutBySend(terminalId, latest?.projectId);
           }
         : undefined;
@@ -1773,20 +1841,20 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
       // since stays, as on a single-pane send. One the fleet turned down took
       // nothing.
       let refused = false;
+      const settleMirroredDrafts = trackMirroredDrafts(latest?.projectId, doc);
       const intercepted = tryComposerFleetBroadcast(
         departed ? departed.fanOut : isFocusedTerminal,
         terminalId,
         text,
         () => {
-          if (!isDraftUnchanged()) return;
-          if (keepDraft) keepDraft();
-          else {
-            clearDraftInput(terminalId, projectId);
-            resetEditorDoc();
+          // The other panes hold the sent text whatever this one's draft is now.
+          if (!isDraftUnchanged()) {
+            settleMirroredDrafts(split?.kept ?? "");
+            return;
           }
-          // Delivered after the departed send settled: a composer showing the
-          // draft since takes the store's word for what is left.
-          if (departed) useTerminalInputStore.getState().bumpExternalDraftRevision();
+          if (keepDraft) keepDraft();
+          else clearSentDraft();
+          settleMirroredDrafts(readStored());
         },
         (reason) => {
           refused = true;
@@ -2281,6 +2349,10 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
       if (isComposerSendHeld(uploadSurface)) return;
       // The editor still reads the partial token: only that leaves the draft.
       const isDraftUnchanged = guardSentDraft(latest.projectId);
+      const settleMirroredDrafts = trackMirroredDrafts(
+        latest.projectId,
+        editorViewRef.current?.state.doc.toString() ?? latest.value
+      );
       // The draft's images go with the command, as on Enter (#15600).
       const imagePaths = readImageChipPaths(editorViewRef.current).filter((path) =>
         text.includes(path)
@@ -2290,9 +2362,8 @@ export const HybridInputBar = forwardRef<HybridInputBarHandle, HybridInputBarPro
         terminalId,
         text,
         () => {
-          if (!isDraftUnchanged()) return;
-          clearDraftInput(terminalId, projectId);
-          resetEditorDoc();
+          if (isDraftUnchanged()) clearSentDraft();
+          settleMirroredDrafts("");
         },
         noteCrossHostRefusal,
         imagePaths,
