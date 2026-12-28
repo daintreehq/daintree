@@ -1238,9 +1238,9 @@ export class ActivityMonitor {
       this.getVisibleLines && lines.length < wanted ? this.getVisibleLines(wanted) : lines;
     const patterns = this.promptDetectorConfig.promptPatterns;
     const composerRow = findEmptyComposerRow(read, patterns);
-    // The agent never said what its CLI suggests, so its reason is the one the
-    // box gives when empty. What shows the row itself, and so admits a send,
-    // reads the screen as drawn.
+    // The agent never said what its CLI suggests, so its words give no reason.
+    // What shows the input row itself, and so admits a send, reads the screen
+    // as drawn.
     const said = this.getLinesWithoutSuggestion?.(read.length, this.agentId) ?? read;
     const reason = classifyWaitingReason(said, isPromptDetected, rows, composerRow, this.agentId);
     let drawnSelector = false;

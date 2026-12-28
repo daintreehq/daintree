@@ -159,6 +159,19 @@ describe.each([
     expect(await settledReason(QUESTION, input)).toBe("question");
   });
 
+  it("reaches no further up the transcript for a suggestion's wrapped row", async () => {
+    // Ten rows up from the bottom without the wrapped row, eleven with it.
+    const reply = [
+      "Do you want to proceed?",
+      "I retried the build.",
+      "The lexer passed.",
+      "The parser passed.",
+      "All checks passed.",
+    ].join("\r\n");
+    const input = `${dim("fix the lexer now")}\r\n  ${dim("and the parser")}`;
+    expect(await settledReason(reply, input)).toBe("prompt");
+  });
+
   it("still reads words typed in the box", async () => {
     expect(await settledReason(STATEMENT, "should the lexer change too?")).toBe("question");
   });
@@ -226,7 +239,7 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     }
   });
 
-  it("empties the rows the terminal itself wrapped a suggestion onto", async () => {
+  it("drops the words on rows the terminal itself wrapped a suggestion onto", async () => {
     const terminal = await terminalShowing(box(dim("change the parser then?"), 20), 20);
     const drawn = readVisibleActivityLines(terminal, 10);
     const at = inputRow(drawn);
@@ -234,7 +247,7 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     expect(drawn[at + 1]).toMatch(/^\S.*\?$/);
 
     const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
-    expect(read.slice(at, at + 2).map((line) => line.trim())).toEqual(["❯", ""]);
+    expect(read.slice(at, at + 2).map((line) => line.trim())).toEqual(["❯", "│"]);
     expect(read).toHaveLength(drawn.length);
   });
 
