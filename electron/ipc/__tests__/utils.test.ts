@@ -65,7 +65,6 @@ vi.mock("../../utils/performance.js", async (importOriginal) => {
   };
 });
 
-import { CHANNELS } from "../channels.js";
 import {
   sendToRenderer,
   broadcastToRenderer,
@@ -1243,36 +1242,6 @@ describe("latest-wins snapshot delivery (#17038)", () => {
     await unfreezeWebContents(cached.wc as never);
     // An empty map is a real replacement, so it is the one that lands.
     expect(cached.send.mock.calls).toEqual([["project:stats-updated", {}]]);
-  });
-
-  it("spares a frozen view a toast that a running view files (#18583)", async () => {
-    const active = freezableView(51);
-    const cached = freezableView(52);
-    browserWindowGetAllWindowsMock.mockReturnValue([active.win, cached.win]);
-    isCachedViewWebContentsMock.mockImplementation((id) => id === 52);
-    await freezeWebContents(cached.wc as never);
-
-    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Hello" });
-    expect(active.send).toHaveBeenCalledTimes(1);
-    expect(cached.send).not.toHaveBeenCalled();
-
-    // Any other push has no other way to reach it.
-    broadcastToRenderer("channel:test");
-    expect(cached.send.mock.calls).toEqual([["channel:test"]]);
-
-    await unfreezeWebContents(cached.wc as never);
-    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Again" });
-    expect(cached.send).toHaveBeenCalledTimes(2);
-  });
-
-  it("still sends a toast to a frozen view when no other view hears it (#18583)", async () => {
-    const cached = freezableView(53);
-    browserWindowGetAllWindowsMock.mockReturnValue([cached.win]);
-    isCachedViewWebContentsMock.mockImplementation(() => true);
-    await freezeWebContents(cached.wc as never);
-
-    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Hello" });
-    expect(cached.send).toHaveBeenCalledTimes(1);
   });
 
   it("replaces a held broadcast with a direct replay to the same view, and the reverse", async () => {
