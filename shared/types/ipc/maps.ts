@@ -30,18 +30,11 @@ import type {
   RunCommand,
   TerminalRecipe,
 } from "../project.js";
-import type {
-  GitInitOptions,
-  GitInitProgressEvent,
-  GitInitResult,
-} from "./gitInit.js";
+import type { GitInitOptions, GitInitProgressEvent, GitInitResult } from "./gitInit.js";
 import type { GitPushPayload, PushProgressEvent } from "./gitPush.js";
 import type { AgentSettings } from "../agentSettings.js";
 import type { AgentPreset } from "../../config/agentRegistry.js";
-import type {
-  UserAgentRegistry,
-  UserAgentConfig,
-} from "../userAgentRegistry.js";
+import type { UserAgentRegistry, UserAgentConfig } from "../userAgentRegistry.js";
 import type { KeyAction } from "../keymap.js";
 import type { TerminalExitContext } from "../terminal.js";
 import type {
@@ -105,11 +98,7 @@ import type {
 } from "./system.js";
 import type { AppState, BootResult, HydrateResult } from "./app.js";
 import type { LogEntry, LogFilterOptions } from "./logs.js";
-import type {
-  RetryAction,
-  ErrorRecord,
-  RetryProgressPayload,
-} from "./errors.js";
+import type { RetryAction, ErrorRecord, RetryProgressPayload } from "./errors.js";
 import type { EventRecord } from "./events.js";
 import type {
   ProjectCloseResult,
@@ -135,21 +124,12 @@ import type {
   FileReadPayload,
   FileReadResult,
 } from "./files.js";
-import type {
-  DevPreviewStateChangedPayload,
-  DevPreviewAllSessionsPayload,
-} from "./devPreview.js";
+import type { DevPreviewStateChangedPayload, DevPreviewAllSessionsPayload } from "./devPreview.js";
 import type { ServiceConnectivityPayload } from "./connectivity.js";
 import type { AgentDefaultsSnapshot } from "./agentDefaults.js";
 import type { AgentToolbarPinsSnapshot } from "./agentToolbarPins.js";
-import type {
-  AgentUsageSnapshot,
-  AgentUsageTrackingSnapshot,
-} from "./agentUsage.js";
-import type {
-  SanitizedTelemetryEvent,
-  TelemetryPreviewState,
-} from "./telemetryPreview.js";
+import type { AgentUsageSnapshot, AgentUsageTrackingSnapshot } from "./agentUsage.js";
+import type { SanitizedTelemetryEvent, TelemetryPreviewState } from "./telemetryPreview.js";
 import type { ProjectPulse, PulseRangeDays } from "../pulse.js";
 import type { GitCommitListOptions, GitCommitListResponse } from "../git.js";
 import type {
@@ -257,8 +237,7 @@ export interface TourOnboardingState {
  * over it. `withdrawn`: its plugin was disabled or reloaded while it was open.
  * `failed`: it couldn't be loaded.
  */
-export type TourOutcome =
-  "completed" | "dismissed" | "superseded" | "withdrawn" | "failed";
+export type TourOutcome = "completed" | "dismissed" | "superseded" | "withdrawn" | "failed";
 
 export interface TourProgressUpdate {
   completed?: boolean;
@@ -310,8 +289,9 @@ export interface MainProcessToastPayload {
   inboxMessage?: string;
   /**
    * Threaded through to `notify({ historyId })`: the inbox row's id when main
-   * sends the same toast to several views of one project, so they file one row
-   * between them. Names the one event, never its kind.
+   * sends the same toast to several views, so they file one row between them.
+   * Names the one event, never its kind. A broadcast without one is given one,
+   * unless it is rate-limited under its own key or grouped.
    */
   historyId?: string;
   /**
@@ -360,11 +340,7 @@ export interface MainProcessToastPayload {
    * `actionId` to that plugin's own namespace; a click dispatches it with its
    * `args`.
    */
-  pluginActions?: Array<{
-    label: string;
-    actionId: string;
-    args?: Record<string, unknown>;
-  }>;
+  pluginActions?: Array<{ label: string; actionId: string; args?: Record<string, unknown> }>;
   /**
    * Replaces the live toast and the inbox row of an earlier notification with
    * the same key (#13505).
@@ -408,12 +384,7 @@ export interface MainProcessToastPayload {
    * renderer turns it into a button handing coordination from `from` to `to`
    * through an action, so it stays on the inbox row too.
    */
-  coordinatorHandover?: {
-    from: number;
-    to: number;
-    fromSession: string;
-    toSession: string;
-  };
+  coordinatorHandover?: { from: number; to: number; fromSession: string; toSession: string };
   /**
    * Threaded through to `notify({ context })`: what a plugin's toast or
    * notification is about and which plugin raised it (#13818). Main sets every
@@ -791,13 +762,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
 
   // Error channels
   "error:retry": {
-    args: [
-      payload: {
-        errorId: string;
-        action: RetryAction;
-        args?: Record<string, unknown>;
-      },
-    ];
+    args: [payload: { errorId: string; action: RetryAction; args?: Record<string, unknown> }];
     result: void;
   };
   "error:open-logs": {
@@ -927,9 +892,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
       payload: {
         projectId: string;
         recipeId: string;
-        updates: Partial<
-          Omit<TerminalRecipe, "id" | "projectId" | "createdAt">
-        >;
+        updates: Partial<Omit<TerminalRecipe, "id" | "projectId" | "createdAt">>;
       },
     ];
     result: void;
@@ -1092,13 +1055,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
     result: void;
   };
   "git:pull-rebase": {
-    args: [
-      payload: {
-        cwd: string;
-        expectedBranch?: string;
-        expectedHeadOid?: string;
-      },
-    ];
+    args: [payload: { cwd: string; expectedBranch?: string; expectedHeadOid?: string }];
     /**
      * Runs `git pull --rebase <upstream remote> <upstream branch>`. Throws
      * `GitOperationError` on failure (including `conflict-unresolved` when the
@@ -1305,10 +1262,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
   // GPU
   "gpu:get-status": {
     args: [];
-    result: {
-      hardwareAccelerationDisabled: boolean;
-      angleFallbackActive: boolean;
-    };
+    result: { hardwareAccelerationDisabled: boolean; angleFallbackActive: boolean };
   };
   "gpu:set-hardware-acceleration": {
     args: [enabled: boolean];
@@ -1402,10 +1356,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
   };
   "forge:classify-push-error": {
     args: [payload: { cwd: string; stderr: string }];
-    result: {
-      providerId: string;
-      classification: PushErrorClassification | null;
-    } | null;
+    result: { providerId: string; classification: PushErrorClassification | null } | null;
   };
 
   // Voice input
@@ -1511,12 +1462,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
     result: void;
   };
   "webview:get-console-properties": {
-    args: [
-      webContentsId: number,
-      paneId: string,
-      rowId: number,
-      objectId: string,
-    ];
+    args: [webContentsId: number, paneId: string, rowId: number, objectId: string];
     result: import("./webviewConsole.js").CdpGetPropertiesResult;
   };
   "webview:reload-ignoring-cache": {
@@ -1663,9 +1609,7 @@ export interface IpcInvokeMap extends GeneratedIpcInvokeMap {
     result: void;
   };
   "webview:dialog-response": {
-    args: [
-      payload: { dialogId: string; confirmed: boolean; response?: string },
-    ];
+    args: [payload: { dialogId: string; confirmed: boolean; response?: string }];
     result: void;
   };
   "webview:oauth-loopback": {
@@ -1713,11 +1657,7 @@ export interface IpcEventMap {
 
   // Terminal events
   "terminal:data": [id: string, data: string | Uint8Array];
-  "terminal:exit": [
-    id: string,
-    exitCode: number,
-    context?: TerminalExitContext,
-  ];
+  "terminal:exit": [id: string, exitCode: number, context?: TerminalExitContext];
   "terminal:error": [id: string, error: string];
   "terminal:trashed": { id: string; expiresAt: number };
   "terminal:restored": { id: string };
@@ -1767,20 +1707,14 @@ export interface IpcEventMap {
   // The setup check's progress (#16024). Its own windows only.
   "decisions:setup-check-changed": import("../decisions.js").DecisionsSetupCheckRun;
   "terminal:reliability-metric": TerminalReliabilityMetricPayload;
-  "terminal:resource-metrics": {
-    metrics: TerminalResourceBatchPayload;
-    timestamp: number;
-  };
+  "terminal:resource-metrics": { metrics: TerminalResourceBatchPayload; timestamp: number };
   "terminal:broadcast-write-result": BroadcastWriteResultPayload;
   "terminal:send-key": [id: string, key: string];
   "terminal:spawn-result": [id: string, result: SpawnResult];
   "terminal:resize-result": [id: string, result: TerminalResizeResult];
   // The host's memory-leak policy picked this view to restart a terminal over
   // its auto-restart threshold (#14703). Sent to one view of the project only.
-  "terminal:memory-leak-restart-requested": {
-    terminalId: string;
-    thresholdMb: number;
-  };
+  "terminal:memory-leak-restart-requested": { terminalId: string; thresholdMb: number };
   "terminal:backend-crashed": {
     crashType: string;
     code: number | null;
@@ -2188,8 +2122,8 @@ export interface IpcEventMap {
   // Power policy changed — battery, focus, visibility, or screen lock (#12515)
   "system:power-policy-changed": import("../powerPolicy.js").PowerPolicySnapshot;
   // The user came back to Daintree after leaving it or locking the screen, sent
-  // to the one view on screen (#18583). Epoch ms of when they left.
-  "app:returned": { awaySince: number };
+  // to the one view on screen (#18583). Epoch ms of when they left and returned.
+  "app:returned": { awaySince: number; returnedAt: number };
 
   // System Sleep events
   "system-sleep:on-suspend": void;
@@ -2228,15 +2162,8 @@ export interface IpcEventMap {
   "sound:cancel": void;
 
   // Notification events
-  "notification:update": {
-    waitingPanelIds: string[];
-    membershipOnly?: boolean;
-  };
-  "notification:watch-navigate": {
-    panelId: string;
-    panelTitle: string;
-    worktreeId?: string;
-  };
+  "notification:update": { waitingPanelIds: string[]; membershipOnly?: boolean };
+  "notification:watch-navigate": { panelId: string; panelTitle: string; worktreeId?: string };
   "notification:show-toast": MainProcessToastPayload;
 
   // Auto-update events
@@ -2256,10 +2183,7 @@ export interface IpcEventMap {
 
   // Webview console events
   "webview:console-message": import("./webviewConsole.js").SerializedConsoleRow;
-  "webview:console-context-cleared": {
-    paneId: string;
-    navigationGeneration: number;
-  };
+  "webview:console-context-cleared": { paneId: string; navigationGeneration: number };
 
   // Webview dialog events
   "webview:dialog-request": {
@@ -2358,10 +2282,7 @@ export interface IpcEventMap {
     /** Where the speaker paused in `commandText`. */
     commandPauses?: number[];
   };
-  "voice-input:paragraph-boundary": {
-    sessionId: string;
-    rawText: string | null;
-  };
+  "voice-input:paragraph-boundary": { sessionId: string; rawText: string | null };
   /** A streaming correction's text so far, cut at a word boundary; only ever grows. */
   "voice-input:correction-progress": { streamId: string; text: string };
   "voice-input:file-token-resolved": {
@@ -2371,11 +2292,7 @@ export interface IpcEventMap {
      * Every reference detected, with its worktree-relative path or null for a
      * miss. `failed` marks a lookup that threw, timed out or had nowhere to look.
      */
-    references: Array<{
-      description: string;
-      path: string | null;
-      failed?: true;
-    }>;
+    references: Array<{ description: string; path: string | null; failed?: true }>;
   };
   "voice-input:error": { sessionId: string; error: VoiceInputError };
   "voice-input:status": { sessionId: string; status: VoiceInputStatus };
@@ -2485,9 +2402,7 @@ export interface IpcEventMap {
   "keybinding:overrides-changed": KeybindingOverridesSnapshot;
 
   // A saved terminal-config change, one owner's fields each (#14699)
-  "terminal-config:device-changed": Partial<
-    import("./config.js").TerminalConfig
-  >;
+  "terminal-config:device-changed": Partial<import("./config.js").TerminalConfig>;
   "terminal-config:host-changed": Partial<import("./config.js").TerminalConfig>;
 
   // This machine's toolbar agent pins changed (#14702)
@@ -2553,10 +2468,7 @@ export interface IpcEventMap {
   // Plugin context-menu item registry events (main → renderer). Same `complete`
   // flag semantics as toolbar buttons.
   "plugin:context-menu-items-changed": {
-    items: Array<{
-      pluginId: string;
-      item: import("../plugin.js").ContextMenuContribution;
-    }>;
+    items: Array<{ pluginId: string; item: import("../plugin.js").ContextMenuContribution }>;
     complete: boolean;
   };
 
@@ -2658,10 +2570,7 @@ export interface IpcEventMap {
   // delta; an empty `states` clears it, which is also how an unload is sent.
   "plugin:toolbar-states-changed": {
     pluginId: string;
-    states: Record<
-      string,
-      import("../plugin.js").PluginToolbarButtonRuntimeState
-    >;
+    states: Record<string, import("../plugin.js").PluginToolbarButtonRuntimeState>;
   };
 
   // A plugin's `when`-clause context keys changed (main → renderer, #13506).
@@ -3058,8 +2967,6 @@ export type EventBusEnvelope = {
   [K in keyof IpcEventBusMap]: { name: K; payload: IpcEventBusMap[K] };
 }[keyof IpcEventBusMap];
 
-export type IpcInvokeArgs<K extends keyof IpcInvokeMap> =
-  IpcInvokeMap[K]["args"];
-export type IpcInvokeResult<K extends keyof IpcInvokeMap> =
-  IpcInvokeMap[K]["result"];
+export type IpcInvokeArgs<K extends keyof IpcInvokeMap> = IpcInvokeMap[K]["args"];
+export type IpcInvokeResult<K extends keyof IpcInvokeMap> = IpcInvokeMap[K]["result"];
 export type IpcEventPayload<K extends keyof IpcEventMap> = IpcEventMap[K];

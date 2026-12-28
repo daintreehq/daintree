@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  readSummarizedEntryIds,
-  recordSummarizedEntryIds,
-} from "../summarizedEntries";
+import { readSummarizedEntryIds, recordSummarizedEntryIds } from "../summarizedEntries";
 
 const KEY = "daintree-summarized-notifications";
 
@@ -30,11 +27,8 @@ describe("summarizedEntries (#18583)", () => {
     expect(kept.has("newest")).toBe(true);
   });
 
-  it.each(["not json", '{"a":1}', "[1,null]"])(
-    "reads %s as nothing recorded",
-    (stored) => {
-      localStorage.setItem(KEY, stored);
-      expect(readSummarizedEntryIds().size).toBe(0);
-    },
-  );
+  it.each(["not json", '{"a":1}', "[1,null]"])("reads %s as nothing recorded", (stored) => {
+    localStorage.setItem(KEY, stored);
+    expect(readSummarizedEntryIds().size).toBe(0);
+  });
 });

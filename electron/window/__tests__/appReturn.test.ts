@@ -30,8 +30,7 @@ vi.mock("../webContentsRegistry.js", () => ({
 }));
 
 const { setupAppReturn } = await import("../appReturn.js");
-const { resetPowerPolicyForTesting, updatePowerObservations } =
-  await import("../powerPolicy.js");
+const { resetPowerPolicyForTesting, updatePowerObservations } = await import("../powerPolicy.js");
 
 interface FakeView {
   wc: WebContents;
@@ -67,10 +66,7 @@ describe("setupAppReturn (#18583)", () => {
   function focus(win: BrowserWindow): void {
     electronMock.focused = win;
     updatePowerObservations({ anyWindowFocused: true, screenLocked: false });
-    for (const handler of electronMock.appHandlers.get(
-      "browser-window-focus",
-    ) ?? [])
-      handler();
+    for (const handler of electronMock.appHandlers.get("browser-window-focus") ?? []) handler();
   }
 
   function leaveApp(): void {
@@ -92,8 +88,7 @@ describe("setupAppReturn (#18583)", () => {
     projectWindows = [main, second];
     bridged = false;
     const registry = {
-      all: () =>
-        projectWindows.map((win) => ({ windowId: win.id }) as WindowContext),
+      all: () => projectWindows.map((win) => ({ windowId: win.id }) as WindowContext),
       getByWindowId: (id: number) =>
         projectWindows.some((win) => win.id === id)
           ? ({
@@ -123,7 +118,7 @@ describe("setupAppReturn (#18583)", () => {
     focus(main);
     settle();
     expect(returns(a)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
 
     // The user switches to B, and focus lands on the window again.
@@ -142,7 +137,7 @@ describe("setupAppReturn (#18583)", () => {
     focus(main);
     settle();
     expect(returns(b)).toEqual([
-      { name: "app:returned", payload: { awaySince: leftAgainAt } },
+      { name: "app:returned", payload: { awaySince: leftAgainAt, returnedAt: expect.any(Number) } },
     ]);
     expect(a.send).toHaveBeenCalledTimes(1);
   });
@@ -182,7 +177,7 @@ describe("setupAppReturn (#18583)", () => {
 
     expect(incoming.send).not.toHaveBeenCalled();
     expect(returns(restored)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
   });
 
@@ -220,6 +215,44 @@ describe("setupAppReturn (#18583)", () => {
     expect(a.send).not.toHaveBeenCalled();
   });
 
+  it("keeps a short absence's start when the focus that ended it doesn't last", () => {
+    const a = fakeView();
+    views.set(1, a.wc);
+
+    leaveApp();
+    vi.advanceTimersByTime(2_000);
+    focus(main);
+    leaveApp();
+    settle();
+    vi.advanceTimersByTime(60_000);
+    focus(main);
+    const returnedAt = Date.now();
+    settle();
+
+    expect(returns(a)).toEqual([
+      { name: "app:returned", payload: { awaySince: START, returnedAt } },
+    ]);
+  });
+
+  it("starts from a blur whose confirmation comes after a lock", () => {
+    const a = fakeView();
+    views.set(1, a.wc);
+
+    vi.advanceTimersByTime(50);
+    updatePowerObservations({ screenLocked: true });
+    vi.advanceTimersByTime(50);
+    electronMock.focused = null;
+    updatePowerObservations({ anyWindowFocused: false }, START);
+    vi.advanceTimersByTime(60_000);
+    focus(main);
+    const returnedAt = Date.now();
+    settle();
+
+    expect(returns(a)).toEqual([
+      { name: "app:returned", payload: { awaySince: START, returnedAt } },
+    ]);
+  });
+
   it("counts a screen lock, which takes no focus (#14885)", () => {
     const a = fakeView();
     views.set(1, a.wc);
@@ -232,7 +265,7 @@ describe("setupAppReturn (#18583)", () => {
     settle();
 
     expect(returns(a)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
   });
 
@@ -251,7 +284,7 @@ describe("setupAppReturn (#18583)", () => {
     focus(main);
     settle();
     expect(returns(a)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
   });
 
@@ -270,7 +303,7 @@ describe("setupAppReturn (#18583)", () => {
     focus(main);
     settle();
     expect(returns(a)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
   });
 
@@ -281,12 +314,16 @@ describe("setupAppReturn (#18583)", () => {
     leaveApp();
     vi.advanceTimersByTime(60_000);
     focus(canopy);
+    const returnedAt = Date.now();
     settle();
     expect(a.send).not.toHaveBeenCalled();
 
+    vi.advanceTimersByTime(60_000);
     focus(main);
     settle();
-    expect(a.send).toHaveBeenCalledTimes(1);
+    expect(returns(a)).toEqual([
+      { name: "app:returned", payload: { awaySince: START, returnedAt } },
+    ]);
   });
 
   it("drops an absence that ends with no project window open", () => {
@@ -317,7 +354,7 @@ describe("setupAppReturn (#18583)", () => {
     settle();
 
     expect(returns(a)).toEqual([
-      { name: "app:returned", payload: { awaySince: START } },
+      { name: "app:returned", payload: { awaySince: START, returnedAt: expect.any(Number) } },
     ]);
   });
 
@@ -330,7 +367,12 @@ describe("setupAppReturn (#18583)", () => {
     focus(main);
     teardown();
     settle();
+    expect(a.send).not.toHaveBeenCalled();
 
+    leaveApp();
+    vi.advanceTimersByTime(60_000);
+    focus(main);
+    settle();
     expect(a.send).not.toHaveBeenCalled();
     expect(electronMock.appHandlers.get("browser-window-focus")?.size).toBe(0);
   });

@@ -65,6 +65,8 @@ vi.mock("../../utils/performance.js", async (importOriginal) => {
   };
 });
 
+import { CHANNELS } from "../channels.js";
+import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import {
   sendToRenderer,
   broadcastToRenderer,
@@ -286,6 +288,42 @@ describe("broadcastToRenderer", () => {
 
     expect(keptSend).toHaveBeenCalledWith("channel:test", { payload: true });
     expect(skippedSend).not.toHaveBeenCalled();
+  });
+
+  describe("toasts (#18583)", () => {
+    const TOAST = CHANNELS.NOTIFICATION_SHOW_TOAST;
+
+    /** Broadcasts to two views and answers what each was sent. */
+    function broadcastToast(payload: MainProcessToastPayload): MainProcessToastPayload[] {
+      const sends = [vi.fn(), vi.fn()];
+      browserWindowGetAllWindowsMock.mockReturnValue(
+        sends.map((send) => ({
+          isDestroyed: () => false,
+          webContents: { isDestroyed: () => false, send },
+        }))
+      );
+      broadcastToRenderer(TOAST, payload);
+      return sends.map((send) => send.mock.calls[0]![1] as MainProcessToastPayload);
+    }
+
+    it("gives every view the same inbox row id for one event, and another for the next", () => {
+      const toast = { type: "info", message: "Reconnected to MCP." } as const;
+      const [first, second] = broadcastToast(toast);
+      const [next] = broadcastToast(toast);
+
+      expect(first).toEqual({ ...toast, historyId: expect.any(String) });
+      expect(second).toEqual(first);
+      expect(next!.historyId).not.toBe(first!.historyId);
+    });
+
+    it.each<Partial<MainProcessToastPayload>>([
+      { historyId: "its-own" },
+      { rateLimitKey: "plugin:x" },
+      { group: { key: "k", title: "t", singular: "s", plural: "p" } },
+    ])("leaves a toast with %o as it was", (extra) => {
+      const toast: MainProcessToastPayload = { type: "info", message: "Hello", ...extra };
+      expect(broadcastToast(toast)).toEqual([toast, toast]);
+    });
   });
 });
 

@@ -20,7 +20,7 @@ vi.mock("@/store/viewWorkspaceId", () => ({
   getViewWorkspaceId: vi.fn(() => "proj-here"),
 }));
 
-type ReturnedListener = (payload: { awaySince: number }) => void;
+type ReturnedListener = (payload: { awaySince: number; returnedAt: number }) => void;
 
 const returnedListeners = new Set<ReturnedListener>();
 let leftAt = 0;
@@ -30,11 +30,10 @@ function leave(): void {
   leftAt = Date.now();
 }
 
-/** Main tells this view the user is back. */
-function comeBack(): void {
+/** Main tells this view the user is back, which may be later than they came back. */
+function comeBack(returnedAt = Date.now()): void {
   act(() => {
-    for (const listener of [...returnedListeners])
-      listener({ awaySince: leftAt });
+    for (const listener of [...returnedListeners]) listener({ awaySince: leftAt, returnedAt });
   });
 }
 
@@ -66,13 +65,8 @@ function addEntry(
     message: string;
     title: string;
     seenAsToast: boolean;
-    context: {
-      worktreeId?: string;
-      projectId?: string;
-      hostName?: string;
-      panelId?: string;
-    };
-  }> = {},
+    context: { worktreeId?: string; projectId?: string; hostName?: string; panelId?: string };
+  }> = {}
 ) {
   useNotificationHistoryStore.getState().addEntry({
     type: overrides.type ?? "success",
@@ -109,8 +103,7 @@ describe("useReEntrySummary", () => {
     useScratchStore.setState({ scratches: [] });
     usePanelStore.setState({ panelsById: {} });
     vi.mocked(getViewWorkspaceId).mockReturnValue("proj-here");
-    const { getCurrentViewStoreOrNull } =
-      await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue(null);
   });
 
@@ -337,14 +330,11 @@ describe("useReEntrySummary", () => {
     expect(result.current.overflowCount).toBe(2);
     // The overflow is part of the summary ("+2 more"), so its entries are marked too.
     expect(result.current.entries).toHaveLength(5);
-    expect(
-      useNotificationHistoryStore.getState().entries.every((e) => e.summarized),
-    ).toBe(true);
+    expect(useNotificationHistoryStore.getState().entries.every((e) => e.summarized)).toBe(true);
   });
 
   it("resolves worktree name from current view store", async () => {
-    const { getCurrentViewStoreOrNull } =
-      await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
@@ -389,10 +379,7 @@ describe("useReEntrySummary", () => {
     addEntry({
       type: "success",
       message: "Done",
-      context: {
-        worktreeId:
-          "/Users/dev/Projects/atlas-api-worktrees/feature-rate-limits",
-      },
+      context: { worktreeId: "/Users/dev/Projects/atlas-api-worktrees/feature-rate-limits" },
     });
 
     const realNow = Date.now;
@@ -408,8 +395,7 @@ describe("useReEntrySummary", () => {
   });
 
   it("falls back to the path's last segment when the worktree name is empty", async () => {
-    const { getCurrentViewStoreOrNull } =
-      await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
@@ -431,11 +417,7 @@ describe("useReEntrySummary", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "success",
-      message: "Done",
-      context: { worktreeId: "/tmp/work/wt-one" },
-    });
+    addEntry({ type: "success", message: "Done", context: { worktreeId: "/tmp/work/wt-one" } });
 
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
@@ -451,21 +433,9 @@ describe("useReEntrySummary", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "info",
-      message: "Z",
-      context: { worktreeId: "wt-zeta" },
-    });
-    addEntry({
-      type: "info",
-      message: "A",
-      context: { worktreeId: "wt-alpha" },
-    });
-    addEntry({
-      type: "info",
-      message: "B",
-      context: { worktreeId: "wt-beta" },
-    });
+    addEntry({ type: "info", message: "Z", context: { worktreeId: "wt-zeta" } });
+    addEntry({ type: "info", message: "A", context: { worktreeId: "wt-alpha" } });
+    addEntry({ type: "info", message: "B", context: { worktreeId: "wt-beta" } });
 
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
@@ -481,10 +451,7 @@ describe("useReEntrySummary", () => {
 
   it("gives entries with no worktree a row for their project", () => {
     useProjectStore.setState({
-      projects: [
-        project("proj-decoy", "decoy"),
-        project("proj-here", "atlas-api"),
-      ],
+      projects: [project("proj-decoy", "decoy"), project("proj-here", "atlas-api")],
       currentProject: project("proj-here", "atlas-api"),
     });
     const { result } = renderHook(() => useReEntrySummary());
@@ -504,25 +471,16 @@ describe("useReEntrySummary", () => {
     comeBackAfter(5000);
 
     expect(result.current.visible).toBe(true);
-    expect(result.current.rows.map((r) => r.label)).toEqual([
-      "atlas-api",
-      "wt-1",
-    ]);
+    expect(result.current.rows.map((r) => r.label)).toEqual(["atlas-api", "wt-1"]);
     expect(result.current.rows[0]!.key).toBe("workspace");
-    expect(
-      useNotificationHistoryStore.getState().entries.every((e) => e.summarized),
-    ).toBe(true);
+    expect(useNotificationHistoryStore.getState().entries.every((e) => e.summarized)).toBe(true);
   });
 
   it("keeps the project's own entries apart from the app's", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "info",
-      message: "Recipes loaded",
-      context: { projectId: "proj-here" },
-    });
+    addEntry({ type: "info", message: "Recipes loaded", context: { projectId: "proj-here" } });
     addEntry({ type: "warning", message: "Disk space low" });
 
     comeBackAfter(5000);
@@ -538,22 +496,12 @@ describe("useReEntrySummary", () => {
     useScratchStore.setState({
       scratches: [scratch("scratch-0", "Decoy"), scratch("scratch-1", "Spike")],
     });
-    useProjectStore.setState({
-      currentProject: project("proj-elsewhere", "Elsewhere"),
-    });
+    useProjectStore.setState({ currentProject: project("proj-elsewhere", "Elsewhere") });
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "info",
-      message: "Mine",
-      context: { projectId: "scratch-1" },
-    });
-    addEntry({
-      type: "info",
-      message: "Not mine",
-      context: { projectId: "proj-elsewhere" },
-    });
+    addEntry({ type: "info", message: "Mine", context: { projectId: "scratch-1" } });
+    addEntry({ type: "info", message: "Not mine", context: { projectId: "proj-elsewhere" } });
 
     comeBackAfter(5000);
 
@@ -570,16 +518,8 @@ describe("useReEntrySummary", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "info",
-      message: "Here",
-      context: { projectId: "proj-a" },
-    });
-    addEntry({
-      type: "info",
-      message: "There",
-      context: { projectId: "proj-b" },
-    });
+    addEntry({ type: "info", message: "Here", context: { projectId: "proj-a" } });
+    addEntry({ type: "info", message: "There", context: { projectId: "proj-b" } });
 
     comeBackAfter(5000);
 
@@ -599,9 +539,7 @@ describe("useReEntrySummary", () => {
     expect(result.current.rows).toHaveLength(1);
     expect(result.current.rows[0]!.label).toBe(APP_SOURCE_LABEL);
     expect(result.current.rows[0]!.highlightTitle).toBe("Disk space low");
-    expect(useNotificationHistoryStore.getState().entries[0]!.summarized).toBe(
-      true,
-    );
+    expect(useNotificationHistoryStore.getState().entries[0]!.summarized).toBe(true);
   });
 
   it("leaves out another project's entries and leaves them unsummarized", () => {
@@ -611,10 +549,7 @@ describe("useReEntrySummary", () => {
     addEntry({
       type: "error",
       message: "Elsewhere",
-      context: {
-        worktreeId: "/work/other-repo/feature-x",
-        projectId: "proj-other",
-      },
+      context: { worktreeId: "/work/other-repo/feature-x", projectId: "proj-other" },
     });
     addEntry({
       type: "info",
@@ -633,60 +568,40 @@ describe("useReEntrySummary", () => {
     expect(result.current.rows.map((r) => r.key)).toEqual(["worktree:wt-1"]);
     expect(result.current.entries.map((e) => e.message)).toEqual(["Here"]);
     const byMessage = new Map(
-      useNotificationHistoryStore
-        .getState()
-        .entries.map((e) => [e.message, e.summarized]),
+      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
     );
     expect(byMessage.get("Elsewhere")).toBe(false);
     expect(byMessage.get("Closed idle project")).toBe(false);
     expect(byMessage.get("Here")).toBe(true);
+    // All three still wait unread in the inbox.
+    expect(useNotificationHistoryStore.getState().unreadCount).toBe(3);
   });
 
   it("leaves out another host's entries", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "info",
-      message: "Agent waiting",
-      context: { hostName: "build-box" },
-    });
-    addEntry({
-      type: "success",
-      message: "Here",
-      context: { worktreeId: "wt-1" },
-    });
+    addEntry({ type: "info", message: "Agent waiting", context: { hostName: "build-box" } });
+    addEntry({ type: "success", message: "Here", context: { worktreeId: "wt-1" } });
 
     comeBackAfter(5000);
 
     expect(result.current.rows.map((r) => r.key)).toEqual(["worktree:wt-1"]);
     expect(result.current.entries.map((e) => e.message)).toEqual(["Here"]);
     const byMessage = new Map(
-      useNotificationHistoryStore
-        .getState()
-        .entries.map((e) => [e.message, e.summarized]),
+      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
     );
     expect(byMessage.get("Agent waiting")).toBe(false);
     expect(byMessage.get("Here")).toBe(true);
   });
 
   it("claims a panel-only entry only when this view holds the panel", () => {
-    usePanelStore.setState({
-      panelsById: { "panel-here": panel("panel-here") },
-    });
+    usePanelStore.setState({ panelsById: { "panel-here": panel("panel-here") } });
     const { result } = renderHook(() => useReEntrySummary());
 
     leave();
-    addEntry({
-      type: "warning",
-      message: "Mine",
-      context: { panelId: "panel-here" },
-    });
-    addEntry({
-      type: "warning",
-      message: "Another view's",
-      context: { panelId: "panel-there" },
-    });
+    addEntry({ type: "warning", message: "Mine", context: { panelId: "panel-here" } });
+    addEntry({ type: "warning", message: "Another view's", context: { panelId: "panel-there" } });
     // A project id settles ownership on its own, even once the panel is gone.
     addEntry({
       type: "warning",
@@ -696,14 +611,9 @@ describe("useReEntrySummary", () => {
 
     comeBackAfter(5000);
 
-    expect(result.current.entries.map((e) => e.message).sort()).toEqual([
-      "Closed here",
-      "Mine",
-    ]);
+    expect(result.current.entries.map((e) => e.message).sort()).toEqual(["Closed here", "Mine"]);
     const byMessage = new Map(
-      useNotificationHistoryStore
-        .getState()
-        .entries.map((e) => [e.message, e.summarized]),
+      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
     );
     expect(byMessage.get("Mine")).toBe(true);
     expect(byMessage.get("Closed here")).toBe(true);
@@ -736,9 +646,7 @@ describe("useReEntrySummary", () => {
 
     expect(result.current.rows[0]!.highlightTitle).toBe("Build failed");
     expect(result.current.rows[0]!.highlight.timestamp).toBe(errorAt);
-    expect(result.current.rows[0]!.highlight.context?.panelId).toBe(
-      "panel-build",
-    );
+    expect(result.current.rows[0]!.highlight.context?.panelId).toBe("panel-build");
     expect(result.current.shownAt).toBe(now);
   });
 
@@ -825,11 +733,7 @@ describe("useReEntrySummary", () => {
       window.dispatchEvent(new Event("blur"));
     });
     now += 1000;
-    addEntry({
-      type: "error",
-      message: "Build failed",
-      context: { projectId: "proj-here" },
-    });
+    addEntry({ type: "error", message: "Build failed", context: { projectId: "proj-here" } });
     addEntry({ type: "warning", message: "High system memory use" });
     now += 60_000;
     act(() => {
@@ -848,14 +752,31 @@ describe("useReEntrySummary", () => {
     ]);
   });
 
+  it("leaves out what was raised after the return, when the view hears of it late", () => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    const { result } = renderHook(() => useReEntrySummary());
+
+    leave();
+    now += 1000;
+    addEntry({ type: "error", message: "While away" });
+    now += 60_000;
+    const returnedAt = now;
+    now += 1000;
+    addEntry({ type: "error", message: "Back already" });
+    comeBack(returnedAt);
+    Date.now = realNow;
+
+    expect(result.current.entries.map((e) => e.message)).toEqual(["While away"]);
+  });
+
   it("summarizes an app-wide entry once across views, however late a view files it (#18583)", () => {
     const realNow = Date.now;
     let now = 1_000_000;
     Date.now = () => now;
     const file = (id: string, message: string) =>
-      useNotificationHistoryStore
-        .getState()
-        .addEntry({ id, type: "warning", message });
+      useNotificationHistoryStore.getState().addEntry({ id, type: "warning", message });
 
     const first = renderHook(() => useReEntrySummary());
     leave();
@@ -863,9 +784,7 @@ describe("useReEntrySummary", () => {
     file("memory:recovered", "Memory use is back to normal");
     now += 60_000;
     comeBack();
-    expect(first.result.current.entries.map((e) => e.id)).toEqual([
-      "memory:recovered",
-    ]);
+    expect(first.result.current.entries.map((e) => e.id)).toEqual(["memory:recovered"]);
     first.unmount();
 
     // Another project's view, with its own inbox. It was frozen until the next
@@ -881,9 +800,7 @@ describe("useReEntrySummary", () => {
     comeBack();
     Date.now = realNow;
 
-    expect(second.result.current.entries.map((e) => e.id)).toEqual([
-      "disk:low",
-    ]);
+    expect(second.result.current.entries.map((e) => e.id)).toEqual(["disk:low"]);
   });
 
   it("stops listening when it unmounts", () => {

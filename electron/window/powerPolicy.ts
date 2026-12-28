@@ -11,7 +11,7 @@ import {
 type PowerPolicyListener = (
   next: PowerPolicySnapshot,
   previous: PowerPolicySnapshot,
-  observedAt: number,
+  observedAt: number
 ) => void;
 
 const INITIAL_OBSERVATIONS: PowerObservations = {
@@ -39,7 +39,7 @@ export function getPowerPolicy(): PowerPolicySnapshot {
  */
 export function updatePowerObservations(
   partial: Partial<PowerObservations>,
-  observedAt: number = Date.now(),
+  observedAt: number = Date.now()
 ): void {
   const next: PowerObservations = { ...observations, ...partial };
   if (
@@ -62,9 +62,7 @@ export function updatePowerObservations(
   }
 }
 
-export function subscribePowerPolicy(
-  listener: PowerPolicyListener,
-): () => void {
+export function subscribePowerPolicy(listener: PowerPolicyListener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

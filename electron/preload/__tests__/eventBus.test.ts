@@ -51,14 +51,15 @@ describe("createEventBus", () => {
   });
 
   it("holds a return for a view still booting, and hands it over once (#18583)", () => {
-    push(ipc, "app:returned", { awaySince: 1 });
+    const returned = { awaySince: 1, returnedAt: 2 };
+    push(ipc, "app:returned", returned);
 
     const first = vi.fn();
     bus.on("app:returned", first)();
     const second = vi.fn();
     bus.on("app:returned", second);
 
-    expect(first).toHaveBeenCalledExactlyOnceWith({ awaySince: 1 });
+    expect(first).toHaveBeenCalledExactlyOnceWith(returned);
     expect(second).not.toHaveBeenCalled();
   });
 
@@ -67,9 +68,7 @@ describe("createEventBus", () => {
     push(ipc, "plugin:archive-install-intent", { path: "b.dntr" });
 
     const received: unknown[] = [];
-    bus.on("plugin:archive-install-intent", (payload) =>
-      received.push(payload),
-    );
+    bus.on("plugin:archive-install-intent", (payload) => received.push(payload));
     expect(received).toEqual([{ path: "a.dntr" }, { path: "b.dntr" }]);
   });
 
@@ -88,9 +87,7 @@ describe("createEventBus", () => {
       disposeSecond();
       bus.on("window:fullscreen-change", () => received.push("late"));
     });
-    disposeSecond = bus.on("window:fullscreen-change", () =>
-      received.push("second"),
-    );
+    disposeSecond = bus.on("window:fullscreen-change", () => received.push("second"));
 
     push(ipc, "window:fullscreen-change", true);
     expect(received).toEqual(["first", "second"]);

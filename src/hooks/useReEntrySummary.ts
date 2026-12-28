@@ -9,15 +9,9 @@ import { usePanelStore } from "@/store/panelStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { getViewWorkspaceId } from "@/store/viewWorkspaceId";
 import { SEVERITY_WEIGHTS } from "@/lib/notificationSeverity";
-import {
-  APP_SOURCE_LABEL,
-  worktreeNameFromId,
-} from "@/lib/notificationSourceLabel";
+import { APP_SOURCE_LABEL, worktreeNameFromId } from "@/lib/notificationSourceLabel";
 import { isOtherProjectContext } from "@/lib/notificationDestination";
-import {
-  readSummarizedEntryIds,
-  recordSummarizedEntryIds,
-} from "@/lib/summarizedEntries";
+import { readSummarizedEntryIds, recordSummarizedEntryIds } from "@/lib/summarizedEntries";
 
 /** What a workspace row is called when the view's own project or scratch has no name to hand. */
 const OWN_WORKSPACE_LABEL = "This project";
@@ -57,7 +51,7 @@ export interface ReEntrySummaryState {
 function isFromThisView(
   entry: NotificationHistoryEntry,
   ownerId: string | undefined,
-  panelsById: Readonly<Record<string, unknown>>,
+  panelsById: Readonly<Record<string, unknown>>
 ): boolean {
   const context = entry.context;
   if (context?.hostName) return false;
@@ -78,7 +72,7 @@ function ownWorkspaceLabel(ownerId: string | undefined): string {
 
 function buildSummaryRows(
   entries: NotificationHistoryEntry[],
-  ownerId: string | undefined,
+  ownerId: string | undefined
 ): SummaryRow[] {
   // A worktree's entries share its row; one that names only the project gets
   // the project's row; one that names neither came from the app itself. The
@@ -98,8 +92,7 @@ function buildSummaryRows(
     }
   }
 
-  const worktrees =
-    getCurrentViewStoreOrNull()?.getState().worktrees ?? new Map();
+  const worktrees = getCurrentViewStoreOrNull()?.getState().worktrees ?? new Map();
 
   const rows: SummaryRow[] = [];
 
@@ -116,8 +109,7 @@ function buildSummaryRows(
 
     const worktreeId = worst.context?.worktreeId;
     const label = worktreeId
-      ? worktrees.get(worktreeId)?.name?.trim() ||
-        worktreeNameFromId(worktreeId)
+      ? worktrees.get(worktreeId)?.name?.trim() || worktreeNameFromId(worktreeId)
       : key === "workspace"
         ? ownWorkspaceLabel(ownerId)
         : APP_SOURCE_LABEL;
@@ -132,8 +124,7 @@ function buildSummaryRows(
   }
 
   rows.sort((a, b) => {
-    const sv =
-      SEVERITY_WEIGHTS[b.highlight.type] - SEVERITY_WEIGHTS[a.highlight.type];
+    const sv = SEVERITY_WEIGHTS[b.highlight.type] - SEVERITY_WEIGHTS[a.highlight.type];
     if (sv !== 0) return sv;
     const cv = b.entryCount - a.entryCount;
     if (cv !== 0) return cv;
@@ -168,11 +159,9 @@ export function useReEntrySummary(): ReEntrySummaryState {
   useEffect(() => {
     // Main decides what an absence is and tells only the view the user came
     // back to. This view's own focus can't: a project switch moves it too.
-    return window.electron?.events?.on("app:returned", ({ awaySince }) => {
-      const { entries, markSummarized } =
-        useNotificationHistoryStore.getState();
-      const ownerId =
-        getViewWorkspaceId() ?? useProjectStore.getState().currentProject?.id;
+    return window.electron?.events?.on("app:returned", ({ awaySince, returnedAt }) => {
+      const { entries, markSummarized } = useNotificationHistoryStore.getState();
+      const ownerId = getViewWorkspaceId() ?? useProjectStore.getState().currentProject?.id;
       const { panelsById } = usePanelStore.getState();
       const summarizedIds = readSummarizedEntryIds();
       // Only what this summary shows is marked: an entry from another project
@@ -183,7 +172,8 @@ export function useReEntrySummary(): ReEntrySummaryState {
           !e.summarized &&
           !summarizedIds.has(e.id) &&
           e.timestamp >= awaySince &&
-          isFromThisView(e, ownerId, panelsById),
+          e.timestamp <= returnedAt &&
+          isFromThisView(e, ownerId, panelsById)
       );
       if (unseen.length === 0) return;
 

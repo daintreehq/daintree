@@ -3,13 +3,7 @@
 import "./setup/environment.js";
 
 import nodeV8 from "node:v8";
-import {
-  app,
-  BrowserWindow,
-  crashReporter,
-  protocol,
-  webContents,
-} from "electron";
+import { app, BrowserWindow, crashReporter, protocol, webContents } from "electron";
 import type { WebContentsView } from "electron";
 
 // Ask V8 to auto-dump a heap snapshot when the main process is genuinely close
@@ -35,10 +29,7 @@ import { PERF_MARKS } from "../shared/perf/marks.js";
 import { getOsToAppBootMs, markPerformance } from "./utils/performance.js";
 import { getCompileCacheMeta } from "./utils/hostPerformance.js";
 import { startPerformanceTraceIfEnabled } from "./utils/performanceTrace.js";
-import {
-  enforceIpcSenderValidation,
-  setupPermissionLockdown,
-} from "./setup/security.js";
+import { enforceIpcSenderValidation, setupPermissionLockdown } from "./setup/security.js";
 import {
   clearRetiredPortalPartitions,
   startSessionCacheTracking,
@@ -80,15 +71,9 @@ import {
   type CreateWindowResult,
   type RestoreWindowFleetDeps,
 } from "./lifecycle/windowRestore.js";
-import {
-  restoreFleetAfterCrash,
-  setCrashFleetRestorer,
-} from "./lifecycle/crashWindowRestore.js";
+import { restoreFleetAfterCrash, setCrashFleetRestorer } from "./lifecycle/crashWindowRestore.js";
 import { initializeDatabaseForBoot } from "./lifecycle/databaseBoot.js";
-import {
-  registerShutdownHandler,
-  routeLastWindowCloseThroughQuit,
-} from "./lifecycle/shutdown.js";
+import { registerShutdownHandler, routeLastWindowCloseThroughQuit } from "./lifecycle/shutdown.js";
 import {
   isKeepingAgentsRunning,
   keepAgentsRunningWithoutWindows,
@@ -117,19 +102,9 @@ import { setCanopyBrowserWindowFactory } from "./window/canopyWindow.js";
 import { restoreCanopyWindow } from "./ipc/handlers/canopyWindow.js";
 import { retireIdleCanopyReader } from "./ipc/handlers/canopy.js";
 import { createWindowRecreation } from "./window/windowRecreation.js";
-import {
-  hasPendingOpen,
-  isWindowBound,
-  reserveWindowForOpen,
-} from "./window/windowOpenState.js";
-import {
-  distributePortsToView,
-  getRemoteViewHooks,
-} from "./window/portDistribution.js";
-import {
-  findOtherProjectOwner,
-  type ProjectOwner,
-} from "./window/projectOwnership.js";
+import { hasPendingOpen, isWindowBound, reserveWindowForOpen } from "./window/windowOpenState.js";
+import { distributePortsToView, getRemoteViewHooks } from "./window/portDistribution.js";
+import { findOtherProjectOwner, type ProjectOwner } from "./window/projectOwnership.js";
 import { openFolderInNewWindow } from "./window/newWindowOpen.js";
 import { setScheduledRunWindowOpener } from "./window/scheduledRunNotificationNavigation.js";
 import { setCanopyRunWindowOpener } from "./window/canopyGoToRun.js";
@@ -161,10 +136,7 @@ import {
   getMainProcessWatchdogClientRef,
   queueWindowBackgroundProjects,
 } from "./window/windowServices.js";
-import {
-  getMcpServerServiceRef,
-  getResourceProfileService,
-} from "./window/serviceRefs.js";
+import { getMcpServerServiceRef, getResourceProfileService } from "./window/serviceRefs.js";
 import {
   setupPowerMonitor,
   setupWindowFocusThrottle,
@@ -186,11 +158,7 @@ import {
 } from "./setup/environment.js";
 import { store } from "./store.js";
 import { recordVersionFirstRun } from "./services/versionFirstRun.js";
-import {
-  initializeLogger,
-  registerLoggerTransport,
-  setLogLevelOverrides,
-} from "./utils/logger.js";
+import { initializeLogger, registerLoggerTransport, setLogLevelOverrides } from "./utils/logger.js";
 import { broadcastToVisibleRenderers } from "./ipc/utils.js";
 import {
   initializeCrashRecoveryService,
@@ -199,10 +167,7 @@ import {
 import { projectStore } from "./services/ProjectStore.js";
 import { prefetchHydrateResult } from "./services/prefetchHydrateCache.js";
 import { buildSwitchHydrateResult } from "./services/AppHydrationService.js";
-import {
-  initializeCrashLoopGuard,
-  getCrashLoopGuard,
-} from "./services/CrashLoopGuardService.js";
+import { initializeCrashLoopGuard, getCrashLoopGuard } from "./services/CrashLoopGuardService.js";
 import { initializePanelSuspectLedger } from "./services/PanelSuspectLedgerService.js";
 import { recordHostEnd } from "./services/hostEndRestoreHold.js";
 import { captureHostPreviousEnd } from "./services/hostPreviousEnd.js";
@@ -243,10 +208,7 @@ import {
   resolveHostModeLaunch,
 } from "./boot/hostModeLaunch.js";
 import { isDueScheduleCheckRequested } from "./boot/dueScheduleLaunch.js";
-import {
-  isEitherRemoteRoleSupported,
-  isRemoteHostSupported,
-} from "./remote/buildGate.js";
+import { isEitherRemoteRoleSupported, isRemoteHostSupported } from "./remote/buildGate.js";
 import { getRemoteService } from "./remote/runtime.js";
 
 // CRITICAL: Run IPC sender validation before any handlers are registered
@@ -262,7 +224,7 @@ enforceIpcSenderValidation();
   if (osToAppBootMs !== null) bootMeta.osToAppBootMs = osToAppBootMs;
   markPerformance(
     PERF_MARKS.APP_BOOT_START,
-    Object.keys(bootMeta).length > 0 ? bootMeta : undefined,
+    Object.keys(bootMeta).length > 0 ? bootMeta : undefined
   );
 }
 
@@ -380,7 +342,7 @@ protocol.registerSchemesAsPrivileged([
 // with a tiny live set, so scavenges stay sub-millisecond at 16 MB.
 app.commandLine.appendSwitch(
   "js-flags",
-  "--max-old-space-size=768 --max-semi-space-size=16 --expose-gc",
+  "--max-old-space-size=768 --max-semi-space-size=16 --expose-gc"
 );
 
 // Allow autoplay without user gesture (voice input, media panels).
@@ -398,8 +360,7 @@ app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const disabledFeatures = ["BackForwardCache", "Translate"];
 // The fake microphone's WAV is read inside the audio service. A launch `--disable-features`
 // can't lift its sandbox: Chromium keeps one value per switch, and this one replaces it.
-if (isE2EMode && isE2EFakeMicrophone)
-  disabledFeatures.push("AudioServiceSandbox");
+if (isE2EMode && isE2EFakeMicrophone) disabledFeatures.push("AudioServiceSandbox");
 app.commandLine.appendSwitch("disable-features", disabledFeatures.join(","));
 
 // The GPU memory harness (#18370) measures while the developer keeps working,
@@ -460,9 +421,7 @@ if (!gotTheLock) {
 } else if (isRemoteHostSupported() && isHostModeHandoffOnly(process.argv)) {
   // Host setup runs this from an SSH session only to reach a running
   // Daintree; with none to hand over to, it must not become the backend there.
-  console.log(
-    "[MAIN] Host mode handoff found no running instance. Quitting...",
-  );
+  console.log("[MAIN] Host mode handoff found no running instance. Quitting...");
   app.exit(HOST_MODE_HANDOFF_NOBODY_EXIT_CODE);
 } else {
   initializeLogger(app.getPath("userData"));
@@ -482,7 +441,7 @@ if (!gotTheLock) {
   // so cached/frozen project views skip them instead of queueing every flush.
   registerLoggerTransport(
     broadcastToVisibleRenderers,
-    () => BrowserWindow.getAllWindows().length > 0,
+    () => BrowserWindow.getAllWindows().length > 0
   );
 
   if (!isE2EMode) {
@@ -513,7 +472,7 @@ if (!gotTheLock) {
   // wait to be resumed rather than all coming back at once (#14382).
   recordHostEnd(
     getCrashRecoveryService().getPendingCrash(),
-    getCrashRecoveryService().getCrashedLiveWorkspaceIds(),
+    getCrashRecoveryService().getCrashedLiveWorkspaceIds()
   );
 
   // Probe and recover the database before anything opens it.
@@ -523,11 +482,10 @@ if (!gotTheLock) {
   // running loses its partial checkout and ends as failed, and every project
   // still awaiting its clone keeps its folder out of the workspace host (#16352).
   try {
-    const [{ getProjectCloneService }, { loadClonedProjectInWindows }] =
-      await Promise.all([
-        import("./services/projectClone/ProjectCloneService.js"),
-        import("./window/clonedProjectActivation.js"),
-      ]);
+    const [{ getProjectCloneService }, { loadClonedProjectInWindows }] = await Promise.all([
+      import("./services/projectClone/ProjectCloneService.js"),
+      import("./window/clonedProjectActivation.js"),
+    ]);
     const cloneService = getProjectCloneService();
     cloneService.setHooks({ onCheckoutReady: loadClonedProjectInWindows });
     await cloneService.recoverInterrupted();
@@ -565,8 +523,7 @@ if (!gotTheLock) {
     const ids = new Set<string>(getPtyClient()?.getLiveWorkspaceIds() ?? []);
     for (const ctx of windowRegistry.all()) {
       try {
-        for (const entry of ctx.services.projectViewManager?.getAllViews() ??
-          []) {
+        for (const entry of ctx.services.projectViewManager?.getAllViews() ?? []) {
           ids.add(entry.projectId);
         }
       } catch {
@@ -595,8 +552,7 @@ if (!gotTheLock) {
   // `--host-mode` is known from argv before `ready`, so a second launch or Dock
   // click during the windowless startup is already treated as Host mode; the
   // store-dependent cases are resolved once the app is ready.
-  let hostModeLaunch =
-    isRemoteHostSupported() && isHostModeRequested(process.argv);
+  let hostModeLaunch = isRemoteHostSupported() && isHostModeRequested(process.argv);
   // Flips once the initial windows (or the windowless Host runtime) are up, so
   // a second launch before then doesn't open a window of its own.
   let launchSettled = false;
@@ -607,12 +563,9 @@ if (!gotTheLock) {
   let hostModeHandedOff = false;
   // Host setup from another machine (`--enable-host-mode`, on this launch or a
   // later one): switch Host mode on for good, not just for this run.
-  let hostModeEnableRequested =
-    isRemoteHostSupported() && isHostModeEnableRequested(process.argv);
+  let hostModeEnableRequested = isRemoteHostSupported() && isHostModeEnableRequested(process.argv);
   // The Shell that just installed this build here follows this channel; so does this host.
-  let setupUpdateChannel = isRemoteHostSupported()
-    ? requestedUpdateChannel(process.argv)
-    : null;
+  let setupUpdateChannel = isRemoteHostSupported() ? requestedUpdateChannel(process.argv) : null;
   let remoteHostsStarted = false;
   // An OS job started this process to run due schedules (#15989). Known from
   // argv before `ready`, like `--host-mode`, so a relaunch or Dock click during
@@ -645,24 +598,16 @@ if (!gotTheLock) {
     setupUpdateChannel = null;
     if (enable && channel) {
       void import("./services/AutoUpdaterService.js")
-        .then(({ autoUpdaterService }) =>
-          autoUpdaterService.setChannel(channel),
-        )
+        .then(({ autoUpdaterService }) => autoUpdaterService.setChannel(channel))
         .catch((error: unknown) => {
-          console.error(
-            "[MAIN] Couldn't take the update channel host setup asked for:",
-            error,
-          );
+          console.error("[MAIN] Couldn't take the update channel host setup asked for:", error);
         });
     }
     const started: Promise<unknown> = enable
       ? hostMode.enableFromSetup()
       : hostMode.startListening();
     started.catch((error: unknown) => {
-      console.error(
-        "[MAIN] Host mode requested by a launch failed to start:",
-        error,
-      );
+      console.error("[MAIN] Host mode requested by a launch failed to start:", error);
     });
   };
 
@@ -675,8 +620,7 @@ if (!gotTheLock) {
       getWorkspaceClient: getWorkspaceClientRef,
       getProjectStatsService,
       getFleetSnapshotService,
-      getIdleTerminalNotificationService: () =>
-        getIdleTerminalNotificationService(),
+      getIdleTerminalNotificationService: () => getIdleTerminalNotificationService(),
     });
   }
 
@@ -698,7 +642,7 @@ if (!gotTheLock) {
   // plain New Window with no folder is always a fresh window.
   async function openWindowForPath(
     projectPath?: string,
-    initiatingWindowId: number | null = null,
+    initiatingWindowId: number | null = null
   ): Promise<void> {
     if (!projectPath) {
       await createWindow();
@@ -723,7 +667,7 @@ if (!gotTheLock) {
       ignoreMemoryPressure?: boolean;
       /** An OOM rebuild: when the windows this one replaces died of a probable OOM (#15647). */
       oomHistory?: readonly number[];
-    },
+    }
   ): Promise<CreateWindowResult> {
     // An OOM rebuilds the window onto what it is showing then, never onto this
     // call's arguments (#15564). One instance serves both the startup view's
@@ -735,40 +679,28 @@ if (!gotTheLock) {
       windowRegistry,
       getWindowId: () => ctx.windowId,
       oomHistory: opts?.oomHistory,
-      createWindow: (projectId, recreateOpts) =>
-        createWindow(undefined, projectId, recreateOpts),
+      createWindow: (projectId, recreateOpts) => createWindow(undefined, projectId, recreateOpts),
     });
-    const {
-      win,
-      appView,
-      loadRenderer,
-      smokeTestTimer,
-      smokeRendererUnresponsive,
-    } = setupBrowserWindow(__dirname, {
-      prepareWindowRecreation: recreation.prepare,
-      onCreateWindow: (projectPath, initiatingWindowId) =>
-        openWindowForPath(projectPath, initiatingWindowId),
-      projectPath: initialProjectPath,
-      initialProjectId,
-      remoteWorkspaceKey: opts?.remoteWorkspaceKey,
-      revealMode: opts?.revealMode,
-    });
+    const { win, appView, loadRenderer, smokeTestTimer, smokeRendererUnresponsive } =
+      setupBrowserWindow(__dirname, {
+        prepareWindowRecreation: recreation.prepare,
+        onCreateWindow: (projectPath, initiatingWindowId) =>
+          openWindowForPath(projectPath, initiatingWindowId),
+        projectPath: initialProjectPath,
+        initialProjectId,
+        remoteWorkspaceKey: opts?.remoteWorkspaceKey,
+        revealMode: opts?.revealMode,
+      });
     setMainWindow(win);
-    const ctx = windowRegistry.register(win, {
-      projectPath: initialProjectPath ?? undefined,
-    });
+    const ctx = windowRegistry.register(win, { projectPath: initialProjectPath ?? undefined });
     opts?.onRegistered?.(ctx.windowId);
-    if (opts?.remoteWorkspaceKey)
-      noteRemoteWindowRestore(ctx.windowId, opts.remoteWorkspaceKey);
+    if (opts?.remoteWorkspaceKey) noteRemoteWindowRestore(ctx.windowId, opts.remoteWorkspaceKey);
     // A restored window only binds its workspace once setup reaches
     // `registerInitialView`. Until then it is claimed for that workspace, so a
     // folder opened from outside meanwhile finds this window instead of
     // building a second view of the same project (#12593).
     const releaseRestoreClaim = initialProjectId
-      ? reserveWindowForOpen(ctx.windowId, {
-          projectId: initialProjectId,
-          projectPath: null,
-        })
+      ? reserveWindowForOpen(ctx.windowId, { projectId: initialProjectId, projectPath: null })
       : undefined;
 
     // Keep the persisted window manifest in step with this window (#11492).
@@ -781,8 +713,7 @@ if (!gotTheLock) {
     const closedWindowId = ctx.windowId;
     scheduleOpenWindowsSave();
     win.on("close", () => {
-      if (!recreation.isRecreating())
-        saveBeforeLastWindowCloses(closedWindowId);
+      if (!recreation.isRecreating()) saveBeforeLastWindowCloses(closedWindowId);
     });
     win.on("closed", () => {
       forgetRemoteWindowRestore(closedWindowId);
@@ -792,10 +723,7 @@ if (!gotTheLock) {
       if (!recreation.isRecreating()) saveOpenWindowsNow(closedWindowId);
     });
     const initialWebContentsId = appView.webContents.id;
-    windowRegistry.registerAppViewWebContents(
-      ctx.windowId,
-      initialWebContentsId,
-    );
+    windowRegistry.registerAppViewWebContents(ctx.windowId, initialWebContentsId);
     // Paint-fabric surface views load the same preload as project views; the
     // paintSurface IPC namespace builds its per-window manager lazily and
     // reads the path from here.
@@ -810,7 +738,7 @@ if (!gotTheLock) {
       // persisted values fall through to the E2E override or RAM-based default
       // instead of leaking into ProjectViewManager.
       cachedProjectViews: effectiveCachedProjectViews(
-        store.get("terminalConfig")?.cachedProjectViews,
+        store.get("terminalConfig")?.cachedProjectViews
       ),
       // Lets the eviction policy keep a view whose assistant is still running
       // out of the routine LRU pool (#11157) — evicting it would run the
@@ -826,26 +754,19 @@ if (!gotTheLock) {
       // instant. The pty-host's terminal snapshot is not a substitute: it is
       // async, and a shard that times out comes back as an empty list, which
       // would read as "the assistant is gone" and unprotect a live one.
-      isTerminalLive: (terminalId) =>
-        getPtyClient()?.hasTerminal(terminalId) === true,
+      isTerminalLive: (terminalId) => getPtyClient()?.hasTerminal(terminalId) === true,
       // A host project's assistant runs on the host and dies there when its
       // view's endpoint closes (#13349); the host says which views have one.
       remoteAssistantLive: (webContentsId) =>
-        getRemoteService("windowHosts")?.viewHasLiveAssistant?.(
-          webContentsId,
-        ) === true,
+        getRemoteService("windowHosts")?.viewHasLiveAssistant?.(webContentsId) === true,
       // A host project's agents run on the host, out of sight of this
       // machine's agent-state cache; the host says which views have one active.
       remoteAgentActive: (webContentsId) =>
-        getRemoteService("windowHosts")?.viewHasActiveAgent?.(webContentsId) ===
-        true,
+        getRemoteService("windowHosts")?.viewHasActiveAgent?.(webContentsId) === true,
       remoteKeepResident: (webContentsId) =>
-        getRemoteService("windowHosts")?.viewKeepsResident?.(webContentsId) ===
-        true,
+        getRemoteService("windowHosts")?.viewKeepsResident?.(webContentsId) === true,
       remoteMcpBindingLive: (webContentsId) =>
-        getRemoteService("windowHosts")?.viewHasLiveMcpBinding?.(
-          webContentsId,
-        ) === true,
+        getRemoteService("windowHosts")?.viewHasLiveMcpBinding?.(webContentsId) === true,
       // Keeps a workspace an MCP session is bound to out of the freeze sweep,
       // and out of eviction entirely while a dispatch is in flight (#11790).
       // A bound session drives a *background* workspace by design, and a frozen
@@ -858,10 +779,7 @@ if (!gotTheLock) {
       // ref is null, which is the right answer anyway — no server, no sessions,
       // nothing to protect.
       mcpViewActivity: (workspaceId, webContentsId) =>
-        getMcpServerServiceRef()?.getWorkspaceViewActivity(
-          workspaceId,
-          webContentsId,
-        ) ?? null,
+        getMcpServerServiceRef()?.getWorkspaceViewActivity(workspaceId, webContentsId) ?? null,
       onViewEvicted: (wcId) => {
         // Each cleanup is isolated: if removeDirectPort throws, the worktree
         // port must still close. Partial cleanup leaves a live producer
@@ -874,28 +792,19 @@ if (!gotTheLock) {
         try {
           getWorktreePortBrokerRef()?.closePortsForView(wcId);
         } catch (err) {
-          console.error(
-            "[main] closePortsForView failed during eviction:",
-            err,
-          );
+          console.error("[main] closePortsForView failed during eviction:", err);
         }
         // Revoke help-session tokens bound to this evicted WebContents view.
         // Done synchronously off the eviction hook (lesson #5009) so a
         // renderer-side cleanup IPC can't go missing on view destruction.
         import("./services/HelpSessionService.js")
-          .then(({ helpSessionService }) =>
-            helpSessionService.revokeByWebContentsId(wcId),
-          )
+          .then(({ helpSessionService }) => helpSessionService.revokeByWebContentsId(wcId))
           .catch((err) => {
-            console.warn(
-              "[main] revokeByWebContentsId failed during eviction:",
-              err,
-            );
+            console.warn("[main] revokeByWebContentsId failed during eviction:", err);
           });
         // The global assistant is no project's: the view only stops showing it.
-        void import("./services/globalAssistant.js").then(
-          ({ detachGlobalAssistantWebContents }) =>
-            detachGlobalAssistantWebContents(wcId),
+        void import("./services/globalAssistant.js").then(({ detachGlobalAssistantWebContents }) =>
+          detachGlobalAssistantWebContents(wcId)
         );
       },
       onViewCached: (wcId) => {
@@ -931,10 +840,7 @@ if (!gotTheLock) {
         try {
           getPtyClient()?.disconnectMessagePort(win.id);
         } catch (err) {
-          console.warn(
-            "[main] disconnectMessagePort failed during crash:",
-            err,
-          );
+          console.warn("[main] disconnectMessagePort failed during crash:", err);
         }
       },
       onViewRendererGone: (wc) => {
@@ -942,8 +848,7 @@ if (!gotTheLock) {
         // window's terminal port, the host answers the queries it held (#18367).
         // Sent ahead of the crash hook's port teardown and of any reload.
         try {
-          if (!win.isDestroyed())
-            getPtyClient()?.noteRendererGone(win.id, wc.id);
+          if (!win.isDestroyed()) getPtyClient()?.noteRendererGone(win.id, wc.id);
         } catch (err) {
           console.warn("[main] noteRendererGone failed:", err);
         }
@@ -964,14 +869,10 @@ if (!gotTheLock) {
         loadedHelpSessionService()
           ?.revokeByWebContentsId(wc.id)
           .catch((err) => {
-            console.warn(
-              "[main] revokeByWebContentsId failed during crash:",
-              err,
-            );
+            console.warn("[main] revokeByWebContentsId failed during crash:", err);
           });
-        void import("./services/globalAssistant.js").then(
-          ({ detachGlobalAssistantWebContents }) =>
-            detachGlobalAssistantWebContents(wc.id),
+        void import("./services/globalAssistant.js").then(({ detachGlobalAssistantWebContents }) =>
+          detachGlobalAssistantWebContents(wc.id)
         );
       },
       onViewWarmActivated: (wc) => {
@@ -997,11 +898,7 @@ if (!gotTheLock) {
           // so a later crash reload does not re-report under a stale id).
           const readyEntry = pvm
             .getAllViews()
-            .find(
-              (v) =>
-                !v.view.webContents.isDestroyed() &&
-                v.view.webContents.id === wc.id,
-            );
+            .find((v) => !v.view.webContents.isDestroyed() && v.view.webContents.id === wc.id);
           if (readyEntry?.switchTrace && readyEntry.coldStartAt !== undefined) {
             markPerformance(PERF_MARKS.PROJECT_SWITCH_PTY_PORT_SENT, {
               switchId: readyEntry.switchTrace.switchId,
@@ -1034,9 +931,7 @@ if (!gotTheLock) {
           const projectId = pvm.getProjectIdForWebContents(wc.id);
           if (projectId) {
             // Find the project path from PVM to look up the host
-            const viewEntry = pvm
-              .getAllViews()
-              .find((v) => v.projectId === projectId);
+            const viewEntry = pvm.getAllViews().find((v) => v.projectId === projectId);
             if (viewEntry) {
               const host = wsClient.getHostForProject(viewEntry.projectPath);
               if (host) {
@@ -1072,10 +967,7 @@ if (!gotTheLock) {
         import("./services/runHistory/runHistoryService.js")
           .then(({ pushRunHistorySnapshotTo }) => pushRunHistorySnapshotTo(wc))
           .catch((err) => {
-            console.warn(
-              `[main] run-history pushSnapshotTo failed for wc ${wcId}:`,
-              err,
-            );
+            console.warn(`[main] run-history pushSnapshotTo failed for wc ${wcId}:`, err);
           });
         // Replay the project status map for the same reason (#11452). The stats
         // service suppresses unchanged broadcasts, so a view that loads while
@@ -1114,15 +1006,13 @@ if (!gotTheLock) {
     // dump a v8 snapshot from app.evaluate(). Mirrors the
     // __daintreeResetRateLimits / __daintreeFaultRegistry pattern.
     if (isE2EMode) {
-      (globalThis as Record<string, unknown>).__daintreeGetPvm =
-        getProjectViewManager;
-      (globalThis as Record<string, unknown>).__daintreeWriteHeapSnapshot = (
-        filePath: string,
-      ) => nodeV8.writeHeapSnapshot(filePath);
+      (globalThis as Record<string, unknown>).__daintreeGetPvm = getProjectViewManager;
+      (globalThis as Record<string, unknown>).__daintreeWriteHeapSnapshot = (filePath: string) =>
+        nodeV8.writeHeapSnapshot(filePath);
       // Fresh process-tree sweep joined to every window's view inventory, so
       // the switch benchmark can attribute renderer memory per cached view.
-      (globalThis as Record<string, unknown>).__daintreeGetMemoryAttribution =
-        () => buildMemoryAttribution(windowRegistry);
+      (globalThis as Record<string, unknown>).__daintreeGetMemoryAttribution = () =>
+        buildMemoryAttribution(windowRegistry);
     }
 
     // E2E hook: crash a window's workspace host to exercise the
@@ -1131,16 +1021,14 @@ if (!gotTheLock) {
     // registration time. Gated on DAINTREE_E2E_FAULT_MODE — stricter than the
     // PVM accessor above — so this crash seam never ships in production.
     if (isE2EFaultMode) {
-      (
-        globalThis as Record<string, unknown>
-      ).__daintreeCrashWorkspaceHostForWindow = (windowId: number): boolean => {
+      (globalThis as Record<string, unknown>).__daintreeCrashWorkspaceHostForWindow = (
+        windowId: number
+      ): boolean => {
         const host = getWorkspaceClientRef()?.getHostForWindow(windowId);
         return host?._crashForTesting() ?? false;
       };
-      (
-        globalThis as Record<string, unknown>
-      ).__daintreeWorkspaceHostHasLiveChildForWindow = (
-        windowId: number,
+      (globalThis as Record<string, unknown>).__daintreeWorkspaceHostHasLiveChildForWindow = (
+        windowId: number
       ): boolean => {
         const host = getWorkspaceClientRef()?.getHostForWindow(windowId);
         return host?._hasLiveChildForTesting() ?? false;
@@ -1148,10 +1036,10 @@ if (!gotTheLock) {
       // The pid is the handle a spec needs to SIGKILL the pty-host for real;
       // null when the host is not forked (or between a crash and its respawn).
       (globalThis as Record<string, unknown>).__daintreeGetPtyHostPid = (
-        windowId: number,
+        windowId: number
       ): number | null => getPtyClient()?.getHostPidForWindow(windowId) ?? null;
       (globalThis as Record<string, unknown>).__daintreeWorktreeHasPort = (
-        webContentsId: number,
+        webContentsId: number
       ): boolean => {
         return getWorktreePortBrokerRef()?.hasPort(webContentsId) ?? false;
       };
@@ -1164,7 +1052,7 @@ if (!gotTheLock) {
       toDisposable(() => {
         pvm.dispose();
         setProjectViewManager(null);
-      }),
+      })
     );
 
     let servicesResult: CreateWindowResult;
@@ -1216,12 +1104,9 @@ if (!gotTheLock) {
       void import("./services/idleHarness.js").then(
         ({ runIdleHarnessAndExit }) => runIdleHarnessAndExit(win, pvm, appView),
         (error: unknown) => {
-          console.error(
-            "[IDLE-HARNESS] FAILED — could not load the harness:",
-            error,
-          );
+          console.error("[IDLE-HARNESS] FAILED — could not load the harness:", error);
           app.exit(1);
-        },
+        }
       );
     }
 
@@ -1230,15 +1115,11 @@ if (!gotTheLock) {
     if (isGpuMemoryHarness && !gpuMemoryHarnessStarted) {
       gpuMemoryHarnessStarted = true;
       void import("./services/gpuMemoryHarness.js").then(
-        ({ runGpuMemoryHarnessAndExit }) =>
-          runGpuMemoryHarnessAndExit(win, pvm, appView),
+        ({ runGpuMemoryHarnessAndExit }) => runGpuMemoryHarnessAndExit(win, pvm, appView),
         (error: unknown) => {
-          console.error(
-            "[GPU-MEMORY-HARNESS] FAILED — could not load the harness:",
-            error,
-          );
+          console.error("[GPU-MEMORY-HARNESS] FAILED — could not load the harness:", error);
           app.exit(1);
-        },
+        }
       );
     }
 
@@ -1270,7 +1151,7 @@ if (!gotTheLock) {
   // landed.
   async function createWindowForPath(
     dirPath: string,
-    options?: { ignoreMemoryPressure?: boolean },
+    options?: { ignoreMemoryPressure?: boolean }
   ): Promise<number> {
     let windowId: number | undefined;
     const result = await createWindow(dirPath, undefined, {
@@ -1286,7 +1167,7 @@ if (!gotTheLock) {
   }
 
   setCanopyBrowserWindowFactory((revealMode) =>
-    setupBrowserWindow(__dirname, { kind: "canopy", revealMode }),
+    setupBrowserWindow(__dirname, { kind: "canopy", revealMode })
   );
 
   function readLaunchSignals(): LaunchIntentSignals {
@@ -1307,7 +1188,7 @@ if (!gotTheLock) {
   // windowless, and after Keep Agents Running closed every window.
   function armLaunchWindowRequest(
     argv: string[],
-    options: LaunchWindowsOptions & { onOpen?: () => void },
+    options: LaunchWindowsOptions & { onOpen?: () => void }
   ): void {
     const { onOpen, ...launchOptions } = options;
     initialWindowRequest = createInitialWindowRequest({
@@ -1316,7 +1197,7 @@ if (!gotTheLock) {
         const { intent, fallbackProjectId } = resolveFirstWindowLaunch(
           { ...readLaunchSignals(), argv },
           request,
-          readLastActiveProjectIdSync(),
+          readLastActiveProjectIdSync()
         );
         return openLaunchWindows(intent, fallbackProjectId, launchOptions);
       },
@@ -1338,10 +1219,7 @@ if (!gotTheLock) {
   async function openLaunchWindows(
     launchIntent: LaunchIntent,
     fallbackProjectId: string | undefined,
-    {
-      releaseHeldSaves,
-      afterKeepAgentsRunning = false,
-    }: LaunchWindowsOptions = {},
+    { releaseHeldSaves, afterKeepAgentsRunning = false }: LaunchWindowsOptions = {}
   ): Promise<void> {
     const generation = launchWindowsGeneration;
     const {
@@ -1358,7 +1236,7 @@ if (!gotTheLock) {
     const primaryRestoreProjectId = resolvePrimaryRestoreProjectId(
       restoreRecords,
       hadManifest,
-      fallbackProjectId,
+      fallbackProjectId
     );
 
     // Prime the hydrate prefetch cache for the window that will take focus so
@@ -1376,10 +1254,7 @@ if (!gotTheLock) {
         .getProjectState(primaryRestoreProjectId)
         .then((state) => {
           if (state === null) return;
-          return prefetchHydrateResult(
-            primaryRestoreProjectId,
-            buildSwitchHydrateResult,
-          );
+          return prefetchHydrateResult(primaryRestoreProjectId, buildSwitchHydrateResult);
         })
         .catch((error) => {
           console.warn("[MAIN] Boot-prime hydrate prefetch failed:", error);
@@ -1392,8 +1267,7 @@ if (!gotTheLock) {
     // Windows are handed a background list only when it holds, so no code
     // downstream carries a second copy of the policy.
     const restoreLiveProjects =
-      shouldRestoreWindowFleet(launchIntent) &&
-      store.get("sessionRestore")?.enabled !== false;
+      shouldRestoreWindowFleet(launchIntent) && store.get("sessionRestore")?.enabled !== false;
     const fleetRecords = restoreLiveProjects
       ? restoreRecords
       : restoreRecords.map(({ projectId }) => ({ projectId }));
@@ -1403,20 +1277,14 @@ if (!gotTheLock) {
     };
     // A restored window is saved as its record until its setup settles, so one
     // still coming up when saves resume isn't saved as a picker (#16740).
-    const createRestoredWindow: RestoreWindowFleetDeps["createWindow"] = (
-      projectId,
-      opts,
-    ) =>
-      createWindowHoldingRecord(
-        restoredWindowRecord(projectId, opts),
-        (onRegistered) =>
-          createWindow(undefined, projectId, { ...opts, onRegistered }),
+    const createRestoredWindow: RestoreWindowFleetDeps["createWindow"] = (projectId, opts) =>
+      createWindowHoldingRecord(restoredWindowRecord(projectId, opts), (onRegistered) =>
+        createWindow(undefined, projectId, { ...opts, onRegistered })
       );
     const isProjectOwned = (projectId: string): boolean =>
       findOtherProjectOwner(windowRegistry, projectId, {}) !== null;
     const isShuttingDown = (): boolean => getActiveShutdown() !== null;
-    const isAbandoned = (): boolean =>
-      isShuttingDown() || generation !== launchWindowsGeneration;
+    const isAbandoned = (): boolean => isShuttingDown() || generation !== launchWindowsGeneration;
     // Open at the last quit: back beside the focused window, not after the
     // whole fleet, which can take minutes.
     const reopenCanopyWindow = (): void => {
@@ -1437,12 +1305,7 @@ if (!gotTheLock) {
       resumeSaves: (persistNow) => {
         // A launch that held the manifest until now keeps it from a clean
         // restore on; a recovery leaves that to the crash restore.
-        if (
-          releaseHeldSaves &&
-          persistNow &&
-          launchIntent !== "recovery" &&
-          !isAbandoned()
-        ) {
+        if (releaseHeldSaves && persistNow && launchIntent !== "recovery" && !isAbandoned()) {
           releaseHeldSaves();
         }
         resumeOpenWindowsSaves(persistNow);
@@ -1453,9 +1316,7 @@ if (!gotTheLock) {
       // With no host set up, nothing starts early: a launch with none does
       // no remote work before the restore has settled.
       onRemoteHostsNeeded: (hostIds) =>
-        remoteHostsLaunch?.need(
-          hostsStillSetUp(hostIds, store.get("remoteHosts")?.hosts),
-        ),
+        remoteHostsLaunch?.need(hostsStillSetUp(hostIds, store.get("remoteHosts")?.hosts)),
       onPrimaryWindowUp: restoreCanopy ? reopenCanopyWindow : undefined,
     });
 
@@ -1469,41 +1330,24 @@ if (!gotTheLock) {
         return restoreFleetAfterCrash({
           startupRestore,
           waitForRequesterHydrated: async () => {
-            const ctx = windowRegistry.getByWebContentsId(
-              requesterWebContentsId,
-            );
+            const ctx = windowRegistry.getByWebContentsId(requesterWebContentsId);
             const pvm = ctx?.services.projectViewManager;
             if (!ctx || !pvm) return false;
-            const outcome = await pvm.waitForViewHydrated(
-              requesterWebContentsId,
-              {
-                timeoutMs: RESTORE_HYDRATION_WAIT_MS,
-                signal: ctx.abortController.signal,
-              },
-            );
+            const outcome = await pvm.waitForViewHydrated(requesterWebContentsId, {
+              timeoutMs: RESTORE_HYDRATION_WAIT_MS,
+              signal: ctx.abortController.signal,
+            });
             return outcome !== "cancelled" && !ctx.browserWindow.isDestroyed();
           },
           adoptBackgroundProjects: (handoffs) => {
             // One job per window: the queue tracks one pending list per
             // window, so a second job would overwrite the first's intent.
-            const byWindow = new Map<
-              number,
-              { owner: ProjectOwner; ids: string[] }
-            >();
+            const byWindow = new Map<number, { owner: ProjectOwner; ids: string[] }>();
             for (const { projectId, backgroundProjectIds } of handoffs) {
-              const owner = findOtherProjectOwner(
-                windowRegistry,
-                projectId,
-                {},
-              );
+              const owner = findOtherProjectOwner(windowRegistry, projectId, {});
               if (!owner) continue;
-              const entry = byWindow.get(owner.context.windowId) ?? {
-                owner,
-                ids: [],
-              };
-              entry.ids.push(
-                ...backgroundProjectIds.filter((id) => !entry.ids.includes(id)),
-              );
+              const entry = byWindow.get(owner.context.windowId) ?? { owner, ids: [] };
+              entry.ids.push(...backgroundProjectIds.filter((id) => !entry.ids.includes(id)));
               byWindow.set(owner.context.windowId, entry);
             }
             for (const { owner, ids } of byWindow.values()) {
@@ -1535,9 +1379,7 @@ if (!gotTheLock) {
 
   const appLifecycle = registerAppLifecycleHandlers({
     onCreateWindow: (request) =>
-      initialWindowRequest
-        ? initialWindowRequest.open(request)
-        : createWindow().then(() => {}),
+      initialWindowRequest ? initialWindowRequest.open(request) : createWindow().then(() => {}),
     getMainWindow,
     windowRegistry,
     onLastWindowClose: routeLastWindowCloseThroughQuit,
@@ -1555,8 +1397,7 @@ if (!gotTheLock) {
           if (isHostModeEnableRequested(commandLine)) {
             hostModeEnableRequested = true;
             // A later enable that names no channel doesn't cancel one still waiting.
-            setupUpdateChannel =
-              requestedUpdateChannel(commandLine) ?? setupUpdateChannel;
+            setupUpdateChannel = requestedUpdateChannel(commandLine) ?? setupUpdateChannel;
           }
           // Before the remote runtime is up, its startup reads the flag instead.
           if (remoteHostsStarted) listenForHandedOffHostMode();
@@ -1576,13 +1417,9 @@ if (!gotTheLock) {
     },
   });
 
-  setAttachedShellsProvider(
-    () => getRemoteService("hostMode")?.getAttachedClients() ?? [],
-  );
+  setAttachedShellsProvider(() => getRemoteService("hostMode")?.getAttachedClients() ?? []);
 
-  const openWindowOnWorkspace = async (
-    workspaceId: string,
-  ): Promise<number | null> => {
+  const openWindowOnWorkspace = async (workspaceId: string): Promise<number | null> => {
     if (headlessOzone || !app.isReady()) return null;
     let windowId: number | null = null;
     const result = await createWindow(undefined, workspaceId, {
@@ -1623,23 +1460,16 @@ if (!gotTheLock) {
             start: async (halted) => {
               try {
                 await remoteHosts.startRemoteHosts({
-                  hostMode:
-                    hostModeLaunch || hostModeHandedOff || isHostModeEnabled(),
+                  hostMode: hostModeLaunch || hostModeHandedOff || isHostModeEnabled(),
                   halted,
                 });
               } catch (error) {
-                if (!(error instanceof remoteHosts.HostModeListenError))
-                  throw error;
-                console.error(
-                  "[MAIN] Host mode couldn't start listening:",
-                  error,
-                );
+                if (!(error instanceof remoteHosts.HostModeListenError)) throw error;
+                console.error("[MAIN] Host mode couldn't start listening:", error);
                 // A headless host is here only to listen: exiting lets its unit
                 // restart it, where staying up would leave `systemctl start` a no-op.
                 if (headlessOzone && hostModeLaunch) {
-                  void (remoteHostsLaunch?.stop() ?? Promise.resolve()).finally(
-                    () => app.exit(1),
-                  );
+                  void (remoteHostsLaunch?.stop() ?? Promise.resolve()).finally(() => app.exit(1));
                 }
               }
             },
@@ -1650,25 +1480,17 @@ if (!gotTheLock) {
           // Set even when listening failed: a later handoff or the switch tries again.
           remoteHostsStarted = true;
           // A handoff that landed while the start was in flight, or setup's enable.
-          if (hostModeHandedOff || hostModeEnableRequested)
-            listenForHandedOffHostMode();
+          if (hostModeHandedOff || hostModeEnableRequested) listenForHandedOffHostMode();
           // Windows that were on a host's project when the app quit go back there.
           void restoreRemoteWindows({
             isWindowWaiting: (windowId) => {
               const ctx = windowRegistry.getByWindowId(windowId);
-              if (
-                !ctx ||
-                ctx.browserWindow.isDestroyed() ||
-                getActiveShutdown() !== null
-              ) {
+              if (!ctx || ctx.browserWindow.isDestroyed() || getActiveShutdown() !== null) {
                 return false;
               }
               // A folder the person is opening there (or its git-init prompt) wins.
               if (hasPendingOpen(windowId)) return false;
-              return (
-                (ctx.services.projectViewManager?.getActiveProjectId() ??
-                  null) === null
-              );
+              return (ctx.services.projectViewManager?.getActiveProjectId() ?? null) === null;
             },
             canRestoreInBackground: (windowId) => {
               const ctx = windowRegistry.getByWindowId(windowId);
@@ -1689,9 +1511,7 @@ if (!gotTheLock) {
               const view =
                 ctx.services.projectViewManager?.getActiveView() ??
                 ctx.browserWindow.contentView.children[0];
-              return view && "webContents" in view
-                ? (view as WebContentsView).webContents
-                : null;
+              return view && "webContents" in view ? (view as WebContentsView).webContents : null;
             },
             onRestored: () => scheduleOpenWindowsSave(),
           });
@@ -1778,16 +1598,11 @@ if (!gotTheLock) {
         void clearRetiredPortalPartitions()
           .then(({ cleared, failed }) => {
             if (cleared > 0 || failed > 0) {
-              console.log(
-                `[MAIN] Retired Portal sessions: ${cleared} cleared, ${failed} failed`,
-              );
+              console.log(`[MAIN] Retired Portal sessions: ${cleared} cleared, ${failed} failed`);
             }
           })
           .catch((error: unknown) => {
-            console.warn(
-              "[MAIN] Failed to clear retired Portal sessions:",
-              error,
-            );
+            console.warn("[MAIN] Failed to clear retired Portal sessions:", error);
           });
       }
       registerDeepLinkProtocolClient();
@@ -1833,10 +1648,7 @@ if (!gotTheLock) {
       // A launch that opens a folder starts on the picker, so the folder routing
       // fills that window instead of opening a second one beside the last-active
       // project (#12593).
-      const fallbackProjectId = resolveRestoreFallbackProjectId(
-        launchSignals,
-        lastActiveProjectId,
-      );
+      const fallbackProjectId = resolveRestoreFallbackProjectId(launchSignals, lastActiveProjectId);
 
       // A recovery launch deliberately opens one window. It must not then
       // persist that as the window set, or safe mode would overwrite the user's
@@ -1851,14 +1663,12 @@ if (!gotTheLock) {
         // A windowless Host launch never restored the fleet, so whatever
         // windows a remote session opens later must not replace it either. A
         // due-schedule launch holds it until its windows open.
-        readOnly:
-          launchIntent === "recovery" || hostModeLaunch || windowsDeferred,
+        readOnly: launchIntent === "recovery" || hostModeLaunch || windowsDeferred,
         // The manifest has to see projects whose agents outlived their renderer
         // — LRU eviction destroys the view and leaves the PTYs running, so a
         // view-only capture drops exactly the long-running projects a relaunch
         // most needs back (#12320).
-        liveWorkspaceIds: () =>
-          getPtyClient()?.getLiveWorkspaceIds() ?? new Set<string>(),
+        liveWorkspaceIds: () => getPtyClient()?.getLiveWorkspaceIds() ?? new Set<string>(),
       });
 
       if (hostModeLaunch || windowsDeferred) {
@@ -1867,17 +1677,14 @@ if (!gotTheLock) {
         console.log(
           hostModeLaunch
             ? "[MAIN] Host mode launch — starting without a window"
-            : "[MAIN] Due-schedule launch — starting without a window",
+            : "[MAIN] Due-schedule launch — starting without a window"
         );
         if (windowsDeferred) {
           owesSavesRelease = true;
-          armLaunchWindowRequest(process.argv, {
-            releaseHeldSaves: releaseLaunchSaves,
-          });
+          armLaunchWindowRequest(process.argv, { releaseHeldSaves: releaseLaunchSaves });
         }
         appLifecycle.onStartedWindowless();
-        if ((await startHostRuntime({ windowRegistry })) === "exit-requested")
-          return;
+        if ((await startHostRuntime({ windowRegistry })) === "exit-requested") return;
         ensurePowerMonitor();
         ensureFocusThrottle();
       } else {

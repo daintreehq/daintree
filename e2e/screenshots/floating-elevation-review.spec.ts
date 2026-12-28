@@ -47,22 +47,9 @@
  * Output: <dir>/<NN-surface>-<dark|light>.png (default artifacts/floating-elevation-shots, gitignored).
  */
 
-import {
-  test,
-  expect,
-  type ElectronApplication,
-  type Locator,
-  type Page,
-} from "@playwright/test";
+import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { execSync } from "child_process";
-import {
-  mkdtempSync,
-  writeFileSync,
-  mkdirSync,
-  rmSync,
-  existsSync,
-  readdirSync,
-} from "fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { launchApp, closeApp, type AppContext } from "../helpers/launch";
@@ -130,8 +117,7 @@ const TOASTS: Fixture[] = [
   {
     type: "success",
     title: "Claude finished",
-    message:
-      "Refactored the checkout form in helios-dashboard/feature-checkout.",
+    message: "Refactored the checkout form in helios-dashboard/feature-checkout.",
     actions: [
       { label: "Open review", variant: "primary" },
       { label: "Show terminal", variant: "secondary" },
@@ -173,28 +159,22 @@ interface DispatchResult {
 async function dispatchAction(
   page: Page,
   actionId: string,
-  args?: unknown,
+  args?: unknown
 ): Promise<DispatchResult> {
   return page.evaluate(
     ([id, a]) =>
       (
         window as unknown as {
-          __daintreeDispatchAction: (
-            id: string,
-            a?: unknown,
-          ) => Promise<DispatchResult>;
+          __daintreeDispatchAction: (id: string, a?: unknown) => Promise<DispatchResult>;
         }
       ).__daintreeDispatchAction(id, a),
-    [actionId, args] as const,
+    [actionId, args] as const
   );
 }
 
 async function settle(page: Page, ms = 400): Promise<void> {
   await page.evaluate(
-    () =>
-      new Promise<void>((r) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => r())),
-      ),
+    () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
   );
   await page.waitForTimeout(ms);
 }
@@ -204,9 +184,7 @@ async function parkPointer(page: Page): Promise<void> {
 }
 
 async function blur(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    (document.activeElement as HTMLElement | null)?.blur(),
-  );
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -214,28 +192,17 @@ type Box = { x: number; y: number; width: number; height: number };
 async function realBox(target: Locator, what: string, min = 8): Promise<Box> {
   const box = await target.boundingBox();
   if (!box || box.width < min || box.height < min) {
-    throw new Error(
-      `${what}: no real box (${JSON.stringify(box)}) — refusing to write`,
-    );
+    throw new Error(`${what}: no real box (${JSON.stringify(box)}) — refusing to write`);
   }
   return box;
 }
 
 /** Throws unless the target is at least 200px wide and painted inside the window. */
-async function expectOnScreen(
-  page: Page,
-  target: Locator,
-  what: string,
-): Promise<void> {
+async function expectOnScreen(page: Page, target: Locator, what: string): Promise<void> {
   const box = await realBox(target, what, 200);
-  const view = await page.evaluate(() => ({
-    w: window.innerWidth,
-    h: window.innerHeight,
-  }));
+  const view = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
   if (box.x < -1 || box.x + box.width > view.w + 1) {
-    throw new Error(
-      `${what}: box ${JSON.stringify(box)} is outside the ${view.w}px window`,
-    );
+    throw new Error(`${what}: box ${JSON.stringify(box)} is outside the ${view.w}px window`);
   }
   const hit = await target.evaluate((el) => {
     const r = el.getBoundingClientRect();
@@ -250,28 +217,25 @@ async function snap(
   page: Page,
   file: string,
   targets: Locator[],
-  opts: { pad?: number; within?: Box } = {},
+  opts: { pad?: number; within?: Box } = {}
 ): Promise<void> {
   await settle(page);
   const boxes: Box[] = [];
   for (const target of targets) boxes.push(await realBox(target, file));
   const pad = opts.pad ?? HALO;
-  const view = await page.evaluate(() => ({
-    w: window.innerWidth,
-    h: window.innerHeight,
-  }));
+  const view = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
   const bound = opts.within ?? { x: 0, y: 0, width: view.w, height: view.h };
   const left = Math.max(bound.x, 0, Math.min(...boxes.map((b) => b.x)) - pad);
   const top = Math.max(bound.y, 0, Math.min(...boxes.map((b) => b.y)) - pad);
   const right = Math.min(
     bound.x + bound.width,
     view.w,
-    Math.max(...boxes.map((b) => b.x + b.width)) + pad,
+    Math.max(...boxes.map((b) => b.x + b.width)) + pad
   );
   const bottom = Math.min(
     bound.y + bound.height,
     view.h,
-    Math.max(...boxes.map((b) => b.y + b.height)) + pad,
+    Math.max(...boxes.map((b) => b.y + b.height)) + pad
   );
   await page.screenshot({
     path: path.join(OUTPUT_DIR, `${file}.png`),
@@ -299,18 +263,14 @@ async function step(
   page: Page,
   name: string,
   mode: string,
-  fn: () => Promise<void>,
+  fn: () => Promise<void>
 ): Promise<void> {
   if (ONLY.length > 0 && !ONLY.includes(name)) return;
   try {
     if (!OWN_TERMINAL.has(name)) await ensureBackdropTerminal(page);
     await fn();
   } catch (error) {
-    const detail = String(error)
-      .split("\n")
-      .slice(0, 3)
-      .join(" ")
-      .slice(0, 400);
+    const detail = String(error).split("\n").slice(0, 3).join(" ").slice(0, 400);
     console.warn(`[floating-shots] step "${name}" (${mode}) failed:`, detail);
     failures.push(`${name}-${mode}: ${detail}`);
   } finally {
@@ -321,27 +281,16 @@ async function step(
 }
 
 /** Opens a terminal alone in the grid, so the pane is full width, and waits for the seed output. */
-async function newTerminal(
-  page: Page,
-  seed: string,
-  expectText: string,
-): Promise<Locator> {
+async function newTerminal(page: Page, seed: string, expectText: string): Promise<Locator> {
   const existing = await page
     .locator(SEL.panel.gridPanel)
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-panel-id")));
   for (const id of existing) {
-    if (id)
-      await closeTerminal(
-        page,
-        page.locator(`[data-panel-id="${id}"]`).first(),
-      );
+    if (id) await closeTerminal(page, page.locator(`[data-panel-id="${id}"]`).first());
   }
   const created = await dispatchAction(page, "terminal.new");
   const panelId = created.result?.terminalId;
-  if (!panelId)
-    throw new Error(
-      `terminal.new gave no terminal: ${created.error?.message ?? "?"}`,
-    );
+  if (!panelId) throw new Error(`terminal.new gave no terminal: ${created.error?.message ?? "?"}`);
   const panel = page.locator(`[data-panel-id="${panelId}"]`).first();
   await panel.waitFor({ state: "visible", timeout: T_LONG });
   await runTerminalCommand(page, panel, seed, { readyTimeout: 45_000 });
@@ -350,16 +299,11 @@ async function newTerminal(
   return panel;
 }
 
-async function closeTerminal(
-  page: Page,
-  panel: Locator | undefined,
-): Promise<void> {
+async function closeTerminal(page: Page, panel: Locator | undefined): Promise<void> {
   if (!panel) return;
   const panelId = await panel.getAttribute("data-panel-id").catch(() => null);
   if (!panelId) return;
-  await dispatchAction(page, "terminal.close", { terminalId: panelId }).catch(
-    () => {},
-  );
+  await dispatchAction(page, "terminal.close", { terminalId: panelId }).catch(() => {});
   await page
     .locator(`[data-panel-id="${panelId}"]`)
     .waitFor({ state: "detached", timeout: 8000 })
@@ -379,17 +323,16 @@ async function mainWorktreeId(page: Page): Promise<string> {
 
 async function openSettingsAt(page: Page, tab: string): Promise<Locator> {
   await page.evaluate(
-    (detail) =>
-      window.dispatchEvent(
-        new CustomEvent("daintree:open-settings-tab", { detail }),
-      ),
-    { tab },
+    (detail) => window.dispatchEvent(new CustomEvent("daintree:open-settings-tab", { detail })),
+    { tab }
   );
   const dialog = page.locator(SETTINGS_DIALOG);
   await dialog.waitFor({ state: "visible", timeout: 20_000 });
-  await expect(
-    page.locator(`.settings-sidebar [role="tab"][data-tab="${tab}"]`),
-  ).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+  await expect(page.locator(`.settings-sidebar [role="tab"][data-tab="${tab}"]`)).toHaveAttribute(
+    "aria-selected",
+    "true",
+    { timeout: 15_000 }
+  );
   await settle(page, 1000);
   return dialog;
 }
@@ -411,7 +354,7 @@ async function ensureBackdropTerminal(page: Page): Promise<void> {
   await newTerminal(
     page,
     "printf 'helios-dashboard: 42 files, 0 errors\\nready on http://localhost:5173\\n'",
-    "ready on http",
+    "ready on http"
   );
 }
 
@@ -419,20 +362,14 @@ async function prepareTheme(page: Page, theme: Theme) {
   await setAppTheme(page, theme.id, theme.mode);
   await page.addStyleTag({ content: POLISH_CSS });
   await dismissBlockingPalette(page);
-  await page
-    .locator(SEL.worktree.mainCard)
-    .waitFor({ state: "visible", timeout: T_LONG });
+  await page.locator(SEL.worktree.mainCard).waitFor({ state: "visible", timeout: T_LONG });
   await settle(page, 1200);
   await resetNotifications(page);
   await ensureBackdropTerminal(page);
   await settle(page, 600);
 }
 
-async function captureTheme(
-  app: ElectronApplication,
-  page: Page,
-  theme: Theme,
-): Promise<void> {
+async function captureTheme(app: ElectronApplication, page: Page, theme: Theme): Promise<void> {
   const mode = theme.mode;
   const shot = (nn: string, surface: string) => `${nn}-${surface}-${mode}`;
 
@@ -451,20 +388,13 @@ async function captureTheme(
       ({ sel, n }) => {
         const r = document.querySelector<HTMLElement>(sel);
         if (!r) return false;
-        const cards = Array.from(
-          r.querySelectorAll<HTMLElement>(":scope > [data-toast]"),
-        );
-        return (
-          cards.length === n &&
-          cards.every((c) => getComputedStyle(c).opacity === "1")
-        );
+        const cards = Array.from(r.querySelectorAll<HTMLElement>(":scope > [data-toast]"));
+        return cards.length === n && cards.every((c) => getComputedStyle(c).opacity === "1");
       },
       { sel: SEL.notifications.toastRegion, n: TOASTS.length },
-      { timeout: 8000 },
+      { timeout: 8000 }
     );
-    await expect(
-      region.getByRole("button", { name: "Open review" }),
-    ).toBeVisible();
+    await expect(region.getByRole("button", { name: "Open review" })).toBeVisible();
     await parkPointer(page);
     await snap(page, shot("01", "toast-stack"), [region]);
     await resetNotifications(page);
@@ -475,9 +405,10 @@ async function captureTheme(
     const mainId = await mainWorktreeId(page);
     const now = Date.now();
     const base = mainId.replace(/[\\/][^\\/]*$/, "");
+    // Ids of their own per theme: an entry is summarized only once.
     await seedNotificationHistory(page, [
       {
-        id: "reentry-1",
+        id: `reentry-1-${mode}`,
         type: "error",
         title: "Push failed",
         message: "The remote rejected feature/checkout-redesign.",
@@ -485,7 +416,7 @@ async function captureTheme(
         context: { worktreeId: `${base}/feature-checkout` },
       },
       {
-        id: "reentry-2",
+        id: `reentry-2-${mode}`,
         type: "success",
         title: "Claude finished",
         message: "Refactored the checkout form.",
@@ -493,7 +424,7 @@ async function captureTheme(
         context: { worktreeId: mainId },
       },
       {
-        id: "reentry-3",
+        id: `reentry-3-${mode}`,
         type: "warning",
         title: "Codex is waiting for approval",
         message: "Codex wants to run the migration.",
@@ -503,17 +434,13 @@ async function captureTheme(
     ]);
     // Main sends this to the view on screen when the user comes back.
     await app.evaluate(
-      ({ webContents }, payload) => {
-        for (const wc of webContents.getAllWebContents()) {
-          if (!wc.isDestroyed())
-            wc.send("events:push", { name: "app:returned", payload });
-        }
+      ({ webContents }, { url, payload }) => {
+        const view = webContents.getAllWebContents().find((wc) => wc.getURL() === url);
+        view?.send("events:push", { name: "app:returned", payload });
       },
-      { awaySince: now },
+      { url: page.url(), payload: { awaySince: now, returnedAt: now } }
     );
-    const card = page
-      .locator('[role="status"]:has(h4:text-is("While you were away"))')
-      .first();
+    const card = page.locator('[role="status"]:has(h4:text-is("While you were away"))').first();
     await card.waitFor({ state: "visible", timeout: 5000 });
     // Hover pauses the 8s auto-dismiss without restyling anything but the rows.
     await card.locator("h4").hover();
@@ -522,7 +449,7 @@ async function captureTheme(
     await page.waitForFunction(
       (el) => el !== null && getComputedStyle(el).opacity === "1",
       await card.elementHandle(),
-      { timeout: 3000 },
+      { timeout: 3000 }
     );
     await snap(page, shot("02", "reentry-summary"), [card]);
     await card
@@ -541,7 +468,7 @@ async function captureTheme(
       panel = await newTerminal(
         page,
         "printf 'Daintree build ok\\nDaintree tests ok\\ndaintree lint ok\\n'",
-        "Daintree tests ok",
+        "Daintree tests ok"
       );
       const input = panel.locator(SEL.terminal.searchInput);
       await panel.locator(".xterm").first().click({ force: true });
@@ -552,20 +479,16 @@ async function captureTheme(
         .then(() => true)
         .catch(() => false);
       if (!shown) {
-        await page.evaluate(() =>
-          window.dispatchEvent(new CustomEvent("daintree:find-in-panel")),
-        );
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent("daintree:find-in-panel")));
         await input.waitFor({ state: "visible", timeout: 5000 });
       }
       await input.fill("Daintree");
       await settle(page, 700);
       const bar = input.locator(
-        "xpath=ancestor::div[contains(concat(' ', @class, ' '), ' top-2 ') and contains(concat(' ', @class, ' '), ' right-2 ')][1]",
+        "xpath=ancestor::div[contains(concat(' ', @class, ' '), ' top-2 ') and contains(concat(' ', @class, ' '), ' right-2 ')][1]"
       );
       await expect(input).toHaveValue("Daintree");
-      await expect(
-        bar.getByRole("button", { name: "Next match" }),
-      ).toBeEnabled();
+      await expect(bar.getByRole("button", { name: "Next match" })).toBeEnabled();
       await parkPointer(page);
       await snap(page, shot("03", "terminal-findbar"), [bar], {
         within: await realBox(panel, "terminal pane"),
@@ -579,17 +502,13 @@ async function captureTheme(
   await step(page, "scrollpill", mode, async () => {
     let panel: Locator | undefined;
     try {
-      panel = await newTerminal(
-        page,
-        "printf 'scroll pill fixture\\n'",
-        "scroll pill fixture",
-      );
+      panel = await newTerminal(page, "printf 'scroll pill fixture\\n'", "scroll pill fixture");
       await runTerminalCommand(
         page,
         panel,
         // Two delayed bursts: if the first lands before the scroll-back took
         // (a loaded machine), the second gets another chance to raise the pill.
-        "for i in $(seq 1 200); do echo SCRL_FILL_$i; done; sleep 8; for i in $(seq 1 20); do echo SCRL_NEW_$i; done; sleep 8; for i in $(seq 1 20); do echo SCRL_MORE_$i; done",
+        "for i in $(seq 1 200); do echo SCRL_FILL_$i; done; sleep 8; for i in $(seq 1 20); do echo SCRL_NEW_$i; done; sleep 8; for i in $(seq 1 20); do echo SCRL_MORE_$i; done"
       );
       await waitForTerminalText(panel, "SCRL_FILL_200", 30_000);
       const pane = panel;
@@ -601,15 +520,10 @@ async function captureTheme(
         await settle(page, 300);
         await page.evaluate((id) => {
           const hooks = window as unknown as {
-            __daintreeGetTerminalScrollState?: (id: string) => {
-              isUserScrolledBack: boolean;
-              viewportY: number;
-              baseY: number;
-            } | null;
-            __daintreeScrollTerminalLines?: (
-              id: string,
-              lines: number,
-            ) => unknown;
+            __daintreeGetTerminalScrollState?: (
+              id: string
+            ) => { isUserScrolledBack: boolean; viewportY: number; baseY: number } | null;
+            __daintreeScrollTerminalLines?: (id: string, lines: number) => unknown;
           };
           const s = hooks.__daintreeGetTerminalScrollState?.(id!);
           if (!s || !(s.isUserScrolledBack && s.viewportY < s.baseY)) {
@@ -647,7 +561,7 @@ async function captureTheme(
       panel = await newTerminal(
         page,
         "printf 'Claude: wrote src/checkout/charge.ts and a README patch\\n'",
-        "README patch",
+        "README patch"
       );
       const terminalId = await panel.getAttribute("data-panel-id");
       const worktreeId = await mainWorktreeId(page);
@@ -674,12 +588,7 @@ async function captureTheme(
                 "export async function charge(cart: Cart): Promise<Charge> {\n  const total = cart.items.reduce((sum, i) => sum + i.price * i.qty, 0);\n  return stripe.charges.create({ amount: total, currency: cart.currency });\n}\n",
               extractedAt: now,
             },
-            {
-              id: "shot-patch",
-              type: "patch",
-              content: PATCH,
-              extractedAt: now,
-            },
+            { id: "shot-patch", type: "patch", content: PATCH, extractedAt: now },
             {
               id: "shot-summary",
               type: "summary",
@@ -688,7 +597,7 @@ async function captureTheme(
               extractedAt: now,
             },
           ],
-        },
+        }
       );
       const trigger = panel.locator("[data-artifact-trigger]");
       await trigger.waitFor({ state: "visible", timeout: 10_000 });
@@ -707,14 +616,10 @@ async function captureTheme(
   });
 
   await step(page, "checklist", mode, async () => {
-    await page.evaluate(() =>
-      window.dispatchEvent(new Event("daintree:show-getting-started")),
-    );
+    await page.evaluate(() => window.dispatchEvent(new Event("daintree:show-getting-started")));
     const checklist = page.locator(SEL.checklist.panel);
     await checklist.waitFor({ state: "visible", timeout: 8000 });
-    await expect(
-      checklist.locator("[data-checklist-item]").first(),
-    ).toBeVisible();
+    await expect(checklist.locator("[data-checklist-item]").first()).toBeVisible();
     await parkPointer(page);
     await blur(page);
     await snap(page, shot("06", "getting-started-checklist"), [checklist]);
@@ -729,32 +634,24 @@ async function captureTheme(
     const sheet = page.locator(SEL.settings.themeBrowserDialog);
     try {
       await page.evaluate(() =>
-        window.dispatchEvent(new CustomEvent("daintree:open-theme-browser")),
+        window.dispatchEvent(new CustomEvent("daintree:open-theme-browser"))
       );
       await sheet.waitFor({ state: "visible", timeout: T_LONG });
       await expectOnScreen(page, sheet, "theme browser");
       // The list is filtered to the committed theme's mode, so its own name is the proof it painted.
-      await expect(
-        sheet.getByText(theme.name, { exact: true }).first(),
-      ).toBeVisible();
+      await expect(sheet.getByText(theme.name, { exact: true }).first()).toBeVisible();
       await settle(page, 600);
       await parkPointer(page);
       await snapWindow(page, shot("07", "theme-browser-sheet"));
     } finally {
-      for (
-        let i = 0;
-        i < 4 && (await sheet.isVisible().catch(() => false));
-        i++
-      ) {
+      for (let i = 0; i < 4 && (await sheet.isVisible().catch(() => false)); i++) {
         await page.keyboard.press("Escape");
         await settle(page, 300);
       }
       await sheet.waitFor({ state: "hidden", timeout: T_LONG }).catch(() => {});
     }
     await expect
-      .poll(() => page.locator("html").getAttribute("data-theme"), {
-        timeout: 5000,
-      })
+      .poll(() => page.locator("html").getAttribute("data-theme"), { timeout: 5000 })
       .toBe(theme.id);
   });
 
@@ -791,8 +688,7 @@ async function captureTheme(
         id: "pop-1",
         type: "success",
         title: "Agent finished",
-        message:
-          "Claude finished refactoring the checkout form in feature/checkout-redesign.",
+        message: "Claude finished refactoring the checkout form in feature/checkout-redesign.",
         timestamp: now - 2 * 60_000,
       },
       {
@@ -832,10 +728,7 @@ async function captureTheme(
       await grip.waitFor({ state: "visible", timeout: 8000 });
       await grip.scrollIntoViewIfNeeded();
       await settle(page, 400);
-      const label = ((await grip.getAttribute("aria-label")) ?? "").replace(
-        /^Reorder /,
-        "",
-      );
+      const label = ((await grip.getAttribute("aria-label")) ?? "").replace(/^Reorder /, "");
       const box = await realBox(grip, "toolbar grip", 4);
       const cx = box.x + box.width / 2;
       const cy = box.y + box.height / 2;
@@ -870,11 +763,8 @@ async function captureTheme(
       await settle(page, 600);
       const selected = group.locator('[role="radio"][aria-checked="true"]');
       await expect(selected).toHaveCount(1);
-      const enabled = group.locator(
-        '[role="radio"]:not([aria-disabled="true"])',
-      );
-      if ((await enabled.count()) === 0)
-        throw new Error("choicebox: every card is disabled");
+      const enabled = group.locator('[role="radio"]:not([aria-disabled="true"])');
+      if ((await enabled.count()) === 0) throw new Error("choicebox: every card is disabled");
       await blur(page);
       await parkPointer(page);
       await snap(page, shot("12", "settings-choicebox"), [group], {
@@ -905,55 +795,36 @@ function createFixtureRepo(): { dir: string; cleanup: () => void } {
 test("floating surfaces — elevation across a dark and a light theme", async () => {
   test.info().annotations.push({
     type: "conditional-skip",
-    description:
-      "DAINTREE_SHOT_FLOATING is required for the floating-elevation capture",
+    description: "DAINTREE_SHOT_FLOATING is required for the floating-elevation capture",
   });
-  test.skip(
-    !ENABLED,
-    "Set DAINTREE_SHOT_FLOATING to run the floating-elevation capture",
-  );
+  test.skip(!ENABLED, "Set DAINTREE_SHOT_FLOATING to run the floating-elevation capture");
   test.setTimeout(30 * 60_000);
 
   failures.length = 0;
   mkdirSync(OUTPUT_DIR, { recursive: true });
   if (ONLY.length === 0) {
     for (const file of readdirSync(OUTPUT_DIR)) {
-      if (file.endsWith(".png"))
-        rmSync(path.join(OUTPUT_DIR, file), { force: true });
+      if (file.endsWith(".png")) rmSync(path.join(OUTPUT_DIR, file), { force: true });
     }
   }
   const repo = createFixtureRepo();
-  const userDataDir = mkdtempSync(
-    path.join(tmpdir(), "daintree-floatingshot-"),
-  );
+  const userDataDir = mkdtempSync(path.join(tmpdir(), "daintree-floatingshot-"));
   let ctx: AppContext | undefined;
   try {
     ctx = await launchApp({
       userDataDir,
       screenshotScale: SCALE,
       windowSize: { width: 1680, height: 1050 },
-      extraArgs: [
-        "--disable-gpu",
-        "--in-process-gpu",
-        "--disable-breakpad",
-        "--noerrdialogs",
-      ],
+      extraArgs: ["--disable-gpu", "--in-process-gpu", "--disable-breakpad", "--noerrdialogs"],
     });
-    const page = await openAndOnboardProject(
-      ctx.app,
-      ctx.window,
-      repo.dir,
-      "Helios Dashboard",
-    );
+    const page = await openAndOnboardProject(ctx.app, ctx.window, repo.dir, "Helios Dashboard");
     await dismissBlockingPalette(page);
 
     for (const theme of THEMES) {
       try {
         await prepareTheme(page, theme);
       } catch (error) {
-        failures.push(
-          `${theme.mode}: theme setup failed: ${String(error).split("\n")[0]}`,
-        );
+        failures.push(`${theme.mode}: theme setup failed: ${String(error).split("\n")[0]}`);
         continue;
       }
       await captureTheme(ctx.app, page, theme);
@@ -978,9 +849,7 @@ test("floating surfaces — elevation across a dark and a light theme", async ()
   console.warn(`[floating-shots] wrote ${written} png(s) to ${OUTPUT_DIR}`);
 
   if (failures.length > 0) {
-    throw new Error(
-      `[floating-shots] ${failures.length} step(s) failed:\n${failures.join("\n")}`,
-    );
+    throw new Error(`[floating-shots] ${failures.length} step(s) failed:\n${failures.join("\n")}`);
   }
   if (written === 0) {
     throw new Error(`[floating-shots] no PNGs written to ${OUTPUT_DIR}`);

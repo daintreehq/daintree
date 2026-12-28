@@ -55,17 +55,11 @@ interface SettingStore {
 
 const host = { owner: "host", scope: "global" } as const;
 const hostPerProject = { owner: "host", scope: "project" } as const;
-const hostGlobalOrProject = {
-  owner: "host",
-  scope: "global-or-project",
-} as const;
+const hostGlobalOrProject = { owner: "host", scope: "global-or-project" } as const;
 const device = { owner: "device", scope: "global" } as const;
 const devicePerHost = { owner: "device", scope: "host" } as const;
 const devicePerProject = { owner: "device", scope: "project" } as const;
-const deviceGlobalOrProject = {
-  owner: "device",
-  scope: "global-or-project",
-} as const;
+const deviceGlobalOrProject = { owner: "device", scope: "global-or-project" } as const;
 
 export const SETTING_CATALOG = {
   // electron-store's default file, config.json.
@@ -390,20 +384,13 @@ type ConfigEntries = typeof SETTING_CATALOG.config.entries;
  * key whose fields have their own owners (which has no owner of its own).
  */
 export type SettingPath = {
-  [K in keyof ConfigEntries & string]: ConfigEntries[K] extends {
-    readonly fields: infer F;
-  }
+  [K in keyof ConfigEntries & string]: ConfigEntries[K] extends { readonly fields: infer F }
     ? `${K}.${keyof F & string}`
     : K;
 }[keyof ConfigEntries & string];
 
-function own<T>(
-  record: Readonly<Record<string, T>>,
-  key: string | undefined,
-): T | undefined {
-  return key !== undefined && Object.hasOwn(record, key)
-    ? record[key]
-    : undefined;
+function own<T>(record: Readonly<Record<string, T>>, key: string | undefined): T | undefined {
+  return key !== undefined && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 function lookUp(path: string): SettingDeclaration | undefined {
@@ -435,9 +422,7 @@ const BACKUP_KEY_SUFFIX = ".__bak";
  * The declaration covering a renderer storage key, exact or by `*` prefix. A
  * persisted store's last-good backup (`<key>.__bak`) belongs to its owner.
  */
-export function rendererStorageDeclaration(
-  key: string,
-): SettingDeclaration | undefined {
+export function rendererStorageDeclaration(key: string): SettingDeclaration | undefined {
   if (key.endsWith(BACKUP_KEY_SUFFIX)) {
     return rendererStorageDeclaration(key.slice(0, -BACKUP_KEY_SUFFIX.length));
   }
@@ -445,11 +430,7 @@ export function rendererStorageDeclaration(
     const exact = own<SettingEntry>(entries, key);
     if (exact && !("fields" in exact)) return exact;
     for (const [declared, entry] of Object.entries(entries)) {
-      if (
-        declared.endsWith("*") &&
-        key.startsWith(declared.slice(0, -1)) &&
-        !("fields" in entry)
-      ) {
+      if (declared.endsWith("*") && key.startsWith(declared.slice(0, -1)) && !("fields" in entry)) {
         return entry;
       }
     }
@@ -458,14 +439,11 @@ export function rendererStorageDeclaration(
 }
 
 /** A file main keeps in each project's local state directory, by its name. */
-export type ProjectStateFile =
-  keyof (typeof SETTING_CATALOG)["project-state-files"]["entries"] & string;
+export type ProjectStateFile = keyof (typeof SETTING_CATALOG)["project-state-files"]["entries"] &
+  string;
 
 export function projectStateFileOwner(file: string): SettingOwner {
-  const declaration = own<SettingEntry>(
-    SETTING_CATALOG["project-state-files"].entries,
-    file,
-  );
+  const declaration = own<SettingEntry>(SETTING_CATALOG["project-state-files"].entries, file);
   if (!declaration || "fields" in declaration) {
     throw new Error(`No project state file is declared as "${file}"`);
   }
@@ -473,14 +451,10 @@ export function projectStateFileOwner(file: string): SettingOwner {
 }
 
 /** A folder of the person's own files, by its name in the catalog. */
-export type UserFolder =
-  keyof (typeof SETTING_CATALOG)["user-folders"]["entries"] & string;
+export type UserFolder = keyof (typeof SETTING_CATALOG)["user-folders"]["entries"] & string;
 
 export function userFolderOwner(folder: string): SettingOwner {
-  const declaration = own<SettingEntry>(
-    SETTING_CATALOG["user-folders"].entries,
-    folder,
-  );
+  const declaration = own<SettingEntry>(SETTING_CATALOG["user-folders"].entries, folder);
   if (!declaration || "fields" in declaration) {
     throw new Error(`No user folder is declared as "${folder}"`);
   }
@@ -489,7 +463,6 @@ export function userFolderOwner(folder: string): SettingOwner {
 
 export function rendererStorageOwner(key: string): SettingOwner {
   const declaration = rendererStorageDeclaration(key);
-  if (!declaration)
-    throw new Error(`No renderer storage key is declared for "${key}"`);
+  if (!declaration) throw new Error(`No renderer storage key is declared for "${key}"`);
   return declaration.owner;
 }

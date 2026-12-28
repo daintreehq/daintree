@@ -23,7 +23,7 @@ export function readSummarizedEntryIds(): Set<string> {
   const stored = safeJSONParse<unknown>(
     readLocalStorageItemSafely(SUMMARIZED_ENTRIES_STORAGE_KEY),
     { store: "summarizedEntries", key: SUMMARIZED_ENTRIES_STORAGE_KEY },
-    null,
+    null
   );
   if (!Array.isArray(stored)) return new Set();
   return new Set(stored.filter((id): id is string => typeof id === "string"));
@@ -34,8 +34,5 @@ export function recordSummarizedEntryIds(ids: readonly string[]): void {
   const all = readSummarizedEntryIds();
   for (const id of ids) all.add(id);
   storage ??= createSafeStringStorage();
-  storage.setItem(
-    SUMMARIZED_ENTRIES_STORAGE_KEY,
-    JSON.stringify([...all].slice(-MAX_IDS)),
-  );
+  storage.setItem(SUMMARIZED_ENTRIES_STORAGE_KEY, JSON.stringify([...all].slice(-MAX_IDS)));
 }

@@ -1690,10 +1690,7 @@ export const EVENT_LOCALITY: Readonly<Record<string, ChannelLocality>> = {
  * and keeps a namespace's entries consistent (the check fails when an exact
  * entry disagrees with its namespace). A prefix must end in `:`.
  */
-export const NAMESPACE_LOCALITY: ReadonlyArray<{
-  prefix: string;
-  locality: ChannelLocality;
-}> = [
+export const NAMESPACE_LOCALITY: ReadonlyArray<{ prefix: string; locality: ChannelLocality }> = [
   { prefix: "remote-hosts:", locality: "shell" },
   { prefix: "cloud-hosts:", locality: "shell" },
   { prefix: "host-mode:", locality: "shell" },

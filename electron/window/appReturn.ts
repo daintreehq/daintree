@@ -26,9 +26,10 @@ function isPresent(policy: PowerPolicySnapshot): boolean {
  * one isn't reported for another; the hook covers a row filed late.
  */
 export function setupAppReturn(
-  windowRegistry: Pick<WindowRegistry, "all" | "getByWindowId">,
+  windowRegistry: Pick<WindowRegistry, "all" | "getByWindowId">
 ): () => void {
   let awaySince: number | null = null;
+  let returnedAt = 0;
   let pending: NodeJS.Timeout | null = null;
 
   const deliver = (): void => {
@@ -38,6 +39,10 @@ export function setupAppReturn(
     if (awaySince === null || !isPresent(getPowerPolicy())) return;
     const win = BrowserWindow.getFocusedWindow();
     if (!win || win.isDestroyed()) return;
+    if (returnedAt - awaySince < MIN_ABSENCE_MS) {
+      awaySince = null;
+      return;
+    }
     const ctx = windowRegistry.getByWindowId(win.id);
     if (!ctx) {
       // Canopy, or a window with no project, has nowhere to show a summary, so
@@ -51,7 +56,7 @@ export function setupAppReturn(
       pending = setTimeout(deliver, SWITCH_SETTLE_POLL_MS);
       return;
     }
-    const payload = { awaySince };
+    const payload = { awaySince, returnedAt };
     awaySince = null;
     const wc = getAppWebContents(win);
     if (wc.isDestroyed()) return;
@@ -70,14 +75,14 @@ export function setupAppReturn(
   };
 
   const unsubscribe = subscribePowerPolicy((next, previous, observedAt) => {
-    const present = isPresent(next);
-    if (present === isPresent(previous)) return;
-    if (!present) {
-      awaySince ??= observedAt;
+    if (!isPresent(next)) {
+      // The earliest of them: a blur is confirmed late, so a lock right after it
+      // is heard first.
+      awaySince = Math.min(awaySince ?? observedAt, observedAt);
       return;
     }
-    if (awaySince !== null && observedAt - awaySince < MIN_ABSENCE_MS)
-      awaySince = null;
+    if (isPresent(previous)) return;
+    returnedAt = observedAt;
     schedule();
   });
   app.on("browser-window-focus", schedule);
