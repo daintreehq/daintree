@@ -33,13 +33,10 @@ describe("project.silenceNotificationKind for memory notices (#18584)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     settings = { waitingEnabled: true, systemMemoryEnabled: true };
-    vi.stubGlobal("window", {
-      electron: {
-        notification: {
-          getSettings: async () => ({ ...settings }),
-          setSettings: async (patch: Record<string, unknown>) =>
-            void Object.assign(settings, patch),
-        },
+    Reflect.set(window, "electron", {
+      notification: {
+        getSettings: async () => ({ ...settings }),
+        setSettings: async (patch: Record<string, unknown>) => void Object.assign(settings, patch),
       },
     });
   });
