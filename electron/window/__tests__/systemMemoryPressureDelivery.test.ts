@@ -141,6 +141,7 @@ const pushed = (
       ...payload,
       episodeId: expect.any(String),
       fileInbox: payload.status === "degraded",
+      ...(payload.status === "normal" && { noEpisodeAt: expect.any(Number) }),
       ...delivery,
     },
   },
@@ -235,7 +236,10 @@ describe("systemMemoryPressureDelivery", () => {
 
     expect(broadcastToRenderer).toHaveBeenCalledWith(...pushed(NORMAL));
     expect(view.send).toHaveBeenCalledTimes(1);
-    expect(late.send).not.toHaveBeenCalled();
+    // The late one hears only that nothing is open, so rows it held can go (#18584).
+    expect(late.send.mock.calls).toEqual([
+      pushed({ ...NORMAL, replay: true }, { episodeId: null }),
+    ]);
   });
 
   it("delivers the next episode to a window that saw the previous one", () => {
@@ -442,6 +446,12 @@ describe("systemMemoryPressureDelivery", () => {
           { name: "system:memory-notices-silenced", payload: { silenced: true } },
         ],
       ]);
+
+      setSystemMemoryNoticesSilenced(false);
+      expect(broadcastToRenderer).toHaveBeenLastCalledWith(CHANNELS.EVENTS_PUSH, {
+        name: "system:memory-notices-silenced",
+        payload: { silenced: false },
+      });
     });
 
     it("refuses claims for an episode that has closed, and re-arms every surface for the next", () => {
@@ -783,6 +793,8 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
       expect.objectContaining(STUDIO_EPISODE),
       expect.objectContaining({ status: "normal", replay: true }),
     ]);
+    // It names no host, so it must not end this machine's own rows.
+    expect(studio.send.mock.calls.at(-1)?.[1].payload).not.toHaveProperty("noEpisodeAt");
   });
 
   it("tells the Shells attached here of each edge, under one id per episode", () => {

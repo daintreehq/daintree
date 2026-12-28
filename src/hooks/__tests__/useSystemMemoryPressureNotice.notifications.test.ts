@@ -25,7 +25,15 @@ const NORMAL: SystemMemoryPressureDelivery = {
   ...CRITICAL,
   status: "normal",
   kernelPressureLevel: null,
+  fileInbox: false,
 };
+/** What Main tells a view that loads with nothing open. */
+const nothingOpen = (noEpisodeAt = Date.now()): SystemMemoryPressureDelivery => ({
+  ...NORMAL,
+  replay: true,
+  episodeId: null,
+  noEpisodeAt,
+});
 
 // Main's once-per-episode claims, shared by every view the test loads (#18274).
 const granted = new Set<string>();
@@ -74,6 +82,7 @@ async function load() {
     history.useNotificationHistoryStore.getState().entries.filter((e) => !e.archivedAt);
   return {
     handle: notice.handleSystemMemoryPressure,
+    comeBack: notice.retryOwedCriticalToast,
     hearSilenced: notice.handleSystemMemoryNoticesSilenced,
     /** A visible agent launch, then Main's answer to the claim it makes. */
     launchAgent: async () => {
@@ -82,7 +91,9 @@ async function load() {
     },
     /** What a return to this view would report as news. */
     unseen: () =>
-      history.useNotificationHistoryStore.getState().entries.filter((e) => !e.seenAsToast),
+      history.useNotificationHistoryStore
+        .getState()
+        .entries.filter((e) => !e.seenAsToast && !e.summarized),
     gridBars,
     liveToasts,
     activeRows,
@@ -160,7 +171,12 @@ describe("system memory notice routing through notify()", () => {
 
     expect(viewA.gridBars()).toHaveLength(1);
     expect(viewB.liveToasts()).toHaveLength(1);
-    expect(viewB.activeRows().length).toBeGreaterThan(0);
+    expect(
+      viewB
+        .activeRows()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(["system-memory-launch:episode-1", "system-memory-pressure:episode-1:critical"]);
     const filed = viewB.history.useNotificationHistoryStore.getState().entries.map((e) => e.id);
 
     for (const view of [viewA, viewB]) {
@@ -177,6 +193,72 @@ describe("system memory notice routing through notify()", () => {
     const entries = later.history.useNotificationHistoryStore.getState().entries;
     expect(entries.map((e) => e.id).sort()).toEqual([...filed].sort());
     expect(later.activeRows()).toEqual([]);
+  });
+
+  it("retires rows whose recovery fell while their view reloaded, on its next load (#18584)", async () => {
+    const before = await load();
+    await before.handle(WARNING);
+    await before.launchAgent();
+
+    const reloaded = await load();
+    expect(reloaded.activeRows()).toHaveLength(2);
+    await reloaded.handle(nothingOpen());
+
+    expect(reloaded.activeRows()).toEqual([]);
+    expect((await load()).activeRows()).toEqual([]);
+  });
+
+  it("leaves the next episode's rows alone when it gets to a recovery late (#18584)", async () => {
+    const closedAt = Date.now() - 1000;
+    const visible = await load();
+    await visible.handle({ ...WARNING, episodeId: "episode-2" });
+    await visible.launchAgent();
+
+    const behind = await load();
+    await behind.handle({ ...NORMAL, noEpisodeAt: closedAt });
+    await behind.handle(nothingOpen(closedAt));
+
+    expect(behind.activeRows()).toHaveLength(2);
+  });
+
+  it("no longer reports a filed warning on return once silenced from another view (#18584)", async () => {
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    const away = await load();
+    await away.handle(WARNING);
+    expect(away.unseen()).toHaveLength(1);
+
+    setSilenced(true, [away]);
+
+    expect(away.unseen()).toEqual([]);
+    expect(away.activeRows()).toHaveLength(1);
+  });
+
+  it("shows a silenced episode's critical toast on return, when it came while away (#18584)", async () => {
+    const view = await load();
+    setSilenced(true, [view]);
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    await view.handle(CRITICAL);
+    await view.comeBack();
+    expect(view.liveToasts()).toEqual([]);
+
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    await view.comeBack();
+    await view.comeBack();
+    expect(view.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
+    expect(view.activeRows()).toEqual([]);
+  });
+
+  it("owes no critical toast once the episode it was for has closed (#18584)", async () => {
+    const view = await load();
+    setSilenced(true, [view]);
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    await view.handle(CRITICAL);
+    await view.handle(NORMAL);
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    await view.comeBack();
+
+    expect(view.liveToasts()).toEqual([]);
+    expect(view.sidebarNotice()).toBeNull();
   });
 
   it("keeps a second episode quiet once silenced, in this view and another project's (#18584)", async () => {
@@ -239,7 +321,12 @@ describe("system memory notice routing through notify()", () => {
     await view.handle({ ...WARNING, episodeId: "episode-2" });
     await view.launchAgent();
     expect(view.gridBars()).toHaveLength(1);
-    expect(view.activeRows().map((e) => e.title)).toContain("High system memory use");
+    expect(
+      view
+        .activeRows()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(["system-memory-launch:episode-2", "system-memory-pressure:episode-2:warning"]);
   });
 
   it("keeps a row dismissed in one view dismissed in a view shown later in the episode (#18274)", async () => {

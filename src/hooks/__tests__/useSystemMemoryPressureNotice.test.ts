@@ -640,7 +640,7 @@ describe("useSystemMemoryPressureNotice", () => {
       });
 
       // A view that holds the rows but never heard the episode still answers.
-      await deliver(NORMAL);
+      await deliver({ ...NORMAL, noEpisodeAt: Date.now() });
 
       expect(notifyMock).not.toHaveBeenCalled();
       const entries = history.getState().entries;
@@ -759,14 +759,19 @@ describe("useSystemMemoryPressureNotice", () => {
       const warning = notifyMock.mock.calls[0]![0];
       notifications.setState({ notifications: [seedToast("toast-1", warning.replaceKey)] });
       for (const [id, supersedeKey] of [
-        ["studio-row", warning.supersedeKey],
+        [warning.historyId!, warning.supersedeKey],
         ["local-row", "system-memory-pressure"],
       ] as const) {
         history
           .getState()
           .addEntry({ id, type: "warning", message: "Swap is full.", supersedeKey });
       }
-      await deliver({ ...NORMAL, host: STUDIO, episodeId: "studio-episode-1" });
+      await deliver({
+        ...NORMAL,
+        host: STUDIO,
+        episodeId: "studio-episode-1",
+        noEpisodeAt: Date.now(),
+      });
 
       expect(store.getState().notice).toBeNull();
       expect(notifications.getState().notifications[0]).toMatchObject({ dismissed: true });

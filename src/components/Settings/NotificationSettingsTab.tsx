@@ -260,6 +260,18 @@ export function NotificationSettingsTab() {
     };
   }, [loadNonce]);
 
+  // Memory notices are also silenced from the notices themselves, in any window,
+  // while this page is open (#18584). Main's word is what it holds.
+  useEffect(
+    () =>
+      window.electron?.events?.on("system:memory-notices-silenced", ({ silenced }) => {
+        const held = { systemMemoryEnabled: !silenced };
+        confirmedRef.current = { ...confirmedRef.current, ...held };
+        setSettings((current) => ({ ...current, ...held }));
+      }),
+    []
+  );
+
   const update = (patch: Partial<NotificationSettings>) => {
     const group = saveGroupOf(patch);
     const keys = Object.keys(patch);

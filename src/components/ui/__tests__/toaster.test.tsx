@@ -958,6 +958,7 @@ describe("Toast overflow menu", () => {
         vi.advanceTimersByTime(16);
       });
 
+      expect(screen.getByLabelText("Dismiss notification")).toBeTruthy();
       expect(screen.queryByLabelText("Notification options")).toBeNull();
     } finally {
       useNotificationSettingsStore.setState({ systemMemoryEnabled: true });

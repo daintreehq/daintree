@@ -322,4 +322,21 @@ describe("systemMemoryLaunchNotice", () => {
     for (const key of keys) expect(key.supersedeKey).toBe(key.replaceKey);
     expect(new Set(keys.map((key) => key.replaceKey)).size).toBe(3);
   });
+
+  it("never raises the bar for a claim given up when notices were silenced, though another is out (#18584)", async () => {
+    setSystemMemoryEpisode(episode({ reading: READING, workloads: workloads() }));
+    const answers: ((granted: boolean) => void)[] = [];
+    const answerLater = () => new Promise<boolean>((resolve) => answers.push(resolve));
+    claimMock.mockImplementationOnce(answerLater).mockImplementationOnce(answerLater);
+
+    noteVisibleAgentLaunch();
+    setSystemMemoryLaunchNoticeSilenced(true);
+    noteVisibleAgentLaunch();
+    answers[0]!(true);
+    answers[1]!(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(releaseMock).toHaveBeenCalledWith({ episodeId: "episode-1", surface: "launch-bar" });
+  });
 });

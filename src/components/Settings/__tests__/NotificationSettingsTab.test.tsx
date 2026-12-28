@@ -86,6 +86,32 @@ describe("NotificationSettingsTab", () => {
     expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: true });
   });
 
+  it("follows memory notices silenced elsewhere while the page is open (#18584)", async () => {
+    let hear: (payload: { silenced: boolean }) => void = () => {};
+    const unsubscribe = vi.fn();
+    const on = vi.fn((_name: string, callback: typeof hear) => {
+      hear = callback;
+      return unsubscribe;
+    });
+    Reflect.set(Reflect.get(window, "electron"), "events", { on });
+    const { unmount } = render(<NotificationSettingsTab />);
+    expect(on.mock.calls.map(([name]) => name)).toEqual(["system:memory-notices-silenced"]);
+    const memory = screen.getByRole("switch", { name: "Memory notices" });
+    await waitFor(() => expect(memory.hasAttribute("disabled")).toBe(false));
+
+    act(() => hear({ silenced: true }));
+    expect(memory.getAttribute("aria-checked")).toBe("false");
+
+    // A failed save falls back to what Main holds now, not what the page loaded.
+    setSettings.mockRejectedValueOnce(new Error("disk full"));
+    fireEvent.click(memory);
+    expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: true });
+    await waitFor(() => expect(memory.getAttribute("aria-checked")).toBe("false"));
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps sound pickers visible but disabled with a reason while sound is off", async () => {
     render(<NotificationSettingsTab />);
     await waitFor(() => expect(getSettings).toHaveBeenCalled());

@@ -147,6 +147,13 @@ export interface SystemMemoryPressureDelivery extends SystemMemoryPressurePayloa
   episodeId: string | null;
   /** No view had claimed the inbox row for the episode's current level when this was sent. */
   fileInbox: boolean;
+  /**
+   * On a `normal`: this machine had no episode open at this time (epoch ms), so
+   * any row its episodes filed by then is over. A view hears it on load too, as
+   * the one that filed a row may have been reloading when its episode closed
+   * (#18584). Absent when the payload says nothing of the machine it names.
+   */
+  noEpisodeAt?: number;
 }
 
 /** Memory notices were silenced or turned back on for this app (#18584). */

@@ -105,12 +105,21 @@ function deliveryOf(episode: OpenEpisode): SystemMemoryPressureDelivery {
   };
 }
 
-/** A recovery, or standing state with nothing open, closing `closedId` if any. */
+/**
+ * A recovery, or standing state with nothing open, closing `closedId` if any.
+ * `quietMachine` when the machine the payload names has nothing open now.
+ */
 function closingDelivery(
   payload: SystemMemoryPressurePayload,
-  closedId: string | null
+  closedId: string | null,
+  quietMachine: boolean
 ): SystemMemoryPressureDelivery {
-  return { ...payload, episodeId: closedId, fileInbox: false };
+  return {
+    ...payload,
+    episodeId: closedId,
+    fileInbox: false,
+    ...(quietMachine && { noEpisodeAt: Date.now() }),
+  };
 }
 
 function machineOf(wc: WebContents): Machine {
@@ -222,7 +231,7 @@ export function publishSystemMemoryPressure(
     for (const [id, { payload: sent }] of sentByWebContentsId) {
       if (machineOfPayload(sent) === null) sentByWebContentsId.delete(id);
     }
-    broadcastToRenderer(CHANNELS.EVENTS_PUSH, envelope(closingDelivery(payload, closed)));
+    broadcastToRenderer(CHANNELS.EVENTS_PUSH, envelope(closingDelivery(payload, closed, true)));
     return;
   }
   const previous = openEpisodes.get(null);
@@ -242,7 +251,7 @@ export function replaySystemMemoryPressureToEndpoint(endpoint: ClientEndpoint): 
     endpoint.send({
       type: "event",
       channel: CHANNELS.EVENTS_PUSH,
-      args: [envelope(open ? forLink(open) : closingDelivery(NO_EPISODE, null))],
+      args: [envelope(open ? forLink(open) : closingDelivery(NO_EPISODE, null, false))],
     });
   } catch {
     // A closing link has no view left to tell.
@@ -290,7 +299,8 @@ export function publishHostSystemMemoryPressure(
     if (wc.isDestroyed() || machineOf(wc) !== hostId) continue;
     if (silent && !sentByWebContentsId.has(wc.id)) continue;
     sentByWebContentsId.delete(wc.id);
-    send(hostId, wc, closingDelivery(payload, closed));
+    // A forgotten host's payload names no host, so it speaks for none.
+    send(hostId, wc, closingDelivery(payload, closed, payload.host !== undefined));
   }
 }
 
@@ -378,7 +388,9 @@ export function setSystemMemoryNoticesSilenced(silenced: boolean): void {
  * Call from the did-finish-load of a window's visible view, when a cached one
  * is revealed or restored, and when its window moves to another machine: it
  * gets the open episode of the machine it shows, and loses a notice from one
- * it no longer does.
+ * it no longer does. With none open here, a view of this machine is told so:
+ * inbox rows outlive the document that filed them, and one reloading as the
+ * episode closed never heard it (#18584).
  */
 export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebContents): void {
   if (wc.isDestroyed()) return;
@@ -392,9 +404,10 @@ export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebConte
   // A view with no project follows its window's binding, and can still show
   // the machine it left.
   const shown = sentByWebContentsId.get(wc.id)?.payload;
-  if (shown && machineOfPayload(shown) !== machine) {
-    sentByWebContentsId.delete(wc.id);
-    send(machine, wc, closingDelivery(NO_EPISODE, null));
+  const leftMachine = shown !== undefined && machineOfPayload(shown) !== machine;
+  if (leftMachine) sentByWebContentsId.delete(wc.id);
+  if (leftMachine || machine === null) {
+    send(machine, wc, closingDelivery(NO_EPISODE, null, machine === null));
   }
 }
 
