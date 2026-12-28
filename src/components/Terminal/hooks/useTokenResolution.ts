@@ -256,6 +256,9 @@ export interface SendTextOptions {
  * yet the editor when the send began. A store that differs from the editor
  * then is ahead of it, not behind: it holds that write, which was never sent,
  * so the draft is never cleared.
+ *
+ * `readDoc` answers undefined once its editor no longer shows the draft (it
+ * was torn down, or shows another tab's): the store alone decides then.
  */
 export function draftUnchangedSince(
   readDoc: () => string | undefined,
@@ -266,7 +269,9 @@ export function draftUnchangedSince(
   const storedAtSend = readStored();
   const storeAhead = externalWritePending && storedAtSend !== snapshot;
   return () => {
-    if (storeAhead || readDoc() !== snapshot) return false;
+    if (storeAhead) return false;
+    const doc = readDoc();
+    if (doc !== undefined && doc !== snapshot) return false;
     const stored = readStored();
     return stored === storedAtSend || stored === snapshot;
   };
@@ -281,6 +286,11 @@ interface UseTokenResolutionParams {
   setIsExpanded: Dispatch<SetStateAction<boolean>>;
   setActiveCompletionContext: Dispatch<SetStateAction<ActiveCompletionContext | null>>;
   terminalId: string;
+  /**
+   * Whether this composer's editor still shows that draft. A send that settles
+   * after it moved on clears the draft, never the editor. Absent, it always does.
+   */
+  isShowingDraft?: (terminalId: string, projectId: string | undefined) => boolean;
   /**
    * Where dictation into this composer is kept, when not under the terminal
    * (Canopy's reply): its target's id and project, which address the same draft.
@@ -314,6 +324,7 @@ export function useTokenResolution({
   setIsExpanded,
   setActiveCompletionContext,
   terminalId,
+  isShowingDraft,
   voice,
   historyProjectId,
   cwd,
@@ -448,7 +459,14 @@ export function useTokenResolution({
         // what went out, collapsing it and closing the completion the user has
         // since opened would be the same overreach as deleting their text.
         const reset = options?.isDraftUnchanged?.() ?? true;
-        if (reset) {
+        const showing = isShowingDraft?.(latest.terminalId, latest.projectId) ?? true;
+        if (reset && !showing) {
+          if (options?.keepDraft) options.keepDraft();
+          else {
+            latest.clearDraftInput(latest.terminalId, latest.projectId);
+            useTerminalInputStore.getState().bumpExternalDraftRevision();
+          }
+        } else if (reset) {
           setIsExpanded(false);
           if (options?.keepDraft) {
             options.keepDraft();
@@ -473,6 +491,7 @@ export function useTokenResolution({
       applyEditorValue,
       cwd,
       expandContext,
+      isShowingDraft,
       recordSent,
       takesDiffNotes,
       terminalId,
