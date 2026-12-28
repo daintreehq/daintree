@@ -30,24 +30,27 @@ export function setupAppReturn(
 ): () => void {
   let awaySince: number | null = null;
   let returnedAt = 0;
+  // A finished absence no view has been told about yet. A later one replaces it.
+  let untold: { awaySince: number; returnedAt: number } | null = null;
   let pending: NodeJS.Timeout | null = null;
 
   const deliver = (): void => {
     pending = null;
     // A focus that was gone again by now was no return: the absence it
     // interrupted keeps its start.
-    if (awaySince === null || !isPresent(getPowerPolicy())) return;
+    if (!isPresent(getPowerPolicy())) return;
     const win = BrowserWindow.getFocusedWindow();
     if (!win || win.isDestroyed()) return;
-    if (returnedAt - awaySince < MIN_ABSENCE_MS) {
+    if (awaySince !== null) {
+      if (returnedAt - awaySince >= MIN_ABSENCE_MS) untold = { awaySince, returnedAt };
       awaySince = null;
-      return;
     }
+    if (untold === null) return;
     const ctx = windowRegistry.getByWindowId(win.id);
     if (!ctx) {
       // Canopy, or a window with no project, has nowhere to show a summary, so
       // it waits for a project window. With none open there is none to return to.
-      if (windowRegistry.all().length === 0) awaySince = null;
+      if (windowRegistry.all().length === 0) untold = null;
       return;
     }
     // Mid-switch the outgoing view covers the incoming one, which may yet fail
@@ -56,8 +59,8 @@ export function setupAppReturn(
       pending = setTimeout(deliver, SWITCH_SETTLE_POLL_MS);
       return;
     }
-    const payload = { awaySince, returnedAt };
-    awaySince = null;
+    const payload = untold;
+    untold = null;
     const wc = getAppWebContents(win);
     if (wc.isDestroyed()) return;
     try {
@@ -70,7 +73,7 @@ export function setupAppReturn(
   // Next turn, because the focus event can come before getFocusedWindow() and
   // the policy agree with it.
   const schedule = (): void => {
-    if (awaySince === null) return;
+    if (awaySince === null && untold === null) return;
     pending ??= setTimeout(deliver, 0);
   };
 

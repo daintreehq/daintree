@@ -326,6 +326,47 @@ describe("setupAppReturn (#18583)", () => {
     ]);
   });
 
+  it("doesn't stretch a held return over a later absence", () => {
+    const a = fakeView();
+    views.set(1, a.wc);
+
+    leaveApp();
+    vi.advanceTimersByTime(60_000);
+    focus(canopy);
+    const returnedAt = Date.now();
+    settle();
+
+    // A glance away leaves the held return as it is.
+    vi.advanceTimersByTime(60_000);
+    leaveApp();
+    vi.advanceTimersByTime(1_000);
+    focus(main);
+    settle();
+    expect(returns(a)).toEqual([
+      { name: "app:returned", payload: { awaySince: START, returnedAt } },
+    ]);
+    a.send.mockClear();
+
+    // An absence of its own takes the held one's place.
+    leaveApp();
+    vi.advanceTimersByTime(60_000);
+    focus(canopy);
+    settle();
+    vi.advanceTimersByTime(60_000);
+    const leftAgainAt = Date.now();
+    leaveApp();
+    vi.advanceTimersByTime(60_000);
+    focus(main);
+    const returnedAgainAt = Date.now();
+    settle();
+    expect(returns(a)).toEqual([
+      {
+        name: "app:returned",
+        payload: { awaySince: leftAgainAt, returnedAt: returnedAgainAt },
+      },
+    ]);
+  });
+
   it("drops an absence that ends with no project window open", () => {
     const a = fakeView();
     projectWindows = [];

@@ -66,7 +66,6 @@ vi.mock("../../utils/performance.js", async (importOriginal) => {
 });
 
 import { CHANNELS } from "../channels.js";
-import type { MainProcessToastPayload } from "../../../shared/types/ipc/maps.js";
 import {
   sendToRenderer,
   broadcastToRenderer,
@@ -288,42 +287,6 @@ describe("broadcastToRenderer", () => {
 
     expect(keptSend).toHaveBeenCalledWith("channel:test", { payload: true });
     expect(skippedSend).not.toHaveBeenCalled();
-  });
-
-  describe("toasts (#18583)", () => {
-    const TOAST = CHANNELS.NOTIFICATION_SHOW_TOAST;
-
-    /** Broadcasts to two views and answers what each was sent. */
-    function broadcastToast(payload: MainProcessToastPayload): MainProcessToastPayload[] {
-      const sends = [vi.fn(), vi.fn()];
-      browserWindowGetAllWindowsMock.mockReturnValue(
-        sends.map((send) => ({
-          isDestroyed: () => false,
-          webContents: { isDestroyed: () => false, send },
-        }))
-      );
-      broadcastToRenderer(TOAST, payload);
-      return sends.map((send) => send.mock.calls[0]![1] as MainProcessToastPayload);
-    }
-
-    it("gives every view the same inbox row id for one event, and another for the next", () => {
-      const toast = { type: "info", message: "Reconnected to MCP." } as const;
-      const [first, second] = broadcastToast(toast);
-      const [next] = broadcastToast(toast);
-
-      expect(first).toEqual({ ...toast, historyId: expect.any(String) });
-      expect(second).toEqual(first);
-      expect(next!.historyId).not.toBe(first!.historyId);
-    });
-
-    it.each<Partial<MainProcessToastPayload>>([
-      { historyId: "its-own" },
-      { rateLimitKey: "plugin:x" },
-      { group: { key: "k", title: "t", singular: "s", plural: "p" } },
-    ])("leaves a toast with %o as it was", (extra) => {
-      const toast: MainProcessToastPayload = { type: "info", message: "Hello", ...extra };
-      expect(broadcastToast(toast)).toEqual([toast, toast]);
-    });
   });
 });
 
@@ -1280,6 +1243,36 @@ describe("latest-wins snapshot delivery (#17038)", () => {
     await unfreezeWebContents(cached.wc as never);
     // An empty map is a real replacement, so it is the one that lands.
     expect(cached.send.mock.calls).toEqual([["project:stats-updated", {}]]);
+  });
+
+  it("spares a frozen view a toast that a running view files (#18583)", async () => {
+    const active = freezableView(51);
+    const cached = freezableView(52);
+    browserWindowGetAllWindowsMock.mockReturnValue([active.win, cached.win]);
+    isCachedViewWebContentsMock.mockImplementation((id) => id === 52);
+    await freezeWebContents(cached.wc as never);
+
+    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Hello" });
+    expect(active.send).toHaveBeenCalledTimes(1);
+    expect(cached.send).not.toHaveBeenCalled();
+
+    // Any other push has no other way to reach it.
+    broadcastToRenderer("channel:test");
+    expect(cached.send.mock.calls).toEqual([["channel:test"]]);
+
+    await unfreezeWebContents(cached.wc as never);
+    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Again" });
+    expect(cached.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("still sends a toast to a frozen view when no other view hears it (#18583)", async () => {
+    const cached = freezableView(53);
+    browserWindowGetAllWindowsMock.mockReturnValue([cached.win]);
+    isCachedViewWebContentsMock.mockImplementation(() => true);
+    await freezeWebContents(cached.wc as never);
+
+    broadcastToRenderer(CHANNELS.NOTIFICATION_SHOW_TOAST, { type: "info", message: "Hello" });
+    expect(cached.send).toHaveBeenCalledTimes(1);
   });
 
   it("replaces a held broadcast with a direct replay to the same view, and the reverse", async () => {

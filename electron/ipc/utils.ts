@@ -19,9 +19,7 @@ import type { IpcInvokeMap, IpcEventMap } from "../types/index.js";
 import type { IpcContext } from "./types.js";
 import { ValidationError } from "./validationError.js";
 import type { ForbidIpcEnvelopeKeys } from "../../shared/types/ipc/errors.js";
-import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 import { CHANNELS } from "./channels.js";
-import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { PERF_MARKS } from "../../shared/perf/marks.js";
 import {
@@ -501,37 +499,30 @@ export function broadcastToRenderer(channel: string, ...args: unknown[]): void {
 }
 
 /**
- * Gives a broadcast toast the one inbox row id its views share. Without it each
- * view files a row of its own, and one that was frozen files it late, as if the
- * event had happened again (#18583). A toast with its own rate-limit key or a
- * group is left alone: an id would keep it out of the row those collapse into.
- */
-function withSharedToastId(channel: string, args: unknown[]): unknown[] {
-  if (channel !== CHANNELS.NOTIFICATION_SHOW_TOAST) return args;
-  const [payload, ...rest] = args as [MainProcessToastPayload | undefined, ...unknown[]];
-  if (!payload || payload.historyId || payload.rateLimitKey || payload.group) return args;
-  return [{ ...payload, historyId: `toast:${randomUUID()}` }, ...rest];
-}
-
-/**
  * {@link broadcastToRenderer} that leaves out the local views `skip` names.
  * Remote views still hear it: whether they can take it is their host's call.
+ *
+ * A toast also leaves out frozen views while another view hears it. They would
+ * file its inbox row only on thaw, as if the event had just happened (#18583);
+ * the row the other view files is theirs too once they're shown again.
  */
 export function broadcastToRendererExcept(
   skip: ((wc: WebContents) => boolean) | null,
   channel: string,
-  ...rawArgs: unknown[]
+  ...args: unknown[]
 ): void {
-  const args = withSharedToastId(channel, rawArgs);
-  for (const wc of getAllAppWebContents()) {
-    if (!wc.isDestroyed()) {
-      if (isWithheldFromView(wc.id, channel, args)) continue;
-      if (skip?.(wc)) continue;
-      try {
-        wc.send(channel, ...args);
-      } catch {
-        // Silently ignore send failures during window initialization/disposal.
-      }
+  let targets = getAllAppWebContents().filter(
+    (wc) => !wc.isDestroyed() && !isWithheldFromView(wc.id, channel, args) && !skip?.(wc)
+  );
+  if (channel === CHANNELS.NOTIFICATION_SHOW_TOAST) {
+    const running = targets.filter((wc) => !isFrozenCachedView(wc));
+    if (running.length > 0) targets = running;
+  }
+  for (const wc of targets) {
+    try {
+      wc.send(channel, ...args);
+    } catch {
+      // Silently ignore send failures during window initialization/disposal.
     }
   }
   broadcastToRemoteEndpoints(channel, args);

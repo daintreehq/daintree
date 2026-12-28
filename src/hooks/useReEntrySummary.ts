@@ -13,6 +13,12 @@ import { APP_SOURCE_LABEL, worktreeNameFromId } from "@/lib/notificationSourceLa
 import { isOtherProjectContext } from "@/lib/notificationDestination";
 import { readSummarizedEntryIds, recordSummarizedEntryIds } from "@/lib/summarizedEntries";
 
+/**
+ * A row is dated when this view files it, which for a notice sent just before
+ * the return can be just after.
+ */
+const FILING_ALLOWANCE_MS = 1000;
+
 /** What a workspace row is called when the view's own project or scratch has no name to hand. */
 const OWN_WORKSPACE_LABEL = "This project";
 
@@ -172,7 +178,7 @@ export function useReEntrySummary(): ReEntrySummaryState {
           !e.summarized &&
           !summarizedIds.has(e.id) &&
           e.timestamp >= awaySince &&
-          e.timestamp <= returnedAt &&
+          e.timestamp <= returnedAt + FILING_ALLOWANCE_MS &&
           isFromThisView(e, ownerId, panelsById)
       );
       if (unseen.length === 0) return;

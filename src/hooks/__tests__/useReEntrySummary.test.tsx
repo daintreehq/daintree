@@ -763,12 +763,17 @@ describe("useReEntrySummary", () => {
     addEntry({ type: "error", message: "While away" });
     now += 60_000;
     const returnedAt = now;
-    now += 1000;
+    now += 200;
+    addEntry({ type: "error", message: "Sent while away, filed late" });
+    now += 10_000;
     addEntry({ type: "error", message: "Back already" });
     comeBack(returnedAt);
     Date.now = realNow;
 
-    expect(result.current.entries.map((e) => e.message)).toEqual(["While away"]);
+    expect(result.current.entries.map((e) => e.message)).toEqual([
+      "Sent while away, filed late",
+      "While away",
+    ]);
   });
 
   it("summarizes an app-wide entry once across views, however late a view files it (#18583)", () => {
