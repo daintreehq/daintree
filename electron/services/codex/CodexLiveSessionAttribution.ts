@@ -20,6 +20,7 @@
  * id. Every other outcome leaves the pane as it was.
  */
 
+import type { EventEmitter } from "events";
 import { realpath } from "fs/promises";
 import { isHostThrowawayWorkspaceId } from "../../../shared/config/hostThrowaway.js";
 import type { ProjectState, TerminalSnapshot } from "../../../shared/types/project.js";
@@ -285,9 +286,8 @@ export interface CodexLiveSessionAttributionDeps {
     | "getTerminalInfo"
     | "getLiveGeneration"
     | "noteLiveAgentSessionId"
-    | "on"
-    | "off"
-  >;
+  > &
+    Pick<EventEmitter, "on" | "off">;
   /** True while graceful shutdown tears every terminal down. */
   isQuitting?: () => boolean;
   /** The conversation of the rollout the Codex under this process holds open, or null when unseen. */
@@ -366,7 +366,7 @@ export class CodexLiveSessionAttribution {
     const offState = events.on("agent:state-changed", (payload) => {
       if (payload.state !== "working" || payload.agentId !== CODEX_AGENT_ID) return;
       if (!payload.terminalId) return;
-      // A guarded send isn't reported as terminal input, so this can be all that shows it.
+      // A send held for a settled prompt isn't reported as terminal input, so this can be all that shows it.
       if (payload.trigger === "input") this.observeSubmission(payload.terminalId);
       this.observeWorking(payload.terminalId);
     });

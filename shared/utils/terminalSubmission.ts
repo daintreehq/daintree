@@ -1,4 +1,4 @@
-const BRACKETED_PASTE_START = "\x1b[200~";
+import { BRACKETED_PASTE_END, BRACKETED_PASTE_START } from "./terminalInputProtocol.js";
 
 /**
  * Input that submits a line: Return pressed, not Return carried inside pasted
@@ -27,10 +27,16 @@ const ESCAPE = "\x1b";
  * for anything else. Stricter than {@link isTerminalSubmission}: the soft
  * newlines agents take for Shift+Enter (a bare LF, or ESC CR) only add a line
  * to a reply still being written, and the reports a terminal writes on its own
- * behalf never match a single key.
+ * behalf never match a single key. A Return written after a paste in the same
+ * chunk submits it (#18587); one inside the paste is its text.
  */
 export function terminalAnswerOf(data: string): TerminalAnswer | null {
-  if (data.includes(BRACKETED_PASTE_START)) return null;
+  if (data.includes(BRACKETED_PASTE_START)) {
+    const end = data.lastIndexOf(BRACKETED_PASTE_END);
+    if (end < data.lastIndexOf(BRACKETED_PASTE_START)) return null;
+    const after = data.slice(end + BRACKETED_PASTE_END.length);
+    return terminalAnswerOf(after) === "submit" ? "submit" : null;
+  }
   if (data === ESCAPE || ANSWER_KEY.test(data)) return "key";
   if (data.endsWith("\x1b\r")) return null;
   return data.endsWith("\r") ? "submit" : null;

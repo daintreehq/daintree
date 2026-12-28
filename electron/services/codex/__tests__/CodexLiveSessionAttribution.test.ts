@@ -1408,6 +1408,10 @@ describe("CodexLiveSessionAttribution", () => {
       // The second Enter still gets a first attempt of its own.
       await vi.advanceTimersByTimeAsync(10 + PASS_YIELD_MS);
       expect(passes(h)).toBe(3);
+
+      // And only one set of them.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(passes(h)).toBe(4);
     });
 
     it("starts over after a pass the prompt landed in", async () => {
