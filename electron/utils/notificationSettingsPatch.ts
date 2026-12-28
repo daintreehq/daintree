@@ -91,6 +91,9 @@ export function sanitizeNotificationSettingsPatch(
   if (typeof s.soundVolume === "number" && Number.isFinite(s.soundVolume)) {
     allowed.soundVolume = Math.max(0, Math.min(1, s.soundVolume));
   }
+  if (typeof s.systemMemoryEnabled === "boolean") {
+    allowed.systemMemoryEnabled = s.systemMemoryEnabled;
+  }
   if (typeof s.flashEnabled === "boolean") {
     allowed.flashEnabled = s.flashEnabled;
   }

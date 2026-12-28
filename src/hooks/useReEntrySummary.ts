@@ -5,6 +5,7 @@ import {
 } from "@/store/slices/notificationHistorySlice";
 import { getCurrentViewStoreOrNull } from "@/store/createWorktreeStore";
 import { useProjectStore } from "@/store/projectStore";
+import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { usePanelStore } from "@/store/panelStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { getViewWorkspaceId } from "@/store/viewWorkspaceId";
@@ -172,8 +173,11 @@ export function useReEntrySummary(): ReEntrySummaryState {
       const summarizedIds = readSummarizedEntryIds();
       // Only what this summary shows is marked: an entry from another project
       // or host is left as it was, for the inbox to report.
+      // A warning filed before memory notices were silenced isn't news either (#18584).
+      const { systemMemoryEnabled } = useNotificationSettingsStore.getState();
       const unseen = entries.filter(
         (e) =>
+          (systemMemoryEnabled || e.context?.eventKind !== "systemMemory") &&
           !e.seenAsToast &&
           !e.summarized &&
           !summarizedIds.has(e.id) &&

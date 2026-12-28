@@ -823,6 +823,13 @@ export const SETTINGS_REGISTRY = [
         keywords: ["notification", "waiting", "input", "agent", "prompt", "pause"],
       },
       {
+        id: "notifications-system-memory",
+        section: "System",
+        title: "Memory notices",
+        description: "Show notices in the inbox and above the grid when memory use is high",
+        keywords: ["memory", "ram", "swap", "pressure", "system", "silence", "notification"],
+      },
+      {
         id: "notifications-sound",
         section: "Sound",
         title: "Notification sound",

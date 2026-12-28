@@ -8,6 +8,7 @@ const notifyMock = vi.hoisted(() =>
       title?: string;
       replaceKey?: string;
       supersedeKey?: string;
+      action?: { onClick: () => void | Promise<void> };
     }) => string
   >()
 );
@@ -29,7 +30,10 @@ const releaseMock = vi.hoisted(() =>
   })
 );
 
+const dispatchMock = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+
 vi.mock("@/lib/notify", () => ({ notify: notifyMock }));
+vi.mock("@/services/ActionService", () => ({ actionService: { dispatch: dispatchMock } }));
 vi.mock("@/clients/systemClient", () => ({
   systemClient: { claimMemoryNotice: claimMock, releaseMemoryNotice: releaseMock },
 }));
@@ -42,6 +46,7 @@ const {
   noteVisibleAgentLaunch,
   resetSystemMemoryLaunchNoticeForTesting,
   setSystemMemoryEpisode,
+  setSystemMemoryLaunchNoticeSilenced,
 } = await import("../systemMemoryLaunchNotice");
 
 const READING = "Swap is 91% full.";
@@ -190,6 +195,31 @@ describe("systemMemoryLaunchNotice", () => {
     expect(releaseMock).toHaveBeenCalledWith({ episodeId: "episode-1", surface: "launch-bar" });
   });
 
+  it("offers to silence memory notices, and only those, from the bar (#18584)", async () => {
+    setSystemMemoryEpisode(episode({ reading: READING, workloads: workloads() }));
+    await launch();
+
+    await notifyMock.mock.calls[0]![0].action!.onClick();
+    expect(dispatchMock).toHaveBeenCalledWith(
+      "project.silenceNotificationKind",
+      { kind: "systemMemory" },
+      { source: "user" }
+    );
+  });
+
+  it("raises nothing for a claim still out when notices are silenced (#18584)", async () => {
+    setSystemMemoryEpisode(episode({ reading: READING, workloads: workloads() }));
+    noteVisibleAgentLaunch();
+    setSystemMemoryLaunchNoticeSilenced(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(notifyMock).not.toHaveBeenCalled();
+    // Handed back, for when they are turned on again.
+    setSystemMemoryLaunchNoticeSilenced(false);
+    await launch();
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+  });
+
   it("states only the figures it has", () => {
     expect(
       describeLaunchDuringMemoryEpisode({
@@ -291,5 +321,22 @@ describe("systemMemoryLaunchNotice", () => {
     expect(keys[1]!.title).toBe("High memory use on Studio");
     for (const key of keys) expect(key.supersedeKey).toBe(key.replaceKey);
     expect(new Set(keys.map((key) => key.replaceKey)).size).toBe(3);
+  });
+
+  it("never raises the bar for a claim given up when notices were silenced, though another is out (#18584)", async () => {
+    setSystemMemoryEpisode(episode({ reading: READING, workloads: workloads() }));
+    const answers: ((granted: boolean) => void)[] = [];
+    const answerLater = () => new Promise<boolean>((resolve) => answers.push(resolve));
+    claimMock.mockImplementationOnce(answerLater).mockImplementationOnce(answerLater);
+
+    noteVisibleAgentLaunch();
+    setSystemMemoryLaunchNoticeSilenced(true);
+    noteVisibleAgentLaunch();
+    answers[0]!(true);
+    answers[1]!(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(releaseMock).toHaveBeenCalledWith({ episodeId: "episode-1", surface: "launch-bar" });
   });
 });

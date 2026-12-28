@@ -15,6 +15,7 @@ import { terminalClient } from "@/clients/terminalClient";
 import { useProjectSleepConfirmStore } from "@/store/projectSleepConfirmStore";
 import { useProjectStatsStore } from "@/store/projectStatsStore";
 import { useProjectStore } from "@/store/projectStore";
+import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { useSystemMemoryNoticeStore } from "@/store/systemMemoryNoticeStore";
 import { SidebarMemoryNotice } from "../SidebarMemoryNotice";
 
@@ -72,6 +73,8 @@ afterEach(() => {
   useProjectSleepConfirmStore.getState().resolveConfirmation(false);
   vi.restoreAllMocks();
   useSystemMemoryNoticeStore.setState({ notice: null });
+  useNotificationSettingsStore.setState({ systemMemoryEnabled: true });
+  Reflect.deleteProperty(window, "electron");
   useProjectStore.setState({ projects: [], currentProject: null, sleepProject: initialSleep });
   useProjectStatsStore.setState({ stats: {} });
 });
@@ -112,7 +115,7 @@ describe("SidebarMemoryNotice", () => {
     expect(container.querySelector("[data-sidebar-memory-notice]")).toBeNull();
   });
 
-  it("states the reading as a polite status line with no action when none was offered", () => {
+  it("states the reading as a polite status line", () => {
     act(() =>
       useSystemMemoryNoticeStore
         .getState()
@@ -123,7 +126,6 @@ describe("SidebarMemoryNotice", () => {
     const status = container.querySelector('[role="status"]');
     expect(status?.textContent).toBe(READING);
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.querySelector("[data-sidebar-memory-menu]")).toBeNull();
     // Ambient chrome: no accent outside the focus ring, no status colour.
     const row = container.querySelector("[data-sidebar-memory-notice]")!;
     expect(row.outerHTML).not.toMatch(/(?<!outline-)accent-primary/);
@@ -196,7 +198,8 @@ describe("SidebarMemoryNotice", () => {
         .setNotice({ critical: false, reading: READING, detail: DETAIL, action: null })
     );
     const { container } = renderRow();
-    expect(container.querySelector("[data-sidebar-memory-menu]")).toBeNull();
+    expect(menuItemLabels(openMenu(container))).toEqual([]);
+    fireEvent.keyDown(document.querySelector('[role="menu"]')!, { key: "Escape" });
 
     act(() => seedIdleProjects(["a"]));
     const trigger = container.querySelector<HTMLButtonElement>("[data-sidebar-memory-menu]")!;
@@ -206,21 +209,47 @@ describe("SidebarMemoryNotice", () => {
     expect(menuItemLabels(openMenu(container))).toEqual(["Sleep idle projects"]);
   });
 
-  it("offers no menu on a host's notice, whose idle projects it can't vouch for (#18275)", () => {
+  it("offers only silencing on a host's notice, whose idle projects it can't vouch for (#18275)", () => {
     const local = { critical: false, reading: READING, detail: DETAIL, action: null };
     act(() => {
       seedIdleProjects(["a"]);
       useSystemMemoryNoticeStore.getState().setNotice(local);
     });
     const { container } = renderRow();
-    expect(container.querySelector("[data-sidebar-memory-menu]")).not.toBeNull();
 
     act(() => useSystemMemoryNoticeStore.getState().setNotice({ ...local, hostName: "Studio" }));
-    expect(container.querySelector("[data-sidebar-memory-notice]")).not.toBeNull();
-    expect(container.querySelector("[data-sidebar-memory-menu]")).toBeNull();
+    const menu = openMenu(container);
+    expect(menuItemLabels(menu)).toEqual([]);
+    expect(menu.querySelector("[data-sidebar-memory-silence]")).not.toBeNull();
+    fireEvent.keyDown(menu, { key: "Escape" });
 
     act(() => useSystemMemoryNoticeStore.getState().setNotice(local));
     expect(menuItemLabels(openMenu(container))).toEqual(["Sleep idle projects"]);
+  });
+
+  it("silences memory notices and turns them back on, leaving the reading up (#18584)", async () => {
+    const setSettings = vi.fn(async () => {});
+    Reflect.set(window, "electron", { notification: { setSettings } });
+    act(() =>
+      useSystemMemoryNoticeStore
+        .getState()
+        .setNotice({ critical: false, reading: READING, detail: DETAIL, action: null })
+    );
+    const { container } = renderRow();
+    const silenceItem = () =>
+      openMenu(container).querySelector<HTMLElement>("[data-sidebar-memory-silence]")!;
+
+    const off = silenceItem();
+    expect(off.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(off);
+    expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: false });
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(READING);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+
+    const on = silenceItem();
+    expect(on.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(on);
+    expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: true });
   });
 
   it("collapses both actions into one button so the reading keeps the row", () => {

@@ -14,6 +14,7 @@ const ALL_EVENT_KINDS: readonly NotificationEventKind[] = [
   "agent",
   "git",
   "host",
+  "systemMemory",
   "recovery",
   "settings",
   "connectivity",
@@ -50,6 +51,7 @@ export interface EffectiveStateInput {
   waitingEnabled: boolean;
   workingPulseEnabled: boolean;
   uiFeedbackSoundEnabled: boolean;
+  systemMemoryEnabled: boolean;
   /**
    * OS-level Do-Not-Disturb / Focus state. Read-only display signal — does
    * NOT participate in `classifyKind` because the OS already silences its own
@@ -73,6 +75,7 @@ export const KIND_SHORT_LABEL: Record<NotificationEventKind, string> = {
   agent: "Agent",
   git: "Git",
   host: "System",
+  systemMemory: "Memory",
   recovery: "Recovery",
   settings: "Settings",
   connectivity: "Connection",
@@ -91,6 +94,8 @@ function perKindToggle(
       return input.workingPulseEnabled;
     case "uiFeedback":
       return input.uiFeedbackSoundEnabled;
+    case "systemMemory":
+      return input.systemMemoryEnabled;
     default:
       return undefined;
   }

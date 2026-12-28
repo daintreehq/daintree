@@ -24,6 +24,9 @@ const _eventBusReplayable: ReadonlySet<keyof IpcEventBusMap> = new Set([
   // Pushed once per episode edge (#12462), so a view whose listener has not
   // mounted yet must still see the latest edge rather than lose the notice.
   "system:memory-pressure",
+  // A view that read the setting before it subscribed must not keep the old
+  // one (#18584).
+  "system:memory-notices-silenced",
   // Latest-wins policy level, delivered at did-finish-load before the motion
   // hook has mounted; losing it would animate at the foreground rate until
   // the next transition.

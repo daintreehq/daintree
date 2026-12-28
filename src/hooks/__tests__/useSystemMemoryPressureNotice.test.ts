@@ -87,6 +87,14 @@ async function deliver(payload: SystemMemoryPressureDelivery): Promise<void> {
   });
 }
 
+async function notificationStore() {
+  return (await import("@/store/notificationStore")).useNotificationStore;
+}
+
+function seedToast(id: string, replaceKey: string): Notification {
+  return { id, type: "warning", priority: "high", message: "m", replaceKey };
+}
+
 /** The same singleton the freshly imported hook writes, after `vi.resetModules`. */
 async function noticeStore() {
   return (await import("@/store/systemMemoryNoticeStore")).useSystemMemoryNoticeStore;
@@ -217,6 +225,20 @@ describe("useSystemMemoryPressureNotice", () => {
     Reflect.deleteProperty(window, "electron");
   });
 
+  it("follows Main when notices are silenced and turned back on (#18584)", async () => {
+    await mountAndCapture();
+    const settings = (await import("@/store/notificationSettingsStore"))
+      .useNotificationSettingsStore;
+    const onSilenced = eventsOnMock.mock.calls.find(
+      ([name]) => name === "system:memory-notices-silenced"
+    )![1] as (payload: { silenced: boolean }) => void;
+
+    onSilenced({ silenced: true });
+    expect(settings.getState().systemMemoryEnabled).toBe(false);
+    onSilenced({ silenced: false });
+    expect(settings.getState().systemMemoryEnabled).toBe(true);
+  });
+
   it("subscribes exactly once across mount → unmount → remount", async () => {
     const { useSystemMemoryPressureNotice } = await load();
 
@@ -224,8 +246,9 @@ describe("useSystemMemoryPressureNotice", () => {
     first.unmount();
     renderHook(() => useSystemMemoryPressureNotice());
 
-    expect(eventsOnMock).toHaveBeenCalledTimes(1);
-    expect(eventsOnMock).toHaveBeenCalledWith("system:memory-pressure", expect.any(Function));
+    const names = eventsOnMock.mock.calls.map(([name]) => name);
+    expect(names.filter((name) => name === "system:memory-pressure")).toHaveLength(1);
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("shows the reading as a sidebar row and a quiet inbox record (#13101)", async () => {
@@ -250,7 +273,7 @@ describe("useSystemMemoryPressureNotice", () => {
       urgent: false,
       countable: false,
       title: "High system memory use",
-      context: { eventKind: "host" },
+      context: { eventKind: "systemMemory" },
     });
     expect(payload.placement).toBeUndefined();
     expect(payload.supersedeKey).toEqual(expect.any(String));
@@ -362,13 +385,21 @@ describe("useSystemMemoryPressureNotice", () => {
 
   it("dismisses the critical toast on recovery after an escalation", async () => {
     await mountAndCapture();
+    const notifications = await notificationStore();
 
     await deliver(CRITICAL);
     await deliver({ ...CRITICAL, swapUsedPercent: 97 });
+    notifications.setState({
+      notifications: [
+        seedToast("toast-1", notifyMock.mock.calls[0]![0].replaceKey),
+        seedToast("unrelated", "something-else"),
+      ],
+    });
     await deliver(NORMAL);
 
-    const [toast, resolution] = notifyMock.mock.calls.map(([p]) => p);
-    expect(resolution.replaceKey).toBe(toast.replaceKey);
+    const [toast, unrelated] = notifications.getState().notifications;
+    expect(toast).toMatchObject({ dismissed: true });
+    expect(unrelated!.dismissed).toBeFalsy();
   });
 
   it("toasts an episode that opens at the critical level", async () => {
@@ -382,7 +413,7 @@ describe("useSystemMemoryPressureNotice", () => {
     });
   });
 
-  it("clears its own row on recovery and leaves a quiet resolution row", async () => {
+  it("clears its own row on recovery and says nothing about it (#18584)", async () => {
     await mountAndCapture();
     const store = await noticeStore();
 
@@ -390,22 +421,7 @@ describe("useSystemMemoryPressureNotice", () => {
     await deliver(NORMAL);
 
     expect(store.getState().notice).toBeNull();
-    expect(notifyMock).toHaveBeenCalledTimes(2);
-    const warning = notifyMock.mock.calls[0]![0];
-    const resolution = notifyMock.mock.calls[1]![0];
-    expect(resolution).toMatchObject({
-      type: "success",
-      priority: "low",
-      urgent: false,
-      countable: false,
-      context: { eventKind: "host" },
-    });
-    expect(resolution.placement).toBeUndefined();
-    // Same key, so the resolution row archives the warning's inbox row.
-    expect(resolution.supersedeKey).toBe(warning.supersedeKey);
-    // And dismisses a critical toast still on screen.
-    expect(resolution.replaceKey).toBe(warning.replaceKey);
-    expect(warning.replaceKey).toEqual(expect.any(String));
+    expect(notifyMock.mock.calls.map(([p]) => p.type)).toEqual(["warning"]);
   });
 
   it("does nothing on recovery in a view that never raised the notice", async () => {
@@ -428,7 +444,6 @@ describe("useSystemMemoryPressureNotice", () => {
 
     expect(notifyMock.mock.calls.map(([p]) => [p.type, p.priority])).toEqual([
       ["warning", "high"],
-      ["success", "low"],
       ["warning", "high"],
     ]);
     expect(store.getState().notice).not.toBeNull();
@@ -584,7 +599,7 @@ describe("useSystemMemoryPressureNotice", () => {
         }
       });
 
-      expect(notifyMock.mock.calls.map(([p]) => p.type)).toEqual(["warning", "success"]);
+      expect(notifyMock.mock.calls.map(([p]) => p.type)).toEqual(["warning"]);
       const row = history
         .getState()
         .entries.find((e) => e.id === notifyMock.mock.calls[0]![0].historyId);
@@ -625,13 +640,9 @@ describe("useSystemMemoryPressureNotice", () => {
       });
 
       // A view that holds the rows but never heard the episode still answers.
-      await deliver(NORMAL);
+      await deliver({ ...NORMAL, noEpisodeAt: Date.now() });
 
-      expect(notifyMock).toHaveBeenCalledTimes(1);
-      expect(notifyMock.mock.calls[0]![0]).toMatchObject({
-        type: "success",
-        historyId: expect.stringContaining("episode-1"),
-      });
+      expect(notifyMock).not.toHaveBeenCalled();
       const entries = history.getState().entries;
       for (const id of ids) {
         expect(entries.find((e) => e.id === id)?.archivedAt).toEqual(expect.any(Number));
@@ -653,14 +664,6 @@ describe("useSystemMemoryPressureNotice", () => {
       kernelPressureLevel: "critical",
       escalated: true,
     };
-
-    async function notificationStore() {
-      return (await import("@/store/notificationStore")).useNotificationStore;
-    }
-
-    function seedToast(id: string, replaceKey: string): Notification {
-      return { id, type: "warning", priority: "high", message: "m", replaceKey };
-    }
 
     it("names the host it was measured on, and never this machine", async () => {
       await mountAndCapture();
@@ -746,23 +749,36 @@ describe("useSystemMemoryPressureNotice", () => {
       expect(new Set(keys).size).toBe(3);
     });
 
-    it("names the host when its readings recover, and takes its toast down", async () => {
+    it("takes the host's notice, toast and rows down when its readings recover", async () => {
       await mountAndCapture();
       const store = await noticeStore();
+      const notifications = await notificationStore();
+      const history = await historyStore();
 
       await deliver(HOST_CRITICAL);
-      await deliver({ ...NORMAL, host: STUDIO, episodeId: "studio-episode-1" });
+      const warning = notifyMock.mock.calls[0]![0];
+      notifications.setState({ notifications: [seedToast("toast-1", warning.replaceKey)] });
+      for (const [id, supersedeKey] of [
+        [warning.historyId!, warning.supersedeKey],
+        ["local-row", "system-memory-pressure"],
+      ] as const) {
+        history
+          .getState()
+          .addEntry({ id, type: "warning", message: "Swap is full.", supersedeKey });
+      }
+      await deliver({
+        ...NORMAL,
+        host: STUDIO,
+        episodeId: "studio-episode-1",
+        noEpisodeAt: Date.now(),
+      });
 
       expect(store.getState().notice).toBeNull();
-      const [warning, resolution] = notifyMock.mock.calls.map(([p]) => p);
-      expect(warning.priority).toBe("high");
-      expect(resolution).toMatchObject({
-        type: "success",
-        priority: "low",
-        title: "Memory readings on Studio recovered",
-        supersedeKey: warning.supersedeKey,
-        replaceKey: warning.replaceKey,
-      });
+      expect(notifications.getState().notifications[0]).toMatchObject({ dismissed: true });
+      expect(notifyMock).toHaveBeenCalledTimes(1);
+      // This machine's own episode is another matter.
+      const active = history.getState().entries.filter((e) => !e.archivedAt);
+      expect(active.map((e) => e.id)).toEqual(["local-row"]);
     });
 
     it("takes the notice and its toast down quietly when the host says none is open", async () => {

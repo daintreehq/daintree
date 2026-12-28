@@ -6,6 +6,7 @@ import type {
 import { systemClient } from "@/clients/systemClient";
 import { notify } from "@/lib/notify";
 import { pluralize } from "@/lib/pluralize";
+import { actionService } from "@/services/ActionService";
 import { useNotificationStore } from "@/store/notificationStore";
 
 /** The bar's key, which its inbox row is filed under too. */
@@ -27,8 +28,12 @@ let episode: OpenEpisode | null = null;
  * now open; dismissing it never re-arms it.
  */
 let shownThisEpisode = false;
-/** A claim to Main is in flight, so a second launch waits on it rather than asking again. */
-let claiming = false;
+/**
+ * The claim to Main in flight, so a second launch waits on it rather than
+ * asking again. Its own object, so an answer to one since given up can't pass
+ * for a later one's.
+ */
+let claiming: object | null = null;
 let noticeId: string | null = null;
 
 function formatTotal(mb: number): string {
@@ -68,6 +73,14 @@ export function systemMemoryLaunchNoticeKey(host: SystemMemoryEpisodeHost | unde
   return host ? `${NOTICE_KEY}:${host.id}` : NOTICE_KEY;
 }
 
+/** The bar's inbox row, named for its episode so recovery retires that one's alone. */
+export function systemMemoryLaunchHistoryId(
+  host: SystemMemoryEpisodeHost | undefined,
+  episodeId: string
+): string {
+  return `${systemMemoryLaunchNoticeKey(host)}:${episodeId}`;
+}
+
 /** The readings, then what the machine held when they were taken. Figures only (#12462). */
 export function describeLaunchDuringMemoryEpisode(
   open: Pick<OpenEpisode, "reading" | "workloads" | "host">
@@ -98,18 +111,33 @@ export function setSystemMemoryEpisode(next: OpenEpisode | null): void {
   if (next !== null) {
     if (previous === null || previous.episodeId === next.episodeId) return;
     // A new episode re-arms the bar even if this view missed the last recovery.
-    claiming = false;
+    claiming = null;
     shownThisEpisode = false;
     // Another machine's episode doesn't inherit this one's bar.
     if (previous.host?.id === next.host?.id) return;
   } else {
-    claiming = false;
+    claiming = null;
     shownThisEpisode = false;
   }
-  if (noticeId !== null) {
-    useNotificationStore.getState().dismissNotification(noticeId);
-    noticeId = null;
-  }
+  dismissBar();
+}
+
+function dismissBar(): void {
+  if (noticeId === null) return;
+  useNotificationStore.getState().dismissNotification(noticeId);
+  noticeId = null;
+}
+
+/**
+ * Memory notices were silenced, from here or another project's view, or turned
+ * back on (#18584). Main refuses the bar while they are silenced; turned back
+ * on, the next launch may ask it again, and a bar already raised this episode
+ * stays spent there.
+ */
+export function setSystemMemoryLaunchNoticeSilenced(silenced: boolean): void {
+  claiming = null;
+  shownThisEpisode = false;
+  if (silenced) dismissBar();
 }
 
 /**
@@ -120,16 +148,17 @@ export function setSystemMemoryEpisode(next: OpenEpisode | null): void {
  * the user's call.
  */
 export function noteVisibleAgentLaunch(): void {
-  if (episode === null || shownThisEpisode || claiming) return;
+  if (episode === null || shownThisEpisode || claiming !== null) return;
   const { episodeId } = episode;
-  claiming = true;
+  const claim = {};
+  claiming = claim;
   void claimSystemMemoryNotice(episodeId, "launch-bar").then((granted) => {
-    // Recovery, or a newer episode, landed while Main was answering.
-    if (!claiming || episode?.episodeId !== episodeId) {
+    // Recovery, a newer episode or a silencing landed while Main was answering.
+    if (claiming !== claim || episode?.episodeId !== episodeId) {
       if (granted) releaseSystemMemoryNotice(episodeId, "launch-bar");
       return;
     }
-    claiming = false;
+    claiming = null;
     if (!granted) {
       shownThisEpisode = true;
       return;
@@ -151,7 +180,21 @@ function raiseLaunchNotice(open: OpenEpisode, episodeId: string): void {
     message,
     replaceKey: systemMemoryLaunchNoticeKey(open.host),
     supersedeKey: systemMemoryLaunchNoticeKey(open.host),
-    context: { eventKind: "host" },
+    historyId: systemMemoryLaunchHistoryId(open.host, episodeId),
+    context: { eventKind: "systemMemory" },
+    // No `actionId`, so its inbox row doesn't repeat what the row's menu offers.
+    // Main's broadcast takes the bar down, here and wherever else it shows.
+    action: {
+      label: "Silence memory notices",
+      variant: "secondary",
+      onClick: async () => {
+        await actionService.dispatch(
+          "project.silenceNotificationKind",
+          { kind: "systemMemory" },
+          { source: "user" }
+        );
+      },
+    },
   });
   // A notice the quiet period or a mute swallowed leaves the next launch, in
   // any project, to try.
@@ -166,6 +209,6 @@ function raiseLaunchNotice(open: OpenEpisode, episodeId: string): void {
 export function resetSystemMemoryLaunchNoticeForTesting(): void {
   episode = null;
   shownThisEpisode = false;
-  claiming = false;
+  claiming = null;
   noticeId = null;
 }

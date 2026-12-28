@@ -346,6 +346,7 @@ export interface StoreSchema {
     workingPulseSoundFile: string;
     uiFeedbackSoundEnabled: boolean;
     soundVolume?: number;
+    systemMemoryEnabled?: boolean;
     flashEnabled: boolean;
     quietHoursEnabled: boolean;
     quietHoursStartMin: number;

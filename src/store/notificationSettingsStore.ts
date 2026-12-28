@@ -16,6 +16,11 @@ interface NotificationSettingsState {
   workingPulseEnabled: boolean;
   uiFeedbackSoundEnabled: boolean;
   flashEnabled: boolean;
+  /**
+   * Off while memory notices are silenced (#18584). Main decides which notices
+   * show, and tells every view of a change, so this copy doesn't go stale.
+   */
+  systemMemoryEnabled: boolean;
   quietHoursEnabled: boolean;
   quietHoursStartMin: number;
   quietHoursEndMin: number;
@@ -43,6 +48,7 @@ interface NotificationSettingsState {
   setQuietHoursEndMin(value: number): void;
   setQuietHoursWeekdays(value: number[]): void;
   setGroupByContext(value: boolean): void;
+  setSystemMemoryEnabled(value: boolean): void;
   setQuietUntil(ts: number): void;
   setOsDndActive(value: boolean | undefined): void;
 }
@@ -58,6 +64,7 @@ export const useNotificationSettingsStore = create<NotificationSettingsState>((s
   workingPulseEnabled: false,
   uiFeedbackSoundEnabled: false,
   flashEnabled: false,
+  systemMemoryEnabled: true,
   quietHoursEnabled: false,
   quietHoursStartMin: 22 * 60,
   quietHoursEndMin: 8 * 60,
@@ -83,6 +90,7 @@ export const useNotificationSettingsStore = create<NotificationSettingsState>((s
           workingPulseEnabled: settings.workingPulseEnabled === true,
           uiFeedbackSoundEnabled: settings.uiFeedbackSoundEnabled === true,
           flashEnabled: settings.flashEnabled === true,
+          systemMemoryEnabled: settings.systemMemoryEnabled !== false,
           quietHoursEnabled: settings.quietHoursEnabled === true,
           quietHoursStartMin:
             typeof settings.quietHoursStartMin === "number" ? settings.quietHoursStartMin : 22 * 60,
@@ -163,6 +171,14 @@ export const useNotificationSettingsStore = create<NotificationSettingsState>((s
     set({ groupByContext: value });
     window.electron?.notification?.setSettings({ groupByContext: value }).catch(() => {
       set({ groupByContext: prev });
+    });
+  },
+
+  setSystemMemoryEnabled(value: boolean) {
+    const prev = get().systemMemoryEnabled;
+    set({ systemMemoryEnabled: value });
+    window.electron?.notification?.setSettings({ systemMemoryEnabled: value }).catch(() => {
+      set({ systemMemoryEnabled: prev });
     });
   },
 

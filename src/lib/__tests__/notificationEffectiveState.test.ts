@@ -18,6 +18,7 @@ const ALL_ON: EffectiveStateInput = {
   waitingEnabled: true,
   workingPulseEnabled: true,
   uiFeedbackSoundEnabled: true,
+  systemMemoryEnabled: true,
 };
 
 function statusOf(states: KindEffectiveState[], kind: NotificationEventKind) {

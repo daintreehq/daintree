@@ -41,6 +41,7 @@ export type NotificationEventKind =
   | "agent"
   | "git"
   | "host"
+  | "systemMemory"
   | "recovery"
   | "settings"
   | "connectivity";
@@ -109,6 +110,13 @@ export const EVENT_POLICY: Record<NotificationEventKind, EventPolicy> = {
     baseInterruption: "time-sensitive",
     preferredSurface: "auto",
   },
+  // Apart from "host" so silencing it takes nothing else with it (#18584).
+  // Interrupts at the critical level only, which quiet hours still hold.
+  systemMemory: {
+    baseInterruption: "active",
+    preferredSurface: "auto",
+    userOverrideKey: "systemMemoryEnabled",
+  },
   recovery: {
     baseInterruption: "active",
     preferredSurface: "auto",
@@ -145,12 +153,18 @@ export const EVENT_KIND_LABEL: Record<NotificationEventKind, string> = {
   agent: "agent notifications",
   git: "git notifications",
   host: "system notifications",
+  systemMemory: "memory notices",
   recovery: "recovery notifications",
   settings: "settings notifications",
   connectivity: "connection notifications",
 };
 
-export type SilenceableEventKind = "completed" | "waiting" | "workingPulse" | "uiFeedback";
+export type SilenceableEventKind =
+  | "completed"
+  | "waiting"
+  | "workingPulse"
+  | "uiFeedback"
+  | "systemMemory";
 
 /**
  * True only for kinds backed by a persisted user-override setting, i.e. the
@@ -163,6 +177,11 @@ const SILENCEABLE_EVENT_KINDS: ReadonlySet<string> = new Set(
 
 export function isSilenceableEventKind(v: string | undefined): v is SilenceableEventKind {
   return v !== undefined && SILENCEABLE_EVENT_KINDS.has(v);
+}
+
+/** Kinds whose setting is app-wide: a project can't override them, so none is offered or saved. */
+export function isGlobalOnlyEventKind(kind: NotificationEventKind): boolean {
+  return kind === "uiFeedback" || kind === "systemMemory";
 }
 
 const INTERRUPTION_TO_PRIORITY: Record<EventInterruption, NotificationPriority> = {

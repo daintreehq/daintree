@@ -80,6 +80,7 @@ import type {
   SystemOpenInEditorPayload,
   SystemOpenInEditorFallback,
   SystemWakePayload,
+  SystemMemoryNoticesSilencedPayload,
   SystemMemoryPressureDelivery,
   CliAvailability,
   AgentCliDetails,
@@ -2118,6 +2119,8 @@ export interface IpcEventMap {
   "system:wake": SystemWakePayload;
   // Sustained system memory pressure opened or cleared (window-scoped)
   "system:memory-pressure": SystemMemoryPressureDelivery;
+  // Memory notices silenced or turned back on (global broadcast, #18584)
+  "system:memory-notices-silenced": SystemMemoryNoticesSilencedPayload;
   // Power policy changed — battery, focus, visibility, or screen lock (#12515)
   "system:power-policy-changed": import("../powerPolicy.js").PowerPolicySnapshot;
   // The user came back to Daintree after leaving it or locking the screen, sent
@@ -2813,6 +2816,8 @@ export type IpcEventBusMap = Pick<
   | "system:wake"
   // System memory pressure episode edges (window-scoped)
   | "system:memory-pressure"
+  // Memory notices silenced or turned back on (global broadcast)
+  | "system:memory-notices-silenced"
   // Power policy (global broadcast, replayed on view load)
   | "system:power-policy-changed"
   // Return from an absence (per-webContents)

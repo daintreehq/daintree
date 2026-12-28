@@ -242,6 +242,12 @@ export interface NotificationSettings {
    * Absent means full volume, as before the setting existed.
    */
   soundVolume?: number;
+  /**
+   * High memory use notices, for this machine and every host it shows. Off
+   * silences the inbox rows and the launch bar, never the sidebar row or an
+   * episode's one critical toast. Absent means on (#18584).
+   */
+  systemMemoryEnabled?: boolean;
   /** When true, the project window flashes once no agent is still working (the "all-clear"). */
   flashEnabled: boolean;
   /** When true, non-urgent notifications are suppressed during the scheduled window. */

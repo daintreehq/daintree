@@ -24,7 +24,8 @@ import type {
   NotificationHistoryEntry,
 } from "@/store/slices/notificationHistorySlice";
 import { actionService } from "@/services/ActionService";
-import { EVENT_KIND_LABEL, isSilenceableEventKind, notify } from "@/lib/notify";
+import { EVENT_KIND_LABEL, isGlobalOnlyEventKind, notify } from "@/lib/notify";
+import { useSilenceableEventKind } from "@/hooks/useSilenceableEventKind";
 import { projectIdFromPluginInstanceKey } from "@shared/types/plugin";
 import type { NotificationType } from "@/store/notificationStore";
 import { DURATION_150, DURATION_250 } from "@/lib/animationUtils";
@@ -804,14 +805,13 @@ function RowOptionsMenu({
   source,
   destination,
 }: RowOptionsMenuProps) {
-  const eventKind = entry.context?.eventKind;
+  const silenceableKind = useSilenceableEventKind(entry.context?.eventKind);
   const plugin = entry.context?.plugin;
   const pluginProjectId = plugin ? projectIdFromPluginInstanceKey(plugin.id) : null;
   const pluginProjectName = useProjectStore((s) =>
     pluginProjectId ? s.projects.find((p) => p.id === pluginProjectId)?.name : undefined
   );
-  const hasContextActions =
-    isSilenceableEventKind(eventKind) || !!entry.context?.projectId || !!plugin;
+  const hasContextActions = silenceableKind !== null || !!entry.context?.projectId || !!plugin;
   // Not on a filed row: the Snoozed tab never shows archived entries, so a
   // snooze set here vanished into neither tab.
   const supportsSnooze = !!entry.correlationId && !!onSnooze && !entry.archivedAt;
@@ -1084,19 +1084,23 @@ function RowOptionsMenu({
             {(hasTriageActions || supportsSnooze || supportsGoToSource) && hasContextActions && (
               <DropdownMenuSeparator />
             )}
-            {isSilenceableEventKind(eventKind) && (
+            {silenceableKind && (
               <DropdownMenuItem
                 onSelect={() => {
                   const projectId = entry.context?.projectId;
-                  if (!isSilenceableEventKind(eventKind)) return;
                   void actionService
-                    .dispatch("project.silenceNotificationKind", { kind: eventKind, projectId })
+                    .dispatch("project.silenceNotificationKind", {
+                      kind: silenceableKind,
+                      projectId,
+                    })
                     .then(() => refreshProjectOverrides(projectId));
                 }}
               >
                 <BellMinus data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                Silence {EVENT_KIND_LABEL[eventKind]}
-                {entry.context?.projectId && eventKind !== "uiFeedback" ? " from this project" : ""}
+                Silence {EVENT_KIND_LABEL[silenceableKind]}
+                {entry.context?.projectId && !isGlobalOnlyEventKind(silenceableKind)
+                  ? " from this project"
+                  : ""}
               </DropdownMenuItem>
             )}
             {plugin && (

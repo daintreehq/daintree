@@ -1646,6 +1646,8 @@ export const EVENT_LOCALITY: Readonly<Record<string, ChannelLocality>> = {
   "sound:cancel": "shell",
   // Describes the machine whose monitor measured it, so a remote view hears its host's (#18275).
   "system:memory-pressure": "host",
+  // This app's own notification setting, whichever machine its views show (#18584).
+  "system:memory-notices-silenced": "shell",
   "system:power-policy-changed": "shell",
   "system:wake": "shell",
   "terminal:adoptions-changed": "host",

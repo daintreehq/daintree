@@ -50,6 +50,12 @@ interface OpenEpisode {
 /** Each machine's open episode: one id per episode, kept through its escalations. */
 const openEpisodes = new Map<Machine, OpenEpisode>();
 /**
+ * What each remote host last said when it had no episode open, so a view of it
+ * that loads later hears so too. A host not heard from since this app started
+ * is in neither map: rows from its episodes may still be good.
+ */
+const quietHosts = new Map<string, SystemMemoryPressurePayload>();
+/**
  * The episode each renderer was last sent, and so may still be showing. Keyed
  * by the renderer, not the window: a replaced view carries no notice, and a
  * reloaded one loses its own dedupe latch with its context, so both must be
@@ -61,6 +67,11 @@ const sentByWebContentsId = new Map<
 >();
 /** WebContents already carrying the latch-clearing load listener. */
 const latchedWebContents = new WeakSet<WebContents>();
+/**
+ * The user silenced memory notices (#18584). Held here, not in the views: each
+ * is its own renderer, and one's copy of a setting can be behind another's.
+ */
+let noticesSilenced = false;
 /** Views a refresh skipped while they loaded, retried once loading stops. */
 const refreshOwed = new WeakMap<WebContents, BrowserWindow>();
 
@@ -100,12 +111,21 @@ function deliveryOf(episode: OpenEpisode): SystemMemoryPressureDelivery {
   };
 }
 
-/** A recovery, or standing state with nothing open, closing `closedId` if any. */
+/**
+ * A recovery, or standing state with nothing open, closing `closedId` if any.
+ * `quietMachine` when the machine the payload names has nothing open now.
+ */
 function closingDelivery(
   payload: SystemMemoryPressurePayload,
-  closedId: string | null
+  closedId: string | null,
+  quietMachine: boolean
 ): SystemMemoryPressureDelivery {
-  return { ...payload, episodeId: closedId, fileInbox: false };
+  return {
+    ...payload,
+    episodeId: closedId,
+    fileInbox: false,
+    ...(quietMachine && { noEpisodeAt: Date.now() }),
+  };
 }
 
 function machineOf(wc: WebContents): Machine {
@@ -217,7 +237,7 @@ export function publishSystemMemoryPressure(
     for (const [id, { payload: sent }] of sentByWebContentsId) {
       if (machineOfPayload(sent) === null) sentByWebContentsId.delete(id);
     }
-    broadcastToRenderer(CHANNELS.EVENTS_PUSH, envelope(closingDelivery(payload, closed)));
+    broadcastToRenderer(CHANNELS.EVENTS_PUSH, envelope(closingDelivery(payload, closed, true)));
     return;
   }
   const previous = openEpisodes.get(null);
@@ -237,7 +257,7 @@ export function replaySystemMemoryPressureToEndpoint(endpoint: ClientEndpoint): 
     endpoint.send({
       type: "event",
       channel: CHANNELS.EVENTS_PUSH,
-      args: [envelope(open ? forLink(open) : closingDelivery(NO_EPISODE, null))],
+      args: [envelope(open ? forLink(open) : closingDelivery(NO_EPISODE, null, false))],
     });
   } catch {
     // A closing link has no view left to tell.
@@ -266,6 +286,7 @@ export function publishHostSystemMemoryPressure(
   forgetDestroyed();
   const previous = openEpisodes.get(hostId);
   if (payload.status !== "normal") {
+    quietHosts.delete(hostId);
     // A host too old to name its episodes escalates the one already open.
     const id = payload.episodeId ?? previous?.id ?? randomUUID();
     if (previous && previous.id === id) {
@@ -278,14 +299,19 @@ export function publishHostSystemMemoryPressure(
   }
   const closed = previous?.id ?? null;
   openEpisodes.delete(hostId);
+  // A forgotten host's payload names no host, so it speaks for none.
+  const quiet = payload.host !== undefined;
   // A measured recovery reaches every view of the host, as this machine's
-  // does; standing state only the views that may still show an episode.
-  const silent = payload.replay === true;
+  // does, and so does the first word that nothing is open: rows from before a
+  // dropped link or a restart are over too (#18584). Repeats of it go only to
+  // the views that may still show an episode.
+  const silent = payload.replay === true && (!quiet || quietHosts.has(hostId));
+  if (quiet) quietHosts.set(hostId, { ...payload, replay: true });
   for (const wc of getAllAppWebContents()) {
     if (wc.isDestroyed() || machineOf(wc) !== hostId) continue;
     if (silent && !sentByWebContentsId.has(wc.id)) continue;
     sentByWebContentsId.delete(wc.id);
-    send(hostId, wc, closingDelivery(payload, closed));
+    send(hostId, wc, closingDelivery(payload, closed, quiet));
   }
 }
 
@@ -294,6 +320,7 @@ export function publishHostSystemMemoryPressure(
  * last said describes nothing a view shows, so its notices go quietly.
  */
 export function forgetHostSystemMemoryPressure(hostId: string): void {
+  quietHosts.delete(hostId);
   if (!openEpisodes.has(hostId)) return;
   publishHostSystemMemoryPressure(hostId, NO_EPISODE, []);
 }
@@ -313,7 +340,10 @@ function episodeById(episodeId: string): OpenEpisode | null {
  * means it is the one to show it. Claims are this Shell's whichever machine
  * the episode is on, since every view of it is a renderer here. A claim for an
  * episode that has closed, or for a level the episode has since passed, is
- * stale and refused.
+ * stale and refused. While notices are silenced every claim is refused but the
+ * critical toast's: macOS may be about to kill processes (#13529). A refusal
+ * spends nothing, so an episode still open when they are turned back on can
+ * show what it has left.
  */
 export function claimSystemMemoryNotice(
   episodeId: string,
@@ -321,6 +351,7 @@ export function claimSystemMemoryNotice(
 ): boolean {
   const episode = episodeById(episodeId);
   if (episode === null) return false;
+  if (noticesSilenced && surface !== "critical-toast") return false;
   const phase = phaseOf(episode.payload);
   switch (surface) {
     case "inbox-warning":
@@ -355,11 +386,22 @@ export function releaseSystemMemoryNotice(
   if (surface === "launch-bar") episode.launchNoticeShown = false;
 }
 
+/** Follows the user's setting, telling every view when it changes. */
+export function setSystemMemoryNoticesSilenced(silenced: boolean): void {
+  if (silenced === noticesSilenced) return;
+  noticesSilenced = silenced;
+  broadcastToRenderer(CHANNELS.EVENTS_PUSH, {
+    name: "system:memory-notices-silenced",
+    payload: { silenced },
+  });
+}
+
 /**
  * Call from the did-finish-load of a window's visible view, when a cached one
  * is revealed or restored, and when its window moves to another machine: it
  * gets the open episode of the machine it shows, and loses a notice from one
- * it no longer does.
+ * it no longer does. With none open on its machine, it is told so: inbox rows outlive the document that filed them, and one reloading as the
+ * episode closed never heard it (#18584).
  */
 export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebContents): void {
   if (wc.isDestroyed()) return;
@@ -373,9 +415,11 @@ export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebConte
   // A view with no project follows its window's binding, and can still show
   // the machine it left.
   const shown = sentByWebContentsId.get(wc.id)?.payload;
-  if (shown && machineOfPayload(shown) !== machine) {
-    sentByWebContentsId.delete(wc.id);
-    send(machine, wc, closingDelivery(NO_EPISODE, null));
+  const leftMachine = shown !== undefined && machineOfPayload(shown) !== machine;
+  if (leftMachine) sentByWebContentsId.delete(wc.id);
+  const quiet = machine === null ? NO_EPISODE : quietHosts.get(machine);
+  if (quiet || leftMachine) {
+    send(machine, wc, closingDelivery(quiet ?? NO_EPISODE, null, quiet !== undefined));
   }
 }
 
@@ -412,6 +456,8 @@ export function setSystemMemoryPressureRoute(route: SystemMemoryPressureRoute | 
 
 export function resetSystemMemoryPressureDeliveryForTesting(): void {
   openEpisodes.clear();
+  quietHosts.clear();
   sentByWebContentsId.clear();
   routeOf = null;
+  noticesSilenced = false;
 }

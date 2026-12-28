@@ -40,6 +40,7 @@ import {
   refreshSystemMemoryPressure,
   replaySystemMemoryPressureToEndpoint,
   resetSystemMemoryPressureDeliveryForTesting,
+  setSystemMemoryNoticesSilenced,
   setSystemMemoryPressureRoute,
 } from "../systemMemoryPressureDelivery.js";
 
@@ -140,6 +141,7 @@ const pushed = (
       ...payload,
       episodeId: expect.any(String),
       fileInbox: payload.status === "degraded",
+      ...(payload.status === "normal" && { noEpisodeAt: expect.any(Number) }),
       ...delivery,
     },
   },
@@ -230,11 +232,16 @@ describe("systemMemoryPressureDelivery", () => {
 
     publishSystemMemoryPressure(NORMAL, [win]);
     const late = makeWebContents();
+    const loadedAt = Date.now();
     deliverOpenSystemMemoryPressure(makeWindow(2, late), late.wc);
 
     expect(broadcastToRenderer).toHaveBeenCalledWith(...pushed(NORMAL));
     expect(view.send).toHaveBeenCalledTimes(1);
-    expect(late.send).not.toHaveBeenCalled();
+    // The late one hears only that nothing is open, so rows it held can go (#18584).
+    expect(late.send.mock.calls).toEqual([
+      pushed({ ...NORMAL, replay: true }, { episodeId: null }),
+    ]);
+    expect(lastDelivery(late.send).noEpisodeAt).toBeGreaterThanOrEqual(loadedAt);
   });
 
   it("delivers the next episode to a window that saw the previous one", () => {
@@ -400,6 +407,55 @@ describe("systemMemoryPressureDelivery", () => {
       expect(claimSystemMemoryNotice(episodeId, "launch-bar")).toBe(true);
     });
 
+    it("refuses every surface but the critical toast while silenced, across episodes (#18584)", () => {
+      const view = makeWebContents();
+      const win = makeWindow(1, view);
+      const openEpisodeId = () =>
+        (view.send.mock.calls.at(-1)?.[1] as { payload: SystemMemoryPressureDelivery }).payload
+          .episodeId!;
+
+      setSystemMemoryNoticesSilenced(true);
+      for (let i = 0; i < 2; i++) {
+        publishSystemMemoryPressure(DEGRADED, [win]);
+        expect(claimSystemMemoryNotice(openEpisodeId(), "inbox-warning")).toBe(false);
+        expect(claimSystemMemoryNotice(openEpisodeId(), "launch-bar")).toBe(false);
+        publishSystemMemoryPressure(CRITICAL, [win]);
+        expect(claimSystemMemoryNotice(openEpisodeId(), "inbox-critical")).toBe(false);
+        expect(claimSystemMemoryNotice(openEpisodeId(), "critical-toast")).toBe(true);
+        expect(claimSystemMemoryNotice(openEpisodeId(), "critical-toast")).toBe(false);
+        publishSystemMemoryPressure(NORMAL, [win]);
+      }
+
+      // Refusals spend nothing: turned back on mid-episode, both are still owed.
+      publishSystemMemoryPressure(DEGRADED, [win]);
+      const episodeId = openEpisodeId();
+      expect(claimSystemMemoryNotice(episodeId, "launch-bar")).toBe(false);
+      setSystemMemoryNoticesSilenced(false);
+      expect(claimSystemMemoryNotice(episodeId, "launch-bar")).toBe(true);
+      expect(claimSystemMemoryNotice(episodeId, "inbox-warning")).toBe(true);
+    });
+
+    it("tells every view when silencing changes, and only then (#18584)", () => {
+      vi.mocked(broadcastToRenderer).mockClear();
+      setSystemMemoryNoticesSilenced(false);
+      expect(broadcastToRenderer).not.toHaveBeenCalled();
+
+      setSystemMemoryNoticesSilenced(true);
+      setSystemMemoryNoticesSilenced(true);
+      expect(vi.mocked(broadcastToRenderer).mock.calls).toEqual([
+        [
+          CHANNELS.EVENTS_PUSH,
+          { name: "system:memory-notices-silenced", payload: { silenced: true } },
+        ],
+      ]);
+
+      setSystemMemoryNoticesSilenced(false);
+      expect(broadcastToRenderer).toHaveBeenLastCalledWith(CHANNELS.EVENTS_PUSH, {
+        name: "system:memory-notices-silenced",
+        payload: { silenced: false },
+      });
+    });
+
     it("refuses claims for an episode that has closed, and re-arms every surface for the next", () => {
       const view = makeWebContents();
       const win = makeWindow(1, view);
@@ -530,6 +586,19 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
     expect(claimSystemMemoryNotice("studio-episode-1", "launch-bar")).toBe(false);
   });
 
+  it("silences a host's episode with this machine's setting (#18584)", () => {
+    setSystemMemoryNoticesSilenced(true);
+    publishHostSystemMemoryPressure(
+      STUDIO.id,
+      { ...STUDIO_EPISODE, kernelPressureLevel: "critical", episodeId: "studio-1" },
+      []
+    );
+
+    expect(claimSystemMemoryNotice("studio-1", "inbox-critical")).toBe(false);
+    expect(claimSystemMemoryNotice("studio-1", "launch-bar")).toBe(false);
+    expect(claimSystemMemoryNotice("studio-1", "critical-toast")).toBe(true);
+  });
+
   it("keeps two hosts' episodes apart as each opens, worsens and recovers", () => {
     const studio = remoteView(STUDIO.id);
     const buildBox = remoteView(BUILD_BOX.id);
@@ -592,7 +661,7 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
     expect(view.send.mock.calls).toEqual([pushed(first), pushed(second)]);
   });
 
-  it("takes down a host's notice quietly, in every view that may still show it", () => {
+  it("takes down a host's notice quietly, in every view of it, once", () => {
     const first = remoteView(STUDIO.id);
     const second = remoteView(STUDIO.id);
     const neverShown = remoteView(STUDIO.id);
@@ -615,9 +684,34 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
 
     expect(first.send.mock.calls).toEqual([pushed(STUDIO_EPISODE), pushed(standing)]);
     expect(second.send.mock.calls).toEqual([pushed(worse), pushed(standing)]);
-    expect(neverShown.send).not.toHaveBeenCalled();
-    deliverOpenSystemMemoryPressure(win, first.wc);
-    expect(first.send).toHaveBeenCalledTimes(2);
+    expect(neverShown.send.mock.calls).toEqual([pushed(standing)]);
+  });
+
+  it("tells a host's views nothing is open on the host's word alone, never before it (#18584)", () => {
+    const connected = remoteView(STUDIO.id);
+    const win = makeWindow(1, connected);
+    const standing: SystemMemoryPressurePayload = { ...NORMAL, replay: true, host: STUDIO };
+
+    // This app restarted: the host may still have the episode whose rows are in the inbox.
+    deliverOpenSystemMemoryPressure(win, connected.wc);
+    expect(connected.send).not.toHaveBeenCalled();
+    publishHostSystemMemoryPressure(STUDIO.id, standing, [win]);
+    expect(connected.send.mock.calls).toEqual([pushed(standing, { episodeId: null })]);
+
+    const later = remoteView(STUDIO.id);
+    deliverOpenSystemMemoryPressure(makeWindow(2, later), later.wc);
+    expect(later.send.mock.calls).toEqual([pushed(standing, { episodeId: null })]);
+
+    // Its next episode ends that word, and closing in a dropped link brings a new one to all.
+    publishHostSystemMemoryPressure(STUDIO.id, STUDIO_EPISODE, []);
+    publishHostSystemMemoryPressure(STUDIO.id, standing, []);
+    expect(later.send).toHaveBeenCalledTimes(2);
+
+    // Re-pointed at another machine, the host has said nothing yet.
+    forgetHostSystemMemoryPressure(STUDIO.id);
+    const repointed = remoteView(STUDIO.id);
+    deliverOpenSystemMemoryPressure(makeWindow(3, repointed), repointed.wc);
+    expect(repointed.send).not.toHaveBeenCalled();
   });
 
   it("tells every view of a host, shown or not, of its measured recovery", () => {
@@ -726,6 +820,8 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
       expect.objectContaining(STUDIO_EPISODE),
       expect.objectContaining({ status: "normal", replay: true }),
     ]);
+    // It names no host, so it must not end this machine's own rows.
+    expect(studio.send.mock.calls.at(-1)?.[1].payload).not.toHaveProperty("noEpisodeAt");
   });
 
   it("tells the Shells attached here of each edge, under one id per episode", () => {

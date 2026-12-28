@@ -37,12 +37,18 @@ vi.mock("../../../services/SystemMemoryPressureMonitor.js", () => ({
 
 const claimMock = vi.hoisted(() => vi.fn(() => true));
 const releaseMock = vi.hoisted(() => vi.fn());
+const setSilencedMock = vi.hoisted(() => vi.fn());
 vi.mock("../../../window/systemMemoryPressureDelivery.js", () => ({
   claimSystemMemoryNotice: claimMock,
   releaseSystemMemoryNotice: releaseMock,
+  setSystemMemoryNoticesSilenced: setSilencedMock,
 }));
 
+const settings = vi.hoisted((): { systemMemoryEnabled?: boolean } => ({}));
+vi.mock("../../../store.js", () => ({ store: { get: () => settings } }));
+
 import { registerMemoryPressureHandlers } from "../memoryPressure.js";
+import { notificationSettingsWritten } from "../../../utils/notificationSettingsPatch.js";
 
 function getHandler(channel: string): (...args: unknown[]) => unknown {
   const entry = ipcMainMock.handle.mock.calls.find(([ch]) => ch === channel);
@@ -53,6 +59,32 @@ function getHandler(channel: string): (...args: unknown[]) => unknown {
 describe("registerMemoryPressureHandlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    delete settings.systemMemoryEnabled;
+  });
+
+  it("follows the memory notice setting until disposed, absent meaning on (#18584)", () => {
+    const dispose = registerMemoryPressureHandlers({} as never);
+    expect(setSilencedMock).toHaveBeenLastCalledWith(false);
+
+    settings.systemMemoryEnabled = false;
+    notificationSettingsWritten();
+    expect(setSilencedMock).toHaveBeenLastCalledWith(true);
+
+    settings.systemMemoryEnabled = true;
+    notificationSettingsWritten();
+    expect(setSilencedMock).toHaveBeenLastCalledWith(false);
+
+    dispose();
+    const calls = setSilencedMock.mock.calls.length;
+    settings.systemMemoryEnabled = false;
+    notificationSettingsWritten();
+    expect(setSilencedMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it("starts silenced when the setting was left off", () => {
+    settings.systemMemoryEnabled = false;
+    registerMemoryPressureHandlers({} as never)();
+    expect(setSilencedMock).toHaveBeenLastCalledWith(true);
   });
 
   it.each([true, false])("answers with the live kernel verdict (%s)", async (critical) => {
