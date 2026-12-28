@@ -702,6 +702,11 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
     deliverOpenSystemMemoryPressure(makeWindow(2, later), later.wc);
     expect(later.send.mock.calls).toEqual([pushed(standing, { episodeId: null })]);
 
+    // Its next episode ends that word, and closing in a dropped link brings a new one to all.
+    publishHostSystemMemoryPressure(STUDIO.id, STUDIO_EPISODE, []);
+    publishHostSystemMemoryPressure(STUDIO.id, standing, []);
+    expect(later.send).toHaveBeenCalledTimes(2);
+
     // Re-pointed at another machine, the host has said nothing yet.
     forgetHostSystemMemoryPressure(STUDIO.id);
     const repointed = remoteView(STUDIO.id);

@@ -248,6 +248,42 @@ describe("system memory notice routing through notify()", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("shows in the view the user moved to, when another gives its claim back", async () => {
+      const view = await load();
+      setSilenced(true, [view]);
+      granted.add("episode-1:critical-toast");
+      await view.handle(CRITICAL);
+      expect(view.liveToasts()).toEqual([]);
+
+      granted.clear();
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts()).toHaveLength(1);
+    });
+
+    it("stops asking once another view has shown it", async () => {
+      const view = await load();
+      setSilenced(true, [view]);
+      granted.add("episode-1:critical-toast");
+      await view.handle(CRITICAL);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+
+      expect(view.liveToasts()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("retries only the latest readings", async () => {
+      const view = await load();
+      setSilenced(true, [view]);
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      await view.handle(CRITICAL);
+      await view.handle({ ...CRITICAL, swapUsedPercent: 92, escalated: true });
+      expect(vi.getTimerCount()).toBe(1);
+
+      vi.mocked(document.hasFocus).mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts().map((n) => n.message)).toEqual([expect.stringContaining("92%")]);
+    });
+
     it("shows once a quiet period that held it ends, with the view focused throughout", async () => {
       const view = await load();
       setSilenced(true, [view]);
@@ -318,7 +354,7 @@ describe("system memory notice routing through notify()", () => {
     expect(viewA.activeRows()).toEqual([]);
     expect(viewB.activeRows()).toEqual([]);
 
-    await viewA.handle(NORMAL);
+    for (const view of [viewA, viewB]) await view.handle(NORMAL);
     expect(viewA.liveToasts()).toEqual([]);
   });
 

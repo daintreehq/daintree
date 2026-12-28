@@ -46,7 +46,10 @@ let filedHistoryId: string | null = null;
  * the episode's next change (#18584).
  */
 let owedToastTimer: ReturnType<typeof setTimeout> | undefined;
-const OWED_TOAST_RETRY_MS = 5_000;
+/** Short enough to catch a brief look at the app. */
+const OWED_TOAST_RETRY_MS = 1_000;
+/** The episode whose toast was refused here, for one more try. */
+let refusedToastEpisodeId: string | null = null;
 
 /**
  * Each machine's notices under keys of their own (#18275): history persists
@@ -214,6 +217,7 @@ function buildMemoryUseAction(): NotificationAction {
  */
 function retireNotice(): void {
   clearTimeout(owedToastTimer);
+  refusedToastEpisodeId = null;
   setSystemMemoryEpisode(null);
   if (heardEpisodeId === null) return;
   heardEpisodeId = null;
@@ -305,7 +309,14 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
     critical && attended ? claimSystemMemoryNotice(episodeId, "critical-toast") : false,
   ]);
   // After the claims, so a retry never queues behind a later delivery.
-  if (critical && !attended) oweCriticalToast(payload);
+  if (critical && !attended) {
+    oweCriticalToast(payload);
+  } else if (critical && !toast && refusedToastEpisodeId !== episodeId) {
+    // Another view has it, or had it and lost the user's focus before it could
+    // show and is handing it back: a second refusal means it was shown.
+    refusedToastEpisodeId = episodeId;
+    oweCriticalToast(payload);
+  }
   if (!file) {
     // Another view filed this level's row: refresh its figures in place. A row
     // the user dismissed or archived is left gone, here and in every other
