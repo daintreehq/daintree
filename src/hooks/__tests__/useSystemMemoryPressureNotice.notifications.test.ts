@@ -29,8 +29,11 @@ const NORMAL: SystemMemoryPressureDelivery = {
 
 // Main's once-per-episode claims, shared by every view the test loads (#18274).
 const granted = new Set<string>();
+/** Main's refusal while notices are silenced: every surface but the critical toast (#18584). */
+let silenced = false;
 const memoryNotices = {
   claimMemoryNotice: async ({ episodeId, surface }: { episodeId: string; surface: string }) => {
+    if (silenced && surface !== "critical-toast") return false;
     const key = `${episodeId}:${surface}`;
     if (granted.has(key)) return false;
     granted.add(key);
@@ -46,25 +49,41 @@ const memoryNotices = {
 // load over the same localStorage is a second project view (#18274).
 async function load() {
   vi.resetModules();
-  const [{ handleSystemMemoryPressure }, { useNotificationStore }, history, settings, sidebar] =
-    await Promise.all([
-      import("../useSystemMemoryPressureNotice"),
-      import("@/store/notificationStore"),
-      import("@/store/slices/notificationHistorySlice"),
-      import("@/store/notificationSettingsStore"),
-      import("@/store/systemMemoryNoticeStore"),
-    ]);
+  const [notice, launch, { useNotificationStore }, history, settings, sidebar] = await Promise.all([
+    import("../useSystemMemoryPressureNotice"),
+    import("@/services/systemMemoryLaunchNotice"),
+    import("@/store/notificationStore"),
+    import("@/store/slices/notificationHistorySlice"),
+    import("@/store/notificationSettingsStore"),
+    import("@/store/systemMemoryNoticeStore"),
+  ]);
   settings.useNotificationSettingsStore.setState({
     enabled: true,
     hydrated: true,
     quietHoursEnabled: false,
   });
   const liveToasts = () =>
-    useNotificationStore.getState().notifications.filter((n) => !n.dismissed);
+    useNotificationStore
+      .getState()
+      .notifications.filter((n) => !n.dismissed && n.placement !== "grid-bar");
+  const gridBars = () =>
+    useNotificationStore
+      .getState()
+      .notifications.filter((n) => !n.dismissed && n.placement === "grid-bar");
   const activeRows = () =>
     history.useNotificationHistoryStore.getState().entries.filter((e) => !e.archivedAt);
   return {
-    handle: handleSystemMemoryPressure,
+    handle: notice.handleSystemMemoryPressure,
+    hearSilenced: notice.handleSystemMemoryNoticesSilenced,
+    /** A visible agent launch, then Main's answer to the claim it makes. */
+    launchAgent: async () => {
+      launch.noteVisibleAgentLaunch();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+    /** What a return to this view would report as news. */
+    unseen: () =>
+      history.useNotificationHistoryStore.getState().entries.filter((e) => !e.seenAsToast),
+    gridBars,
     liveToasts,
     activeRows,
     history,
@@ -72,10 +91,19 @@ async function load() {
   };
 }
 
+type View = Awaited<ReturnType<typeof load>>;
+
+/** Main changing the setting, then telling every open view. */
+function setSilenced(value: boolean, views: View[]): void {
+  silenced = value;
+  for (const view of views) view.hearSilenced({ silenced: value });
+}
+
 describe("system memory notice routing through notify()", () => {
   beforeEach(() => {
     localStorage.clear();
     granted.clear();
+    silenced = false;
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     Object.defineProperty(window, "electron", {
       value: {
@@ -115,7 +143,103 @@ describe("system memory notice routing through notify()", () => {
     await handle(NORMAL);
 
     expect(liveToasts().filter((n) => n.title === "Critical system memory pressure")).toEqual([]);
-    expect(activeRows().map((e) => e.title)).toEqual(["System memory readings recovered"]);
+    expect(activeRows()).toEqual([]);
+  });
+
+  it("clears every surface in both views on recovery, adding nothing (#18584)", async () => {
+    // A holds the inbox row and the launch bar; B, attended, the critical toast.
+    const viewA = await load();
+    await viewA.handle(WARNING);
+    await viewA.launchAgent();
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    await viewA.handle({ ...CRITICAL, escalated: true });
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    viewA.history.flushNotificationHistory();
+    const viewB = await load();
+    await viewB.handle({ ...CRITICAL, fileInbox: false });
+
+    expect(viewA.gridBars()).toHaveLength(1);
+    expect(viewB.liveToasts()).toHaveLength(1);
+    expect(viewB.activeRows().length).toBeGreaterThan(0);
+    const filed = viewB.history.useNotificationHistoryStore.getState().entries.map((e) => e.id);
+
+    for (const view of [viewA, viewB]) {
+      await view.handle(NORMAL);
+      expect(view.sidebarNotice()).toBeNull();
+      expect(view.gridBars()).toEqual([]);
+      expect(view.liveToasts()).toEqual([]);
+      expect(view.activeRows()).toEqual([]);
+      expect(view.unseen()).toEqual([]);
+    }
+
+    // A view opened later finds the same rows, filed away, and no other.
+    const later = await load();
+    const entries = later.history.useNotificationHistoryStore.getState().entries;
+    expect(entries.map((e) => e.id).sort()).toEqual([...filed].sort());
+    expect(later.activeRows()).toEqual([]);
+  });
+
+  it("keeps a second episode quiet once silenced, in this view and another project's (#18584)", async () => {
+    const viewA = await load();
+    const viewB = await load();
+    await viewA.handle(WARNING);
+    await viewB.handle({ ...WARNING, fileInbox: false });
+    await viewB.launchAgent();
+    expect(viewB.gridBars()).toHaveLength(1);
+
+    // Silenced from A: the bar B is showing goes too, the readings stay.
+    setSilenced(true, [viewA, viewB]);
+    expect(viewB.gridBars()).toEqual([]);
+    expect(viewB.sidebarNotice()).not.toBeNull();
+    for (const view of [viewA, viewB]) await view.handle(NORMAL);
+
+    const second = { ...WARNING, episodeId: "episode-2" };
+    // One that opened since the silence was set never heard it change.
+    const viewC = await load();
+    for (const view of [viewA, viewB, viewC]) {
+      await view.handle(second);
+      await view.launchAgent();
+      expect(view.activeRows()).toEqual([]);
+      expect(view.gridBars()).toEqual([]);
+      expect(view.liveToasts()).toEqual([]);
+      expect(view.sidebarNotice()).not.toBeNull();
+    }
+  });
+
+  it("still toasts a silenced episode's first critical level once, with no inbox row (#18584)", async () => {
+    const viewA = await load();
+    const viewB = await load();
+    setSilenced(true, [viewA, viewB]);
+
+    await viewA.handle(CRITICAL);
+    await viewA.handle({ ...CRITICAL, swapUsedPercent: 92, escalated: true });
+    await viewB.handle(CRITICAL);
+
+    expect(viewA.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
+    expect(viewB.liveToasts()).toEqual([]);
+    expect(viewA.activeRows()).toEqual([]);
+    expect(viewB.activeRows()).toEqual([]);
+
+    await viewA.handle(NORMAL);
+    expect(viewA.liveToasts()).toEqual([]);
+  });
+
+  it("brings notices back once they are turned back on, mid-episode included (#18584)", async () => {
+    const view = await load();
+    setSilenced(true, [view]);
+    await view.handle(WARNING);
+    await view.launchAgent();
+    expect(view.gridBars()).toEqual([]);
+
+    setSilenced(false, [view]);
+    await view.launchAgent();
+    expect(view.gridBars()).toHaveLength(1);
+
+    await view.handle(NORMAL);
+    await view.handle({ ...WARNING, episodeId: "episode-2" });
+    await view.launchAgent();
+    expect(view.gridBars()).toHaveLength(1);
+    expect(view.activeRows().map((e) => e.title)).toContain("High system memory use");
   });
 
   it("keeps a row dismissed in one view dismissed in a view shown later in the episode (#18274)", async () => {

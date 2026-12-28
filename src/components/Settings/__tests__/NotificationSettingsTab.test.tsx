@@ -73,6 +73,19 @@ describe("NotificationSettingsTab", () => {
     expect(setSettings).toHaveBeenCalledWith({ completedEnabled: true });
   });
 
+  it("reads missing memory notices as on, and turns them off and back on (#18584)", async () => {
+    render(<NotificationSettingsTab />);
+    const memory = screen.getByRole("switch", { name: "Memory notices" });
+    await waitFor(() => expect(memory.hasAttribute("disabled")).toBe(false));
+    expect(memory.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(memory);
+    expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: false });
+    expect(memory.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(memory);
+    expect(setSettings).toHaveBeenLastCalledWith({ systemMemoryEnabled: true });
+  });
+
   it("keeps sound pickers visible but disabled with a reason while sound is off", async () => {
     render(<NotificationSettingsTab />);
     await waitFor(() => expect(getSettings).toHaveBeenCalled());

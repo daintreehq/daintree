@@ -31,6 +31,15 @@ describe("sanitizeNotificationSettingsPatch", () => {
     );
   });
 
+  it("accepts systemMemoryEnabled and drops a non-boolean value for it", () => {
+    expect(sanitizeNotificationSettingsPatch({ systemMemoryEnabled: false }, ALLOWED)).toEqual({
+      systemMemoryEnabled: false,
+    });
+    expect(
+      sanitizeNotificationSettingsPatch({ systemMemoryEnabled: "false" }, ALLOWED)
+    ).not.toHaveProperty("systemMemoryEnabled");
+  });
+
   it("drops a sound file that isn't available and keeps one that is", () => {
     const result = sanitizeNotificationSettingsPatch(
       { completedSoundFile: "missing.wav", waitingSoundFile: "ping.wav" },

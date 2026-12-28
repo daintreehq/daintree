@@ -53,7 +53,11 @@ vi.mock("@/lib/notify", async (importActual) => {
     ...actual,
     isSilenceableEventKind: vi.fn(
       (v: string | undefined) =>
-        v === "completed" || v === "waiting" || v === "workingPulse" || v === "uiFeedback"
+        v === "completed" ||
+        v === "waiting" ||
+        v === "workingPulse" ||
+        v === "uiFeedback" ||
+        v === "systemMemory"
     ),
     muteForDuration: vi.fn(),
     muteUntilNextMorning: vi.fn().mockReturnValue(Date.now() + 3600_000),
@@ -648,6 +652,19 @@ describe("NotificationCenter muted pill", () => {
     expect(pill.textContent).not.toContain("Finished");
     expect(pill.textContent).not.toContain("Working pulse");
     expect(pill.textContent).not.toContain("UI sounds");
+  });
+
+  it("says memory notices are off, with nothing muted, and leads to where they come back (#18584)", () => {
+    useNotificationSettingsStore.setState({ systemMemoryEnabled: false });
+    try {
+      render(<NotificationCenter open onClose={() => {}} />);
+
+      const pill = screen.getByTestId("notification-muted-pill");
+      expect(pill.textContent).toContain("Off: Memory");
+      expect(within(pill).getByRole("button", { name: "Manage" })).toBeTruthy();
+    } finally {
+      useNotificationSettingsStore.setState({ systemMemoryEnabled: true });
+    }
   });
 
   it("does not list off-by-default sound kinds as switched off", () => {

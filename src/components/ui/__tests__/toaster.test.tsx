@@ -949,7 +949,22 @@ describe("Toast overflow menu", () => {
     }
   );
 
-  it.each(["completed", "waiting", "workingPulse", "uiFeedback"] as const)(
+  it("offers no Silence on the critical toast memory notices still show while silenced", async () => {
+    useNotificationSettingsStore.setState({ systemMemoryEnabled: false });
+    try {
+      render(<Toaster />);
+      await act(async () => {
+        addToast({ context: { eventKind: "systemMemory" }, duration: 0 });
+        vi.advanceTimersByTime(16);
+      });
+
+      expect(screen.queryByLabelText("Notification options")).toBeNull();
+    } finally {
+      useNotificationSettingsStore.setState({ systemMemoryEnabled: true });
+    }
+  });
+
+  it.each(["completed", "waiting", "workingPulse", "uiFeedback", "systemMemory"] as const)(
     "offers Silence on a projectless %s toast and dispatches the kind",
     async (eventKind) => {
       render(<Toaster />);
