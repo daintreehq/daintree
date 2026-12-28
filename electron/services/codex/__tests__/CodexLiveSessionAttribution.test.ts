@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { logCalls } = vi.hoisted(() => ({ logCalls: [] as unknown[][] }));
@@ -265,7 +266,7 @@ function harness(
     rollouts: options.rollouts ?? {},
     now: NOW_MS,
   };
-  const ptyClient = {
+  const ptyClient = Object.assign(new EventEmitter(), {
     getAllTerminalsWithCompletenessAsync: vi.fn(async () => ({
       terminals: world.terminals,
       degraded: world.degraded,
@@ -278,7 +279,7 @@ function harness(
       const at = world.terminals.findIndex((row) => row.id === id);
       return at < 0 ? null : ({ ...world.terminals[at], ptyPid: 1_000 + at } as never);
     }),
-  };
+  });
   const getProjectState = vi.fn(async (projectId: string): Promise<ProjectState | null> => ({
     projectId,
     sidebarWidth: 350,
@@ -340,14 +341,14 @@ function relaunch(
   );
 }
 
-function working(terminalId: string, agentId = "codex"): void {
+function working(terminalId: string, agentId = "codex", trigger = "output"): void {
   events.emit("agent:state-changed", {
     terminalId,
     agentId,
     state: "working",
     previousState: "idle",
     timestamp: Date.now(),
-    trigger: "output",
+    trigger,
     confidence: 1,
   } as never);
 }
@@ -1330,6 +1331,120 @@ describe("CodexLiveSessionAttribution", () => {
       working("pane-1");
       await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
       expect(h.persist).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("by a prompt sent after the pane sat idle (#18587)", () => {
+    const submit = (h: ReturnType<typeof harness>, terminalId: string) =>
+      h.ptyClient.emit("terminal-input", terminalId, { answer: "submit" });
+    const passes = (h: ReturnType<typeof harness>) =>
+      h.ptyClient.getAllTerminalsWithCompletenessAsync.mock.calls.length;
+    /** A pane whose startup read as working, and whose attempts all found nothing. */
+    const spent = async () => {
+      const h = track(harness({ panes: [saved("pane-1")] }));
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(passes(h)).toBe(DELAYS.length);
+      return h;
+    };
+
+    it("records the first prompt's conversation inside the cooldown, with no new working state", async () => {
+      const h = await spent();
+
+      submit(h, "pane-1");
+      h.world.rollouts = { "pane-1": "session-9" };
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "session-9" }));
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(passes(h)).toBe(DELAYS.length + 1);
+    });
+
+    it("records it when the agent's working state is what shows the submission", async () => {
+      const h = await spent();
+
+      h.world.rollouts = { "pane-1": "session-9" };
+      working("pane-1", "codex", "input");
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).toHaveBeenCalledTimes(1);
+    });
+
+    it("records it when only the first prompt's delivery shows the submission", async () => {
+      const h = await spent();
+
+      h.world.rollouts = { "pane-1": "session-9" };
+      h.ptyClient.emit("first-prompt", "pane-1", { text: "Hi", via: "send", at: 1 }, PROJECT_ID);
+      await vi.advanceTimersByTimeAsync(DELAYS[0] + PASS_YIELD_MS);
+
+      expect(h.persist).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives every Enter the full set of attempts, then stops", async () => {
+      const h = await spent();
+
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(passes(h)).toBe(DELAYS.length * 2);
+
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(passes(h)).toBe(DELAYS.length * 3);
+    });
+
+    it("brings a distant attempt forward, and never pushes a near one back", async () => {
+      const h = track(harness({ panes: [saved("pane-1")], delays: [10, 1_000] }));
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(10 + PASS_YIELD_MS);
+      expect(passes(h)).toBe(1);
+
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(6);
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(4 + PASS_YIELD_MS);
+      expect(passes(h)).toBe(2);
+
+      // The second Enter still gets a first attempt of its own.
+      await vi.advanceTimersByTimeAsync(10 + PASS_YIELD_MS);
+      expect(passes(h)).toBe(3);
+    });
+
+    it("starts over after a pass the prompt landed in", async () => {
+      const h = track(harness({ panes: [saved("pane-1")], delays: [10] }));
+      let answer: (sessionId: string | null) => void = () => {};
+      h.observeRollout.mockImplementationOnce(
+        () => new Promise<string | null>((resolve) => (answer = resolve))
+      );
+      working("pane-1");
+      await vi.advanceTimersByTimeAsync(10 + PASS_YIELD_MS);
+
+      submit(h, "pane-1");
+      h.world.rollouts = { "pane-1": "session-9" };
+      answer(null);
+      await vi.advanceTimersByTimeAsync(10 + PASS_YIELD_MS);
+
+      expect(h.persist).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "session-9" }));
+    });
+
+    it("asks nothing for other terminals, menu keys, or a run since replaced", async () => {
+      const h = await spent();
+
+      submit(h, "shell-1");
+      h.ptyClient.emit("terminal-input", "pane-1", { answer: "key" });
+      relaunch(h, "pane-1", 2);
+      submit(h, "pane-1");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(passes(h)).toBe(DELAYS.length);
+    });
+
+    it("stops listening once disposed", () => {
+      const h = track(harness());
+      const listeners = () =>
+        ["terminal-input", "first-prompt"].map((name) => h.ptyClient.listenerCount(name));
+      expect(listeners()).toEqual([1, 1]);
+      h.service.dispose();
+      expect(listeners()).toEqual([0, 0]);
     });
   });
 });

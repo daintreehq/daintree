@@ -33,7 +33,7 @@ import {
 import { createLogger } from "../../utils/logger.js";
 import { events } from "../events.js";
 import type { AssistantLaneSnapshot, HelpSessionService } from "../HelpSessionService.js";
-import type { PtyClient } from "../PtyClient.js";
+import type { PtyClient, TerminalInputNotice } from "../PtyClient.js";
 import {
   acceptLiveSessionAttribution,
   sessionIdentityRevision,
@@ -52,11 +52,16 @@ const CODEX_AGENT_ID = "codex";
  * Delays before each attempt, from the run's first `working` observation. The
  * first waits out the renderer's save of the launch prompt and Codex indexing
  * the new thread; later ones cover a slow machine. After the last, the run
- * waits for a later turn — there is no standing poll.
+ * waits for a later turn — there is no standing poll. A submission starts them
+ * over (#18587): Codex creates the rollout and the thread on the first prompt,
+ * and startup alone can read as `working` long before one is sent.
  */
 const ATTEMPT_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 45_000];
 
-/** How long a run that used up its attempts waits before a later turn starts them over (#18552). */
+/**
+ * How long a run that used up its attempts waits before a later turn starts
+ * them over (#18552), when no submission was seen to begin it.
+ */
 const RETRY_COOLDOWN_MS = 5 * 60_000;
 
 /** How long one rollout observation may take before the run is left for a later attempt. */
@@ -246,6 +251,10 @@ interface RunTrack {
   generation: number;
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When `timer` fires, on the monotonic clock. */
+  dueAt: number;
+  /** A submission arrived ahead of the next attempt or during it, so the delays start over after it. */
+  startOver: boolean;
 }
 
 interface CandidatePane extends LiveAttributionPane {
@@ -276,6 +285,8 @@ export interface CodexLiveSessionAttributionDeps {
     | "getTerminalInfo"
     | "getLiveGeneration"
     | "noteLiveAgentSessionId"
+    | "on"
+    | "off"
   >;
   /** True while graceful shutdown tears every terminal down. */
   isQuitting?: () => boolean;
@@ -293,11 +304,11 @@ export interface CodexLiveSessionAttributionDeps {
 
 /**
  * Watches for each Codex run's first turn and attributes it, with a few
- * bounded attempts per run. Process-wide and in memory only. Attempts across
- * runs are serialized: panes that come due while a pass runs share the next
- * one, and a pass writes every unique match in a folder, not just the due
- * pane's, so a fleet starting at once costs a query per folder per pass rather
- * than one per pane.
+ * bounded attempts per turn or submission until one lands. Process-wide and in
+ * memory only. Attempts across runs are serialized: panes that come due while a
+ * pass runs share the next one, and a pass writes every unique match in a
+ * folder, not just the due pane's, so a fleet starting at once costs a query
+ * per folder per pass rather than one per pane.
  */
 export class CodexLiveSessionAttribution {
   private readonly deps: Required<Omit<CodexLiveSessionAttributionDeps, "ptyClient">> &
@@ -352,10 +363,25 @@ export class CodexLiveSessionAttribution {
       now: deps.now ?? Date.now,
       attemptDelaysMs: deps.attemptDelaysMs ?? ATTEMPT_DELAYS_MS,
     };
-    this.unsubscribe = events.on("agent:state-changed", (payload) => {
+    const offState = events.on("agent:state-changed", (payload) => {
       if (payload.state !== "working" || payload.agentId !== CODEX_AGENT_ID) return;
-      if (payload.terminalId) this.observeWorking(payload.terminalId);
+      if (!payload.terminalId) return;
+      // A guarded send isn't reported as terminal input, so this can be all that shows it.
+      if (payload.trigger === "input") this.observeSubmission(payload.terminalId);
+      this.observeWorking(payload.terminalId);
     });
+    const onInput = (terminalId: string, input: TerminalInputNotice) => {
+      if (input.answer === "submit") this.observeSubmission(terminalId);
+    };
+    // A guarded first send into a pane already read as working shows only here.
+    const onFirstPrompt = (terminalId: string) => this.observeSubmission(terminalId);
+    this.deps.ptyClient.on("terminal-input", onInput);
+    this.deps.ptyClient.on("first-prompt", onFirstPrompt);
+    this.unsubscribe = () => {
+      offState();
+      this.deps.ptyClient.off("terminal-input", onInput);
+      this.deps.ptyClient.off("first-prompt", onFirstPrompt);
+    };
   }
 
   dispose(): void {
@@ -381,7 +407,45 @@ export class CodexLiveSessionAttribution {
     this.exhausted.delete(terminalId);
     if (existing?.timer) clearTimeout(existing.timer);
     this.due.delete(terminalId);
-    this.tracks.set(terminalId, { generation, attempt: 0, timer: null });
+    this.track(terminalId, generation);
+  }
+
+  /**
+   * Something was submitted to the terminal, which may be the prompt that
+   * starts the conversation. Only a run already seen working is looked at: any
+   * other starts on the `working` its prompt brings. An attempt due sooner than
+   * a fresh start keeps its time, so repeated Enters can't hold it off.
+   */
+  private observeSubmission(terminalId: string): void {
+    const track = this.tracks.get(terminalId);
+    const spent = this.exhausted.get(terminalId);
+    if (!track && !spent) return;
+    if (this.disposed || this.deps.isQuitting()) return;
+    const generation = this.deps.ptyClient.getLiveGeneration(terminalId);
+    if (generation === null) return;
+    if (track?.generation === generation) {
+      const firstDelay = this.deps.attemptDelaysMs[0] ?? 0;
+      if (track.timer && track.dueAt > performance.now() + firstDelay) {
+        clearTimeout(track.timer);
+        track.attempt = 0;
+        this.schedule(terminalId);
+      } else {
+        track.startOver = true;
+      }
+    } else if (spent?.generation === generation) {
+      this.exhausted.delete(terminalId);
+      this.track(terminalId, generation);
+    }
+  }
+
+  private track(terminalId: string, generation: number): void {
+    this.tracks.set(terminalId, {
+      generation,
+      attempt: 0,
+      timer: null,
+      dueAt: 0,
+      startOver: false,
+    });
     this.schedule(terminalId);
   }
 
@@ -403,6 +467,7 @@ export class CodexLiveSessionAttribution {
       }
       return;
     }
+    track.dueAt = performance.now() + delay;
     track.timer = setTimeout(() => {
       track.timer = null;
       if (this.tracks.get(terminalId) !== track) return;
@@ -477,7 +542,8 @@ export class CodexLiveSessionAttribution {
           if (finished.has(terminalId)) {
             this.settle(terminalId, generation);
           } else {
-            track.attempt += 1;
+            track.attempt = track.startOver ? 0 : track.attempt + 1;
+            track.startOver = false;
             this.schedule(terminalId);
           }
         }
