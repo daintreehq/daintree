@@ -242,7 +242,8 @@ describe("system memory notice routing through notify()", () => {
       expect(view.liveToasts()).toEqual([]);
 
       vi.mocked(document.hasFocus).mockReturnValue(true);
-      await vi.advanceTimersByTimeAsync(RETRIES);
+      // Soon enough for a brief look.
+      await vi.advanceTimersByTimeAsync(1_500);
       expect(view.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
       expect(view.activeRows()).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);
@@ -255,8 +256,10 @@ describe("system memory notice routing through notify()", () => {
       await view.handle(CRITICAL);
       expect(view.liveToasts()).toEqual([]);
 
+      // The other window stalled before it could.
+      await vi.advanceTimersByTimeAsync(5_000);
       granted.clear();
-      await vi.advanceTimersByTimeAsync(RETRIES);
+      await vi.advanceTimersByTimeAsync(1_500);
       expect(view.liveToasts()).toHaveLength(1);
     });
 
