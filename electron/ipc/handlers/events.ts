@@ -5,7 +5,9 @@ import type { IpcEventBusMap } from "../../../shared/types/ipc/maps.js";
 import type { ActionSource } from "../../../shared/types/actions.js";
 import { broadcastToRenderer, typedHandle } from "../utils.js";
 
-const ALLOWED_RENDERER_EVENTS: ReadonlySet<keyof DaintreeEventMap> = new Set(["action:dispatched"]);
+const ALLOWED_RENDERER_EVENTS: ReadonlySet<keyof DaintreeEventMap> = new Set([
+  "action:dispatched",
+]);
 
 /**
  * Manifest classifying how each bus event reaches the renderer.
@@ -51,6 +53,7 @@ const EVENT_BUS_BRIDGED_MANIFEST = {
   "system:wake": "external",
   "system:memory-pressure": "external",
   "system:power-policy-changed": "external",
+  "app:returned": "external",
   "app-agent:dispatch-action-request": "external",
   "app-agent:confirmation-request": "external",
   "plugin-mcp:consent-request": "external",
@@ -173,11 +176,16 @@ const EVENT_BUS_BRIDGED_MANIFEST = {
 
 const EVENT_BUS_RELAYED_EVENTS = (
   Object.entries(EVENT_BUS_BRIDGED_MANIFEST) as Array<
-    [keyof IpcEventBusMap, (typeof EVENT_BUS_BRIDGED_MANIFEST)[keyof IpcEventBusMap]]
+    [
+      keyof IpcEventBusMap,
+      (typeof EVENT_BUS_BRIDGED_MANIFEST)[keyof IpcEventBusMap],
+    ]
   >
 )
   .filter(([, mode]) => mode === "bus")
-  .map(([name]) => name) as Array<Extract<keyof IpcEventBusMap, keyof DaintreeEventMap>>;
+  .map(([name]) => name) as Array<
+  Extract<keyof IpcEventBusMap, keyof DaintreeEventMap>
+>;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -240,24 +248,28 @@ function isActionSource(value: unknown): value is ActionSource {
 }
 
 function normalizeActionDispatchedPayload(
-  payload: unknown
+  payload: unknown,
 ): DaintreeEventMap["action:dispatched"] | null {
   if (!isPlainObject(payload)) return null;
 
   const actionId = payload.actionId;
-  if (typeof actionId !== "string" || !actionId.trim() || actionId.length > 200) return null;
+  if (typeof actionId !== "string" || !actionId.trim() || actionId.length > 200)
+    return null;
 
   const source = payload.source;
   if (!isActionSource(source)) return null;
 
   const timestampRaw = payload.timestamp;
   const timestamp =
-    typeof timestampRaw === "number" && Number.isFinite(timestampRaw) ? timestampRaw : Date.now();
+    typeof timestampRaw === "number" && Number.isFinite(timestampRaw)
+      ? timestampRaw
+      : Date.now();
 
   const contextRaw = payload.context;
   const context: DaintreeEventMap["action:dispatched"]["context"] = {};
   if (isPlainObject(contextRaw)) {
-    if (typeof contextRaw.projectId === "string") context.projectId = contextRaw.projectId;
+    if (typeof contextRaw.projectId === "string")
+      context.projectId = contextRaw.projectId;
     if (typeof contextRaw.activeWorktreeId === "string") {
       context.activeWorktreeId = contextRaw.activeWorktreeId;
     }
@@ -278,11 +290,16 @@ function normalizeActionDispatchedPayload(
           : args;
 
   const categoryRaw = payload.category;
-  const category = typeof categoryRaw === "string" && categoryRaw.length <= 100 ? categoryRaw : "";
+  const category =
+    typeof categoryRaw === "string" && categoryRaw.length <= 100
+      ? categoryRaw
+      : "";
 
   const durationRaw = payload.durationMs;
   const durationMs =
-    typeof durationRaw === "number" && Number.isFinite(durationRaw) && durationRaw >= 0
+    typeof durationRaw === "number" &&
+    Number.isFinite(durationRaw) &&
+    durationRaw >= 0
       ? durationRaw
       : 0;
 
@@ -290,7 +307,9 @@ function normalizeActionDispatchedPayload(
 
   const dangerRaw = payload.danger;
   const danger =
-    dangerRaw === "safe" || dangerRaw === "confirm" || dangerRaw === "restricted"
+    dangerRaw === "safe" ||
+    dangerRaw === "confirm" ||
+    dangerRaw === "restricted"
       ? dangerRaw
       : "safe";
 
@@ -312,7 +331,9 @@ function normalizeActionDispatchedPayload(
 
   const argsHashRaw = payload.argsHash;
   const argsHash =
-    typeof argsHashRaw === "string" && /^[0-9a-f]{64}$/.test(argsHashRaw) ? argsHashRaw : undefined;
+    typeof argsHashRaw === "string" && /^[0-9a-f]{64}$/.test(argsHashRaw)
+      ? argsHashRaw
+      : undefined;
 
   return {
     actionId,
@@ -336,12 +357,18 @@ export function registerEventsHandlers(deps: HandlerDependencies): () => void {
 
   const handleEventsEmit = async (eventType: string, payload: unknown) => {
     if (!events) {
-      console.warn("[IPC] Event bus not available, cannot emit event:", eventType);
+      console.warn(
+        "[IPC] Event bus not available, cannot emit event:",
+        eventType,
+      );
       return;
     }
 
     if (!ALLOWED_RENDERER_EVENTS.has(eventType as keyof DaintreeEventMap)) {
-      console.warn("[IPC] Renderer attempted to emit disallowed event:", eventType);
+      console.warn(
+        "[IPC] Renderer attempted to emit disallowed event:",
+        eventType,
+      );
       return;
     }
 
@@ -357,7 +384,7 @@ export function registerEventsHandlers(deps: HandlerDependencies): () => void {
 
     events.emit(
       eventType as keyof DaintreeEventMap,
-      payload as DaintreeEventMap[keyof DaintreeEventMap]
+      payload as DaintreeEventMap[keyof DaintreeEventMap],
     );
   };
   handlers.push(typedHandle(CHANNELS.EVENTS_EMIT, handleEventsEmit));

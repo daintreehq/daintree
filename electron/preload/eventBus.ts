@@ -1,4 +1,7 @@
-import type { EventBusEnvelope, IpcEventBusMap } from "../../shared/types/index.js";
+import type {
+  EventBusEnvelope,
+  IpcEventBusMap,
+} from "../../shared/types/index.js";
 import { CHANNELS } from "../ipc/channels.js";
 import type { PreloadIpcRenderer } from "./types.js";
 
@@ -28,6 +31,9 @@ const _eventBusReplayable: ReadonlySet<keyof IpcEventBusMap> = new Set([
   // hook has mounted; losing it would animate at the foreground rate until
   // the next transition.
   "system:power-policy-changed",
+  // Sent once per absence, to the view on screen at the return, which may still
+  // be booting toward its summary hook (#18583).
+  "app:returned",
   "plugin:archive-install-intent",
   // Project-local plugin trust: both are pushed during `onProjectOpened`, which
   // on a cold project view runs before the React tree that subscribes has
@@ -107,7 +113,7 @@ const _eventBusPerPluginLatest: ReadonlySet<keyof IpcEventBusMap> = new Set([
 export interface EventBus {
   on<K extends keyof IpcEventBusMap>(
     name: K,
-    callback: (payload: IpcEventBusMap[K]) => void
+    callback: (payload: IpcEventBusMap[K]) => void,
   ): () => void;
 }
 
@@ -118,52 +124,62 @@ export interface EventBus {
 // MaxListenersExceededWarning (fires at 10 listeners per channel) can't trip
 // as more events migrate; the ipcRenderer listener stays at exactly 1.
 export function createEventBus(ipcRenderer: PreloadIpcRenderer): EventBus {
-  const _eventBusSubscribers = new Map<keyof IpcEventBusMap, Set<EventBusSubscriber>>();
+  const _eventBusSubscribers = new Map<
+    keyof IpcEventBusMap,
+    Set<EventBusSubscriber>
+  >();
   let _eventBusWired = false;
   const _eventBusBuffered = new Map<keyof IpcEventBusMap, unknown[]>();
 
   function _ensureEventBusWired(): void {
     if (_eventBusWired) return;
     _eventBusWired = true;
-    ipcRenderer.on(CHANNELS.EVENTS_PUSH, (_event, envelope: EventBusEnvelope) => {
-      if (!envelope || typeof envelope !== "object") return;
-      if (typeof envelope.name !== "string") return;
-      const subs = _eventBusSubscribers.get(envelope.name);
-      if (!subs || subs.size === 0) {
-        // No subscriber yet: buffer replayable events so a late-mounting
-        // subscriber (e.g. one behind a Suspense boundary) still receives them.
-        if (_eventBusReplayable.has(envelope.name)) {
-          let prior = _eventBusFifoReplay.has(envelope.name)
-            ? (_eventBusBuffered.get(envelope.name) ?? [])
-            : [];
-          // Each such event is one plugin's whole map, so only its latest
-          // is worth keeping: a busy plugin during a slow boot replaces rather
-          // than piles up.
-          if (_eventBusPerPluginLatest.has(envelope.name)) {
-            type Keyed = { pluginId?: unknown; projectId?: unknown } | null;
-            const latest = envelope.payload as Keyed;
-            prior = prior.filter(
-              (payload) =>
-                (payload as Keyed)?.pluginId !== latest?.pluginId ||
-                (payload as Keyed)?.projectId !== latest?.projectId
+    ipcRenderer.on(
+      CHANNELS.EVENTS_PUSH,
+      (_event, envelope: EventBusEnvelope) => {
+        if (!envelope || typeof envelope !== "object") return;
+        if (typeof envelope.name !== "string") return;
+        const subs = _eventBusSubscribers.get(envelope.name);
+        if (!subs || subs.size === 0) {
+          // No subscriber yet: buffer replayable events so a late-mounting
+          // subscriber (e.g. one behind a Suspense boundary) still receives them.
+          if (_eventBusReplayable.has(envelope.name)) {
+            let prior = _eventBusFifoReplay.has(envelope.name)
+              ? (_eventBusBuffered.get(envelope.name) ?? [])
+              : [];
+            // Each such event is one plugin's whole map, so only its latest
+            // is worth keeping: a busy plugin during a slow boot replaces rather
+            // than piles up.
+            if (_eventBusPerPluginLatest.has(envelope.name)) {
+              type Keyed = { pluginId?: unknown; projectId?: unknown } | null;
+              const latest = envelope.payload as Keyed;
+              prior = prior.filter(
+                (payload) =>
+                  (payload as Keyed)?.pluginId !== latest?.pluginId ||
+                  (payload as Keyed)?.projectId !== latest?.projectId,
+              );
+            }
+            prior.push(envelope.payload);
+            _eventBusBuffered.set(envelope.name, prior);
+          }
+          return;
+        }
+        // Snapshot before iterating: a subscriber may unsubscribe itself or
+        // another subscriber during dispatch; iterating the live Set would make
+        // delivery to surviving subscribers depend on insertion order.
+        for (const cb of [...subs]) {
+          try {
+            cb(envelope.payload);
+          } catch (err) {
+            console.error(
+              "[Preload] events:push subscriber threw for",
+              envelope.name,
+              err,
             );
           }
-          prior.push(envelope.payload);
-          _eventBusBuffered.set(envelope.name, prior);
         }
-        return;
-      }
-      // Snapshot before iterating: a subscriber may unsubscribe itself or
-      // another subscriber during dispatch; iterating the live Set would make
-      // delivery to surviving subscribers depend on insertion order.
-      for (const cb of [...subs]) {
-        try {
-          cb(envelope.payload);
-        } catch (err) {
-          console.error("[Preload] events:push subscriber threw for", envelope.name, err);
-        }
-      }
-    });
+      },
+    );
   }
 
   // Wired eagerly, not lazily on first subscribe: the replay buffer above only
@@ -175,7 +191,7 @@ export function createEventBus(ipcRenderer: PreloadIpcRenderer): EventBus {
 
   function _eventBusOn<K extends keyof IpcEventBusMap>(
     name: K,
-    callback: (payload: IpcEventBusMap[K]) => void
+    callback: (payload: IpcEventBusMap[K]) => void,
   ): () => void {
     _ensureEventBusWired();
     let set = _eventBusSubscribers.get(name);

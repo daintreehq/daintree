@@ -24,7 +24,10 @@ vi.mock("../../services/linuxPowerSource.js", () => ({
 const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 function setPlatform(platform: NodeJS.Platform) {
-  Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  Object.defineProperty(process, "platform", {
+    value: platform,
+    configurable: true,
+  });
 }
 
 const appHandlers = new Map<string, Handler>();
@@ -47,7 +50,9 @@ interface FakeWindow {
 
 let windows: FakeWindow[] = [];
 
-function createFakeWindow(state: Partial<Omit<FakeWindow, "handlers" | "win">> = {}): FakeWindow {
+function createFakeWindow(
+  state: Partial<Omit<FakeWindow, "handlers" | "win">> = {},
+): FakeWindow {
   const handlers = new Map<string, Handler>();
   const fake = {
     focused: state.focused ?? true,
@@ -116,16 +121,31 @@ type Deps = ReturnType<typeof createMockDeps>;
  */
 const WORKSPACE_POLICY = {
   /** Focused and visible: everything runs. */
-  active: { statusAllowed: true, backgroundWorkAllowed: true, attenuated: false },
+  active: {
+    statusAllowed: true,
+    backgroundWorkAllowed: true,
+    attenuated: false,
+  },
   /** Visible but nobody looking: keep watching, stop fetching, coalesce. */
-  unwatched: { statusAllowed: true, backgroundWorkAllowed: false, attenuated: true },
+  unwatched: {
+    statusAllowed: true,
+    backgroundWorkAllowed: false,
+    attenuated: true,
+  },
   /** Hidden, minimized or locked: nothing to observe for. */
-  deep: { statusAllowed: false, backgroundWorkAllowed: false, attenuated: true },
+  deep: {
+    statusAllowed: false,
+    backgroundWorkAllowed: false,
+    attenuated: true,
+  },
 } as const;
 
-function expectWorkspacePolicy(mocks: Deps, expected: { statusAllowed: boolean }): void {
+function expectWorkspacePolicy(
+  mocks: Deps,
+  expected: { statusAllowed: boolean },
+): void {
   expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-    expect.objectContaining(expected)
+    expect.objectContaining(expected),
   );
 }
 
@@ -175,7 +195,9 @@ describe("WindowFocusThrottle", () => {
         }),
       },
       BrowserWindow: {
-        getFocusedWindow: vi.fn(() => windows.find((w) => w.focused)?.win ?? null),
+        getFocusedWindow: vi.fn(
+          () => windows.find((w) => w.focused)?.win ?? null,
+        ),
         getAllWindows: vi.fn(() => windows.map((w) => w.win)),
       },
       powerMonitor: {
@@ -192,7 +214,9 @@ describe("WindowFocusThrottle", () => {
 
     vi.doMock("../webContentsRegistry.js", () => ({
       getAppWebContents: vi.fn(),
-      getAllAppWebContents: vi.fn(() => [{ isDestroyed: () => false, send: mockViewSend }]),
+      getAllAppWebContents: vi.fn(() => [
+        { isDestroyed: () => false, send: mockViewSend },
+      ]),
       isCachedViewWebContents: vi.fn(() => false),
     }));
 
@@ -251,14 +275,18 @@ describe("WindowFocusThrottle", () => {
       pollIntervalBackground: 50_000,
     });
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.unwatched
+      WORKSPACE_POLICY.unwatched,
     );
     expect(mocks.workspaceClient.setPRPollCadence).toHaveBeenCalledWith(false);
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledWith(25_000);
-    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(12_500);
+    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(
+      12_500,
+    );
     expect(mockSetDiskSpaceInterval).toHaveBeenCalledWith(1_500_000);
     expect(mockSetAppMetricsInterval).toHaveBeenCalledWith(150_000);
-    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledWith(1_500_000);
+    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledWith(
+      1_500_000,
+    );
     expect(focusThrottleModule.isFocusThrottled()).toBe(true);
     expect(focusThrottleModule.getFocusThrottlePollMultiplier()).toBe(5);
   });
@@ -276,6 +304,22 @@ describe("WindowFocusThrottle", () => {
     expect(mocks.workspaceClient.updateMonitorConfig).not.toHaveBeenCalled();
     expect(mockSetDiskSpaceInterval).not.toHaveBeenCalled();
     expect(mocks.idleTerminalService.updatePollInterval).not.toHaveBeenCalled();
+  });
+
+  it("reports a confirmed blur at the time of the blur, not of its confirmation", () => {
+    const { main } = setup();
+    const listener = vi.fn();
+    powerPolicyModule.subscribePowerPolicy(listener);
+    const blurredAt = Date.now();
+
+    blur(main);
+
+    expect(Date.now()).toBeGreaterThan(blurredAt);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ anyWindowFocused: false }),
+      expect.objectContaining({ anyWindowFocused: true }),
+      blurredAt,
+    );
   });
 
   it("cancels the throttle when focus returns within the blur debounce", () => {
@@ -304,27 +348,35 @@ describe("WindowFocusThrottle", () => {
       pollIntervalBackground: 10_000,
     });
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.active
+      WORKSPACE_POLICY.active,
     );
     expect(mocks.workspaceClient.setPRPollCadence).toHaveBeenCalledWith(true);
     expect(mocks.workspaceClient.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.workspaceClient.refresh).toHaveBeenCalledWith(undefined, "focus");
+    expect(mocks.workspaceClient.refresh).toHaveBeenCalledWith(
+      undefined,
+      "focus",
+    );
 
     // The policy must land before refresh() so the host is unattenuated when
     // the refresh broadcast arrives.
-    const enableOrder = vi.mocked(mocks.workspaceClient.setWorkspacePowerPolicy).mock
+    const enableOrder = vi.mocked(mocks.workspaceClient.setWorkspacePowerPolicy)
+      .mock.invocationCallOrder[0];
+    const refreshOrder = vi.mocked(mocks.workspaceClient.refresh).mock
       .invocationCallOrder[0];
-    const refreshOrder = vi.mocked(mocks.workspaceClient.refresh).mock.invocationCallOrder[0];
     expect(enableOrder).toBeLessThan(refreshOrder);
 
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledWith(5_000);
     expect(mocks.statsService.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(2_500);
+    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(
+      2_500,
+    );
     expect(mockSetDiskSpaceInterval).toHaveBeenCalledWith(300_000);
     expect(mockRefreshDiskSpace).toHaveBeenCalledTimes(1);
     expect(mockSetAppMetricsInterval).toHaveBeenCalledWith(30_000);
     expect(mockRefreshAppMetrics).toHaveBeenCalledTimes(1);
-    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledWith(300_000);
+    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledWith(
+      300_000,
+    );
     expect(focusThrottleModule.isFocusThrottled()).toBe(false);
   });
 
@@ -335,12 +387,16 @@ describe("WindowFocusThrottle", () => {
     blur(main);
 
     expect(mocks.workspaceClient.updateMonitorConfig).toHaveBeenCalledTimes(1);
-    expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledTimes(1);
+    expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledTimes(
+      1,
+    );
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledTimes(1);
     expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledTimes(1);
     expect(mockSetDiskSpaceInterval).toHaveBeenCalledTimes(1);
     expect(mockSetAppMetricsInterval).toHaveBeenCalledTimes(1);
-    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledTimes(1);
+    expect(mocks.idleTerminalService.updatePollInterval).toHaveBeenCalledTimes(
+      1,
+    );
   });
 
   it("goes deep (×10) when the only window is minimized, and restore alone does not unthrottle", () => {
@@ -351,7 +407,7 @@ describe("WindowFocusThrottle", () => {
     main.handlers.get("minimize")!();
 
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.deep
+      WORKSPACE_POLICY.deep,
     );
     expect(mockSetDiskSpaceInterval).toHaveBeenCalledWith(3_000_000);
     expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("deep", "deep");
@@ -365,17 +421,23 @@ describe("WindowFocusThrottle", () => {
     main.minimized = false;
     main.handlers.get("restore")!();
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.unwatched
+      WORKSPACE_POLICY.unwatched,
     );
     expect(mocks.workspaceClient.refresh).not.toHaveBeenCalled();
-    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("saving", "active");
+    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith(
+      "saving",
+      "active",
+    );
     clearServiceMocks(mocks);
 
     // Focus is what brings the user back: one refresh, foreground cadence.
     focus(main);
     expectWorkspacePolicy(mocks, { statusAllowed: true });
     expect(mocks.workspaceClient.refresh).toHaveBeenCalledTimes(1);
-    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("active", "active");
+    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith(
+      "active",
+      "active",
+    );
   });
 
   it("treats a hidden window like a minimized one", () => {
@@ -387,7 +449,7 @@ describe("WindowFocusThrottle", () => {
 
     expect(powerPolicyModule.getPowerPolicy().level).toBe("deep");
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.deep
+      WORKSPACE_POLICY.deep,
     );
 
     // showInactive(): visible again but never focused.
@@ -404,9 +466,12 @@ describe("WindowFocusThrottle", () => {
 
     powerHandlers.get("lock-screen")!();
 
-    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({ level: "deep", canObserve: false });
+    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({
+      level: "deep",
+      canObserve: false,
+    });
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.deep
+      WORKSPACE_POLICY.deep,
     );
     clearServiceMocks(mocks);
 
@@ -414,7 +479,7 @@ describe("WindowFocusThrottle", () => {
 
     expect(powerPolicyModule.getPowerPolicy().level).toBe("active");
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.active
+      WORKSPACE_POLICY.active,
     );
     expect(mocks.workspaceClient.refresh).toHaveBeenCalledTimes(1);
     expect(mocks.statsService.refresh).toHaveBeenCalledTimes(1);
@@ -437,7 +502,7 @@ describe("WindowFocusThrottle", () => {
       canObserve: true,
     });
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.active
+      WORKSPACE_POLICY.active,
     );
     expect(mocks.workspaceClient.updateMonitorConfig).toHaveBeenCalledWith({
       pollIntervalActive: 2_000,
@@ -462,7 +527,7 @@ describe("WindowFocusThrottle", () => {
     // Still nobody looking, but the screen came back: status work is restored
     // while the network cadence stays backed off.
     expect(mocks.workspaceClient.setWorkspacePowerPolicy).toHaveBeenCalledWith(
-      WORKSPACE_POLICY.unwatched
+      WORKSPACE_POLICY.unwatched,
     );
     expect(mocks.workspaceClient.refresh).not.toHaveBeenCalled();
   });
@@ -472,27 +537,42 @@ describe("WindowFocusThrottle", () => {
 
     powerHandlers.get("on-battery")!();
 
-    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({ level: "saving", canObserve: true });
+    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({
+      level: "saving",
+      canObserve: true,
+    });
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledWith(10_000);
-    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(5_000);
+    expect(mocks.ptyClient.setProcessTreePollInterval).toHaveBeenCalledWith(
+      5_000,
+    );
     // The user is still watching the sidebar, so the workspace host is not
     // touched at all — its cadence follows the policy, not the multiplier.
     expect(mocks.workspaceClient.updateMonitorConfig).not.toHaveBeenCalled();
-    expect(mocks.workspaceClient.setWorkspacePowerPolicy).not.toHaveBeenCalled();
+    expect(
+      mocks.workspaceClient.setWorkspacePowerPolicy,
+    ).not.toHaveBeenCalled();
     expect(mocks.workspaceClient.refresh).not.toHaveBeenCalled();
     expect(focusThrottleModule.isFocusThrottled()).toBe(false);
     expect(focusThrottleModule.getFocusThrottlePollMultiplier()).toBe(2);
-    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("saving", "saving");
+    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith(
+      "saving",
+      "saving",
+    );
     clearServiceMocks(mocks);
 
     powerHandlers.get("on-ac")!();
 
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledWith(5_000);
-    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("active", "active");
+    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith(
+      "active",
+      "active",
+    );
   });
 
   it("applies battery power reported at launch as soon as the throttle is set up", async () => {
-    vi.mocked((await import("electron")).powerMonitor.isOnBatteryPower).mockReturnValue(true);
+    vi.mocked(
+      (await import("electron")).powerMonitor.isOnBatteryPower,
+    ).mockReturnValue(true);
     powerMonitorModule.setupPowerMonitor({
       getPtyClient: () => null,
       getWorkspaceClient: () => null,
@@ -503,7 +583,10 @@ describe("WindowFocusThrottle", () => {
 
     expect(mocks.statsService.updatePollInterval).toHaveBeenCalledWith(10_000);
     // The pty host and any loaded view booted assuming `active`.
-    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith("saving", "saving");
+    expect(mocks.ptyClient.setPowerPolicy).toHaveBeenCalledWith(
+      "saving",
+      "saving",
+    );
     expect(mockViewSend).toHaveBeenCalledWith("events:push", {
       name: "system:power-policy-changed",
       payload: expect.objectContaining({ level: "saving" }),
@@ -568,7 +651,7 @@ describe("WindowFocusThrottle", () => {
     const { mocks } = setup();
     let releaseReady: () => void = () => {};
     vi.mocked(mocks.workspaceClient.waitForReady).mockImplementationOnce(
-      () => new Promise<void>((resolve) => (releaseReady = resolve))
+      () => new Promise<void>((resolve) => (releaseReady = resolve)),
     );
     powerHandlers.get("resume")!();
     await vi.advanceTimersByTimeAsync(2000); // handler now awaits the host
@@ -578,14 +661,18 @@ describe("WindowFocusThrottle", () => {
     releaseReady();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(mocks.workspaceClient.setWorkspacePowerPolicy).not.toHaveBeenCalled();
+    expect(
+      mocks.workspaceClient.setWorkspacePowerPolicy,
+    ).not.toHaveBeenCalled();
     expect(mocks.workspaceClient.refreshOnWake).not.toHaveBeenCalled();
   });
 
   it("keeps the wake refresh owed when recovery fails before deciding", async () => {
     const { mocks, main } = setup();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(mocks.workspaceClient.waitForReady).mockRejectedValueOnce(new Error("not ready"));
+    vi.mocked(mocks.workspaceClient.waitForReady).mockRejectedValueOnce(
+      new Error("not ready"),
+    );
     powerHandlers.get("resume")!();
     await vi.advanceTimersByTimeAsync(2000);
     clearServiceMocks(mocks);
@@ -640,7 +727,10 @@ describe("WindowFocusThrottle", () => {
     // Focus lands before the reopened window is registered.
     appHandlers.get("browser-window-focus")!();
 
-    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({ level: "active", canObserve: true });
+    expect(powerPolicyModule.getPowerPolicy()).toMatchObject({
+      level: "active",
+      canObserve: true,
+    });
   });
 
   it("does not reconcile a window registered before it is shown", () => {

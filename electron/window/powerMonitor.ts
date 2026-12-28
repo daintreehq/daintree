@@ -29,9 +29,19 @@ import {
   type PowerPolicySnapshot,
   type WorkspacePollingPolicy,
 } from "../../shared/types/powerPolicy.js";
-import { watchLinuxPowerSource, type LinuxPowerSourceWatch } from "../services/linuxPowerSource.js";
-import { setPollThrottle, setWorkspacePollingPolicy } from "./focusThrottleState.js";
-import { getPowerPolicy, subscribePowerPolicy, updatePowerObservations } from "./powerPolicy.js";
+import {
+  watchLinuxPowerSource,
+  type LinuxPowerSourceWatch,
+} from "../services/linuxPowerSource.js";
+import {
+  setPollThrottle,
+  setWorkspacePollingPolicy,
+} from "./focusThrottleState.js";
+import {
+  getPowerPolicy,
+  subscribePowerPolicy,
+  updatePowerObservations,
+} from "./powerPolicy.js";
 import { publishPowerPolicy } from "./powerPolicyDelivery.js";
 
 /** Nothing observes anything while the machine sleeps. */
@@ -127,25 +137,36 @@ export function setupPowerMonitor(deps: PowerMonitorDeps): void {
   // policy on AC until the hardware genuinely changed.
   if (process.platform === "linux") {
     linuxPowerSource?.dispose();
-    linuxPowerSource = watchLinuxPowerSource((onBattery) => updatePowerObservations({ onBattery }));
+    linuxPowerSource = watchLinuxPowerSource((onBattery) =>
+      updatePowerObservations({ onBattery }),
+    );
   } else {
     try {
       updatePowerObservations({ onBattery: powerMonitor.isOnBatteryPower() });
     } catch {
       // An unknown power source reads as AC.
     }
-    powerMonitor.on("on-battery", () => updatePowerObservations({ onBattery: true }));
-    powerMonitor.on("on-ac", () => updatePowerObservations({ onBattery: false }));
+    powerMonitor.on("on-battery", () =>
+      updatePowerObservations({ onBattery: true }),
+    );
+    powerMonitor.on("on-ac", () =>
+      updatePowerObservations({ onBattery: false }),
+    );
   }
   // macOS and Windows only; Linux sessions usually never fire these, which is
   // why hidden/minimized windows reach `deep` on their own. A locked screen
   // fires no window blur, so without this a frontmost Daintree keeps polling
   // at the foreground rate all night. Unlock re-reads the windows too — focus
   // may have moved while the screen was locked.
-  powerMonitor.on("lock-screen", () => updatePowerObservations({ screenLocked: true }));
+  powerMonitor.on("lock-screen", () =>
+    updatePowerObservations({ screenLocked: true }),
+  );
   powerMonitor.on("unlock-screen", () => {
     // One update, so a stale pre-lock focus reading never flashes `active`.
-    updatePowerObservations({ screenLocked: false, ...readWindowObservations() });
+    updatePowerObservations({
+      screenLocked: false,
+      ...readWindowObservations(),
+    });
   });
 
   powerMonitor.on("suspend", () => {
@@ -162,7 +183,11 @@ export function setupPowerMonitor(deps: PowerMonitorDeps): void {
       workspaceClient.pauseHealthCheck();
       // Through the cache, so wake reconciles against what the hosts hold. A
       // sleeping machine observes nothing worth watching for.
-      pushWorkspacePolicy(workspaceClient, SUSPENDED_WORKSPACE_POLICY, profilePollingBaseline());
+      pushWorkspacePolicy(
+        workspaceClient,
+        SUSPENDED_WORKSPACE_POLICY,
+        profilePollingBaseline(),
+      );
     }
     if (watchdog) {
       // Suppresses kill-on-miss across suspend. Without this, a long sleep
@@ -176,7 +201,10 @@ export function setupPowerMonitor(deps: PowerMonitorDeps): void {
     try {
       deps.retireIdleCanopyReader?.();
     } catch (error) {
-      console.error("[MAIN] Canopy reader retirement threw during suspend:", error);
+      console.error(
+        "[MAIN] Canopy reader retirement threw during suspend:",
+        error,
+      );
     }
   });
 
@@ -224,7 +252,7 @@ export function setupPowerMonitor(deps: PowerMonitorDeps): void {
           pushWorkspacePolicy(
             workspaceClient,
             deriveWorkspacePollingPolicy(snapshot),
-            profilePollingBaseline()
+            profilePollingBaseline(),
           );
           workspaceClient.resumeHealthCheck();
           // The network refresh is still owed to focus: only `canObserve`
@@ -314,7 +342,10 @@ const appliedPolling = {
   workspace: { ...ACTIVE_WORKSPACE_POLLING_POLICY } as WorkspacePollingPolicy,
 };
 
-function workspacePolicyEquals(a: WorkspacePollingPolicy, b: WorkspacePollingPolicy): boolean {
+function workspacePolicyEquals(
+  a: WorkspacePollingPolicy,
+  b: WorkspacePollingPolicy,
+): boolean {
   return (
     a.statusAllowed === b.statusAllowed &&
     a.backgroundWorkAllowed === b.backgroundWorkAllowed &&
@@ -332,14 +363,14 @@ function workspacePolicyEquals(a: WorkspacePollingPolicy, b: WorkspacePollingPol
 function pushWorkspacePolicy(
   workspaceClient: WorkspaceClient,
   policy: WorkspacePollingPolicy,
-  baseline: { workspaceActive: number; workspaceBackground: number }
+  baseline: { workspaceActive: number; workspaceBackground: number },
 ): void {
   const cadence = workspacePollingCadence(
     {
       pollIntervalActive: baseline.workspaceActive,
       pollIntervalBackground: baseline.workspaceBackground,
     },
-    policy
+    policy,
   );
   workspaceClient.updateMonitorConfig(cadence);
   workspaceClient.setWorkspacePowerPolicy(policy);
@@ -379,7 +410,10 @@ function applyPollingPolicy(snapshot: PowerPolicySnapshot): void {
   const multiplier = powerPolicyPollMultiplier(snapshot);
   const { canObserve } = snapshot;
   const workspacePolicy = deriveWorkspacePollingPolicy(snapshot);
-  const workspaceChanged = !workspacePolicyEquals(workspacePolicy, appliedPolling.workspace);
+  const workspaceChanged = !workspacePolicyEquals(
+    workspacePolicy,
+    appliedPolling.workspace,
+  );
   if (
     multiplier === appliedPolling.multiplier &&
     canObserve === appliedPolling.canObserve &&
@@ -435,7 +469,8 @@ function applyPollingPolicy(snapshot: PowerPolicySnapshot): void {
     refreshAppMetricsMonitor();
   }
 
-  const idleTerminalService = focusThrottleDeps.getIdleTerminalNotificationService?.() ?? null;
+  const idleTerminalService =
+    focusThrottleDeps.getIdleTerminalNotificationService?.() ?? null;
   if (idleTerminalService) {
     idleTerminalService.updatePollInterval(IDLE_TERMINAL_NORMAL * multiplier);
   }
@@ -473,11 +508,14 @@ function readWindowObservations(): Pick<
       break;
     }
   }
-  return { anyWindowFocused: BrowserWindow.getFocusedWindow() !== null, anyWindowVisible };
+  return {
+    anyWindowFocused: BrowserWindow.getFocusedWindow() !== null,
+    anyWindowVisible,
+  };
 }
 
-function evaluateWindowObservations(): void {
-  updatePowerObservations(readWindowObservations());
+function evaluateWindowObservations(observedAt?: number): void {
+  updatePowerObservations(readWindowObservations(), observedAt);
 }
 
 function clearBlurTimeout(): void {
@@ -497,7 +535,8 @@ export function setupWindowFocusThrottle(deps: WindowFocusThrottleDeps): void {
     // so a transition can move it while the raw level holds still.
     if (
       next.level !== previous.level ||
-      deriveAgentObservationLevel(next) !== deriveAgentObservationLevel(previous)
+      deriveAgentObservationLevel(next) !==
+        deriveAgentObservationLevel(previous)
     ) {
       focusThrottleDeps
         ?.getPtyClient()
@@ -511,15 +550,18 @@ export function setupWindowFocusThrottle(deps: WindowFocusThrottleDeps): void {
   const current = getPowerPolicy();
   applyPollingPolicy(current);
   if (current.level !== "active") {
-    deps.getPtyClient()?.setPowerPolicy(current.level, deriveAgentObservationLevel(current));
+    deps
+      .getPtyClient()
+      ?.setPowerPolicy(current.level, deriveAgentObservationLevel(current));
     publishPowerPolicy(current);
   }
 
   app.on("browser-window-blur", () => {
     clearBlurTimeout();
+    const blurredAt = Date.now();
     focusThrottleState.blurTimeout = setTimeout(() => {
       focusThrottleState.blurTimeout = null;
-      evaluateWindowObservations();
+      evaluateWindowObservations(blurredAt);
     }, BLUR_DEBOUNCE_MS);
   });
 

@@ -11,8 +11,6 @@ import type { Project } from "@shared/types";
 import type { Scratch } from "@shared/types/scratch";
 import type { BrowserPanelData } from "@shared/types/panel";
 import { APP_SOURCE_LABEL } from "@/lib/notificationSourceLabel";
-import { __resetPowerPolicyStateForTests, isScreenLocked } from "@/lib/powerPolicyState";
-import type { PowerPolicySnapshot } from "@shared/types/powerPolicy";
 
 vi.mock("@/store/createWorktreeStore", () => ({
   getCurrentViewStoreOrNull: vi.fn(),
@@ -22,19 +20,44 @@ vi.mock("@/store/viewWorkspaceId", () => ({
   getViewWorkspaceId: vi.fn(() => "proj-here"),
 }));
 
-// The return check runs a frame after focus or unlock. Frames run inline here,
-// so each test reads the summary straight after the event that ends the
-// absence; the deferral itself has its own test with a queued frame.
-beforeEach(() => {
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-    cb(0);
-    return 0;
+type ReturnedListener = (payload: { awaySince: number }) => void;
+
+const returnedListeners = new Set<ReturnedListener>();
+let leftAt = 0;
+
+/** The user leaves Daintree; only main sees it. */
+function leave(): void {
+  leftAt = Date.now();
+}
+
+/** Main tells this view the user is back. */
+function comeBack(): void {
+  act(() => {
+    for (const listener of [...returnedListeners])
+      listener({ awaySince: leftAt });
   });
-  vi.stubGlobal("cancelAnimationFrame", () => {});
+}
+
+beforeEach(() => {
+  returnedListeners.clear();
+  localStorage.clear();
+  Object.defineProperty(window, "electron", {
+    configurable: true,
+    writable: true,
+    value: {
+      events: {
+        on: (name: string, listener: ReturnedListener) => {
+          if (name !== "app:returned") return () => {};
+          returnedListeners.add(listener);
+          return () => returnedListeners.delete(listener);
+        },
+      },
+    },
+  });
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  Reflect.deleteProperty(window, "electron");
 });
 
 function addEntry(
@@ -43,8 +66,13 @@ function addEntry(
     message: string;
     title: string;
     seenAsToast: boolean;
-    context: { worktreeId?: string; projectId?: string; hostName?: string; panelId?: string };
-  }> = {}
+    context: {
+      worktreeId?: string;
+      projectId?: string;
+      hostName?: string;
+      panelId?: string;
+    };
+  }> = {},
 ) {
   useNotificationHistoryStore.getState().addEntry({
     type: overrides.type ?? "success",
@@ -67,57 +95,29 @@ function panel(id: string): BrowserPanelData {
   return { id, kind: "browser", title: id, location: "grid" };
 }
 
-function focusAfter(ms: number) {
+function comeBackAfter(ms: number) {
   const realNow = Date.now;
   Date.now = () => realNow() + ms;
-  act(() => {
-    window.dispatchEvent(new Event("focus"));
-  });
-  Date.now = realNow;
-}
-
-function simulateBlurFocusCycle(blurDurationMs: number) {
-  const realNow = Date.now;
-  let now = realNow();
-  Date.now = () => now;
-
-  act(() => {
-    window.dispatchEvent(new Event("blur"));
-  });
-
-  now += blurDurationMs;
-
-  act(() => {
-    window.dispatchEvent(new Event("focus"));
-  });
-
+  comeBack();
   Date.now = realNow;
 }
 
 describe("useReEntrySummary", () => {
-  let hasFocusSpy: ReturnType<typeof vi.spyOn>;
-
   beforeEach(async () => {
     useNotificationHistoryStore.setState({ entries: [], unreadCount: 0 });
     useProjectStore.setState({ projects: [], currentProject: null });
     useScratchStore.setState({ scratches: [] });
     usePanelStore.setState({ panelsById: {} });
     vi.mocked(getViewWorkspaceId).mockReturnValue("proj-here");
-    hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } =
+      await import("@/store/createWorktreeStore");
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue(null);
   });
 
-  afterEach(() => {
-    hasFocusSpy.mockRestore();
-  });
-
-  it("shows summary on focus after 3+ seconds blur with unseen entries", () => {
+  it("shows a summary of unseen entries on a return", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
 
     addEntry({
       type: "error",
@@ -134,9 +134,7 @@ describe("useReEntrySummary", () => {
     const later = realNow() + 5000;
     Date.now = () => later;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -145,14 +143,6 @@ describe("useReEntrySummary", () => {
     expect(result.current.rows).toHaveLength(2);
     expect(result.current.rows[0]!.highlight.type).toBe("error");
     expect(result.current.rows[1]!.highlight.type).toBe("success");
-  });
-
-  it("does not show summary when blur is less than 3 seconds", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    simulateBlurFocusCycle(1000);
-
-    expect(result.current.visible).toBe(false);
   });
 
   it("does not show summary when no unseen entries exist", () => {
@@ -165,17 +155,16 @@ describe("useReEntrySummary", () => {
       context: { worktreeId: "wt-1" },
     });
 
-    simulateBlurFocusCycle(5000);
+    leave();
+    comeBackAfter(5000);
 
     expect(result.current.visible).toBe(false);
   });
 
-  it("excludes already-summarized entries on subsequent focus", () => {
+  it("excludes already-summarized entries on the next return", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "success",
       message: "First batch",
@@ -187,9 +176,7 @@ describe("useReEntrySummary", () => {
     Date.now = () => now;
 
     now += 5000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     expect(result.current.visible).toBe(true);
     expect(result.current.entries).toHaveLength(1);
@@ -198,9 +185,7 @@ describe("useReEntrySummary", () => {
       result.current.dismiss();
     });
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
 
     now += 5000;
     addEntry({
@@ -210,9 +195,7 @@ describe("useReEntrySummary", () => {
     });
 
     now += 5000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -221,30 +204,10 @@ describe("useReEntrySummary", () => {
     expect(result.current.entries[0]!.message).toBe("Second batch");
   });
 
-  it("does not trigger when document.hasFocus() returns false", () => {
-    hasFocusSpy.mockReturnValue(false);
-    const { result } = renderHook(() => useReEntrySummary());
-
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    addEntry({
-      type: "success",
-      message: "Test",
-      context: { worktreeId: "wt-1" },
-    });
-
-    simulateBlurFocusCycle(5000);
-
-    expect(result.current.visible).toBe(false);
-  });
-
   it("dismiss hides the summary", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "success",
       message: "Test",
@@ -254,9 +217,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -272,9 +233,7 @@ describe("useReEntrySummary", () => {
   it("groups entries by worktreeId and picks worst severity and highlight title", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "info",
       message: "Info message",
@@ -291,9 +250,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -308,9 +265,7 @@ describe("useReEntrySummary", () => {
   it("falls back to message when title is undefined", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "warning",
       message: "Warning fallback",
@@ -320,9 +275,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -332,9 +285,7 @@ describe("useReEntrySummary", () => {
   it("sorts rows by severity, then entry count, then worktree name", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "info",
       message: "A",
@@ -354,9 +305,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -368,9 +317,7 @@ describe("useReEntrySummary", () => {
   it("caps rows at 3 and sets overflowCount", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     for (let i = 0; i < 5; i++) {
       addEntry({
         type: "info",
@@ -382,9 +329,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -392,11 +337,14 @@ describe("useReEntrySummary", () => {
     expect(result.current.overflowCount).toBe(2);
     // The overflow is part of the summary ("+2 more"), so its entries are marked too.
     expect(result.current.entries).toHaveLength(5);
-    expect(useNotificationHistoryStore.getState().entries.every((e) => e.summarized)).toBe(true);
+    expect(
+      useNotificationHistoryStore.getState().entries.every((e) => e.summarized),
+    ).toBe(true);
   });
 
   it("resolves worktree name from current view store", async () => {
-    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } =
+      await import("@/store/createWorktreeStore");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
@@ -417,9 +365,7 @@ describe("useReEntrySummary", () => {
 
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "success",
       message: "Done",
@@ -429,9 +375,7 @@ describe("useReEntrySummary", () => {
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -441,21 +385,20 @@ describe("useReEntrySummary", () => {
   it("names an unresolved worktree by the last segment of its path, not a prefix of it", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "success",
       message: "Done",
-      context: { worktreeId: "/Users/dev/Projects/atlas-api-worktrees/feature-rate-limits" },
+      context: {
+        worktreeId:
+          "/Users/dev/Projects/atlas-api-worktrees/feature-rate-limits",
+      },
     });
 
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -465,7 +408,8 @@ describe("useReEntrySummary", () => {
   });
 
   it("falls back to the path's last segment when the worktree name is empty", async () => {
-    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
+    const { getCurrentViewStoreOrNull } =
+      await import("@/store/createWorktreeStore");
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     vi.mocked(getCurrentViewStoreOrNull).mockReturnValue({
       getState: () => ({
@@ -486,17 +430,17 @@ describe("useReEntrySummary", () => {
 
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "success",
+      message: "Done",
+      context: { worktreeId: "/tmp/work/wt-one" },
     });
-    addEntry({ type: "success", message: "Done", context: { worktreeId: "/tmp/work/wt-one" } });
 
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -506,19 +450,27 @@ describe("useReEntrySummary", () => {
   it("sorts by name as tiebreaker when severity and count are equal", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "info",
+      message: "Z",
+      context: { worktreeId: "wt-zeta" },
     });
-    addEntry({ type: "info", message: "Z", context: { worktreeId: "wt-zeta" } });
-    addEntry({ type: "info", message: "A", context: { worktreeId: "wt-alpha" } });
-    addEntry({ type: "info", message: "B", context: { worktreeId: "wt-beta" } });
+    addEntry({
+      type: "info",
+      message: "A",
+      context: { worktreeId: "wt-alpha" },
+    });
+    addEntry({
+      type: "info",
+      message: "B",
+      context: { worktreeId: "wt-beta" },
+    });
 
     const realNow = Date.now;
     Date.now = () => realNow() + 5000;
 
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -529,14 +481,15 @@ describe("useReEntrySummary", () => {
 
   it("gives entries with no worktree a row for their project", () => {
     useProjectStore.setState({
-      projects: [project("proj-decoy", "decoy"), project("proj-here", "atlas-api")],
+      projects: [
+        project("proj-decoy", "decoy"),
+        project("proj-here", "atlas-api"),
+      ],
       currentProject: project("proj-here", "atlas-api"),
     });
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "warning",
       message: "Recipes failed to load",
@@ -548,24 +501,31 @@ describe("useReEntrySummary", () => {
       context: { worktreeId: "wt-1", projectId: "proj-here" },
     });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.visible).toBe(true);
-    expect(result.current.rows.map((r) => r.label)).toEqual(["atlas-api", "wt-1"]);
+    expect(result.current.rows.map((r) => r.label)).toEqual([
+      "atlas-api",
+      "wt-1",
+    ]);
     expect(result.current.rows[0]!.key).toBe("workspace");
-    expect(useNotificationHistoryStore.getState().entries.every((e) => e.summarized)).toBe(true);
+    expect(
+      useNotificationHistoryStore.getState().entries.every((e) => e.summarized),
+    ).toBe(true);
   });
 
   it("keeps the project's own entries apart from the app's", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "info",
+      message: "Recipes loaded",
+      context: { projectId: "proj-here" },
     });
-    addEntry({ type: "info", message: "Recipes loaded", context: { projectId: "proj-here" } });
     addEntry({ type: "warning", message: "Disk space low" });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.rows.map((r) => [r.key, r.label])).toEqual([
       ["app", APP_SOURCE_LABEL],
@@ -578,16 +538,24 @@ describe("useReEntrySummary", () => {
     useScratchStore.setState({
       scratches: [scratch("scratch-0", "Decoy"), scratch("scratch-1", "Spike")],
     });
-    useProjectStore.setState({ currentProject: project("proj-elsewhere", "Elsewhere") });
+    useProjectStore.setState({
+      currentProject: project("proj-elsewhere", "Elsewhere"),
+    });
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "info",
+      message: "Mine",
+      context: { projectId: "scratch-1" },
     });
-    addEntry({ type: "info", message: "Mine", context: { projectId: "scratch-1" } });
-    addEntry({ type: "info", message: "Not mine", context: { projectId: "proj-elsewhere" } });
+    addEntry({
+      type: "info",
+      message: "Not mine",
+      context: { projectId: "proj-elsewhere" },
+    });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.rows.map((r) => r.label)).toEqual(["Spike"]);
     expect(result.current.entries.map((e) => e.message)).toEqual(["Mine"]);
@@ -601,13 +569,19 @@ describe("useReEntrySummary", () => {
     });
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "info",
+      message: "Here",
+      context: { projectId: "proj-a" },
     });
-    addEntry({ type: "info", message: "Here", context: { projectId: "proj-a" } });
-    addEntry({ type: "info", message: "There", context: { projectId: "proj-b" } });
+    addEntry({
+      type: "info",
+      message: "There",
+      context: { projectId: "proj-b" },
+    });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.entries.map((e) => e.message)).toEqual(["Here"]);
     expect(result.current.rows[0]!.label).toBe("atlas");
@@ -616,30 +590,31 @@ describe("useReEntrySummary", () => {
   it("gives entries from the app itself a row named after the app", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({ type: "warning", message: "Disk space low" });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.visible).toBe(true);
     expect(result.current.rows).toHaveLength(1);
     expect(result.current.rows[0]!.label).toBe(APP_SOURCE_LABEL);
     expect(result.current.rows[0]!.highlightTitle).toBe("Disk space low");
-    expect(useNotificationHistoryStore.getState().entries[0]!.summarized).toBe(true);
+    expect(useNotificationHistoryStore.getState().entries[0]!.summarized).toBe(
+      true,
+    );
   });
 
   it("leaves out another project's entries and leaves them unsummarized", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     addEntry({
       type: "error",
       message: "Elsewhere",
-      context: { worktreeId: "/work/other-repo/feature-x", projectId: "proj-other" },
+      context: {
+        worktreeId: "/work/other-repo/feature-x",
+        projectId: "proj-other",
+      },
     });
     addEntry({
       type: "info",
@@ -652,13 +627,15 @@ describe("useReEntrySummary", () => {
       context: { worktreeId: "wt-1", projectId: "proj-here" },
     });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.visible).toBe(true);
     expect(result.current.rows.map((r) => r.key)).toEqual(["worktree:wt-1"]);
     expect(result.current.entries.map((e) => e.message)).toEqual(["Here"]);
     const byMessage = new Map(
-      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
+      useNotificationHistoryStore
+        .getState()
+        .entries.map((e) => [e.message, e.summarized]),
     );
     expect(byMessage.get("Elsewhere")).toBe(false);
     expect(byMessage.get("Closed idle project")).toBe(false);
@@ -668,32 +645,48 @@ describe("useReEntrySummary", () => {
   it("leaves out another host's entries", () => {
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "info",
+      message: "Agent waiting",
+      context: { hostName: "build-box" },
     });
-    addEntry({ type: "info", message: "Agent waiting", context: { hostName: "build-box" } });
-    addEntry({ type: "success", message: "Here", context: { worktreeId: "wt-1" } });
+    addEntry({
+      type: "success",
+      message: "Here",
+      context: { worktreeId: "wt-1" },
+    });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
     expect(result.current.rows.map((r) => r.key)).toEqual(["worktree:wt-1"]);
     expect(result.current.entries.map((e) => e.message)).toEqual(["Here"]);
     const byMessage = new Map(
-      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
+      useNotificationHistoryStore
+        .getState()
+        .entries.map((e) => [e.message, e.summarized]),
     );
     expect(byMessage.get("Agent waiting")).toBe(false);
     expect(byMessage.get("Here")).toBe(true);
   });
 
   it("claims a panel-only entry only when this view holds the panel", () => {
-    usePanelStore.setState({ panelsById: { "panel-here": panel("panel-here") } });
+    usePanelStore.setState({
+      panelsById: { "panel-here": panel("panel-here") },
+    });
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
+    leave();
+    addEntry({
+      type: "warning",
+      message: "Mine",
+      context: { panelId: "panel-here" },
     });
-    addEntry({ type: "warning", message: "Mine", context: { panelId: "panel-here" } });
-    addEntry({ type: "warning", message: "Another view's", context: { panelId: "panel-there" } });
+    addEntry({
+      type: "warning",
+      message: "Another view's",
+      context: { panelId: "panel-there" },
+    });
     // A project id settles ownership on its own, even once the panel is gone.
     addEntry({
       type: "warning",
@@ -701,11 +694,16 @@ describe("useReEntrySummary", () => {
       context: { projectId: "proj-here", panelId: "panel-closed" },
     });
 
-    focusAfter(5000);
+    comeBackAfter(5000);
 
-    expect(result.current.entries.map((e) => e.message).sort()).toEqual(["Closed here", "Mine"]);
+    expect(result.current.entries.map((e) => e.message).sort()).toEqual([
+      "Closed here",
+      "Mine",
+    ]);
     const byMessage = new Map(
-      useNotificationHistoryStore.getState().entries.map((e) => [e.message, e.summarized])
+      useNotificationHistoryStore
+        .getState()
+        .entries.map((e) => [e.message, e.summarized]),
     );
     expect(byMessage.get("Mine")).toBe(true);
     expect(byMessage.get("Closed here")).toBe(true);
@@ -718,9 +716,7 @@ describe("useReEntrySummary", () => {
     Date.now = () => now;
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     now += 1000;
     addEntry({
       type: "error",
@@ -735,14 +731,14 @@ describe("useReEntrySummary", () => {
       context: { worktreeId: "wt-1", panelId: "panel-agent" },
     });
     now += 5000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
     Date.now = realNow;
 
     expect(result.current.rows[0]!.highlightTitle).toBe("Build failed");
     expect(result.current.rows[0]!.highlight.timestamp).toBe(errorAt);
-    expect(result.current.rows[0]!.highlight.context?.panelId).toBe("panel-build");
+    expect(result.current.rows[0]!.highlight.context?.panelId).toBe(
+      "panel-build",
+    );
     expect(result.current.shownAt).toBe(now);
   });
 
@@ -752,9 +748,7 @@ describe("useReEntrySummary", () => {
     Date.now = () => now;
     const { result } = renderHook(() => useReEntrySummary());
 
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
     // The history prepends, so the later entry is added first: the loop then
     // starts on the older one and has to move to the newer by its timestamp.
     now += 61_000;
@@ -771,9 +765,7 @@ describe("useReEntrySummary", () => {
       context: { worktreeId: "wt-1", panelId: "panel-first" },
     });
     now += 65_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
     Date.now = realNow;
 
     const row = result.current.rows[0]!;
@@ -782,7 +774,7 @@ describe("useReEntrySummary", () => {
     expect(row.highlight.context?.panelId).toBe("panel-second");
   });
 
-  it("only includes entries created during the blur period", () => {
+  it("only includes entries created during the absence", () => {
     const realNow = Date.now;
     let now = 10000;
     Date.now = () => now;
@@ -796,9 +788,7 @@ describe("useReEntrySummary", () => {
     });
 
     now += 5000;
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+    leave();
 
     now += 1000;
     addEntry({
@@ -808,9 +798,7 @@ describe("useReEntrySummary", () => {
     });
 
     now += 4000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    comeBack();
 
     Date.now = realNow;
 
@@ -818,270 +806,90 @@ describe("useReEntrySummary", () => {
     expect(result.current.entries).toHaveLength(1);
     expect(result.current.entries[0]!.message).toBe("During blur");
   });
-});
 
-describe("useReEntrySummary across a screen lock (#14885)", () => {
-  let pushPolicy: ((snapshot: PowerPolicySnapshot) => void) | null = null;
-  let hasFocusSpy: ReturnType<typeof vi.spyOn>;
-  let now = 0;
+  it("never reads a project switch as an absence, and leaves its entries unread (#18583)", () => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    // The view has focus and its frames run, so nothing but the hook's own
+    // choice keeps it quiet.
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    const { result } = renderHook(() => useReEntrySummary());
 
-  function setScreenLocked(locked: boolean): void {
+    // What this view sees of a switch away and back, with Daintree in front.
     act(() => {
-      pushPolicy!({
-        level: locked ? "deep" : "active",
-        canObserve: !locked,
-        onBattery: false,
-        screenLocked: locked,
-        anyWindowFocused: true,
-        anyWindowVisible: true,
-      });
+      window.dispatchEvent(new Event("blur"));
     });
-  }
+    now += 1000;
+    addEntry({
+      type: "error",
+      message: "Build failed",
+      context: { projectId: "proj-here" },
+    });
+    addEntry({ type: "warning", message: "High system memory use" });
+    now += 60_000;
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    Date.now = realNow;
+    hasFocus.mockRestore();
+    vi.unstubAllGlobals();
 
-  beforeEach(async () => {
-    pushPolicy = null;
-    Object.defineProperty(window, "electron", {
-      configurable: true,
-      writable: true,
-      value: {
-        events: {
-          on: (name: string, cb: (snapshot: PowerPolicySnapshot) => void) => {
-            if (name === "system:power-policy-changed") pushPolicy = cb;
-            return () => {};
-          },
-        },
-      },
-    });
+    expect(result.current.visible).toBe(false);
+    const { entries, unreadCount } = useNotificationHistoryStore.getState();
+    expect(unreadCount).toBe(2);
+    expect(entries.map((e) => [e.seenAsToast, e.summarized])).toEqual([
+      [false, false],
+      [false, false],
+    ]);
+  });
+
+  it("summarizes an app-wide entry once across views, however late a view files it (#18583)", () => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    const file = (id: string, message: string) =>
+      useNotificationHistoryStore
+        .getState()
+        .addEntry({ id, type: "warning", message });
+
+    const first = renderHook(() => useReEntrySummary());
+    leave();
+    now += 1000;
+    file("memory:recovered", "Memory use is back to normal");
+    now += 60_000;
+    comeBack();
+    expect(first.result.current.entries.map((e) => e.id)).toEqual([
+      "memory:recovered",
+    ]);
+    first.unmount();
+
+    // Another project's view, with its own inbox. It was frozen until the next
+    // absence, so it files the same broadcast row only then.
     useNotificationHistoryStore.setState({ entries: [], unreadCount: 0 });
-    useProjectStore.setState({ projects: [], currentProject: null });
-    usePanelStore.setState({ panelsById: {} });
-    vi.mocked(getViewWorkspaceId).mockReturnValue("proj-here");
-    const { getCurrentViewStoreOrNull } = await import("@/store/createWorktreeStore");
-    vi.mocked(getCurrentViewStoreOrNull).mockReturnValue(null);
-    // A locked screen fires no blur: the window still reports focus.
-    hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    now = 1_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const second = renderHook(() => useReEntrySummary());
+    now += 60_000;
+    leave();
+    now += 1000;
+    file("memory:recovered", "Memory use is back to normal");
+    file("disk:low", "Disk space low");
+    now += 60_000;
+    comeBack();
+    Date.now = realNow;
+
+    expect(second.result.current.entries.map((e) => e.id)).toEqual([
+      "disk:low",
+    ]);
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-    Reflect.deleteProperty(window, "electron");
-    __resetPowerPolicyStateForTests();
-  });
-
-  it("shows the summary on unlock for what was raised during the lock", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-    addEntry({ type: "info", message: "Before the lock", context: { worktreeId: "wt-1" } });
-
-    now += 1000;
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "During the lock", context: { worktreeId: "wt-1" } });
-    now += 60_000;
-    setScreenLocked(false);
-
-    expect(result.current.visible).toBe(true);
-    expect(result.current.entries.map((e) => e.message)).toEqual(["During the lock"]);
-  });
-
-  it("shows nothing after a lock shorter than the blur threshold", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    setScreenLocked(true);
-    addEntry({ type: "error", message: "During the lock" });
-    now += 1000;
-    setScreenLocked(false);
-
-    expect(result.current.visible).toBe(false);
-  });
-
-  it("waits for focus when the screen unlocks into a window without it", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "During the lock" });
-    // The window blurs partway through the lock; the lock still started first.
-    now += 1000;
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    now += 60_000;
-    hasFocusSpy.mockReturnValue(false);
-    setScreenLocked(false);
-    expect(result.current.visible).toBe(false);
-
-    now += 10_000;
-    hasFocusSpy.mockReturnValue(true);
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-
-    expect(result.current.visible).toBe(true);
-    expect(result.current.entries.map((e) => e.message)).toEqual(["During the lock"]);
-  });
-
-  it("waits for the unlock when focus lands on a locked screen", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "During the lock" });
-    now += 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    expect(result.current.visible).toBe(false);
-
-    setScreenLocked(false);
-
-    expect(result.current.visible).toBe(true);
-  });
-
-  it("spends both the blur and the lock on one return", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "While away" });
-    now += 60_000;
-    setScreenLocked(false);
-    expect(result.current.visible).toBe(true);
-    act(() => {
-      result.current.dismiss();
-    });
-
-    now += 1000;
-    addEntry({ type: "error", message: "After the return" });
-    now += 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-
-    expect(result.current.visible).toBe(false);
-    const after = useNotificationHistoryStore
-      .getState()
-      .entries.find((e) => e.message === "After the return");
-    expect(after?.summarized).toBe(false);
-  });
-
-  it("counts from a blur that came before the lock", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    now += 1000;
-    addEntry({ type: "error", message: "Between the blur and the lock" });
-    now += 1000;
-    setScreenLocked(true);
-    now += 60_000;
-    setScreenLocked(false);
-
-    expect(result.current.entries.map((e) => e.message)).toEqual(["Between the blur and the lock"]);
-  });
-
-  it("reads focus a frame after the focus event, where it is current", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
-    const { result } = renderHook(() => useReEntrySummary());
-
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "During the lock" });
-    now += 60_000;
-    hasFocusSpy.mockReturnValue(false);
-    setScreenLocked(false);
-    act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-    expect(result.current.visible).toBe(false);
-
-    // Stale inside the handler; current by the frame.
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    hasFocusSpy.mockReturnValue(true);
-    act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-
-    expect(result.current.visible).toBe(true);
-  });
-
-  it("keeps the absence's start when a blur lands before the focus frame", () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
-    const { result } = renderHook(() => useReEntrySummary());
-
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
-    now += 1000;
-    addEntry({ type: "error", message: "Early in the absence" });
-    now += 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-      window.dispatchEvent(new Event("blur"));
-    });
-    frames.splice(0);
-    now += 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    act(() => {
-      for (const frame of frames.splice(0)) frame(0);
-    });
-
-    expect(result.current.entries.map((e) => e.message)).toEqual(["Early in the absence"]);
-  });
-
-  it("keeps the earliest start when the screen locks again before the return", () => {
-    const { result } = renderHook(() => useReEntrySummary());
-
-    setScreenLocked(true);
-    now += 1000;
-    addEntry({ type: "error", message: "During the first lock" });
-    now += 60_000;
-    hasFocusSpy.mockReturnValue(false);
-    setScreenLocked(false);
-    setScreenLocked(true);
-    now += 60_000;
-    hasFocusSpy.mockReturnValue(true);
-    setScreenLocked(false);
-
-    expect(result.current.entries.map((e) => e.message)).toEqual(["During the first lock"]);
-  });
-
-  it("counts from mount when the view comes up on a locked screen", () => {
-    isScreenLocked();
-    setScreenLocked(true);
-    addEntry({ type: "error", message: "Before the view came up" });
-    now += 60_000;
-    const { result } = renderHook(() => useReEntrySummary());
-
-    now += 1000;
-    addEntry({ type: "error", message: "After the view came up" });
-    now += 60_000;
-    setScreenLocked(false);
-
-    expect(result.current.entries.map((e) => e.message)).toEqual(["After the view came up"]);
-  });
-
-  it("times a view that came up on a locked screen from its mount, not the lock", () => {
-    isScreenLocked();
-    setScreenLocked(true);
-    now += 60_000;
-    const { result } = renderHook(() => useReEntrySummary());
-
-    addEntry({ type: "error", message: "After the view came up" });
-    now += 1000;
-    setScreenLocked(false);
-
-    expect(result.current.visible).toBe(false);
+  it("stops listening when it unmounts", () => {
+    const { unmount } = renderHook(() => useReEntrySummary());
+    expect(returnedListeners.size).toBe(1);
+    unmount();
+    expect(returnedListeners.size).toBe(0);
   });
 });

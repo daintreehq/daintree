@@ -50,12 +50,26 @@ describe("createEventBus", () => {
     expect(received).toEqual([{ reference: reference("q-2") }]);
   });
 
+  it("holds a return for a view still booting, and hands it over once (#18583)", () => {
+    push(ipc, "app:returned", { awaySince: 1 });
+
+    const first = vi.fn();
+    bus.on("app:returned", first)();
+    const second = vi.fn();
+    bus.on("app:returned", second);
+
+    expect(first).toHaveBeenCalledExactlyOnceWith({ awaySince: 1 });
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("replays every FIFO event in arrival order", () => {
     push(ipc, "plugin:archive-install-intent", { path: "a.dntr" });
     push(ipc, "plugin:archive-install-intent", { path: "b.dntr" });
 
     const received: unknown[] = [];
-    bus.on("plugin:archive-install-intent", (payload) => received.push(payload));
+    bus.on("plugin:archive-install-intent", (payload) =>
+      received.push(payload),
+    );
     expect(received).toEqual([{ path: "a.dntr" }, { path: "b.dntr" }]);
   });
 
@@ -74,7 +88,9 @@ describe("createEventBus", () => {
       disposeSecond();
       bus.on("window:fullscreen-change", () => received.push("late"));
     });
-    disposeSecond = bus.on("window:fullscreen-change", () => received.push("second"));
+    disposeSecond = bus.on("window:fullscreen-change", () =>
+      received.push("second"),
+    );
 
     push(ipc, "window:fullscreen-change", true);
     expect(received).toEqual(["first", "second"]);

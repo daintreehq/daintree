@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   useNotificationHistoryStore,
   type NotificationHistoryEntry,
@@ -9,11 +9,15 @@ import { usePanelStore } from "@/store/panelStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { getViewWorkspaceId } from "@/store/viewWorkspaceId";
 import { SEVERITY_WEIGHTS } from "@/lib/notificationSeverity";
-import { APP_SOURCE_LABEL, worktreeNameFromId } from "@/lib/notificationSourceLabel";
+import {
+  APP_SOURCE_LABEL,
+  worktreeNameFromId,
+} from "@/lib/notificationSourceLabel";
 import { isOtherProjectContext } from "@/lib/notificationDestination";
-import { isScreenLocked, subscribeScreenLock } from "@/lib/powerPolicyState";
-
-const MIN_BLUR_MS = 3000;
+import {
+  readSummarizedEntryIds,
+  recordSummarizedEntryIds,
+} from "@/lib/summarizedEntries";
 
 /** What a workspace row is called when the view's own project or scratch has no name to hand. */
 const OWN_WORKSPACE_LABEL = "This project";
@@ -53,7 +57,7 @@ export interface ReEntrySummaryState {
 function isFromThisView(
   entry: NotificationHistoryEntry,
   ownerId: string | undefined,
-  panelsById: Readonly<Record<string, unknown>>
+  panelsById: Readonly<Record<string, unknown>>,
 ): boolean {
   const context = entry.context;
   if (context?.hostName) return false;
@@ -74,7 +78,7 @@ function ownWorkspaceLabel(ownerId: string | undefined): string {
 
 function buildSummaryRows(
   entries: NotificationHistoryEntry[],
-  ownerId: string | undefined
+  ownerId: string | undefined,
 ): SummaryRow[] {
   // A worktree's entries share its row; one that names only the project gets
   // the project's row; one that names neither came from the app itself. The
@@ -94,7 +98,8 @@ function buildSummaryRows(
     }
   }
 
-  const worktrees = getCurrentViewStoreOrNull()?.getState().worktrees ?? new Map();
+  const worktrees =
+    getCurrentViewStoreOrNull()?.getState().worktrees ?? new Map();
 
   const rows: SummaryRow[] = [];
 
@@ -111,7 +116,8 @@ function buildSummaryRows(
 
     const worktreeId = worst.context?.worktreeId;
     const label = worktreeId
-      ? worktrees.get(worktreeId)?.name?.trim() || worktreeNameFromId(worktreeId)
+      ? worktrees.get(worktreeId)?.name?.trim() ||
+        worktreeNameFromId(worktreeId)
       : key === "workspace"
         ? ownWorkspaceLabel(ownerId)
         : APP_SOURCE_LABEL;
@@ -126,7 +132,8 @@ function buildSummaryRows(
   }
 
   rows.sort((a, b) => {
-    const sv = SEVERITY_WEIGHTS[b.highlight.type] - SEVERITY_WEIGHTS[a.highlight.type];
+    const sv =
+      SEVERITY_WEIGHTS[b.highlight.type] - SEVERITY_WEIGHTS[a.highlight.type];
     if (sv !== 0) return sv;
     const cv = b.entryCount - a.entryCount;
     if (cv !== 0) return cv;
@@ -146,8 +153,6 @@ const EMPTY: ReEntrySummaryState = {
 };
 
 export function useReEntrySummary(): ReEntrySummaryState {
-  const blurTimeRef = useRef<number | null>(null);
-  const lockTimeRef = useRef<number | null>(null);
   const [state, setState] = useState<Omit<ReEntrySummaryState, "dismiss">>({
     visible: false,
     entries: [],
@@ -161,33 +166,30 @@ export function useReEntrySummary(): ReEntrySummaryState {
   }, []);
 
   useEffect(() => {
-    // The absence began at the earlier of the blur and the lock, and one
-    // return spends both.
-    const summarizeReturn = () => {
-      const blurTime = blurTimeRef.current;
-      const lockTime = lockTimeRef.current;
-      blurTimeRef.current = null;
-      lockTimeRef.current = null;
-      const awaySince =
-        blurTime === null ? lockTime : lockTime === null ? blurTime : Math.min(blurTime, lockTime);
-      const now = Date.now();
-      if (awaySince === null || now - awaySince < MIN_BLUR_MS) return;
-
-      const { entries, markSummarized } = useNotificationHistoryStore.getState();
-      const ownerId = getViewWorkspaceId() ?? useProjectStore.getState().currentProject?.id;
+    // Main decides what an absence is and tells only the view the user came
+    // back to. This view's own focus can't: a project switch moves it too.
+    return window.electron?.events?.on("app:returned", ({ awaySince }) => {
+      const { entries, markSummarized } =
+        useNotificationHistoryStore.getState();
+      const ownerId =
+        getViewWorkspaceId() ?? useProjectStore.getState().currentProject?.id;
       const { panelsById } = usePanelStore.getState();
+      const summarizedIds = readSummarizedEntryIds();
       // Only what this summary shows is marked: an entry from another project
-      // or host is left as it was, for the inbox and its own view to report.
+      // or host is left as it was, for the inbox to report.
       const unseen = entries.filter(
         (e) =>
           !e.seenAsToast &&
           !e.summarized &&
+          !summarizedIds.has(e.id) &&
           e.timestamp >= awaySince &&
-          isFromThisView(e, ownerId, panelsById)
+          isFromThisView(e, ownerId, panelsById),
       );
       if (unseen.length === 0) return;
 
-      markSummarized(unseen.map((e) => e.id));
+      const ids = unseen.map((e) => e.id);
+      markSummarized(ids);
+      recordSummarizedEntryIds(ids);
 
       const allRows = buildSummaryRows(unseen, ownerId);
       setState({
@@ -195,55 +197,9 @@ export function useReEntrySummary(): ReEntrySummaryState {
         entries: unseen,
         rows: allRows.slice(0, 3),
         overflowCount: Math.max(0, allRows.length - 3),
-        shownAt: now,
+        shownAt: Date.now(),
       });
-    };
-
-    // Focus and unlock both mark a return, in either order. Focus read inside
-    // a focus handler is stale on Chromium 148 (#10230), so the check runs a
-    // frame later and reads focus and the lock then. Focus on a still-locked
-    // screen is no return; its unlock is.
-    let returnFrame = 0;
-    const checkReturn = () => {
-      cancelAnimationFrame(returnFrame);
-      returnFrame = requestAnimationFrame(() => {
-        returnFrame = 0;
-        if (!document.hasFocus() || isScreenLocked()) return;
-        summarizeReturn();
-      });
-    };
-
-    const handleBlur = () => {
-      // A focus that didn't last to its frame was no return, so the absence it
-      // interrupted keeps its start.
-      cancelAnimationFrame(returnFrame);
-      returnFrame = 0;
-      blurTimeRef.current ??= Date.now();
-    };
-
-    // Locking fires no blur, so it starts an absence of its own (#14885).
-    // Where lock events never fire, none of this runs.
-    const handleScreenLock = (locked: boolean) => {
-      if (locked) {
-        lockTimeRef.current ??= Date.now();
-        return;
-      }
-      checkReturn();
-    };
-
-    window.addEventListener("focus", checkReturn);
-    window.addEventListener("blur", handleBlur);
-    const offScreenLock = subscribeScreenLock(handleScreenLock);
-    // Read after subscribing, so a lock the subscription replayed counts. A
-    // view that comes up on a locked screen has been away since it came up.
-    if (isScreenLocked()) lockTimeRef.current ??= Date.now();
-
-    return () => {
-      cancelAnimationFrame(returnFrame);
-      window.removeEventListener("focus", checkReturn);
-      window.removeEventListener("blur", handleBlur);
-      offScreenLock();
-    };
+    });
   }, []);
 
   if (!state.visible) return { ...EMPTY, dismiss };
