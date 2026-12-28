@@ -1,8 +1,13 @@
-import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from "@xterm/headless";
+import type {
+  IBuffer,
+  IBufferCell,
+  IBufferLine,
+  Terminal as HeadlessTerminal,
+} from "@xterm/headless";
 import {
+  findSuggestionRows,
   inputSuggestionRuleFor,
   paletteFg,
-  rowsWithoutSuggestion,
   type Cell,
   type RowRead,
 } from "../../../../shared/utils/terminalInputLine.js";
@@ -153,21 +158,29 @@ export function readVisibleActivityLines(
 
 /** A cell's background, `""` for the default. */
 function cellBackground(cell: IBufferCell): string {
-  return cell.isBgDefault() ? "" : `${cell.getBgColorMode()}:${cell.getBgColor()}`;
+  if (cell.isBgDefault()) return "";
+  return cell.isBgPalette() ? paletteFg(cell.getBgColor()) : `rgb:${cell.getBgColor()}`;
 }
 
 /**
- * A row's cells as the input box reader takes them off a serialized screen: a
+ * The cells of the row drawn on buffer lines `from` up to `to`, as the input
+ * box reader takes them off a serialized screen: a
  * cell never written is a blank with no text of its own, and its dim is that
  * of the cell before it.
  */
-function readStyledRow(line: IBufferLine, cols: number, scratch: IBufferCell): RowRead {
+function readStyledRow(
+  buffer: IBuffer,
+  from: number,
+  to: number,
+  cols: number,
+  scratch: IBufferCell
+): RowRead {
   const cells: Cell[] = [];
   let bg = "";
   let tinted = false;
   let dim = false;
-  for (let x = 0; x < Math.min(cols, line.length); x++) {
-    const cell = line.getCell(x, scratch);
+  for (let at = 0; at < (to - from) * cols; at++) {
+    const cell = buffer.getLine(from + Math.floor(at / cols))?.getCell(at % cols, scratch);
     // The second half of a wide character.
     if (cell === undefined || cell.getWidth() === 0) continue;
     const chars = cell.getChars();
@@ -185,43 +198,67 @@ function readStyledRow(line: IBufferLine, cols: number, scratch: IBufferCell): R
         : cell.isFgPalette()
           ? paletteFg(cell.getFgColor())
           : `rgb:${cell.getFgColor()}`,
-      start: x,
-      end: written ? x + 1 : x,
+      start: at,
+      end: written ? at + 1 : at,
     });
   }
   return { cells, bg, tinted };
 }
 
+/** Rows above the viewport an input box is followed to, for its top edge in a short pane. */
+const MAX_BOX_ROWS_ABOVE_VIEWPORT = 40;
+
+/** What stands in for a row a suggestion ran on to: a box edge, which holds no words. */
+const SUGGESTION_ROW = "│";
+
+export interface LinesWithoutSuggestion {
+  lines: string[];
+  /** The input row the suggestion was on, when it is one of `lines`. */
+  inputRow?: number;
+  /** Rows of `lines` it ran on to below that one. */
+  extraRows: number;
+}
+
 /**
  * The rows `readVisibleActivityLines` reads, one for one, with the next prompt
  * `agentId`'s CLI suggests in its input box left out (#18581). Only the cells
- * still tell it from words someone typed.
+ * still tell it from words someone typed. The input row keeps its glyph, and
+ * each further row becomes a bare box edge rather than a blank, so a reader
+ * that counts the rows drawn from the bottom reaches no further up for it.
  */
 export function readVisibleLinesWithoutSuggestion(
   terminal: HeadlessTerminal | undefined,
   n: number,
   agentId: string | undefined
-): string[] {
+): LinesWithoutSuggestion {
   const lines = readVisibleActivityLines(terminal, n);
   const rule = inputSuggestionRuleFor(agentId);
-  if (!terminal || rule === undefined || lines.length === 0) return lines;
+  if (!terminal || rule === undefined || lines.length === 0) return { lines, extraRows: 0 };
 
   const buffer = terminal.buffer.active;
+  const bottom = buffer.baseY + terminal.rows;
+  // Where each row starts in the buffer, one the terminal wrapped counted once.
+  const starts: number[] = [];
+  for (let y = Math.max(0, buffer.baseY - MAX_BOX_ROWS_ABOVE_VIEWPORT); y < bottom; y++) {
+    if (starts.length === 0 || !buffer.getLine(y)?.isWrapped) starts.push(y);
+  }
+  const endOf = (i: number) => starts[i + 1] ?? bottom;
   const scratch = buffer.getNullCell();
   const reads = new Map<number, RowRead>();
-  const lineAt = (i: number) => buffer.getLine(buffer.baseY + i);
-  const without = rowsWithoutSuggestion(
+  const suggestion = findSuggestionRows(
     {
-      rowCount: terminal.rows,
-      plain: (i) => lineAt(i)?.translateToString(true) ?? "",
-      isWrapped: (i) => lineAt(i)?.isWrapped ?? false,
+      rowCount: starts.length,
+      plain: (i) => {
+        let text = "";
+        for (let y = starts[i]!; y < endOf(i); y++) {
+          text += buffer.getLine(y)?.translateToString(y === endOf(i) - 1) ?? "";
+        }
+        return text;
+      },
       read: (i) => {
         let read = reads.get(i);
         if (read === undefined) {
-          const line = lineAt(i);
-          read = line
-            ? readStyledRow(line, terminal.cols, scratch)
-            : { cells: [], bg: "", tinted: false };
+          read = readStyledRow(buffer, starts[i]!, endOf(i), terminal.cols, scratch);
           reads.set(i, read);
         }
         return read;
@@ -229,8 +266,19 @@ export function readVisibleLinesWithoutSuggestion(
     },
     rule
   );
-  const first = terminal.rows - lines.length;
-  return lines.map((line, i) => without.get(first + i) ?? line);
+  if (suggestion === null) return { lines, extraRows: 0 };
+
+  const top = bottom - lines.length;
+  const inputRow = starts[suggestion.first]! - top;
+  const end = endOf(suggestion.last) - top;
+  let extraRows = 0;
+  const without = lines.map((line, i) => {
+    if (i === inputRow) return suggestion.inputRow;
+    if (i < inputRow || i >= end || line.trim() === "") return line;
+    extraRows++;
+    return SUGGESTION_ROW;
+  });
+  return { lines: without, ...(inputRow >= 0 ? { inputRow } : {}), extraRows };
 }
 
 export function readVisibleActivitySnapshot(

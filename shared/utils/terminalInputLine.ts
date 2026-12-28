@@ -208,18 +208,17 @@ function stateAfter(text: string, state: SgrState): SgrState {
   return current;
 }
 
-/** A screen's rows, read on demand: off a serialized screen, or a live buffer's cells. */
+/**
+ * A screen's rows, read on demand: off a serialized screen, or a live buffer's
+ * cells. A row the terminal itself wrapped is one row here, however many it is
+ * drawn on, as the serializer writes it.
+ */
 export interface StyledScreen {
   rowCount: number;
   /** Row `i` as plain text, for matching a box's rows. */
   plain(i: number): string;
   /** Row `i`'s cells and background. */
   read(i: number): RowRead;
-  /**
-   * Whether the terminal itself wrapped row `i` on from the row above. A
-   * serialized screen has such rows joined, so it has none.
-   */
-  isWrapped(i: number): boolean;
 }
 
 /**
@@ -253,7 +252,6 @@ function readRows(serialized: string): ScreenRows {
     prefix,
     rows,
     rowCount: rows.length,
-    isWrapped: () => false,
     plain: (i) => {
       let text = plain.get(i);
       if (text === undefined) {
@@ -350,7 +348,7 @@ function findBox(screen: StyledScreen, rule: CompiledRule): BoxRow[] | null {
     for (let r = i + 1; r < screen.rowCount && r <= i + MAX_BOX_ROWS; r++) {
       const row = screen.plain(r);
       if (rule.border.test(row)) return boxRows(screen, i, r - 1, skip);
-      if (row.trim() !== "" && !/^\s/u.test(row) && !screen.isWrapped(r)) continue candidates;
+      if (row.trim() !== "" && !/^\s/u.test(row)) continue candidates;
     }
   }
   return null;
@@ -420,7 +418,7 @@ function bandBox(
         ? boxRows(screen, i, r - 2, skip)
         : null;
     }
-    if (row.trim() !== "" && !/^\s/u.test(row) && !screen.isWrapped(r)) return null;
+    if (row.trim() !== "" && !/^\s/u.test(row)) return null;
   }
   return null;
 }
@@ -497,7 +495,9 @@ function read(
   serialized: string,
   rule: AgentInputSuggestionConfig | undefined
 ): Reading<ScreenRows> {
-  return rule === undefined ? unknownReading(null) : readScreen(readRows(serialized), rule);
+  return rule === undefined
+    ? unknownReading<ScreenRows>(null)
+    : readScreen(readRows(serialized), rule);
 }
 
 function readScreen<S extends StyledScreen>(
@@ -711,31 +711,24 @@ export function dropInputSuggestion(serialized: string, rule?: AgentInputSuggest
   return serialized;
 }
 
-/** What stands in for a row a suggestion wrapped onto: a box edge, which holds no words. */
-const WRAPPED_ROW = "│";
-
 /**
- * The rows of `screen` its box draws a suggestion on, by index, as plain text
- * without it (#18581): the input row keeps its glyph, and a row it wrapped onto
- * becomes a bare box edge rather than a blank, so a reader that counts the rows
- * drawn from the bottom reaches no further up for it. None unless the box is
+ * The rows the box of `screen` draws a suggestion on (#18581), first to last,
+ * and what the input row holds without it: its glyph. Null unless the box is
  * found and holds nothing but a suggestion, so a placeholder, a draft and a
- * hint beside one stay as they are.
+ * hint beside one are none.
  */
-export function rowsWithoutSuggestion(
+export function findSuggestionRows(
   screen: StyledScreen,
   rule: AgentInputSuggestionConfig
-): Map<number, string> {
+): { first: number; last: number; inputRow: string } | null {
   const { inputLine, box, styled } = readScreen(screen, rule);
-  if (inputLine.state !== "suggestion" || box === null) return new Map();
-  const [input, ...wrapped] = box;
-  const glyph = plainOf(screen.read(input!.row).cells.filter((cell) => !styled.has(cell)));
-  return new Map([
-    [input!.row, glyph],
-    ...wrapped
-      .filter(({ cells }) => cells.some((cell) => !isBlank(cell)))
-      .map(({ row }): [number, string] => [row, WRAPPED_ROW]),
-  ]);
+  if (inputLine.state !== "suggestion" || box === null) return null;
+  const first = box[0]!.row;
+  return {
+    first,
+    last: box[box.length - 1]!.row,
+    inputRow: plainOf(screen.read(first).cells.filter((cell) => !styled.has(cell))),
+  };
 }
 
 /** `row` without the text of `cells`, keeping every escape sequence around them. */
