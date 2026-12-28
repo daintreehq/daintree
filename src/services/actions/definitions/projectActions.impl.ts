@@ -19,7 +19,12 @@ import { hasWorktreeAxis } from "@/components/Pilot/pilotRows";
 import { getWorktreeIdSet } from "@/store/storeAccessors";
 import { actionService } from "@/services/ActionService";
 import { useProjectSettingsStore } from "@/store/projectSettingsStore";
-import { notify, EVENT_KIND_TO_SETTING_KEY, EVENT_KIND_LABEL } from "@/lib/notify";
+import {
+  notify,
+  EVENT_KIND_TO_SETTING_KEY,
+  EVENT_KIND_LABEL,
+  isGlobalOnlyEventKind,
+} from "@/lib/notify";
 import type { NotificationEventKind } from "@/lib/notify";
 import { UNDO_TOAST_DURATION_MS } from "@/lib/undoToast";
 import type { NotificationAction } from "@/store/notificationStore";
@@ -777,12 +782,12 @@ export const projectActionRuns = {
     const label = EVENT_KIND_LABEL[kind] ?? kind;
     const settingKey = EVENT_KIND_TO_SETTING_KEY[kind];
     // Routing-only kinds (e.g. "host", "git") have no persisted silence
-    // toggle. The Zod enum below only admits the four silenceable kinds, so
+    // toggle. The action's Zod enum only admits the silenceable kinds, so
     // this is a type-narrowing guard rather than a reachable runtime path.
     if (!settingKey) return;
 
     try {
-      const isGlobalOnly = kind === "uiFeedback";
+      const isGlobalOnly = isGlobalOnlyEventKind(kind);
       let priorValue: boolean | undefined;
       let priorGlobalSnapshot: Partial<Record<string, boolean>> | undefined;
 

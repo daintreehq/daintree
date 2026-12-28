@@ -48,7 +48,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { actionService } from "@/services/ActionService";
-import { EVENT_KIND_LABEL, isSilenceableEventKind } from "@/lib/notify";
+import { EVENT_KIND_LABEL, isGlobalOnlyEventKind } from "@/lib/notify";
+import { useSilenceableEventKind } from "@/hooks/useSilenceableEventKind";
 import { useEscapeStack } from "@/hooks/useEscapeStack";
 import { isScreenLocked, subscribeScreenLock } from "@/lib/powerPolicyState";
 import { COUNT_BADGE_CLASS } from "./badge";
@@ -156,6 +157,7 @@ function Toast({
   const [isHovered, setIsHovered] = useState(false);
   const [isFocusInside, setIsFocusInside] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const silenceableKind = useSilenceableEventKind(notification.context?.eventKind);
   // Window blur pauses auto-dismiss (#10056): a toast racing its timer in a
   // blurred window dismisses unseen while its history entry says
   // `seenAsToast: true`. Initialized from `document.hasFocus()` at mount
@@ -706,64 +708,55 @@ function Toast({
           })()}
         </div>
 
-        {!standalone &&
-          (notification.context?.projectId ||
-            isSilenceableEventKind(notification.context?.eventKind)) &&
-          (() => {
-            const eventKind = notification.context?.eventKind;
-            return (
-              <DropdownMenu onOpenChange={(open) => setIsDropdownOpen(open)}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Notification options"
-                    className="[&_svg]:size-3.5"
-                  >
-                    <MoreHorizontal aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={4}
-                  className="z-[var(--z-toast-overlay)]"
+        {!standalone && (notification.context?.projectId || silenceableKind) && (
+          <DropdownMenu onOpenChange={(open) => setIsDropdownOpen(open)}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Notification options"
+                className="[&_svg]:size-3.5"
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" sideOffset={4} className="z-[var(--z-toast-overlay)]">
+              {silenceableKind && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const projectId = notification.context?.projectId;
+                    handleDismiss();
+                    void actionService.dispatch("project.silenceNotificationKind", {
+                      kind: silenceableKind,
+                      projectId,
+                    });
+                  }}
                 >
-                  {isSilenceableEventKind(eventKind) && (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        const projectId = notification.context?.projectId;
-                        if (!isSilenceableEventKind(eventKind)) return;
-                        handleDismiss();
-                        void actionService.dispatch("project.silenceNotificationKind", {
-                          kind: eventKind,
-                          projectId,
-                        });
-                      }}
-                    >
-                      <BellMinus data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                      Silence {EVENT_KIND_LABEL[eventKind]}
-                      {notification.context?.projectId && eventKind !== "uiFeedback"
-                        ? " from this project"
-                        : ""}
-                    </DropdownMenuItem>
-                  )}
-                  {notification.context?.projectId && (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        const projectId = notification.context?.projectId;
-                        if (!projectId) return;
-                        handleDismiss();
-                        void actionService.dispatch("project.muteNotifications", { projectId });
-                      }}
-                    >
-                      <BellOff data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
-                      Mute project notifications
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            );
-          })()}
+                  <BellMinus data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                  Silence {EVENT_KIND_LABEL[silenceableKind]}
+                  {notification.context?.projectId && !isGlobalOnlyEventKind(silenceableKind)
+                    ? " from this project"
+                    : ""}
+                </DropdownMenuItem>
+              )}
+              {notification.context?.projectId && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    const projectId = notification.context?.projectId;
+                    if (!projectId) return;
+                    handleDismiss();
+                    void actionService.dispatch("project.muteNotifications", {
+                      projectId,
+                    });
+                  }}
+                >
+                  <BellOff data-menu-icon className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+                  Mute project notifications
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         <DismissButton
           onClick={handleDismiss}

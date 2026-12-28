@@ -142,6 +142,11 @@ export const NOTIFICATION_COPY = {
     workingPulseSoundFile: "Working pulse sound",
   },
   workingPulseOffReason: "Turn on Working pulse to choose its sound",
+  systemMemory: {
+    label: "Memory notices",
+    description:
+      "Record high memory use in the inbox, and show a bar above the grid when an agent launches during it. While this is off, the sidebar still shows the reading, and memory pressure turning critical still shows one toast.",
+  },
 } as const;
 
 export type SoundFileKey = keyof typeof NOTIFICATION_COPY.soundFiles;

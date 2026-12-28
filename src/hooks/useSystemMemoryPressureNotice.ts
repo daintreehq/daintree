@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type {
   SystemMemoryEpisodeHost,
+  SystemMemoryNoticesSilencedPayload,
   SystemMemoryPressureDelivery,
   SystemMemoryPressurePayload,
 } from "@shared/types/ipc/system";
@@ -12,12 +13,17 @@ import { pluralize } from "@/lib/pluralize";
 import { actionService } from "@/services/ActionService";
 import type { NotificationAction } from "@/store/notificationStore";
 import { useNotificationStore } from "@/store/notificationStore";
-import { useNotificationHistoryStore } from "@/store/slices/notificationHistorySlice";
+import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
+import {
+  flushNotificationHistory,
+  useNotificationHistoryStore,
+} from "@/store/slices/notificationHistorySlice";
 import { useSystemMemoryNoticeStore } from "@/store/systemMemoryNoticeStore";
 import {
   claimSystemMemoryNotice,
   releaseSystemMemoryNotice,
   setSystemMemoryEpisode,
+  setSystemMemoryLaunchNoticeSilenced,
   systemMemoryLaunchNoticeKey,
 } from "@/services/systemMemoryLaunchNotice";
 
@@ -178,9 +184,8 @@ function buildMemoryUseAction(): NotificationAction {
 }
 
 /**
- * Takes down the notice this view raised, without saying anything recovered:
- * its machine sent standing state rather than a measured recovery, or this
- * view now shows another machine.
+ * Takes down the notice this view raised: its machine recovered or says no
+ * episode is open, or this view now shows another machine.
  */
 function retireNotice(): void {
   setSystemMemoryEpisode(null);
@@ -219,39 +224,18 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
   if (heardEpisodeId !== null && (heardKey !== supersedeKey || newEpisode)) retireNotice();
 
   if (payload.status === "normal") {
-    if (payload.replay) {
-      retireNotice();
-      return;
-    }
-    setSystemMemoryEpisode(null);
-    // Recovery reaches every view. One that heard the episode answers, and so
-    // does one that only holds its rows: a view that filed them and then
-    // reloaded never heard the episode again, and nothing else would retire them.
+    retireNotice();
+    if (payload.replay) return;
+    // Recovery says nothing of its own: there is nothing to do about it, and
+    // every project would announce it (#18584). It reaches every view, and one
+    // that never heard the episode still retires its rows: the view that filed
+    // them may have reloaded since, and nothing else would.
     const held = activeEpisodeRowIds(host);
-    if (heardEpisodeId === null && held.length === 0) return;
-    heardEpisodeId = null;
-    filedHistoryId = null;
-    useSystemMemoryNoticeStore.getState().clearNotice();
-    notify({
-      type: "success",
-      priority: "low",
-      urgent: false,
-      countable: false,
-      // Also dismisses a critical toast still showing.
-      replaceKey: supersedeKey,
-      supersedeKey,
-      // Every view that answers files the same row.
-      ...(payload.episodeId ? { historyId: `${supersedeKey}:${payload.episodeId}:recovered` } : {}),
-      title: host
-        ? `Memory readings on ${host.name} recovered`
-        : "System memory readings recovered",
-      message: "Every monitored reading has stayed below its threshold for three samples in a row.",
-      context: { eventKind: "host" },
-    });
-    // The recovery row supersedes one row; a sibling's recovery row this view
-    // took up first supersedes none, and the launch bar's row has its own key.
+    if (held.length === 0) return;
     const history = useNotificationHistoryStore.getState();
     for (const id of held) history.archiveEntry(id);
+    // Now, not after the debounce: a cached view's timers may be frozen.
+    flushNotificationHistory();
     return;
   }
 
@@ -274,7 +258,7 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
   // The breakdown reads this machine's processes, so a host's notice has none.
   const action = host ? null : buildMemoryUseAction();
   // An ambient sidebar footer row (#13101), live in every view, and a quiet
-  // inbox record, which a later level and the recovery row both supersede.
+  // inbox record, which a later level supersedes and recovery archives.
   useSystemMemoryNoticeStore.getState().setNotice({
     reading,
     detail: message,
@@ -310,7 +294,7 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
       ? `High memory use on ${host.name}`
       : "High system memory use";
   // Later publishes at this level only refresh the row, so the toast stays up
-  // until recovery's replaceKey takes it down (#13639).
+  // until recovery takes it down (#13639).
   const id = notify({
     type: "warning",
     priority: toast ? "high" : "low",
@@ -321,18 +305,28 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
     replaceKey: supersedeKey,
     supersedeKey,
     // A toast for a row another view filed stays out of the inbox, where the
-    // row is, or was until the user dismissed it.
+    // row is, or was until the user dismissed it. So does the one toast a
+    // silenced episode still gets, whose row Main refused (#18584).
     ...(file ? { historyId } : { transient: true }),
-    context: { eventKind: "host" },
+    context: { eventKind: "systemMemory" },
     ...(action ? { actions: [action] } : {}),
   });
   // Quiet hours or a mute held it back, so a later delivery may try again.
   if (toast && !id) releaseSystemMemoryNotice(episodeId, "critical-toast");
 }
 
+/** Main's word that memory notices were silenced or turned back on, in whichever view that was done. */
+export function handleSystemMemoryNoticesSilenced({
+  silenced,
+}: SystemMemoryNoticesSilencedPayload): void {
+  useNotificationSettingsStore.setState({ systemMemoryEnabled: !silenced });
+  setSystemMemoryLaunchNoticeSilenced(silenced);
+}
+
 export function useSystemMemoryPressureNotice(): void {
   useEffect(() => {
     if (!isElectronAvailable() || ipcListenerAttached) return;
+    window.electron.events.on("system:memory-notices-silenced", handleSystemMemoryNoticesSilenced);
     window.electron.events.on("system:memory-pressure", handleSystemMemoryPressure);
     ipcListenerAttached = true;
   }, []);

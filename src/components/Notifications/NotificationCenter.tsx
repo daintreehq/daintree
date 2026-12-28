@@ -124,6 +124,7 @@ export function NotificationCenter({ open, onClose }: NotificationCenterProps) {
     waitingEnabled,
     workingPulseEnabled,
     uiFeedbackSoundEnabled,
+    systemMemoryEnabled,
     quietUntil,
     quietHoursEnabled,
     quietHoursStartMin,
@@ -139,6 +140,7 @@ export function NotificationCenter({ open, onClose }: NotificationCenterProps) {
       waitingEnabled: s.waitingEnabled,
       workingPulseEnabled: s.workingPulseEnabled,
       uiFeedbackSoundEnabled: s.uiFeedbackSoundEnabled,
+      systemMemoryEnabled: s.systemMemoryEnabled,
       quietUntil: s.quietUntil,
       quietHoursEnabled: s.quietHoursEnabled,
       quietHoursStartMin: s.quietHoursStartMin,
@@ -525,6 +527,7 @@ export function NotificationCenter({ open, onClose }: NotificationCenterProps) {
       waitingEnabled,
       workingPulseEnabled,
       uiFeedbackSoundEnabled,
+      systemMemoryEnabled,
       osDndActive,
     });
     const offKinds = selectKindOffKinds(states);
@@ -546,6 +549,7 @@ export function NotificationCenter({ open, onClose }: NotificationCenterProps) {
     waitingEnabled,
     workingPulseEnabled,
     uiFeedbackSoundEnabled,
+    systemMemoryEnabled,
     osDndActive,
   ]);
   // The strip leads with why it is quiet and follows with what still gets

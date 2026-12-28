@@ -4,14 +4,17 @@ import { MemoryStick } from "@/components/icons";
 import { SidebarFooterGlyph } from "@/components/Layout/SidebarFooterGlyph";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TruncatedTooltip } from "@/components/ui/TruncatedTooltip";
 import { useSleepIdleProjects } from "@/hooks/useSleepIdleProjects";
 import { cn } from "@/lib/utils";
+import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import {
   useSystemMemoryNoticeStore,
   type SystemMemoryNotice,
@@ -41,7 +44,8 @@ const ACTION_CLASS = cn(
  * sleep idle background projects (#13223), the one relief Daintree itself can
  * give: their terminals stop and their sessions keep for the reopen. Both sit
  * behind one menu button (#13229): as two text buttons they took most of the
- * row and truncated the reading.
+ * row and truncated the reading. The same menu silences memory notices, which
+ * leaves this row up, and turns them back on (#18584).
  */
 export function SidebarMemoryNotice() {
   const notice = useSystemMemoryNoticeStore((s) => s.notice);
@@ -66,6 +70,7 @@ function MemoryNoticeRow({
   sleep: ReturnType<typeof useSleepIdleProjects> | null;
 }) {
   const { action } = notice;
+  const silenced = useNotificationSettingsStore((s) => !s.systemMemoryEnabled);
   const canSleep = sleep !== null && sleep.idleProjects.length > 0;
   // A picked action runs once the menu has handed focus back to its trigger.
   // Run straight from the item, a confirmation or diagnostic panel that opens
@@ -105,61 +110,69 @@ function MemoryNoticeRow({
           </span>
         </TruncatedTooltip>
       </div>
-      {(canSleep || action) && (
-        <DropdownMenu
-          onOpenChange={(open) => {
-            if (open) pendingActionRef.current = null;
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (open) pendingActionRef.current = null;
+        }}
+      >
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-sidebar-memory-menu=""
+                aria-label="Memory actions"
+                className={ACTION_CLASS}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="top">Memory actions</TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent
+          side="top"
+          align="end"
+          onCloseAutoFocus={() => {
+            const run = pendingActionRef.current;
+            pendingActionRef.current = null;
+            // A microtask, so it lands after the restoration this event drives.
+            if (run) queueMicrotask(run);
           }}
         >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-sidebar-memory-menu=""
-                  aria-label="Memory actions"
-                  className={ACTION_CLASS}
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top">Memory actions</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent
-            side="top"
-            align="end"
-            onCloseAutoFocus={() => {
-              const run = pendingActionRef.current;
-              pendingActionRef.current = null;
-              // A microtask, so it lands after the restoration this event drives.
-              if (run) queueMicrotask(run);
-            }}
+          {action && (
+            <DropdownMenuItem
+              data-sidebar-memory-action=""
+              aria-label={action.label}
+              onSelect={() => {
+                pendingActionRef.current = () => void action.onClick();
+              }}
+            >
+              {action.label}
+            </DropdownMenuItem>
+          )}
+          {canSleep && (
+            <DropdownMenuItem
+              data-sidebar-memory-sleep=""
+              onSelect={() => {
+                pendingActionRef.current = () => void sleep?.openPreview();
+              }}
+            >
+              Sleep idle projects
+            </DropdownMenuItem>
+          )}
+          {(action || canSleep) && <DropdownMenuSeparator />}
+          <DropdownMenuCheckboxItem
+            data-sidebar-memory-silence=""
+            checked={silenced}
+            onCheckedChange={(checked) =>
+              useNotificationSettingsStore.getState().setSystemMemoryEnabled(!checked)
+            }
           >
-            {action && (
-              <DropdownMenuItem
-                data-sidebar-memory-action=""
-                aria-label={action.label}
-                onSelect={() => {
-                  pendingActionRef.current = () => void action.onClick();
-                }}
-              >
-                {action.label}
-              </DropdownMenuItem>
-            )}
-            {canSleep && (
-              <DropdownMenuItem
-                data-sidebar-memory-sleep=""
-                onSelect={() => {
-                  pendingActionRef.current = () => void sleep?.openPreview();
-                }}
-              >
-                Sleep idle projects
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+            Silence memory notices
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

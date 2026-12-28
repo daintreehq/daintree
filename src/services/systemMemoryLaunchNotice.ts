@@ -6,6 +6,7 @@ import type {
 import { systemClient } from "@/clients/systemClient";
 import { notify } from "@/lib/notify";
 import { pluralize } from "@/lib/pluralize";
+import { actionService } from "@/services/ActionService";
 import { useNotificationStore } from "@/store/notificationStore";
 
 /** The bar's key, which its inbox row is filed under too. */
@@ -106,10 +107,25 @@ export function setSystemMemoryEpisode(next: OpenEpisode | null): void {
     claiming = false;
     shownThisEpisode = false;
   }
-  if (noticeId !== null) {
-    useNotificationStore.getState().dismissNotification(noticeId);
-    noticeId = null;
-  }
+  dismissBar();
+}
+
+function dismissBar(): void {
+  if (noticeId === null) return;
+  useNotificationStore.getState().dismissNotification(noticeId);
+  noticeId = null;
+}
+
+/**
+ * Memory notices were silenced, from here or another project's view, or turned
+ * back on (#18584). Main refuses the bar while they are silenced; turned back
+ * on, the next launch may ask it again, and a bar already raised this episode
+ * stays spent there.
+ */
+export function setSystemMemoryLaunchNoticeSilenced(silenced: boolean): void {
+  claiming = false;
+  shownThisEpisode = false;
+  if (silenced) dismissBar();
 }
 
 /**
@@ -151,7 +167,20 @@ function raiseLaunchNotice(open: OpenEpisode, episodeId: string): void {
     message,
     replaceKey: systemMemoryLaunchNoticeKey(open.host),
     supersedeKey: systemMemoryLaunchNoticeKey(open.host),
-    context: { eventKind: "host" },
+    context: { eventKind: "systemMemory" },
+    // No `actionId`, so its inbox row doesn't repeat what the row's menu offers.
+    // Main's broadcast takes the bar down, here and wherever else it shows.
+    action: {
+      label: "Silence memory notices",
+      variant: "secondary",
+      onClick: async () => {
+        await actionService.dispatch(
+          "project.silenceNotificationKind",
+          { kind: "systemMemory" },
+          { source: "user" }
+        );
+      },
+    },
   });
   // A notice the quiet period or a mute swallowed leaves the next launch, in
   // any project, to try.

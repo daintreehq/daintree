@@ -149,6 +149,11 @@ export interface SystemMemoryPressureDelivery extends SystemMemoryPressurePayloa
   fileInbox: boolean;
 }
 
+/** Memory notices were silenced or turned back on for this app (#18584). */
+export interface SystemMemoryNoticesSilencedPayload {
+  silenced: boolean;
+}
+
 /**
  * Availability for an individual agent CLI.
  *

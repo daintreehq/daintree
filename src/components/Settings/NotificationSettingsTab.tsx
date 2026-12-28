@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   workingPulseSoundFile: "pulse.wav",
   uiFeedbackSoundEnabled: false,
   soundVolume: 1,
+  systemMemoryEnabled: true,
   flashEnabled: false,
   quietHoursEnabled: false,
   quietHoursStartMin: 22 * 60,
@@ -121,7 +122,7 @@ function SwitchRow({
 
 type LoadState = "loading" | "ready" | "error";
 
-type SaveGroup = "agent" | "sound" | "quiet";
+type SaveGroup = "agent" | "system" | "sound" | "quiet";
 
 const SAVE_GROUP_BY_KEY: Record<keyof NotificationSettings, SaveGroup> = {
   enabled: "agent",
@@ -131,6 +132,7 @@ const SAVE_GROUP_BY_KEY: Record<keyof NotificationSettings, SaveGroup> = {
   waitingEscalationDelayMs: "agent",
   flashEnabled: "agent",
   groupByContext: "agent",
+  systemMemoryEnabled: "system",
   soundEnabled: "sound",
   completedSoundFile: "sound",
   waitingSoundFile: "sound",
@@ -153,6 +155,7 @@ const STORE_MIRRORED_KEYS = [
   "workingPulseEnabled",
   "uiFeedbackSoundEnabled",
   "flashEnabled",
+  "systemMemoryEnabled",
   "quietHoursEnabled",
   "quietHoursStartMin",
   "quietHoursEndMin",
@@ -456,6 +459,23 @@ export function NotificationSettingsTab() {
               checked={settings.flashEnabled}
               onChange={(v) => update({ flashEnabled: v })}
               {...reset("flashEnabled")}
+            />
+          </SettingsDependents>
+        </SettingsGroup>
+      </SettingsSection>
+
+      <SettingsSection title="System">
+        {saveError("system")}
+        <SettingsGroup>
+          <SettingsDependents disabled={masterOff} reason={masterOffReason}>
+            <SwitchRow
+              id="notif-system-memory"
+              rowId="notifications-system-memory"
+              label={NOTIFICATION_COPY.systemMemory.label}
+              description={NOTIFICATION_COPY.systemMemory.description}
+              checked={settings.systemMemoryEnabled !== false}
+              onChange={(v) => update({ systemMemoryEnabled: v })}
+              {...reset("systemMemoryEnabled")}
             />
           </SettingsDependents>
         </SettingsGroup>

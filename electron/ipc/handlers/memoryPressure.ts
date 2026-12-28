@@ -4,7 +4,10 @@ import { checkKernelPressureCritical } from "../../services/SystemMemoryPressure
 import {
   claimSystemMemoryNotice,
   releaseSystemMemoryNotice,
+  setSystemMemoryNoticesSilenced,
 } from "../../window/systemMemoryPressureDelivery.js";
+import { store } from "../../store.js";
+import { onNotificationSettingsWritten } from "../../utils/notificationSettingsPatch.js";
 import type { HandlerDependencies } from "../types.js";
 import { MEMORY_PRESSURE_METHOD_CHANNELS } from "./memoryPressure.preload.js";
 
@@ -39,5 +42,15 @@ export function registerMemoryPressureHandlers(_deps: HandlerDependencies): () =
     },
   });
 
-  return namespace.register();
+  // Settings, a notice's own Silence, a config import and its undo all land here.
+  const followSetting = () =>
+    setSystemMemoryNoticesSilenced(store.get("notificationSettings").systemMemoryEnabled === false);
+  followSetting();
+  const unfollowSetting = onNotificationSettingsWritten(followSetting);
+  const unregister = namespace.register();
+
+  return () => {
+    unfollowSetting();
+    unregister();
+  };
 }

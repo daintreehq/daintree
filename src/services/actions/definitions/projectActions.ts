@@ -555,7 +555,7 @@ export function registerProjectActions(actions: ActionRegistry, callbacks: Actio
     danger: "safe",
     scope: "renderer",
     argsSchema: z.object({
-      kind: z.enum(["completed", "waiting", "workingPulse", "uiFeedback"]),
+      kind: z.enum(["completed", "waiting", "workingPulse", "uiFeedback", "systemMemory"]),
       projectId: z.string().min(1).optional(),
     }),
     run: (args: unknown, ctx: ActionContext) =>

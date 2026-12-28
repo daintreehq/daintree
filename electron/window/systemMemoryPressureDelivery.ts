@@ -61,6 +61,11 @@ const sentByWebContentsId = new Map<
 >();
 /** WebContents already carrying the latch-clearing load listener. */
 const latchedWebContents = new WeakSet<WebContents>();
+/**
+ * The user silenced memory notices (#18584). Held here, not in the views: each
+ * is its own renderer, and one's copy of a setting can be behind another's.
+ */
+let noticesSilenced = false;
 /** Views a refresh skipped while they loaded, retried once loading stops. */
 const refreshOwed = new WeakMap<WebContents, BrowserWindow>();
 
@@ -313,7 +318,10 @@ function episodeById(episodeId: string): OpenEpisode | null {
  * means it is the one to show it. Claims are this Shell's whichever machine
  * the episode is on, since every view of it is a renderer here. A claim for an
  * episode that has closed, or for a level the episode has since passed, is
- * stale and refused.
+ * stale and refused. While notices are silenced every claim is refused but the
+ * critical toast's: macOS may be about to kill processes (#13529). A refusal
+ * spends nothing, so an episode still open when they are turned back on can
+ * show what it has left.
  */
 export function claimSystemMemoryNotice(
   episodeId: string,
@@ -321,6 +329,7 @@ export function claimSystemMemoryNotice(
 ): boolean {
   const episode = episodeById(episodeId);
   if (episode === null) return false;
+  if (noticesSilenced && surface !== "critical-toast") return false;
   const phase = phaseOf(episode.payload);
   switch (surface) {
     case "inbox-warning":
@@ -353,6 +362,16 @@ export function releaseSystemMemoryNotice(
   if (episode === null) return;
   if (surface === "critical-toast") episode.criticalToastShown = false;
   if (surface === "launch-bar") episode.launchNoticeShown = false;
+}
+
+/** Follows the user's setting, telling every view when it changes. */
+export function setSystemMemoryNoticesSilenced(silenced: boolean): void {
+  if (silenced === noticesSilenced) return;
+  noticesSilenced = silenced;
+  broadcastToRenderer(CHANNELS.EVENTS_PUSH, {
+    name: "system:memory-notices-silenced",
+    payload: { silenced },
+  });
 }
 
 /**
@@ -414,4 +433,5 @@ export function resetSystemMemoryPressureDeliveryForTesting(): void {
   openEpisodes.clear();
   sentByWebContentsId.clear();
   routeOf = null;
+  noticesSilenced = false;
 }

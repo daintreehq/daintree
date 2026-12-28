@@ -191,6 +191,7 @@ const NOTIFICATION_FIELD_LABELS: Record<string, string> = {
   workingPulseSoundFile: "Working pulse sound",
   uiFeedbackSoundEnabled: "Interface sounds",
   soundVolume: "Notification volume",
+  systemMemoryEnabled: "Memory notices",
   flashEnabled: "All-clear flash",
   quietHoursEnabled: "Quiet hours",
   quietHoursStartMin: "Quiet hours start",
@@ -1384,8 +1385,9 @@ export class ConfigBundleService {
     const readSettings = (): Record<string, unknown> => {
       const settings = store.get("notificationSettings");
       // A volume never moved from full is absent; export and compare it as 100% so a
-      // copy to a host that turned its volume down brings it back up.
-      return isRecord(settings) ? { soundVolume: 1, ...settings } : {};
+      // copy to a host that turned its volume down brings it back up. Memory notices
+      // never silenced are absent too, and mean on.
+      return isRecord(settings) ? { soundVolume: 1, systemMemoryEnabled: true, ...settings } : {};
     };
 
     return {

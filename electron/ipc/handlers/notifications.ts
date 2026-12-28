@@ -170,7 +170,8 @@ export function registerNotificationHandlers(deps: HandlerDependencies): () => v
   };
 
   const handleSettingsGet = async (): Promise<NotificationSettings> => {
-    return store.get("notificationSettings");
+    // Installs from before the setting existed have no value, which means on.
+    return { systemMemoryEnabled: true, ...store.get("notificationSettings") };
   };
 
   const handleSettingsSet = async (rawSettings: unknown): Promise<void> => {

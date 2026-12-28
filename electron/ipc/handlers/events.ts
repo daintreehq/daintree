@@ -50,6 +50,7 @@ const EVENT_BUS_BRIDGED_MANIFEST = {
   "window:sample-terminal-buffers": "external",
   "system:wake": "external",
   "system:memory-pressure": "external",
+  "system:memory-notices-silenced": "external",
   "system:power-policy-changed": "external",
   "app:returned": "external",
   "app-agent:dispatch-action-request": "external",
