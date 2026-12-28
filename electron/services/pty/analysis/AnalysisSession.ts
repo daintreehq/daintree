@@ -41,6 +41,7 @@ import {
   readCursorLine,
   readLastTextRows,
   readVisibleActivityLines,
+  readVisibleLinesWithoutSuggestion,
   readViewportNonEmptyLines,
   ViewportSnapshotCache,
 } from "./headlessViewport.js";
@@ -374,6 +375,8 @@ export class AnalysisSession {
       {
         ...buildActivityMonitorOptions(spec.agentId, {
           getVisibleLines: (n) => readVisibleActivityLines(this.headlessTerminal ?? undefined, n),
+          getLinesWithoutSuggestion: (n, agentId) =>
+            readVisibleLinesWithoutSuggestion(this.headlessTerminal ?? undefined, n, agentId),
           getLastTextRows: (n) => readLastTextRows(this.headlessTerminal ?? undefined, n),
           getVisibleContentSnapshot: (n) =>
             this.viewportSnapshotCache.read(this.headlessTerminal ?? undefined, n),

@@ -1,4 +1,11 @@
 import type { IBufferCell, IBufferLine, Terminal as HeadlessTerminal } from "@xterm/headless";
+import {
+  inputSuggestionRuleFor,
+  paletteFg,
+  rowsWithoutSuggestion,
+  type Cell,
+  type RowRead,
+} from "../../../../shared/utils/terminalInputLine.js";
 import type { PatternScanRow } from "../AgentPatternDetector.js";
 import { isCosmeticParticleCell, MIN_PARTICLE_CELLS } from "../CosmeticParticleFilter.js";
 import {
@@ -142,6 +149,89 @@ export function readVisibleActivityLines(
     if (line) lines.push(line.translateToString(true));
   }
   return lines;
+}
+
+/** A cell's background, `""` for the default. */
+function cellBackground(cell: IBufferCell): string {
+  if (cell.isBgDefault()) return "";
+  return `${cell.isBgPalette() ? "palette" : "rgb"}:${cell.getBgColor()}`;
+}
+
+/**
+ * A row's cells as the input box reader takes them off a serialized screen: a
+ * cell never written is a blank with no text of its own, and its dim is that
+ * of the cell before it.
+ */
+function readStyledRow(line: IBufferLine, cols: number, scratch: IBufferCell): RowRead {
+  const cells: Cell[] = [];
+  let bg = "";
+  let tinted = false;
+  let dim = false;
+  for (let x = 0; x < Math.min(cols, line.length); x++) {
+    const cell = line.getCell(x, scratch);
+    // The second half of a wide character.
+    if (cell === undefined || cell.getWidth() === 0) continue;
+    const chars = cell.getChars();
+    const written = chars !== "";
+    if (written) dim = cell.isDim() !== 0;
+    const cellBg = cellBackground(cell);
+    if (written || cellBg !== "") bg = cellBg;
+    if (cellBg !== "") tinted = true;
+    cells.push({
+      char: written ? chars : " ",
+      dim,
+      inverse: written && cell.isInverse() !== 0,
+      fg: cell.isFgDefault()
+        ? ""
+        : cell.isFgPalette()
+          ? paletteFg(cell.getFgColor())
+          : `rgb:${cell.getFgColor()}`,
+      start: x,
+      end: written ? x + 1 : x,
+    });
+  }
+  return { cells, bg, tinted };
+}
+
+/**
+ * The rows `readVisibleActivityLines` reads, one for one, with the next prompt
+ * `agentId`'s CLI suggests in its input box left out (#18581). Only the cells
+ * still tell it from words someone typed.
+ */
+export function readVisibleLinesWithoutSuggestion(
+  terminal: HeadlessTerminal | undefined,
+  n: number,
+  agentId: string | undefined
+): string[] {
+  const lines = readVisibleActivityLines(terminal, n);
+  const rule = inputSuggestionRuleFor(agentId);
+  if (!terminal || rule === undefined || lines.length === 0) return lines;
+
+  const buffer = terminal.buffer.active;
+  const scratch = buffer.getNullCell();
+  const reads = new Map<number, RowRead>();
+  const lineAt = (i: number) => buffer.getLine(buffer.baseY + i);
+  const without = rowsWithoutSuggestion(
+    {
+      rowCount: terminal.rows,
+      plain: (i) => lineAt(i)?.translateToString(true) ?? "",
+      isWrapped: (i) => lineAt(i)?.isWrapped ?? false,
+      read: (i) => {
+        let read = reads.get(i);
+        if (read === undefined) {
+          const line = lineAt(i);
+          read = line
+            ? readStyledRow(line, terminal.cols, scratch)
+            : { cells: [], bg: "", tinted: false };
+          reads.set(i, read);
+        }
+        return read;
+      },
+    },
+    rule
+  );
+  const first = terminal.rows - lines.length;
+  return lines.map((line, i) => without.get(first + i) ?? line);
 }
 
 export function readVisibleActivitySnapshot(
