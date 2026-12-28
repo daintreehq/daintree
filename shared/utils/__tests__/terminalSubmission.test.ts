@@ -19,6 +19,14 @@ describe("isTerminalSubmission", () => {
 });
 
 describe("terminalAnswerOf", () => {
+  it("reads Return after a paste in the same write as a submission", () => {
+    expect(terminalAnswerOf("\x1b[200~one\rtwo\x1b[201~\r")).toBe("submit");
+    expect(terminalAnswerOf("\x1b[200~one\r\x1b[201~")).toBeNull();
+    expect(terminalAnswerOf("\x1b[200~one\x1b[201~\x1b\r")).toBeNull();
+    expect(terminalAnswerOf("\x1b[200~one\x1b[201~y")).toBeNull();
+    expect(terminalAnswerOf("\x1b[200~one\x1b[201~\x1b[200~two\r")).toBeNull();
+  });
+
   it("is a submission for Return, alone or ending a typed line", () => {
     expect(terminalAnswerOf("\r")).toBe("submit");
     expect(terminalAnswerOf("blue\r")).toBe("submit");
