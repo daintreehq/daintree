@@ -50,6 +50,12 @@ interface OpenEpisode {
 /** Each machine's open episode: one id per episode, kept through its escalations. */
 const openEpisodes = new Map<Machine, OpenEpisode>();
 /**
+ * What each remote host last said when it had no episode open, so a view of it
+ * that loads later hears so too. A host not heard from since this app started
+ * is in neither map: rows from its episodes may still be good.
+ */
+const quietHosts = new Map<string, SystemMemoryPressurePayload>();
+/**
  * The episode each renderer was last sent, and so may still be showing. Keyed
  * by the renderer, not the window: a replaced view carries no notice, and a
  * reloaded one loses its own dedupe latch with its context, so both must be
@@ -280,6 +286,7 @@ export function publishHostSystemMemoryPressure(
   forgetDestroyed();
   const previous = openEpisodes.get(hostId);
   if (payload.status !== "normal") {
+    quietHosts.delete(hostId);
     // A host too old to name its episodes escalates the one already open.
     const id = payload.episodeId ?? previous?.id ?? randomUUID();
     if (previous && previous.id === id) {
@@ -292,15 +299,19 @@ export function publishHostSystemMemoryPressure(
   }
   const closed = previous?.id ?? null;
   openEpisodes.delete(hostId);
+  // A forgotten host's payload names no host, so it speaks for none.
+  const quiet = payload.host !== undefined;
   // A measured recovery reaches every view of the host, as this machine's
-  // does; standing state only the views that may still show an episode.
-  const silent = payload.replay === true;
+  // does, and so does the first word that nothing is open: rows from before a
+  // dropped link or a restart are over too (#18584). Repeats of it go only to
+  // the views that may still show an episode.
+  const silent = payload.replay === true && (!quiet || quietHosts.has(hostId));
+  if (quiet) quietHosts.set(hostId, { ...payload, replay: true });
   for (const wc of getAllAppWebContents()) {
     if (wc.isDestroyed() || machineOf(wc) !== hostId) continue;
     if (silent && !sentByWebContentsId.has(wc.id)) continue;
     sentByWebContentsId.delete(wc.id);
-    // A forgotten host's payload names no host, so it speaks for none.
-    send(hostId, wc, closingDelivery(payload, closed, payload.host !== undefined));
+    send(hostId, wc, closingDelivery(payload, closed, quiet));
   }
 }
 
@@ -309,6 +320,7 @@ export function publishHostSystemMemoryPressure(
  * last said describes nothing a view shows, so its notices go quietly.
  */
 export function forgetHostSystemMemoryPressure(hostId: string): void {
+  quietHosts.delete(hostId);
   if (!openEpisodes.has(hostId)) return;
   publishHostSystemMemoryPressure(hostId, NO_EPISODE, []);
 }
@@ -388,8 +400,7 @@ export function setSystemMemoryNoticesSilenced(silenced: boolean): void {
  * Call from the did-finish-load of a window's visible view, when a cached one
  * is revealed or restored, and when its window moves to another machine: it
  * gets the open episode of the machine it shows, and loses a notice from one
- * it no longer does. With none open here, a view of this machine is told so:
- * inbox rows outlive the document that filed them, and one reloading as the
+ * it no longer does. With none open on its machine, it is told so: inbox rows outlive the document that filed them, and one reloading as the
  * episode closed never heard it (#18584).
  */
 export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebContents): void {
@@ -406,8 +417,9 @@ export function deliverOpenSystemMemoryPressure(win: BrowserWindow, wc: WebConte
   const shown = sentByWebContentsId.get(wc.id)?.payload;
   const leftMachine = shown !== undefined && machineOfPayload(shown) !== machine;
   if (leftMachine) sentByWebContentsId.delete(wc.id);
-  if (leftMachine || machine === null) {
-    send(machine, wc, closingDelivery(NO_EPISODE, null, machine === null));
+  const quiet = machine === null ? NO_EPISODE : quietHosts.get(machine);
+  if (quiet || leftMachine) {
+    send(machine, wc, closingDelivery(quiet ?? NO_EPISODE, null, quiet !== undefined));
   }
 }
 
@@ -444,6 +456,7 @@ export function setSystemMemoryPressureRoute(route: SystemMemoryPressureRoute | 
 
 export function resetSystemMemoryPressureDeliveryForTesting(): void {
   openEpisodes.clear();
+  quietHosts.clear();
   sentByWebContentsId.clear();
   routeOf = null;
   noticesSilenced = false;

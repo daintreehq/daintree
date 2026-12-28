@@ -232,6 +232,7 @@ describe("systemMemoryPressureDelivery", () => {
 
     publishSystemMemoryPressure(NORMAL, [win]);
     const late = makeWebContents();
+    const loadedAt = Date.now();
     deliverOpenSystemMemoryPressure(makeWindow(2, late), late.wc);
 
     expect(broadcastToRenderer).toHaveBeenCalledWith(...pushed(NORMAL));
@@ -240,6 +241,7 @@ describe("systemMemoryPressureDelivery", () => {
     expect(late.send.mock.calls).toEqual([
       pushed({ ...NORMAL, replay: true }, { episodeId: null }),
     ]);
+    expect(lastDelivery(late.send).noEpisodeAt).toBeGreaterThanOrEqual(loadedAt);
   });
 
   it("delivers the next episode to a window that saw the previous one", () => {
@@ -659,7 +661,7 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
     expect(view.send.mock.calls).toEqual([pushed(first), pushed(second)]);
   });
 
-  it("takes down a host's notice quietly, in every view that may still show it", () => {
+  it("takes down a host's notice quietly, in every view of it, once", () => {
     const first = remoteView(STUDIO.id);
     const second = remoteView(STUDIO.id);
     const neverShown = remoteView(STUDIO.id);
@@ -682,9 +684,29 @@ describe("systemMemoryPressureDelivery across machines (#18275)", () => {
 
     expect(first.send.mock.calls).toEqual([pushed(STUDIO_EPISODE), pushed(standing)]);
     expect(second.send.mock.calls).toEqual([pushed(worse), pushed(standing)]);
-    expect(neverShown.send).not.toHaveBeenCalled();
-    deliverOpenSystemMemoryPressure(win, first.wc);
-    expect(first.send).toHaveBeenCalledTimes(2);
+    expect(neverShown.send.mock.calls).toEqual([pushed(standing)]);
+  });
+
+  it("tells a host's views nothing is open on the host's word alone, never before it (#18584)", () => {
+    const connected = remoteView(STUDIO.id);
+    const win = makeWindow(1, connected);
+    const standing: SystemMemoryPressurePayload = { ...NORMAL, replay: true, host: STUDIO };
+
+    // This app restarted: the host may still have the episode whose rows are in the inbox.
+    deliverOpenSystemMemoryPressure(win, connected.wc);
+    expect(connected.send).not.toHaveBeenCalled();
+    publishHostSystemMemoryPressure(STUDIO.id, standing, [win]);
+    expect(connected.send.mock.calls).toEqual([pushed(standing, { episodeId: null })]);
+
+    const later = remoteView(STUDIO.id);
+    deliverOpenSystemMemoryPressure(makeWindow(2, later), later.wc);
+    expect(later.send.mock.calls).toEqual([pushed(standing, { episodeId: null })]);
+
+    // Re-pointed at another machine, the host has said nothing yet.
+    forgetHostSystemMemoryPressure(STUDIO.id);
+    const repointed = remoteView(STUDIO.id);
+    deliverOpenSystemMemoryPressure(makeWindow(3, repointed), repointed.wc);
+    expect(repointed.send).not.toHaveBeenCalled();
   });
 
   it("tells every view of a host, shown or not, of its measured recovery", () => {

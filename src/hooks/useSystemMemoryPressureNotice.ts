@@ -7,7 +7,6 @@ import type {
 } from "@shared/types/ipc/system";
 import { isWindowAttended, notify } from "@/lib/notify";
 import { isMac } from "@/lib/platform";
-import { subscribeScreenLock } from "@/lib/powerPolicyState";
 import { logError } from "@/utils/logger";
 import { isElectronAvailable } from "@/hooks/useElectron";
 import { pluralize } from "@/lib/pluralize";
@@ -41,11 +40,13 @@ let heardKey = SUPERSEDE_KEY;
 /** The inbox row this renderer filed, so a repeat delivery refreshes it instead. */
 let filedHistoryId: string | null = null;
 /**
- * A silenced episode's critical delivery that couldn't toast here because
- * nobody was looking, or quiet hours held it. With no inbox row to find later,
- * the toast is tried again on the user's return (#18584).
+ * Set while a silenced episode's critical toast is owed: nobody was looking,
+ * or a quiet period (this view's startup, the user's hours) held it. With no
+ * inbox row to find later it is tried again, since nothing else would before
+ * the episode's next change (#18584).
  */
-let owedCriticalToast: SystemMemoryPressureDelivery | null = null;
+let owedToastTimer: ReturnType<typeof setTimeout> | undefined;
+const OWED_TOAST_RETRY_MS = 5_000;
 
 /**
  * Each machine's notices under keys of their own (#18275): history persists
@@ -212,7 +213,7 @@ function buildMemoryUseAction(): NotificationAction {
  * episode is open, or this view now shows another machine.
  */
 function retireNotice(): void {
-  owedCriticalToast = null;
+  clearTimeout(owedToastTimer);
   setSystemMemoryEpisode(null);
   if (heardEpisodeId === null) return;
   heardEpisodeId = null;
@@ -296,13 +297,15 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
   // processes, Daintree's terminals among them. That needn't be the view that
   // files the row, which may be in a window behind.
   const attended = isWindowAttended();
-  owedCriticalToast = critical && !attended && noticesSilenced() ? payload : null;
+  clearTimeout(owedToastTimer);
   const [file, toast] = await Promise.all([
     payload.fileInbox && filedHistoryId !== historyId
       ? claimSystemMemoryNotice(episodeId, critical ? "inbox-critical" : "inbox-warning")
       : false,
     critical && attended ? claimSystemMemoryNotice(episodeId, "critical-toast") : false,
   ]);
+  // After the claims, so a retry never queues behind a later delivery.
+  if (critical && !attended) oweCriticalToast(payload);
   if (!file) {
     // Another view filed this level's row: refresh its figures in place. A row
     // the user dismissed or archived is left gone, here and in every other
@@ -340,26 +343,17 @@ async function applySystemMemoryPressure(payload: SystemMemoryPressureDelivery):
   // Quiet hours or a mute held it back, so a later delivery may try again.
   if (toast && !id) {
     releaseSystemMemoryNotice(episodeId, "critical-toast");
-    if (noticesSilenced()) owedCriticalToast = payload;
+    oweCriticalToast(payload);
   }
 }
 
-function noticesSilenced(): boolean {
-  return !useNotificationSettingsStore.getState().systemMemoryEnabled;
-}
-
-/** The user is back at this view: show the critical toast it still owes, unless another showed it. */
-export function retryOwedCriticalToast(): Promise<void> {
-  deliveries = deliveries
-    .then(() => (owedCriticalToast ? applySystemMemoryPressure(owedCriticalToast) : undefined))
-    .catch((error: unknown) => logError("System memory notice failed", error));
-  return deliveries;
-}
-
-/** Focus read inside a focus handler is stale (#10230), so the check runs a frame later. */
-function onReturn(): void {
-  if (owedCriticalToast === null) return;
-  requestAnimationFrame(() => void retryOwedCriticalToast());
+function oweCriticalToast(payload: SystemMemoryPressureDelivery): void {
+  const { enabled, systemMemoryEnabled } = useNotificationSettingsStore.getState();
+  if (!enabled || systemMemoryEnabled) return;
+  owedToastTimer = setTimeout(() => {
+    if (isWindowAttended()) void handleSystemMemoryPressure(payload);
+    else oweCriticalToast(payload);
+  }, OWED_TOAST_RETRY_MS);
 }
 
 /** Main's word that memory notices were silenced or turned back on, in whichever view that was done. */
@@ -368,14 +362,6 @@ export function handleSystemMemoryNoticesSilenced({
 }: SystemMemoryNoticesSilencedPayload): void {
   useNotificationSettingsStore.setState({ systemMemoryEnabled: !silenced });
   setSystemMemoryLaunchNoticeSilenced(silenced);
-  if (!silenced) return;
-  // Rows already filed stay until recovery, as when any kind is silenced, but
-  // a return to this view no longer reports them as news.
-  const history = useNotificationHistoryStore.getState();
-  const reported = history.entries.filter(
-    (e) => e.context?.eventKind === "systemMemory" && !e.archivedAt && !e.summarized
-  );
-  if (reported.length > 0) history.markSummarized(reported.map((e) => e.id));
 }
 
 export function useSystemMemoryPressureNotice(): void {
@@ -383,10 +369,6 @@ export function useSystemMemoryPressureNotice(): void {
     if (!isElectronAvailable() || ipcListenerAttached) return;
     window.electron.events.on("system:memory-notices-silenced", handleSystemMemoryNoticesSilenced);
     window.electron.events.on("system:memory-pressure", handleSystemMemoryPressure);
-    window.addEventListener("focus", onReturn);
-    subscribeScreenLock((locked) => {
-      if (!locked) onReturn();
-    });
     ipcListenerAttached = true;
   }, []);
 }

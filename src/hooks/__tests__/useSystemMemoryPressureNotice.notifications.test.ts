@@ -57,14 +57,16 @@ const memoryNotices = {
 // load over the same localStorage is a second project view (#18274).
 async function load() {
   vi.resetModules();
-  const [notice, launch, { useNotificationStore }, history, settings, sidebar] = await Promise.all([
-    import("../useSystemMemoryPressureNotice"),
-    import("@/services/systemMemoryLaunchNotice"),
-    import("@/store/notificationStore"),
-    import("@/store/slices/notificationHistorySlice"),
-    import("@/store/notificationSettingsStore"),
-    import("@/store/systemMemoryNoticeStore"),
-  ]);
+  const [notice, launch, { useNotificationStore }, history, settings, sidebar, notifyModule] =
+    await Promise.all([
+      import("../useSystemMemoryPressureNotice"),
+      import("@/services/systemMemoryLaunchNotice"),
+      import("@/store/notificationStore"),
+      import("@/store/slices/notificationHistorySlice"),
+      import("@/store/notificationSettingsStore"),
+      import("@/store/systemMemoryNoticeStore"),
+      import("@/lib/notify"),
+    ]);
   settings.useNotificationSettingsStore.setState({
     enabled: true,
     hydrated: true,
@@ -82,7 +84,6 @@ async function load() {
     history.useNotificationHistoryStore.getState().entries.filter((e) => !e.archivedAt);
   return {
     handle: notice.handleSystemMemoryPressure,
-    comeBack: notice.retryOwedCriticalToast,
     hearSilenced: notice.handleSystemMemoryNoticesSilenced,
     /** A visible agent launch, then Main's answer to the claim it makes. */
     launchAgent: async () => {
@@ -94,6 +95,7 @@ async function load() {
       history.useNotificationHistoryStore
         .getState()
         .entries.filter((e) => !e.seenAsToast && !e.summarized),
+    startQuietPeriod: notifyModule.setStartupQuietPeriod,
     gridBars,
     liveToasts,
     activeRows,
@@ -221,44 +223,58 @@ describe("system memory notice routing through notify()", () => {
     expect(behind.activeRows()).toHaveLength(2);
   });
 
-  it("no longer reports a filed warning on return once silenced from another view (#18584)", async () => {
-    vi.mocked(document.hasFocus).mockReturnValue(false);
-    const away = await load();
-    await away.handle(WARNING);
-    expect(away.unseen()).toHaveLength(1);
+  describe("a silenced episode's critical toast that couldn't show at first (#18584)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-    setSilenced(true, [away]);
+    const RETRIES = 30_000;
 
-    expect(away.unseen()).toEqual([]);
-    expect(away.activeRows()).toHaveLength(1);
-  });
+    it("shows once the user is back", async () => {
+      const view = await load();
+      setSilenced(true, [view]);
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      await view.handle(CRITICAL);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts()).toEqual([]);
 
-  it("shows a silenced episode's critical toast on return, when it came while away (#18584)", async () => {
-    const view = await load();
-    setSilenced(true, [view]);
-    vi.mocked(document.hasFocus).mockReturnValue(false);
-    await view.handle(CRITICAL);
-    await view.comeBack();
-    expect(view.liveToasts()).toEqual([]);
+      vi.mocked(document.hasFocus).mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
+      expect(view.activeRows()).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
 
-    vi.mocked(document.hasFocus).mockReturnValue(true);
-    await view.comeBack();
-    await view.comeBack();
-    expect(view.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
-    expect(view.activeRows()).toEqual([]);
-  });
+    it("shows once a quiet period that held it ends, with the view focused throughout", async () => {
+      const view = await load();
+      setSilenced(true, [view]);
+      view.startQuietPeriod(RETRIES + 1000);
+      await view.handle(CRITICAL);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts()).toEqual([]);
 
-  it("owes no critical toast once the episode it was for has closed (#18584)", async () => {
-    const view = await load();
-    setSilenced(true, [view]);
-    vi.mocked(document.hasFocus).mockReturnValue(false);
-    await view.handle(CRITICAL);
-    await view.handle(NORMAL);
-    vi.mocked(document.hasFocus).mockReturnValue(true);
-    await view.comeBack();
+      await vi.advanceTimersByTimeAsync(RETRIES);
+      expect(view.liveToasts().map((n) => n.title)).toEqual(["Critical system memory pressure"]);
+    });
 
-    expect(view.liveToasts()).toEqual([]);
-    expect(view.sidebarNotice()).toBeNull();
+    it.each([
+      ["its recovery", NORMAL],
+      ["word that nothing is open", nothingOpen()],
+    ])("is owed no longer after %s", async (_name, closing) => {
+      const view = await load();
+      setSilenced(true, [view]);
+      vi.mocked(document.hasFocus).mockReturnValue(false);
+      await view.handle(CRITICAL);
+      await view.handle(closing);
+      vi.mocked(document.hasFocus).mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(RETRIES);
+
+      expect(view.liveToasts()).toEqual([]);
+      expect(view.sidebarNotice()).toBeNull();
+    });
   });
 
   it("keeps a second episode quiet once silenced, in this view and another project's (#18584)", async () => {

@@ -6,6 +6,7 @@ import { useNotificationHistoryStore } from "@/store/slices/notificationHistoryS
 import { useProjectStore } from "@/store/projectStore";
 import { useScratchStore } from "@/store/scratchStore";
 import { getViewWorkspaceId } from "@/store/viewWorkspaceId";
+import { useNotificationSettingsStore } from "@/store/notificationSettingsStore";
 import { usePanelStore } from "@/store/panelStore";
 import type { Project } from "@shared/types";
 import type { Scratch } from "@shared/types/scratch";
@@ -65,7 +66,13 @@ function addEntry(
     message: string;
     title: string;
     seenAsToast: boolean;
-    context: { worktreeId?: string; projectId?: string; hostName?: string; panelId?: string };
+    context: {
+      worktreeId?: string;
+      projectId?: string;
+      hostName?: string;
+      panelId?: string;
+      eventKind?: "systemMemory" | "host";
+    };
   }> = {}
 ) {
   useNotificationHistoryStore.getState().addEntry({
@@ -195,6 +202,26 @@ describe("useReEntrySummary", () => {
     expect(result.current.visible).toBe(true);
     expect(result.current.entries).toHaveLength(1);
     expect(result.current.entries[0]!.message).toBe("Second batch");
+  });
+
+  it("leaves out memory warnings while those notices are silenced, and nothing else (#18584)", () => {
+    const { result } = renderHook(() => useReEntrySummary());
+    const leaveAndReturn = () => {
+      leave();
+      addEntry({ type: "warning", title: "High memory", context: { eventKind: "systemMemory" } });
+      addEntry({ type: "warning", title: "Host lost", context: { eventKind: "host" } });
+      comeBackAfter(5000);
+      return result.current.entries.map((e) => e.title).sort();
+    };
+
+    useNotificationSettingsStore.setState({ systemMemoryEnabled: false });
+    try {
+      expect(leaveAndReturn()).toEqual(["Host lost"]);
+    } finally {
+      useNotificationSettingsStore.setState({ systemMemoryEnabled: true });
+    }
+    useNotificationHistoryStore.setState({ entries: [] });
+    expect(leaveAndReturn()).toEqual(["High memory", "Host lost"]);
   });
 
   it("dismiss hides the summary", () => {
