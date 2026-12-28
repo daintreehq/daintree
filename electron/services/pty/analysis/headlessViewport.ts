@@ -193,12 +193,6 @@ function readStyledRow(line: IBufferLine, cols: number, scratch: IBufferCell): R
   return { cells, bg, tinted };
 }
 
-export interface LinesWithoutSuggestion {
-  lines: string[];
-  /** The row of `lines` the suggestion was drawn from, when they reach it. */
-  suggestionRow?: number;
-}
-
 /**
  * The rows `readVisibleActivityLines` reads, one for one, with the next prompt
  * `agentId`'s CLI suggests in its input box left out (#18581). Only the cells
@@ -208,16 +202,16 @@ export function readVisibleLinesWithoutSuggestion(
   terminal: HeadlessTerminal | undefined,
   n: number,
   agentId: string | undefined
-): LinesWithoutSuggestion {
+): string[] {
   const lines = readVisibleActivityLines(terminal, n);
   const rule = inputSuggestionRuleFor(agentId);
-  if (!terminal || rule === undefined || lines.length === 0) return { lines };
+  if (!terminal || rule === undefined || lines.length === 0) return lines;
 
   const buffer = terminal.buffer.active;
   const scratch = buffer.getNullCell();
   const reads = new Map<number, RowRead>();
   const lineAt = (i: number) => buffer.getLine(buffer.baseY + i);
-  const suggestion = rowsWithoutSuggestion(
+  const without = rowsWithoutSuggestion(
     {
       rowCount: terminal.rows,
       plain: (i) => lineAt(i)?.translateToString(true) ?? "",
@@ -236,13 +230,8 @@ export function readVisibleLinesWithoutSuggestion(
     },
     rule
   );
-  if (suggestion === null) return { lines };
   const first = terminal.rows - lines.length;
-  const suggestionRow = suggestion.inputRow - first;
-  return {
-    lines: lines.map((line, i) => suggestion.rows.get(first + i) ?? line),
-    ...(suggestionRow >= 0 ? { suggestionRow } : {}),
-  };
+  return lines.map((line, i) => without.get(first + i) ?? line);
 }
 
 export function readVisibleActivitySnapshot(

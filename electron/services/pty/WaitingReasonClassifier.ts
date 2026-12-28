@@ -407,17 +407,14 @@ export function endsOnDrawnSelector(lines: string[], agentId?: string): boolean 
  * it out of the error window (#16093): a status footer such as "Usage limit
  * reached · …" can outlive the limit it reported, and only the transcript above
  * the input row says how the turn ended. `agentId` is the agent the screen
- * belongs to, for the dialog shapes only its own config knows. `suggestionRow`
- * is the input row when its CLI's suggested prompt fills it (#18581), already
- * taken out of `lines`: the transcript above it is read for a limit too.
+ * belongs to, for the dialog shapes only its own config knows.
  */
 export function classifyWaitingReason(
   lines: string[],
   isPromptDetected: boolean,
   rows = WAITING_REASON_SCAN_LINE_COUNT,
   composerRow?: number,
-  agentId?: string,
-  suggestionRow?: number
+  agentId?: string
 ): WaitingReason {
   const plainLines = lines.map((l) => stripAnsi(l));
   const strippedLines = withoutTrailingChecklist(plainLines, rows);
@@ -456,17 +453,19 @@ export function classifyWaitingReason(
   // and glyph don't take rows a wrapped banner needs, read for depletion
   // banners only.
   const inputRowKnown = composerRow !== undefined && composerRow >= 0 && composerRow < lines.length;
-  const limitAbove = (row: number) =>
-    plainLines
-      .slice(Math.max(0, row - rows), row)
-      .filter((l) => l.trim().length > 0 && !PROMPT_CHROME_LINE.test(l))
-      .slice(-ERROR_SCAN_LINES)
-      .some((l) => TRANSCRIPT_ERROR_PATTERNS.some((p) => p.test(l)));
-  const errorDrawn = inputRowKnown
-    ? limitAbove(composerRow)
-    : nonEmpty.slice(-ERROR_SCAN_LINES).some((l) => ERROR_PATTERNS.some((p) => p.test(l))) ||
-      (suggestionRow !== undefined && limitAbove(suggestionRow));
-  if (errorDrawn) return "error";
+  const errorCandidates = inputRowKnown
+    ? lines
+        .slice(Math.max(0, composerRow - rows), composerRow)
+        .map((l) => stripAnsi(l))
+        .filter((l) => l.trim().length > 0 && !PROMPT_CHROME_LINE.test(l))
+        .slice(-ERROR_SCAN_LINES)
+    : nonEmpty.slice(-ERROR_SCAN_LINES);
+  const errorPatterns = inputRowKnown ? TRANSCRIPT_ERROR_PATTERNS : ERROR_PATTERNS;
+  for (const line of errorCandidates) {
+    if (errorPatterns.some((p) => p.test(line))) {
+      return "error";
+    }
+  }
 
   // Priority 3: question heuristics. Checked before the prompt flag because
   // agents ask their question and then redraw the input box below it — the

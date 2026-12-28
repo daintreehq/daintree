@@ -717,26 +717,27 @@ export function dropInputSuggestion(serialized: string, rule?: AgentInputSuggest
 const WRAPPED_ROW = "│";
 
 /**
- * The input row of `screen` when its box draws a suggestion, and the rows the
- * suggestion is on, by index, as plain text without it (#18581): the input row keeps its glyph, and a row it wrapped onto
+ * The rows of `screen` its box draws a suggestion on, by index, as plain text
+ * without it (#18581): the input row keeps its glyph, and a row it wrapped onto
  * becomes a bare box edge rather than a blank, so a reader that counts the rows
- * drawn from the bottom reaches no further up for it. Null unless the box is
+ * drawn from the bottom reaches no further up for it. None unless the box is
  * found and holds nothing but a suggestion, so a placeholder, a draft and a
  * hint beside one stay as they are.
  */
 export function rowsWithoutSuggestion(
   screen: StyledScreen,
   rule: AgentInputSuggestionConfig
-): { inputRow: number; rows: Map<number, string> } | null {
+): Map<number, string> {
   const { inputLine, box, styled } = readScreen(screen, rule);
-  if (inputLine.state !== "suggestion" || box === null) return null;
+  if (inputLine.state !== "suggestion" || box === null) return new Map();
   const [input, ...wrapped] = box;
   const glyph = plainOf(screen.read(input!.row).cells.filter((cell) => !styled.has(cell)));
-  const rows = new Map([[input!.row, glyph]]);
-  for (const { row, cells } of wrapped) {
-    if (cells.some((cell) => !isBlank(cell))) rows.set(row, WRAPPED_ROW);
-  }
-  return { inputRow: input!.row, rows };
+  return new Map([
+    [input!.row, glyph],
+    ...wrapped
+      .filter(({ cells }) => cells.some((cell) => !isBlank(cell)))
+      .map(({ row }): [number, string] => [row, WRAPPED_ROW]),
+  ]);
 }
 
 /** `row` without the text of `cells`, keeping every escape sequence around them. */

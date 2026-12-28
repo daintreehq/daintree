@@ -58,7 +58,6 @@ import {
   inputRowShapeFor,
   readInputRow,
 } from "./pty/inputRowEvidence.js";
-import type { LinesWithoutSuggestion } from "./pty/analysis/headlessViewport.js";
 import { CpuHighStateTracker } from "./pty/CpuHighStateTracker.js";
 import { WaitingWatchdog } from "./pty/WaitingWatchdog.js";
 import type { ApprovalKind, WaitingReason } from "../../shared/types/agent.js";
@@ -176,9 +175,9 @@ export interface ActivityMonitorOptions {
   patternBufferSize?: number;
   getVisibleLines?: (n: number) => string[];
   // The rows `getVisibleLines` reads, one for one, without the next prompt the
-  // agent's CLI suggests in its input box, and where that was: only the caller
-  // has the styling that tells it from typed text (#18581).
-  getLinesWithoutSuggestion?: (n: number, agentId: string | undefined) => LinesWithoutSuggestion;
+  // agent's CLI suggests in its input box: only the caller has the styling
+  // that tells it from typed text (#18581).
+  getLinesWithoutSuggestion?: (n: number, agentId: string | undefined) => string[];
   // The last n non-empty viewport rows. `getVisibleLines` reads the bottom n
   // physical rows, which are blank below an inline TUI that hasn't reached the
   // bottom of a tall pane, so a working pattern is read here when given.
@@ -1242,15 +1241,8 @@ export class ActivityMonitor {
     // The agent never said what its CLI suggests, so its words give no reason.
     // What shows the input row itself, and so admits a send, reads the screen
     // as drawn.
-    const said = this.getLinesWithoutSuggestion?.(read.length, this.agentId);
-    const reason = classifyWaitingReason(
-      said?.lines ?? read,
-      isPromptDetected,
-      rows,
-      composerRow,
-      this.agentId,
-      said?.suggestionRow
-    );
+    const said = this.getLinesWithoutSuggestion?.(read.length, this.agentId) ?? read;
+    const reason = classifyWaitingReason(said, isPromptDetected, rows, composerRow, this.agentId);
     let drawnSelector = false;
     let drawnComposer = false;
     let viewportRead: string[] | undefined;

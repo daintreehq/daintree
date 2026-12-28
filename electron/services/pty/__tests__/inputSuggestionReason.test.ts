@@ -174,10 +174,9 @@ describe.each([
     expect(await settledReason(reply, dim("fix the lexer now"))).toBe("approval");
   });
 
-  it("still reads the limit that stopped the agent above a suggestion", async () => {
-    const banner = "  ⎿  You've hit your weekly limit · resets Oct 2 at 9pm";
-    expect(await settledReason(banner, dim("open the PR?"))).toBe("error");
-    expect(await settledReason(banner, `${dim("open the PR")}\r\n  ${dim("now?")}`)).toBe("error");
+  it("takes no limit from a reply that only quotes one", async () => {
+    const reply = '⏺ The tests now check that the UI shows "Usage limit exceeded".';
+    expect(await settledReason(reply, dim("run the integration tests"))).toBe("prompt");
   });
 
   it("still reads words typed in the box", async () => {
@@ -276,10 +275,7 @@ describe("readVisibleLinesWithoutSuggestion", () => {
       i === at && state === "suggestion" ? "❯\u00a0" : line
     );
     const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
-    expect(read.lines.map((line) => line.trimEnd())).toEqual(
-      expected.map((line) => line.trimEnd())
-    );
-    expect(read.suggestionRow).toBe(state === "suggestion" ? at : undefined);
+    expect(read.map((line) => line.trimEnd())).toEqual(expected.map((line) => line.trimEnd()));
   });
 
   it("drops the words on rows the terminal itself wrapped a suggestion onto", async () => {
@@ -290,9 +286,8 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     expect(drawn[at + 1]).toMatch(/^\S.*\?$/);
 
     const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
-    expect(read.lines.slice(at, at + 2).map((line) => line.trim())).toEqual(["❯", "│"]);
-    expect(read.lines).toHaveLength(drawn.length);
-    expect(read.suggestionRow).toBe(at);
+    expect(read.slice(at, at + 2).map((line) => line.trim())).toEqual(["❯", "│"]);
+    expect(read).toHaveLength(drawn.length);
   });
 
   it("finds a box drawn over a row the terminal had wrapped", async () => {
@@ -303,8 +298,7 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     );
     expect(terminal.buffer.active.getLine(2)?.isWrapped).toBe(true);
     const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
-    expect(read.suggestionRow).toBe(2);
-    expect(read.lines[2]!.trim()).toBe("❯");
+    expect(read[2]!.trim()).toBe("❯");
   });
 
   it("reads the active alternate screen, and a box cut by the rows asked for", async () => {
@@ -312,15 +306,12 @@ describe("readVisibleLinesWithoutSuggestion", () => {
       `${box("typed below")}\x1b[?1049h\x1b[H${"\r\n".repeat(5)}${box(dim("open the PR?"))}`
     );
     const read = readVisibleLinesWithoutSuggestion(terminal, 3, "claude");
-    expect(read.lines.map((line) => line.trim())).toEqual(["❯", "─".repeat(40), "footer"]);
-    expect(read.suggestionRow).toBe(0);
-    // Asked for fewer rows than reach the input row, there is none to point at.
-    expect(readVisibleLinesWithoutSuggestion(terminal, 2, "claude").suggestionRow).toBeUndefined();
+    expect(read.map((line) => line.trim())).toEqual(["❯", "─".repeat(40), "footer"]);
   });
 
   it("leaves the screen of an agent with no box rule as drawn", async () => {
     const terminal = await terminalShowing(box(dim("open the PR?")));
-    const drawn = { lines: readVisibleActivityLines(terminal, 10) };
+    const drawn = readVisibleActivityLines(terminal, 10);
     expect(readVisibleLinesWithoutSuggestion(terminal, 10, "gemini")).toEqual(drawn);
     expect(readVisibleLinesWithoutSuggestion(terminal, 10, undefined)).toEqual(drawn);
   });

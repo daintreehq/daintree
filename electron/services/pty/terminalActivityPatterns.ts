@@ -173,7 +173,7 @@ export function buildActivityMonitorOptions(
   effectiveAgentId: string | undefined,
   deps: {
     getVisibleLines?: (n: number) => string[];
-    getLinesWithoutSuggestion?: ActivityMonitorOptions["getLinesWithoutSuggestion"];
+    getLinesWithoutSuggestion?: (n: number, agentId: string | undefined) => string[];
     getLastTextRows?: (n: number) => PatternScanRow[];
     getVisibleContentSnapshot?: (n: number) => VisibleContentSnapshot | undefined;
     getCursorLine?: () => string | null;
