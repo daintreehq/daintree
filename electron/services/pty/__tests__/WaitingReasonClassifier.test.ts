@@ -1187,3 +1187,28 @@ describe("Antigravity's `>`-highlighted dialogs (#18324)", () => {
     ).toBe("prompt");
   });
 });
+
+describe("classifyWaitingReason with a suggestion taken out of the input row (#18581)", () => {
+  const RULE = "─".repeat(60);
+  const LIMIT = "  ⎿  You've hit your weekly limit · resets Oct 2 at 9pm";
+  const FOOTER = ["  Opus 5.5 · main", "  ⏵⏵ accept edits on (shift+tab to cycle)"];
+  const classify = (lines: string[], suggestionRow?: number) =>
+    classifyWaitingReason(lines, true, undefined, undefined, "claude", suggestionRow);
+
+  it("reads a limit above the row, which the bottom rows alone don't reach", () => {
+    const lines = [LIMIT, "", RULE, "❯ ", RULE, ...FOOTER];
+    expect(classify(lines)).toBe("prompt");
+    expect(classify(lines, 3)).toBe("error");
+  });
+
+  it("reads only a limit there, never an agent's own summary of an error", () => {
+    const lines = ["● Added retries for ECONNRESET.", "", RULE, "❯ ", RULE, ...FOOTER];
+    expect(classify(lines, 3)).toBe("prompt");
+  });
+
+  it("keeps every error the bottom rows show", () => {
+    expect(classify(["● Authentication failed", RULE, "❯ ", RULE], 2)).toBe("error");
+    // The box is an earlier frame's, with the stop drawn under it.
+    expect(classify([RULE, "❯ ", RULE, LIMIT], 1)).toBe("error");
+  });
+});

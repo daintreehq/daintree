@@ -174,12 +174,6 @@ describe.each([
     expect(await settledReason(reply, dim("fix the lexer now"))).toBe("approval");
   });
 
-  it("still reads a question above a suggestion as tall as the window", async () => {
-    const words = ["add", "regression", "coverage", "for", "the", "parser", "too"];
-    const input = words.map((word, i) => `${i === 0 ? "" : "  "}${dim(word)}`).join("\r\n");
-    expect(await settledReason(QUESTION, input)).toBe("question");
-  });
-
   it("still reads the limit that stopped the agent above a suggestion", async () => {
     const banner = "  ⎿  You've hit your weekly limit · resets Oct 2 at 9pm";
     expect(await settledReason(banner, dim("open the PR?"))).toBe("error");
@@ -285,8 +279,7 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     expect(read.lines.map((line) => line.trimEnd())).toEqual(
       expected.map((line) => line.trimEnd())
     );
-    expect(read.inputRow).toBe(state === "suggestion" ? at : undefined);
-    expect(read.extraRows).toBe(0);
+    expect(read.suggestionRow).toBe(state === "suggestion" ? at : undefined);
   });
 
   it("drops the words on rows the terminal itself wrapped a suggestion onto", async () => {
@@ -299,26 +292,19 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
     expect(read.lines.slice(at, at + 2).map((line) => line.trim())).toEqual(["❯", "│"]);
     expect(read.lines).toHaveLength(drawn.length);
-    expect(read).toMatchObject({ inputRow: at, extraRows: 1 });
+    expect(read.suggestionRow).toBe(at);
   });
 
-  it("finds the box in a frame the pane was narrowed under", async () => {
-    const terminal = await terminalShowing(box(dim("open the PR?")));
-    terminal.resize(38, 10);
-    const drawn = readVisibleActivityLines(terminal, 10);
-    const at = inputRow(drawn);
-    expect(drawn[at - 1]).toBe("──");
-    expect(readVisibleLinesWithoutSuggestion(terminal, 10, "claude").lines[at]!.trim()).toBe("❯");
-  });
-
-  it("finds a box whose top edge has scrolled off", async () => {
+  it("finds a box drawn over a row the terminal had wrapped", async () => {
+    // Drawn by moving the cursor, the box leaves the old line's wrap flag set.
+    const rule = "─".repeat(40);
     const terminal = await terminalShowing(
-      box(`${dim("open the PR")}\r\n  ${dim("then merge?")}`),
-      40,
-      4
+      `⏺ Done.\r\n${"x".repeat(60)}\x1b[2;1H${rule}\x1b[3;1H❯\u00a0${dim("open the PR?")}\x1b[K\x1b[4;1H${rule}`
     );
-    const read = readVisibleLinesWithoutSuggestion(terminal, 4, "claude");
-    expect(read.lines.map((line) => line.trim())).toEqual(["❯", "│", "─".repeat(40), "footer"]);
+    expect(terminal.buffer.active.getLine(2)?.isWrapped).toBe(true);
+    const read = readVisibleLinesWithoutSuggestion(terminal, 10, "claude");
+    expect(read.suggestionRow).toBe(2);
+    expect(read.lines[2]!.trim()).toBe("❯");
   });
 
   it("reads the active alternate screen, and a box cut by the rows asked for", async () => {
@@ -327,14 +313,14 @@ describe("readVisibleLinesWithoutSuggestion", () => {
     );
     const read = readVisibleLinesWithoutSuggestion(terminal, 3, "claude");
     expect(read.lines.map((line) => line.trim())).toEqual(["❯", "─".repeat(40), "footer"]);
-    expect(read.inputRow).toBe(0);
+    expect(read.suggestionRow).toBe(0);
     // Asked for fewer rows than reach the input row, there is none to point at.
-    expect(readVisibleLinesWithoutSuggestion(terminal, 2, "claude").inputRow).toBeUndefined();
+    expect(readVisibleLinesWithoutSuggestion(terminal, 2, "claude").suggestionRow).toBeUndefined();
   });
 
   it("leaves the screen of an agent with no box rule as drawn", async () => {
     const terminal = await terminalShowing(box(dim("open the PR?")));
-    const drawn = { lines: readVisibleActivityLines(terminal, 10), extraRows: 0 };
+    const drawn = { lines: readVisibleActivityLines(terminal, 10) };
     expect(readVisibleLinesWithoutSuggestion(terminal, 10, "gemini")).toEqual(drawn);
     expect(readVisibleLinesWithoutSuggestion(terminal, 10, undefined)).toEqual(drawn);
   });

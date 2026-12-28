@@ -1240,16 +1240,16 @@ export class ActivityMonitor {
     const patterns = this.promptDetectorConfig.promptPatterns;
     const composerRow = findEmptyComposerRow(read, patterns);
     // The agent never said what its CLI suggests, so its words give no reason.
-    // The rows it takes past the first come on top of the window, so a real
-    // question above them stays in it. What shows the input row itself, and so
-    // admits a send, reads the screen as drawn.
+    // What shows the input row itself, and so admits a send, reads the screen
+    // as drawn.
     const said = this.getLinesWithoutSuggestion?.(read.length, this.agentId);
     const reason = classifyWaitingReason(
       said?.lines ?? read,
       isPromptDetected,
-      rows + (said?.extraRows ?? 0),
-      composerRow ?? said?.inputRow,
-      this.agentId
+      rows,
+      composerRow,
+      this.agentId,
+      said?.suggestionRow
     );
     let drawnSelector = false;
     let drawnComposer = false;
