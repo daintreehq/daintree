@@ -55,6 +55,7 @@ import {
   readLastTextRows,
   readViewportNonEmptyLines,
   readVisibleActivityLines,
+  readVisibleLinesWithoutSuggestion,
   ViewportSnapshotCache,
 } from "./headlessViewport.js";
 import type {
@@ -389,6 +390,8 @@ export class InThreadAnalysisBackend implements AnalysisBackend {
       {
         ...buildActivityMonitorOptions(opts.agentId, {
           getVisibleLines: (n) => this.getVisibleActivityLines(n),
+          getLinesWithoutSuggestion: (n, agentId) =>
+            readVisibleLinesWithoutSuggestion(this.terminalInfo.headlessTerminal, n, agentId),
           getLastTextRows: (n) => readLastTextRows(this.terminalInfo.headlessTerminal, n),
           getVisibleContentSnapshot: (n) => this.getVisibleActivitySnapshot(n),
           getCursorLine: () => this.getCursorLine(),

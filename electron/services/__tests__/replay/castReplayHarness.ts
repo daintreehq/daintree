@@ -12,6 +12,7 @@ import {
   type ProcessStateValidator,
 } from "../../ActivityMonitor.js";
 import { buildActivityMonitorOptions } from "../../pty/terminalActivityPatterns.js";
+import { readVisibleLinesWithoutSuggestion } from "../../pty/analysis/headlessViewport.js";
 import { Osc94Parser } from "../../pty/Osc94Parser.js";
 import {
   createVisibleCellContentSnapshot,
@@ -449,6 +450,7 @@ export async function replayCast(
 
   const baseOptions = buildActivityMonitorOptions(opts.agentId, {
     getVisibleLines,
+    getLinesWithoutSuggestion: (n, agentId) => readVisibleLinesWithoutSuggestion(term, n, agentId),
     getCursorLine,
     getVisibleContentSnapshot,
   });

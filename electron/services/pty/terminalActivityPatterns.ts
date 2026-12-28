@@ -173,6 +173,7 @@ export function buildActivityMonitorOptions(
   effectiveAgentId: string | undefined,
   deps: {
     getVisibleLines?: (n: number) => string[];
+    getLinesWithoutSuggestion?: (n: number, agentId: string | undefined) => string[];
     getLastTextRows?: (n: number) => PatternScanRow[];
     getVisibleContentSnapshot?: (n: number) => VisibleContentSnapshot | undefined;
     getCursorLine?: () => string | null;
@@ -224,6 +225,7 @@ export function buildActivityMonitorOptions(
   };
 
   const getVisibleLines = effectiveAgentId ? deps.getVisibleLines : undefined;
+  const getLinesWithoutSuggestion = effectiveAgentId ? deps.getLinesWithoutSuggestion : undefined;
   const getLastTextRows = effectiveAgentId ? deps.getLastTextRows : undefined;
   const getVisibleContentSnapshot = effectiveAgentId ? deps.getVisibleContentSnapshot : undefined;
   const getCursorLine = effectiveAgentId ? deps.getCursorLine : undefined;
@@ -245,6 +247,7 @@ export function buildActivityMonitorOptions(
     agentId: effectiveAgentId,
     outputActivityDetection,
     getVisibleLines,
+    getLinesWithoutSuggestion,
     getLastTextRows,
     getVisibleContentSnapshot,
     getCursorLine,

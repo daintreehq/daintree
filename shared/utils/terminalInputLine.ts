@@ -44,14 +44,14 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** Cap on CUF expansion, matching the plain-text read's own. */
 const MAX_CURSOR_FORWARD = 1000;
 
-interface Cell {
+export interface Cell {
   /** One code point, or one space a cursor-forward stands for. */
   char: string;
   dim: boolean;
   inverse: boolean;
   /** The foreground: see {@link SgrState.fg}. */
   fg: string;
-  /** Where the cell's text sits in its row, as string offsets. */
+  /** Where the cell's text sits in its row, as string offsets; equal for a cell never written. */
   start: number;
   end: number;
 }
@@ -71,7 +71,7 @@ interface SgrState {
 const PLAIN: SgrState = { dim: false, inverse: false, bg: "", fg: "" };
 
 /** A foreground's palette index, as {@link SgrState.fg} keeps it. */
-function paletteFg(index: number): string {
+export function paletteFg(index: number): string {
   return String(index);
 }
 
@@ -134,7 +134,7 @@ function applySgr(state: SgrState, params: string): SgrState {
   return { dim, inverse, bg, fg };
 }
 
-interface RowRead {
+export interface RowRead {
   cells: Cell[];
   /**
    * The background the row is painted in: that of its last written cell or
@@ -208,16 +208,28 @@ function stateAfter(text: string, state: SgrState): SgrState {
   return current;
 }
 
+/** A screen's rows, read on demand: off a serialized screen, or a live buffer's cells. */
+export interface StyledScreen {
+  rowCount: number;
+  /** Row `i` as plain text, for matching a box's rows. */
+  plain(i: number): string;
+  /** Row `i`'s cells and background. */
+  read(i: number): RowRead;
+  /**
+   * Whether the terminal itself wrapped row `i` on from the row above. A
+   * serialized screen has such rows joined, so it has none.
+   */
+  isWrapped(i: number): boolean;
+}
+
 /**
  * The rows on view. Only what follows the serializer's own switch into the
  * alternate screen is on screen; the normal buffer beneath it is kept as
  * `prefix` so a rewrite can put it back.
  */
-interface ScreenRows {
+interface ScreenRows extends StyledScreen {
   prefix: string;
   rows: string[];
-  /** Row `i` as plain text, for matching a box's rows; read from the bottom, so built on demand. */
-  plain(i: number): string;
   /**
    * Row `i`'s cells and background. SGR state carries across rows, so it is
    * walked from the very top of the serialized screen, once for every row.
@@ -240,6 +252,8 @@ function readRows(serialized: string): ScreenRows {
   return {
     prefix,
     rows,
+    rowCount: rows.length,
+    isWrapped: () => false,
     plain: (i) => {
       let text = plain.get(i);
       if (text === undefined) {
@@ -322,9 +336,9 @@ interface BoxRow {
  *
  * A `band` box has no rules; see {@link bandBox}.
  */
-function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
+function findBox(screen: StyledScreen, rule: CompiledRule): BoxRow[] | null {
   if (rule.kind === "editor") return editorBox(screen, rule);
-  candidates: for (let i = screen.rows.length - 1; i > 0; i--) {
+  candidates: for (let i = screen.rowCount - 1; i > 0; i--) {
     const match = rule.promptRow.exec(screen.plain(i));
     if (match === null) continue;
     const glyph = screen.read(i).cells.find((cell) => !isBlank(cell));
@@ -333,10 +347,10 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
     const skip = Array.from(match[0]).length;
     if (rule.band) return bandBox(screen, rule, i, skip);
     if (!rule.border.test(screen.plain(i - 1))) continue;
-    for (let r = i + 1; r < screen.rows.length && r <= i + MAX_BOX_ROWS; r++) {
+    for (let r = i + 1; r < screen.rowCount && r <= i + MAX_BOX_ROWS; r++) {
       const row = screen.plain(r);
       if (rule.border.test(row)) return boxRows(screen, i, r - 1, skip);
-      if (row.trim() !== "" && !/^\s/u.test(row)) continue candidates;
+      if (row.trim() !== "" && !/^\s/u.test(row) && !screen.isWrapped(r)) continue candidates;
     }
   }
   return null;
@@ -357,11 +371,11 @@ function findBox(screen: ScreenRows, rule: CompiledRule): BoxRow[] | null {
  * selector's frame for it. An extension that draws a plain editor of its own
  * in that place can't be told from it.
  */
-function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | null {
+function editorBox(screen: StyledScreen, rule: CompiledEditorRule): BoxRow[] | null {
   const isEdge = (i: number): boolean =>
     rule.border.test(screen.plain(i)) &&
     screen.read(i).cells.every((cell) => isBlank(cell) || cell.fg !== "" || cell.dim);
-  for (let bottom = screen.rows.length - 1; bottom > 0; bottom--) {
+  for (let bottom = screen.rowCount - 1; bottom > 0; bottom--) {
     if (!isEdge(bottom)) continue;
     for (let top = bottom - 1; top >= 0 && bottom - top - 1 <= MAX_BOX_ROWS; top--) {
       if (!isEdge(top)) continue;
@@ -391,7 +405,7 @@ function editorBox(screen: ScreenRows, rule: CompiledEditorRule): BoxRow[] | nul
  * band further up, such as a composer frame left in scrollback.
  */
 function bandBox(
-  screen: ScreenRows,
+  screen: StyledScreen,
   rule: CompiledPromptRule,
   i: number,
   skip: number
@@ -399,19 +413,19 @@ function bandBox(
   const tint = screen.read(i).bg;
   if (!rule.border.test(screen.plain(i - 1))) return null;
   if (tint === "" || screen.read(i - 1).bg !== tint) return null;
-  for (let r = i + 1; r < screen.rows.length && r <= i + MAX_BOX_ROWS; r++) {
+  for (let r = i + 1; r < screen.rowCount && r <= i + MAX_BOX_ROWS; r++) {
     const row = screen.plain(r);
     if (screen.read(r).bg !== tint) {
       return r - 1 > i && rule.border.test(screen.plain(r - 1))
         ? boxRows(screen, i, r - 2, skip)
         : null;
     }
-    if (row.trim() !== "" && !/^\s/u.test(row)) return null;
+    if (row.trim() !== "" && !/^\s/u.test(row) && !screen.isWrapped(r)) return null;
   }
   return null;
 }
 
-function boxRows(screen: ScreenRows, from: number, to: number, skip: number): BoxRow[] {
+function boxRows(screen: StyledScreen, from: number, to: number, skip: number): BoxRow[] {
   const out: BoxRow[] = [];
   for (let r = from; r <= to; r++) {
     const row = screen.read(r).cells;
@@ -462,9 +476,9 @@ function boxText(box: readonly BoxRow[], keep: (cell: Cell) => boolean): string 
     .trim();
 }
 
-interface Reading {
+interface Reading<S extends StyledScreen> {
   inputLine: TerminalInputLine;
-  screen: ScreenRows | null;
+  screen: S | null;
   box: BoxRow[] | null;
   /** The cells the box draws as suggestion or placeholder. */
   styled: Set<Cell>;
@@ -472,18 +486,27 @@ interface Reading {
   suggestion?: string;
 }
 
-function read(serialized: string, rule: AgentInputSuggestionConfig | undefined): Reading {
-  const unknown: Reading = {
-    inputLine: { state: "unknown", text: "" },
-    screen: null,
-    box: null,
-    styled: new Set(),
-  };
-  if (rule === undefined) return unknown;
+const unknownReading = <S extends StyledScreen>(screen: S | null): Reading<S> => ({
+  inputLine: { state: "unknown", text: "" },
+  screen,
+  box: null,
+  styled: new Set(),
+});
+
+function read(
+  serialized: string,
+  rule: AgentInputSuggestionConfig | undefined
+): Reading<ScreenRows> {
+  return rule === undefined ? unknownReading(null) : readScreen(readRows(serialized), rule);
+}
+
+function readScreen<S extends StyledScreen>(
+  screen: S,
+  rule: AgentInputSuggestionConfig
+): Reading<S> {
   const compiledRule = compile(rule);
-  const screen = readRows(serialized);
   const box = findBox(screen, compiledRule);
-  if (box === null) return { ...unknown, screen };
+  if (box === null) return unknownReading(screen);
   if (compiledRule.kind === "editor") return readEditorBox(screen, box);
   if (compiledRule.brightBlack) return readPlaceholderBox(screen, box, compiledRule);
   const styled = suggestionCells(box);
@@ -492,7 +515,7 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
   if (visible.length === 0) {
     // A box that always shows a placeholder when empty and shows nothing holds
     // something that isn't drawn: spaces, or a draft its frame was misread around.
-    if (compiledRule.emptyShowsPlaceholder) return { ...unknown, screen };
+    if (compiledRule.emptyShowsPlaceholder) return unknownReading(screen);
     return { ...base, inputLine: { state: "empty", text: "" } };
   }
   if (visible.every((cell) => styled.has(cell))) {
@@ -520,7 +543,7 @@ function read(serialized: string, rule: AgentInputSuggestionConfig | undefined):
  * the cursor further in holds typed spaces or padding, and blank rows above
  * or below it are typed lines, so those read `unknown`.
  */
-function readEditorBox(screen: ScreenRows, box: BoxRow[]): Reading {
+function readEditorBox<S extends StyledScreen>(screen: S, box: BoxRow[]): Reading<S> {
   const base = { screen, box, styled: new Set<Cell>() };
   if (box.some((row) => row.cells.some((cell) => !isBlank(cell)))) {
     return {
@@ -534,7 +557,7 @@ function readEditorBox(screen: ScreenRows, box: BoxRow[]): Reading {
   if (box.length === 1 && box[0]!.cells[0]?.inverse === true) {
     return { ...base, inputLine: { state: "empty", text: "" } };
   }
-  return { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() };
+  return unknownReading(screen);
 }
 
 /**
@@ -542,12 +565,16 @@ function readEditorBox(screen: ScreenRows, box: BoxRow[]): Reading {
  * its placeholders drawn in SGR 90 (palette 8), and typed otherwise. Words
  * that only read like a placeholder, in any other colour, are typed.
  */
-function readPlaceholderBox(screen: ScreenRows, box: BoxRow[], rule: CompiledPromptRule): Reading {
+function readPlaceholderBox<S extends StyledScreen>(
+  screen: S,
+  box: BoxRow[],
+  rule: CompiledPromptRule
+): Reading<S> {
   const visible = box.flatMap((row) => row.cells.filter((cell) => !isBlank(cell)));
   if (visible.length === 0) {
     // As the dim reading has it: a box that always shows a placeholder holds something undrawn.
     return rule.emptyShowsPlaceholder
-      ? { inputLine: { state: "unknown", text: "" }, screen, box: null, styled: new Set() }
+      ? unknownReading(screen)
       : { inputLine: { state: "empty", text: "" }, screen, box, styled: new Set() };
   }
   const text = boxText(box, () => true);
@@ -682,6 +709,24 @@ export function dropInputSuggestion(serialized: string, rule?: AgentInputSuggest
     return rebuild(screen, rows);
   }
   return serialized;
+}
+
+/**
+ * The rows of `screen` its box draws a suggestion on, by index, as plain text
+ * without it (#18581): the input row keeps its glyph and a row it wrapped onto
+ * is left blank, as an empty box is drawn. None unless the box is found and
+ * holds nothing but a suggestion, so a placeholder, a draft and a hint beside
+ * one stay as they are.
+ */
+export function rowsWithoutSuggestion(
+  screen: StyledScreen,
+  rule: AgentInputSuggestionConfig
+): Map<number, string> {
+  const { inputLine, box, styled } = readScreen(screen, rule);
+  if (inputLine.state !== "suggestion" || box === null) return new Map();
+  return new Map(
+    box.map(({ row }) => [row, plainOf(screen.read(row).cells.filter((cell) => !styled.has(cell)))])
+  );
 }
 
 /** `row` without the text of `cells`, keeping every escape sequence around them. */
