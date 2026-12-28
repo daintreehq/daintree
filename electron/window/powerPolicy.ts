@@ -8,7 +8,11 @@ import {
 // without dragging in the window layer. `powerMonitor.ts` is the only writer —
 // it owns every OS and window event that feeds the observations.
 
-type PowerPolicyListener = (next: PowerPolicySnapshot, previous: PowerPolicySnapshot) => void;
+type PowerPolicyListener = (
+  next: PowerPolicySnapshot,
+  previous: PowerPolicySnapshot,
+  observedAt: number
+) => void;
 
 const INITIAL_OBSERVATIONS: PowerObservations = {
   onBattery: false,
@@ -30,8 +34,13 @@ export function getPowerPolicy(): PowerPolicySnapshot {
  * observation is compared, not just the level: blur inside `saving` (battery,
  * focused → battery, blurred) keeps the level but flips `canObserve`, and
  * consumers that pause while unobserved must still hear about it.
+ *
+ * `observedAt` is when the change happened, for a caller that confirms it later.
  */
-export function updatePowerObservations(partial: Partial<PowerObservations>): void {
+export function updatePowerObservations(
+  partial: Partial<PowerObservations>,
+  observedAt: number = Date.now()
+): void {
   const next: PowerObservations = { ...observations, ...partial };
   if (
     next.onBattery === observations.onBattery &&
@@ -46,7 +55,7 @@ export function updatePowerObservations(partial: Partial<PowerObservations>): vo
   snapshot = derivePowerPolicy(next);
   for (const listener of Array.from(listeners)) {
     try {
-      listener(snapshot, previous);
+      listener(snapshot, previous, observedAt);
     } catch (error) {
       console.error("[PowerPolicy] listener threw:", error);
     }

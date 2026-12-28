@@ -403,19 +403,12 @@ async function captureTheme(app: ElectronApplication, page: Page, theme: Theme):
   await step(page, "reentry", mode, async () => {
     await resetNotifications(page);
     const mainId = await mainWorktreeId(page);
-    // The summary only fires on a real blur → focus with ≥3s away, and only
-    // when the window reports focus; pin hasFocus so a backgrounded test
-    // window still takes the path.
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });
-      window.dispatchEvent(new Event("blur"));
-    });
-    await page.waitForTimeout(3500);
     const now = Date.now();
     const base = mainId.replace(/[\\/][^\\/]*$/, "");
+    // Ids of their own per theme: an entry is summarized only once.
     await seedNotificationHistory(page, [
       {
-        id: "reentry-1",
+        id: `reentry-1-${mode}`,
         type: "error",
         title: "Push failed",
         message: "The remote rejected feature/checkout-redesign.",
@@ -423,7 +416,7 @@ async function captureTheme(app: ElectronApplication, page: Page, theme: Theme):
         context: { worktreeId: `${base}/feature-checkout` },
       },
       {
-        id: "reentry-2",
+        id: `reentry-2-${mode}`,
         type: "success",
         title: "Claude finished",
         message: "Refactored the checkout form.",
@@ -431,7 +424,7 @@ async function captureTheme(app: ElectronApplication, page: Page, theme: Theme):
         context: { worktreeId: mainId },
       },
       {
-        id: "reentry-3",
+        id: `reentry-3-${mode}`,
         type: "warning",
         title: "Codex is waiting for approval",
         message: "Codex wants to run the migration.",
@@ -439,7 +432,14 @@ async function captureTheme(app: ElectronApplication, page: Page, theme: Theme):
         context: { worktreeId: `${base}/db-migration` },
       },
     ]);
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    // Main sends this to the view on screen when the user comes back.
+    await app.evaluate(
+      ({ webContents }, { url, payload }) => {
+        const view = webContents.getAllWebContents().find((wc) => wc.getURL() === url);
+        view?.send("events:push", { name: "app:returned", payload });
+      },
+      { url: page.url(), payload: { awaySince: now, returnedAt: now } }
+    );
     const card = page.locator('[role="status"]:has(h4:text-is("While you were away"))').first();
     await card.waitFor({ state: "visible", timeout: 5000 });
     // Hover pauses the 8s auto-dismiss without restyling anything but the rows.

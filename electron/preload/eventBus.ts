@@ -28,6 +28,9 @@ const _eventBusReplayable: ReadonlySet<keyof IpcEventBusMap> = new Set([
   // hook has mounted; losing it would animate at the foreground rate until
   // the next transition.
   "system:power-policy-changed",
+  // Sent once per absence, to the view on screen at the return, which may still
+  // be booting toward its summary hook (#18583).
+  "app:returned",
   "plugin:archive-install-intent",
   // Project-local plugin trust: both are pushed during `onProjectOpened`, which
   // on a cold project view runs before the React tree that subscribes has

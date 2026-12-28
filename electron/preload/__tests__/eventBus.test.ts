@@ -50,6 +50,19 @@ describe("createEventBus", () => {
     expect(received).toEqual([{ reference: reference("q-2") }]);
   });
 
+  it("holds a return for a view still booting, and hands it over once (#18583)", () => {
+    const returned = { awaySince: 1, returnedAt: 2 };
+    push(ipc, "app:returned", returned);
+
+    const first = vi.fn();
+    bus.on("app:returned", first)();
+    const second = vi.fn();
+    bus.on("app:returned", second);
+
+    expect(first).toHaveBeenCalledExactlyOnceWith(returned);
+    expect(second).not.toHaveBeenCalled();
+  });
+
   it("replays every FIFO event in arrival order", () => {
     push(ipc, "plugin:archive-install-intent", { path: "a.dntr" });
     push(ipc, "plugin:archive-install-intent", { path: "b.dntr" });

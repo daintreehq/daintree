@@ -316,6 +316,7 @@ export const SETTING_CATALOG = {
       "daintree-project-home": devicePerProject,
       "daintree-application-navigation": devicePerProject,
       "daintree-notification-history": device,
+      "daintree-summarized-notifications": device,
       "daintree-voice-recording": device,
       "daintree-voice-correction-pace": device,
       "daintree-voice-cleanup-pace:*": device,

@@ -51,6 +51,7 @@ const EVENT_BUS_BRIDGED_MANIFEST = {
   "system:wake": "external",
   "system:memory-pressure": "external",
   "system:power-policy-changed": "external",
+  "app:returned": "external",
   "app-agent:dispatch-action-request": "external",
   "app-agent:confirmation-request": "external",
   "plugin-mcp:consent-request": "external",

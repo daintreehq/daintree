@@ -476,8 +476,8 @@ function readWindowObservations(): Pick<
   return { anyWindowFocused: BrowserWindow.getFocusedWindow() !== null, anyWindowVisible };
 }
 
-function evaluateWindowObservations(): void {
-  updatePowerObservations(readWindowObservations());
+function evaluateWindowObservations(observedAt?: number): void {
+  updatePowerObservations(readWindowObservations(), observedAt);
 }
 
 function clearBlurTimeout(): void {
@@ -517,9 +517,10 @@ export function setupWindowFocusThrottle(deps: WindowFocusThrottleDeps): void {
 
   app.on("browser-window-blur", () => {
     clearBlurTimeout();
+    const blurredAt = Date.now();
     focusThrottleState.blurTimeout = setTimeout(() => {
       focusThrottleState.blurTimeout = null;
-      evaluateWindowObservations();
+      evaluateWindowObservations(blurredAt);
     }, BLUR_DEBOUNCE_MS);
   });
 

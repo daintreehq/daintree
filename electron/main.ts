@@ -142,6 +142,7 @@ import {
   setupWindowFocusThrottle,
   registerWindowForFocusThrottle,
 } from "./window/powerMonitor.js";
+import { setupAppReturn } from "./window/appReturn.js";
 import {
   getProjectStatsService,
   getFleetSnapshotService,
@@ -613,6 +614,7 @@ if (!gotTheLock) {
   function ensureFocusThrottle(): void {
     if (focusThrottleInitialized) return;
     focusThrottleInitialized = true;
+    setupAppReturn(windowRegistry);
     setupWindowFocusThrottle({
       getPtyClient,
       getWorkspaceClient: getWorkspaceClientRef,

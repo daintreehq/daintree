@@ -2120,6 +2120,9 @@ export interface IpcEventMap {
   "system:memory-pressure": SystemMemoryPressureDelivery;
   // Power policy changed — battery, focus, visibility, or screen lock (#12515)
   "system:power-policy-changed": import("../powerPolicy.js").PowerPolicySnapshot;
+  // The user came back to Daintree after leaving it or locking the screen, sent
+  // to the one view on screen (#18583). Epoch ms of when they left and returned.
+  "app:returned": { awaySince: number; returnedAt: number };
 
   // System Sleep events
   "system-sleep:on-suspend": void;
@@ -2812,6 +2815,8 @@ export type IpcEventBusMap = Pick<
   | "system:memory-pressure"
   // Power policy (global broadcast, replayed on view load)
   | "system:power-policy-changed"
+  // Return from an absence (per-webContents)
+  | "app:returned"
   // Resource profile (global broadcast)
   | "resource:profile-changed"
   // Sound cancel (global broadcast)

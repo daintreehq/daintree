@@ -278,6 +278,22 @@ describe("WindowFocusThrottle", () => {
     expect(mocks.idleTerminalService.updatePollInterval).not.toHaveBeenCalled();
   });
 
+  it("reports a confirmed blur at the time of the blur, not of its confirmation", () => {
+    const { main } = setup();
+    const listener = vi.fn();
+    powerPolicyModule.subscribePowerPolicy(listener);
+    const blurredAt = Date.now();
+
+    blur(main);
+
+    expect(Date.now()).toBeGreaterThan(blurredAt);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ anyWindowFocused: false }),
+      expect.objectContaining({ anyWindowFocused: true }),
+      blurredAt
+    );
+  });
+
   it("cancels the throttle when focus returns within the blur debounce", () => {
     const { mocks, main } = setup();
 

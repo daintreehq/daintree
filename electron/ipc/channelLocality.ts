@@ -1595,6 +1595,7 @@ export const EVENT_LOCALITY: Readonly<Record<string, ChannelLocality>> = {
   "agent:state-transition-dropped": "host",
   "app-agent:confirmation-request": "host",
   "app-agent:dispatch-action-request": "host",
+  "app:returned": "shell",
   "copy-tree-history:update": "host",
   "scheduled-runs:changed": "host",
   "forge:remote-changed": "host",
