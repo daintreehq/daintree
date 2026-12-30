@@ -863,6 +863,18 @@ describe("restoreFocusIfStranded", () => {
     expect(document.activeElement).toBe(field);
   });
 
+  it("skips the document focus check when the trigger has unmounted", () => {
+    restoreFocusIfStranded(target, { ringless: true });
+    target.remove();
+    const activeElement = vi.spyOn(document, "activeElement", "get");
+    try {
+      vi.runAllTimers();
+      expect(activeElement).not.toHaveBeenCalled();
+    } finally {
+      activeElement.mockRestore();
+    }
+  });
+
   it("restores nothing once cancelled", () => {
     (document.activeElement as HTMLElement | null)?.blur();
     const focusSpy = vi.spyOn(target, "focus");

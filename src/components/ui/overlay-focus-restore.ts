@@ -319,8 +319,8 @@ export function restoreFocusIfStranded(
   { ringless, strandedWithin }: RestoreFocusIfStrandedOptions
 ): () => void {
   const handle = setTimeout(() => {
-    if (!isFocusStranded(strandedWithin)) return;
     if (!target?.isConnected) return;
+    if (!isFocusStranded(strandedWithin)) return;
     // Re-armed, not merely inherited: the arm at the top of the close handler
     // disarms on its own zero-delay timer, which can fire on either side of
     // this one (a consumer queues it before that arm, the shared policy after).
