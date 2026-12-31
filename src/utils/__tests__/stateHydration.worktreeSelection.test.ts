@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { HydrationOptions } from "../stateHydration";
+import { isPanelAdoptionHeld } from "../stateHydration/panelRestoreGate";
 
 const appClientMock = {
   hydrate: vi.fn(),
@@ -240,6 +241,59 @@ describe("hydrateAppState active-worktree selection", () => {
 
     expect(order).toEqual(["restored", "adopt"]);
     expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+  });
+
+  it.each([
+    ["its saved selection", {}, "wt-feature", "wt-feature"],
+    ["main when the saved selection is another project's", {}, "/other/project", "/project"],
+    [
+      "main when the row still says there is no git",
+      { gitBacked: false },
+      "wt-feature",
+      "/project",
+    ],
+  ])(
+    "files unassigned panels under %s when the list comes late (#18591)",
+    async (_name, row, activeWorktreeId, expected) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], null));
+      let heldDuringRestore = false;
+      let heldAtAdoption = true;
+      adoptUnassignedGridPanels.mockImplementationOnce(() => {
+        heldAtAdoption = isPanelAdoptionHeld();
+      });
+
+      await hydrateWith({
+        project: { ...gitProject, ...row },
+        workspaceId: gitProject.id,
+        activeWorktreeId,
+        terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+        addPanel: async () => {
+          heldDuringRestore = isPanelAdoptionHeld();
+          liveWorktrees = [
+            { id: "wt-feature", isMainWorktree: false },
+            { id: "/project", isMainWorktree: true },
+          ];
+          return "browser-1";
+        },
+      });
+
+      expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(expected);
+      expect({ heldDuringRestore, heldAtAdoption }).toEqual({
+        heldDuringRestore: true,
+        heldAtAdoption: false,
+      });
+    }
+  );
+
+  it("hands panel adoption back when the restore fails (#18591)", async () => {
+    appClientMock.hydrate.mockRejectedValueOnce(new Error("no answer"));
+    await hydrateAppState({
+      addPanel: vi.fn(),
+      setActiveWorktree: vi.fn(),
+      loadRecipes: vi.fn(),
+      openDiagnosticsDock: vi.fn(),
+    }).catch(() => {});
+    expect(isPanelAdoptionHeld()).toBe(false);
   });
 
   describe("a row that predates its promotion (#18591)", () => {

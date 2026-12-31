@@ -3,6 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorktreeState } from "@shared/types";
+import { holdPanelAdoption } from "@/utils/stateHydration/panelRestoreGate";
 import { useActiveWorktreeSync } from "../useActiveWorktreeSync";
 import {
   RENDERER_ACTIVATION_ORIGIN,
@@ -388,6 +389,33 @@ describe("useActiveWorktreeSync initialization", () => {
 
     expect(mocks.selectionState.selectWorktree).not.toHaveBeenCalled();
     expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(mainWorktree.id);
+  });
+
+  it.each([
+    ["the live selection", "feature", "feature"],
+    ["main when the selection is another project's", "/other/project", "main"],
+  ])("files them under %s when the list comes late (#18591)", (_name, selected, expected) => {
+    adoptUnassignedGridPanels.mockClear();
+    mocks.selectionState.activeWorktreeId = selected;
+    mocks.useWorktrees.mockReturnValue({
+      worktrees: [featureWorktree, mainWorktree],
+      isInitialized: true,
+    });
+    renderHook(() => useActiveWorktreeSync());
+
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it("leaves them to the view's own restore while that runs (#18591)", () => {
+    adoptUnassignedGridPanels.mockClear();
+    mocks.useWorktrees.mockReturnValue({ worktrees: [mainWorktree], isInitialized: true });
+    const release = holdPanelAdoption();
+    try {
+      renderHook(() => useActiveWorktreeSync());
+      expect(adoptUnassignedGridPanels).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
   });
 
   it("waits for the authoritative snapshot before selecting a fallback worktree", () => {

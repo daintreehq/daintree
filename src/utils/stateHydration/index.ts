@@ -54,7 +54,7 @@ import { isRemoteWindow, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { agentClipboardDirectory } from "@shared/types/agentSettings";
 import { isRemoteShellSupported } from "@/lib/remoteHosts";
 import { publishWakeCandidates } from "@/services/wakeContinue/wakeContinue";
-import { beginPanelRestore } from "./panelRestoreGate";
+import { beginPanelRestore, holdPanelAdoption } from "./panelRestoreGate";
 
 /**
  * Record which machine this view's project lives on. A remote view also asks
@@ -213,6 +213,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
   } = options;
   const hydrationStartedAt = Date.now();
   const endPanelRestore = beginPanelRestore();
+  const releasePanelAdoption = holdPanelAdoption();
 
   /**
    * Wrap a restore phase in a hydration batch so every `addPanel` call inside `run`
@@ -820,17 +821,23 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
 
     // A folder that became a repository while it was closed saved its panels
     // with no worktree, and the grid shows only the selected worktree's (#18591).
-    // The view's own list too: the repository can arrive while panels restore,
-    // after the list prefetched above answered "none".
+    // The view's own list too: it can arrive while panels restore, after the
+    // one prefetched above came back empty.
     if (currentProject) {
       try {
         const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
           import("@/store/createWorktreeStore"),
           import("@/store/adoptUnassignedGridPanels"),
         ]);
+        // Released before the read: a list landing later is the live view's to act on.
+        releasePanelAdoption();
         const live = getCurrentViewStoreOrNull()?.getState().worktrees.values() ?? [];
-        const main = [...(worktrees ?? []), ...live].find((wt) => wt.isMainWorktree);
-        if (main) adoptUnassignedGridPanels(main.id);
+        const known = [...(worktrees ?? []), ...live];
+        // The selection made below, so the panels land where it will show them.
+        const home =
+          (workspaceHasWorktrees && known.find((wt) => wt.id === savedActiveId)) ||
+          known.find((wt) => wt.isMainWorktree);
+        if (home) adoptUnassignedGridPanels(home.id);
       } catch (error) {
         logWarn("Failed to file restored panels under the main worktree", { error });
       }
@@ -928,6 +935,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
     throw error;
   } finally {
     suppressMruRecording(false);
+    releasePanelAdoption();
     endPanelRestore();
     markRendererPerformance(PERF_MARKS.HYDRATE_COMPLETE, {
       durationMs: Date.now() - hydrationStartedAt,

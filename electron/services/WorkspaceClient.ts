@@ -312,11 +312,15 @@ export class WorkspaceClient extends EventEmitter {
     return true;
   }
 
-  private replaceHostAfterGitInit(entry: ProcessEntry): void {
-    // A coalesced read started against the old host would hand back its empty map.
+  private forgetInflightStates(): void {
     this._statesInflight.clear();
     this._statesWithGitBackedInflight.clear();
     this._statesResultInflight.clear();
+  }
+
+  private replaceHostAfterGitInit(entry: ProcessEntry): void {
+    // A coalesced read started against the old host would hand back its empty map.
+    this.forgetInflightStates();
 
     this.pool.replaceHost(entry, "git-initialized").catch((error) => {
       console.error(
@@ -343,6 +347,9 @@ export class WorkspaceClient extends EventEmitter {
       if (this.pool.entries.get(entry.projectPath) === entry) this.replaceHostAfterGitInit(entry);
       return;
     }
+    // Nor may one from before the host loaded: a view that applies its older row
+    // after the broadcast below reads the states to learn of the repository.
+    this.forgetInflightStates();
     try {
       const promoted = projectStore.promoteToGitBacked(entry.projectId, entry.projectPath);
       if (promoted) broadcastToRenderer(CHANNELS.PROJECT_UPDATED, promoted);
