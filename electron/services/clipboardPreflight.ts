@@ -30,7 +30,8 @@ export const REMOTE_CLIPBOARD_WAIT_MS = 2_000;
 const FETCH_TIMEOUT_MS = 15_000;
 
 /**
- * Reads every type, since Chromium picks its own among them, and starts over
+ * Reads every type of every item, since the pasteboard answers for a type with
+ * its first item and Chromium picks its own among them, and starts over
  * when the clipboard changes underneath. A public type that comes back empty is
  * a promise the other device never kept, which Main would wait on again.
  */
@@ -41,8 +42,13 @@ let count, missing;
 do {
   count = Number(pb.changeCount);
   missing = false;
-  for (const type of ObjC.deepUnwrap(pb.types) || []) {
-    if (pb.dataForType(type).isNil() && /^(public\\.|NSStringPboardType$)/.test(type)) missing = true;
+  const sources = [pb];
+  const items = pb.pasteboardItems;
+  for (let i = 0; !items.isNil() && i < Number(items.count); i++) sources.push(items.objectAtIndex(i));
+  for (const source of sources) {
+    for (const type of ObjC.deepUnwrap(source.types) || []) {
+      if (source.dataForType(type).isNil() && /^(public\\.|NSStringPboardType$)/.test(type)) missing = true;
+    }
   }
 } while (Number(pb.changeCount) !== count);
 missing ? "missing" : "ok";
@@ -143,9 +149,13 @@ async function remoteItemArrives(): Promise<boolean> {
 /** Tells the window the read was asked for in, wherever the user is by then. */
 function noticeFor(win: BrowserWindow | null): (payload: MainProcessToastPayload) => void {
   return (payload) => {
-    const wc = win && !win.isDestroyed() ? getAppWebContents(win) : null;
-    if (wc && !wc.isDestroyed()) wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
-    else broadcastToVisibleRenderersOrAll(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+    if (!win) {
+      broadcastToVisibleRenderersOrAll(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+      return;
+    }
+    if (win.isDestroyed()) return;
+    const wc = getAppWebContents(win);
+    if (!wc.isDestroyed()) wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
   };
 }
 

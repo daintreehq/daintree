@@ -52,6 +52,15 @@ export function buildClipboardApi(
       );
     }
   };
+  // A plugin reloaded under the same id is not the one that asked.
+  const requireSame = (asking: unknown): void => {
+    requireReadable();
+    if (deps.plugins.get(pluginId) !== asking) {
+      throw new Error(
+        `PLUGIN_UNLOADED: plugin "${pluginId}" clipboard.readText: plugin was reloaded before the data arrived`
+      );
+    }
+  };
   // The clipboard is the person's: when another machine drives the project,
   // theirs is the one the plugin means. A window on this machine, or a project
   // nobody drives, keeps this machine's, as it always was. A call made for a
@@ -156,6 +165,7 @@ export function buildClipboardApi(
     },
     readText: async (): Promise<string> => {
       requireReadable();
+      const asking = deps.plugins.get(pluginId);
       const remote = remoteDriver("readText");
       if (remote) {
         const text = await remote.request(
@@ -168,6 +178,7 @@ export function buildClipboardApi(
             `VALIDATION: plugin "${pluginId}" clipboard.readText got an unusable answer from the driving machine`
           );
         }
+        requireSame(asking);
         return text;
       }
       // The plugin hears of a failed read itself; it may have no gesture behind it.
@@ -176,8 +187,7 @@ export function buildClipboardApi(
           `TIMEOUT: plugin "${pluginId}" clipboard.readText waited for data from another device that didn't arrive`
         );
       }
-      // It may have been unloaded or replaced while the data was on its way.
-      requireReadable();
+      requireSame(asking);
       // Electron returns "" for empty or non-text clipboard content.
       return clipboard.readText();
     },

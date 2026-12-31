@@ -148,6 +148,17 @@ describe("host.clipboard capability gating", () => {
     expect(mockClipboard.readText).not.toHaveBeenCalled();
   });
 
+  it("reads nothing for a plugin replaced under its own id meanwhile", async () => {
+    prepareClipboardRead.mockImplementationOnce(async () => {
+      svc.unloadPlugin("acme.clip");
+      registerPlugin(["clipboard:read"]);
+      return true;
+    });
+    const host = registerPlugin(["clipboard:read"]);
+    await expect(host.clipboard.readText()).rejects.toThrow(/PLUGIN_UNLOADED/);
+    expect(mockClipboard.readText).not.toHaveBeenCalled();
+  });
+
   it("rejects readText without clipboard:read", async () => {
     const host = registerPlugin([]);
     await expect(host.clipboard.readText()).rejects.toThrow(/PERMISSION_REQUIRED/);

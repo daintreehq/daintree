@@ -316,6 +316,19 @@ describe("pasteClipboard", () => {
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith("Paste cancelled", "first");
   });
 
+  it("says nothing once the window the paste was made in has closed", async () => {
+    const { wc, target } = createWebContents();
+    const win = { name: "first", isDestroyed: vi.fn(() => false) };
+    mocks.getFocusedWindow.mockReturnValue(win);
+    void pasteClipboard(target);
+    await flush();
+    win.isDestroyed.mockReturnValue(true);
+    wc.isDestroyed.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(REMOTE_CLIPBOARD_WAIT_MS);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
   it("ignores pointer moves and bare modifiers while waiting", async () => {
     const { wc, press, target } = createWebContents();
     void pasteClipboard(target);
