@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CHANNELS } from "../../ipc/channels.js";
+import { presetLauncherId } from "../../../shared/utils/agentPresetLauncher.js";
 import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { PanelSnapshot, Project } from "../../../shared/types/project.js";
 import type { ScheduledRunRef } from "../../../shared/types/panel.js";
@@ -523,6 +524,7 @@ export async function runAgentLaunch(
               agentPresetColor: plan.preset?.color,
               originalAgentPresetId: plan.preset?.id,
               agentAccountId: plan.account?.id,
+              agentLauncherPresetId: presetLauncherId(plan.preset),
             }
           : {}),
         ...(handbackCode !== undefined ? { handbackCode } : {}),
@@ -553,6 +555,7 @@ export async function runAgentLaunch(
     originalPresetId: plan.preset?.id,
     env: plan.env,
     agentAccountId: plan.account?.id,
+    agentLauncherPresetId: presetLauncherId(plan.preset),
     ...provenance,
     ...(firstPrompt && { firstPrompt }),
     ...(args.holdOnRestart === true && { holdOnRestart: true as const }),
@@ -724,6 +727,7 @@ export async function spawnHostAssistant(
         agentPresetColor: plan.preset?.color,
         originalAgentPresetId: plan.preset?.id,
         agentAccountId: plan.account?.id,
+        agentLauncherPresetId: presetLauncherId(plan.preset),
         ...(handbackCode !== undefined ? { handbackCode } : {}),
         ...(spec.scheduledRun !== undefined ? { scheduledRun: spec.scheduledRun } : {}),
       },

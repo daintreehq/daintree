@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CHANNELS } from "../../ipc/channels.js";
+import { presetLauncherId } from "../../../shared/utils/agentPresetLauncher.js";
 import type { PanelSnapshot, Project } from "../../../shared/types/project.js";
 import type { AgentSessionPaneRefusal } from "../../../shared/types/agentSessionSchemas.js";
 import type { AgentSessionRecord } from "../../../shared/types/ipc/agentSessionHistory.js";
@@ -365,6 +366,7 @@ async function launchResumedPane(
   );
   const env = mergeTerminalLaunchEnv(layers?.global, layers?.project, launchEnv);
   const accountId = account.kind === "account" ? account.account.id : undefined;
+  const launcherPresetId = record?.agentLauncherPresetId ?? presetLauncherId(preset);
   const actionContext = paneLaunchContext(agentId, project.id, worktreeId, terminalId, title);
   let outcome: SpawnOutcome;
   try {
@@ -396,6 +398,7 @@ async function launchResumedPane(
               }
             : {}),
           ...(accountId !== undefined ? { agentAccountId: accountId } : {}),
+          ...(launcherPresetId !== undefined ? { agentLauncherPresetId: launcherPresetId } : {}),
           ...(actionContext !== undefined ? { actionContext } : {}),
         },
       ]);
@@ -440,6 +443,7 @@ async function launchResumedPane(
       originalPresetId: preset?.id,
       env: launchEnv,
       agentAccountId: accountId,
+      agentLauncherPresetId: launcherPresetId,
     }),
   };
   let savedInLayout = true;

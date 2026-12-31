@@ -65,6 +65,8 @@ export interface PluginPresetLaunchSummary {
   presetId: string;
   presetName: string;
   source: AgentPresetSource;
+  /** The command the agent runs through, then its fixed arguments (#18595). */
+  launcher?: string[];
   args: string[];
   /** Present when the preset replaces the agent's own extra flags. */
   customFlags?: string;
@@ -92,6 +94,7 @@ export interface PluginPresetLaunchSummary {
 /** What one fallback in the chain turns on, display-safe like the summary. */
 export interface PluginPresetFallbackSummary {
   presetName: string;
+  launcher?: string[];
   args: string[];
   customFlags?: string;
   dangerousMode: DangerousMode;
@@ -139,6 +142,9 @@ export function presetLaunchContent(preset: AgentPreset): string {
   // Fields added after version 1 go on the end only when on (#17912), so a
   // grant for a preset that never turned one on still matches.
   if (preset.continueAtLimitReset === true) fields.push(true);
+  if (preset.launcher) {
+    fields.push(["launcher", preset.launcher.command, preset.launcher.args ?? []]);
+  }
   return JSON.stringify(fields);
 }
 

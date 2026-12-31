@@ -423,6 +423,8 @@ export interface PanelSnapshot {
   agentPresetColor?: string;
   /** The account the pane launched on (#16040); its folder is in `env`. */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Original user-selected preset ID; immutable across fallback hops. */
   originalPresetId?: string;
   /** Whether this panel is currently running on a fallback preset. */

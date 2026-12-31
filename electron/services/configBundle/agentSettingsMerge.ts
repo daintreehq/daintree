@@ -63,9 +63,12 @@ export function projectAgentEntry(entry: unknown): Entry | undefined {
     // A preset linked to an inference endpoint (#18446) is this host's: on
     // another, without its link, it would launch on the CLI's own provider
     // under the gateway's name. It stays behind, and so does a default on it.
+    // One with a launcher (#18595) is too: without it, it would run the plain CLI.
     const presets = presetList(out.customPresets).filter(presetId);
     const linked = new Set(
-      presets.filter((preset) => preset.inferenceEndpoint !== undefined).map(presetId)
+      presets
+        .filter((preset) => preset.inferenceEndpoint !== undefined || preset.launcher !== undefined)
+        .map(presetId)
     );
     out.customPresets = presets
       .filter((preset) => !linked.has(presetId(preset)))

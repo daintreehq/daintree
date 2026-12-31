@@ -1,4 +1,5 @@
 import type { AddPanelOptions } from "@/store/slices/panelRegistry/types";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import {
   isPtyPanel,
   isBrowserPanel,
@@ -346,6 +347,7 @@ export function buildPanelSnapshotOptions(panel: PanelInstance): AddPanelOptions
       agentPresetId: panel.agentPresetId,
       agentPresetColor: panel.agentPresetColor,
       originalPresetId: panel.originalPresetId,
+      agentLauncherPresetId: panel.agentLauncherPresetId,
       isUsingFallback: panel.isUsingFallback,
       fallbackChainIndex: panel.fallbackChainIndex,
       agentLaunchFlags: panel.agentLaunchFlags ? [...panel.agentLaunchFlags] : undefined,
@@ -397,6 +399,7 @@ export function buildPanelSnapshotOptions(panel: PanelInstance): AddPanelOptions
       agentModelId: panel.agentModelId,
       agentPresetId: panel.agentPresetId,
       agentPresetColor: panel.agentPresetColor,
+      agentLauncherPresetId: panel.agentLauncherPresetId,
       agentLaunchFlags: panel.agentLaunchFlags ? [...panel.agentLaunchFlags] : undefined,
       callerLaunchFlags: panel.callerLaunchFlags ? [...panel.callerLaunchFlags] : undefined,
       ...carriedRecipeEnv(panel),
@@ -488,6 +491,8 @@ export async function buildPanelDuplicateOptions(
       agentModelId: sourcePanel.agentModelId,
       agentPresetId,
       agentPresetColor,
+      // The source's, so a copy is refused rather than run plain once it's gone (#18595).
+      agentLauncherPresetId: sourcePanel.agentLauncherPresetId ?? presetLauncherId(preset),
       agentLaunchFlags,
       callerLaunchFlags,
       agentSessionId,
@@ -550,6 +555,7 @@ export async function buildPanelDuplicateOptions(
       agentModelId: sourcePanel.agentModelId,
       agentPresetId: sourcePanel.agentPresetId,
       agentPresetColor: sourcePanel.agentPresetColor,
+      agentLauncherPresetId: sourcePanel.agentLauncherPresetId,
       agentLaunchFlags: sourcePanel.agentLaunchFlags,
       callerLaunchFlags: sourcePanel.callerLaunchFlags,
       requiredPluginTools: sourcePanel.requiredPluginTools

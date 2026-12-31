@@ -69,6 +69,8 @@ export interface AgentSessionRecord {
    * default login, as on records journaled before it was kept.
    */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Working directory the terminal was running in at capture time. */
   cwd?: string;
   /** Git branch checked out in `cwd` at capture time, for resume sanity checks. */

@@ -136,6 +136,7 @@ export function buildRestoreRecoveryLaunchOptions(
     env: panel.env,
     settingsRecipe: panel.settingsRecipe,
     agentAccountId: panel.agentAccountId,
+    agentLauncherPresetId: panel.agentLauncherPresetId,
     extensionState: panel.extensionState,
     extensionStateVersion: panel.extensionStateVersion,
     pluginId: panel.pluginId,

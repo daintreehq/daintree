@@ -319,6 +319,8 @@ export const ScheduledRunResumeSchema = z.strictObject({
   agentLaunchFlags: z.array(z.string()),
   agentModelId: IdSchema.nullable(),
   agentPresetId: IdSchema.nullable(),
+  /** The preset whose launcher the run went through (#18595); absent on a plain one. */
+  agentLauncherPresetId: IdSchema.optional(),
 });
 
 /**

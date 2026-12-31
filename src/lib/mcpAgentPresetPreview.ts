@@ -11,6 +11,7 @@
  * preset, and the run writes from a fresh plan of the same arguments.
  */
 
+import { launcherWords, readPresetLauncher } from "@shared/utils/agentPresetLauncher";
 import { pluralize } from "@/lib/pluralize";
 import { EXPLICIT_MODE_LABELS } from "@/lib/permissionLabels";
 import { resolveDangerousMode } from "@shared/types/agentSettings";
@@ -58,6 +59,15 @@ interface PresetField {
 }
 
 const PRESET_FIELDS: readonly PresetField[] = [
+  {
+    label: "Launcher",
+    read: (p) => {
+      if (p.launcher === undefined || p.launcher === null) return undefined;
+      const launcher = readPresetLauncher(p.launcher);
+      return launcher ? launcherWords(launcher).map(quote).join(" ") : "not usable";
+    },
+    unset: "none",
+  },
   {
     label: "Arguments",
     read: (p) =>

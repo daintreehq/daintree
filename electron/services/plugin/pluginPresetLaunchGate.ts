@@ -16,6 +16,7 @@ import {
   type HostApprovedPluginPresetLaunch,
   type PluginPresetLaunchSummary,
 } from "../../../shared/utils/agentPresetLaunchConsent.js";
+import { launcherWords } from "../../../shared/utils/agentPresetLauncher.js";
 import { applyPresetBehaviorOverrides } from "../../../shared/utils/agentPresets.js";
 import { canContinueAtLimitReset } from "../../../shared/types/codexLimitContinuation.js";
 
@@ -118,6 +119,7 @@ export async function gatePluginPresetLaunch(
     presetId: preset.id,
     presetName: preset.name,
     source,
+    ...(preset.launcher ? { launcher: launcherWords(preset.launcher) } : {}),
     args: preset.args ?? [],
     ...(preset.customFlags !== undefined ? { customFlags: preset.customFlags } : {}),
     dangerousMode: resolveDangerousMode(preset),
@@ -134,6 +136,7 @@ export async function gatePluginPresetLaunch(
       return [
         {
           presetName: fallback.name,
+          ...(fallback.launcher ? { launcher: launcherWords(fallback.launcher) } : {}),
           args: fallback.args ?? [],
           ...(fallback.customFlags !== undefined ? { customFlags: fallback.customFlags } : {}),
           dangerousMode: resolveDangerousMode(fallback),

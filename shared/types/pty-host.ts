@@ -147,6 +147,13 @@ export interface PtyHostSpawnOptions {
   originalAgentPresetId?: string;
   /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
+  /**
+   * That launcher as this spawn resolved it. `command` stays the agent's own,
+   * so a replay that rebuilds its carrier puts the launcher back in front.
+   */
+  agentLauncher?: { executable: string; args: string[]; agentCommand: string };
   /** Fallback hops the pane has taken from its original preset (#17909: main reads the next one). */
   fallbackChainIndex?: number;
   /**
@@ -1596,6 +1603,8 @@ export interface PtyHostTerminalInfo {
   originalAgentPresetId?: string;
   /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Fallback hops taken from the original preset, as the launch said (#17909). */
   fallbackChainIndex?: number;
   /** Set once on first runtime agent detection; never cleared. Sticky across agent exit/re-enter within session. */

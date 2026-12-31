@@ -48,6 +48,7 @@ export interface WorktreeTerminalRestoreSnapshot {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalPresetId?: string;
+  agentLauncherPresetId?: string;
   agentSessionId?: string;
   conversationCwd?: string;
   conversationStore?: PtyPanelData["conversationStore"];
@@ -150,6 +151,7 @@ function snapshotTerminal(panel: PtyPanelData): WorktreeTerminalRestoreSnapshot 
     agentPresetId: panel.agentPresetId,
     agentPresetColor: panel.agentPresetColor,
     originalPresetId: panel.originalPresetId,
+    agentLauncherPresetId: panel.agentLauncherPresetId,
     agentSessionId: panel.agentSessionId,
     conversationCwd: panel.conversationCwd,
     conversationStore: panel.conversationStore,
@@ -290,6 +292,7 @@ export async function restoreClosedTerminals(
         agentPresetId: snap.agentPresetId,
         agentPresetColor: snap.agentPresetColor,
         originalPresetId: snap.originalPresetId,
+        agentLauncherPresetId: snap.agentLauncherPresetId,
         agentSessionId: snap.agentSessionId,
         conversationCwd: snap.conversationCwd,
         conversationStore: snap.conversationStore,

@@ -324,6 +324,7 @@ export async function returnAfterRefusedSwitch(
           // go back together, or the restart reopens on the refusing one.
           env: attempt.prior.env,
           agentAccountId: attempt.prior.agentAccountId,
+          agentLauncherPresetId: attempt.prior.agentLauncherPresetId,
           presetSwitchResume: undefined,
         },
       };

@@ -30,6 +30,7 @@ export interface ScheduledSpawn {
   readonly agentLaunchFlags: readonly string[] | undefined;
   readonly agentModelId: string | undefined;
   readonly agentPresetId: string | undefined;
+  readonly agentLauncherPresetId?: string | undefined;
   readonly agentSessionId: string | undefined;
   /** The handback code minted for its launch prompt, which the run reports back with (#15982). */
   readonly handbackCode: string | undefined;
@@ -231,6 +232,9 @@ export function admitScheduledSpawn(spawn: ScheduledSpawn): boolean {
         agentLaunchFlags: [...(spawn.agentLaunchFlags ?? [])],
         agentModelId: spawn.agentModelId ?? null,
         agentPresetId: spawn.agentPresetId ?? null,
+        ...(spawn.agentLauncherPresetId !== undefined && {
+          agentLauncherPresetId: spawn.agentLauncherPresetId,
+        }),
       },
       spawn.handbackCode ?? null
     );

@@ -1,3 +1,6 @@
+import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js";
+import { resolveWindowsAgentExecutable } from "../../utils/windowsAgentLaunch.js";
+import { resolveAgentLauncher } from "../agentLauncher.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { LAUNCH_CONTEXT_AGENT_IDS } from "../../../shared/config/agentLaunchContext.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
@@ -98,6 +101,36 @@ export async function restartTerminalWithoutView(
   // session-only update can't.
   if (dropUnselectedAgentModel(agentId, snapshot, { replay: true }) !== snapshot) {
     return "unsupported";
+  }
+
+  let launcherPresetId = snapshot.agentLauncherPresetId;
+  // A launcher the spawn would refuse (#18595) mustn't cost the working agent
+  // its process first.
+  if (agentId !== undefined) {
+    try {
+      const launchLayers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
+      const env = {
+        ...process.env,
+        ...mergeTerminalLaunchEnv(launchLayers?.global, launchLayers?.project, snapshot.env),
+      };
+      const launcher = await resolveAgentLauncher({
+        agentSettings: await deps.agents.getSettings(),
+        agentId,
+        presetId: snapshot.agentPresetId,
+        launcherPresetId: snapshot.agentLauncherPresetId,
+        env,
+      });
+      launcherPresetId = launcher?.presetId;
+      if (launcher && process.platform === "win32") {
+        const { error } = await resolveWindowsAgentExecutable(
+          applyAgentLauncher(launcher.agentCommand, launcher, "windows") ?? "",
+          { env, cwd: snapshot.cwd ?? info.cwd }
+        );
+        if (error !== undefined) return "unsupported";
+      }
+    } catch {
+      return "unsupported";
+    }
   }
 
   // The reads above wait on the pty-host and the disk; the terminal may have
@@ -243,6 +276,7 @@ export async function restartTerminalWithoutView(
               agentAccountId: paneAccountEnv(agentId, snapshot)
                 ? snapshot.agentAccountId
                 : undefined,
+              agentLauncherPresetId: launcherPresetId,
               fallbackChainIndex: snapshot.fallbackChainIndex,
               ...(keepsFirstPrompt ? { hasFirstPrompt: true } : {}),
               // Still the scheduled run's pane, so its next session names the
@@ -274,7 +308,14 @@ export async function restartTerminalWithoutView(
     const nextSessionId = supportsSessionIdAssignment(agentId)
       ? (resumedSessionId ?? freshSessionId)
       : undefined;
-    await recordAgentSession(deps, projectId, terminalId, nextSessionId, startsOver);
+    await recordAgentSession(
+      deps,
+      projectId,
+      terminalId,
+      nextSessionId,
+      startsOver,
+      launcherPresetId
+    );
   }
   return "restarted";
 }
@@ -305,8 +346,15 @@ async function recordAgentSession(
   projectId: string,
   terminalId: string,
   agentSessionId: string | undefined,
-  startedOver = false
+  startedOver = false,
+  launcherPresetId?: string
 ): Promise<void> {
+  // A preset may have gained its launcher since the pane was saved (#18595), and
+  // a later restore has to know what the conversation ran through.
+  const session = {
+    agentSessionId,
+    ...(launcherPresetId !== undefined && { agentLauncherPresetId: launcherPresetId }),
+  };
   await deps.stateWriter
     .enqueueProjectStateUpdate(projectId, (existing) =>
       existing
@@ -315,10 +363,10 @@ async function recordAgentSession(
             terminals: existing.terminals.map((terminal) => {
               if (terminal.id !== terminalId) return terminal;
               if (!startedOver || terminal.firstPrompt?.via !== "send") {
-                return { ...terminal, agentSessionId };
+                return { ...terminal, ...session };
               }
               const { firstPrompt: _dropped, ...rest } = terminal;
-              return { ...rest, agentSessionId };
+              return { ...rest, ...session };
             }),
           }
         : existing

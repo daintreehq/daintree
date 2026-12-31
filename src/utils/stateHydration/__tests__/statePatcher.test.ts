@@ -172,6 +172,22 @@ describe("resolveAgentId", () => {
 });
 
 describe("buildArgsForBackendTerminal", () => {
+  it("takes the launcher from the same side as the preset (#18595)", () => {
+    const live = {
+      id: "t1",
+      cwd: "/p",
+      agentPresetId: "wrapped",
+      agentLauncherPresetId: "wrapped",
+    };
+    const markerFor = (saved: { agentPresetId?: string; agentLauncherPresetId?: string }) =>
+      buildArgsForBackendTerminal(live, { id: "t1", ...saved }, "/p").agentLauncherPresetId;
+    expect(markerFor({})).toBe("wrapped");
+    expect(markerFor({ agentPresetId: "plain" })).toBeUndefined();
+    expect(markerFor({ agentPresetId: "other", agentLauncherPresetId: "other" })).toBe("other");
+    expect(markerFor({ agentLauncherPresetId: "deleted" })).toBe("wrapped");
+    expect(markerFor({ agentPresetId: "wrapped" })).toBe("wrapped");
+  });
+
   it("builds args from backend terminal data", () => {
     const backend = {
       id: "t1",
@@ -1581,6 +1597,27 @@ describe("buildArgsForRespawn", () => {
     expect(result.agentPresetId).toBeUndefined();
     expect(result.agentPresetColor).toBeUndefined();
     expect(result.title).not.toContain("Deleted");
+  });
+
+  it("keeps the launcher marker when its preset is gone, so the host can refuse (#18595)", () => {
+    const result = buildArgsForRespawn(
+      {
+        id: "t1",
+        kind: "terminal" as const,
+        agentId: "claude",
+        cwd: "/p",
+        location: "grid",
+        agentPresetId: "user-deleted",
+        agentLauncherPresetId: "user-deleted",
+      },
+      "agent",
+      "/p",
+      { agents: { claude: {} } },
+      false,
+      undefined
+    );
+    expect(result.agentPresetId).toBeUndefined();
+    expect(result.agentLauncherPresetId).toBe("user-deleted");
   });
 
   // A user-locked title never contains preset branding — the stale-preset

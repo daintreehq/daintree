@@ -1,5 +1,6 @@
 import { create, type StateCreator } from "zustand";
 import type { TerminalRecipe, RecipeTerminal, RecipeTerminalType } from "@/types";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import { isAgentRecipeType, isPluginRecipe, promptCarriesWhenDone } from "@shared/types/project";
 import { pluginManifestIdFromInstanceKey } from "@shared/types/plugin";
 import type { PluginRecipeMetadataPatch } from "@shared/types/project";
@@ -1742,6 +1743,7 @@ const createRecipeStore: StateCreator<RecipeState> = (set, get) => ({
               agentModelId: terminal.agentModelId,
               agentPresetId: preset?.id,
               agentPresetColor: preset?.color,
+              agentLauncherPresetId: presetLauncherId(preset),
               ...(assignedSessionId && { agentSessionId: assignedSessionId }),
               env: finalEnv,
               ...settingsRecipe(terminal),

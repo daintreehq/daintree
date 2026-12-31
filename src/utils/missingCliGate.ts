@@ -73,6 +73,7 @@ export function buildMissingCliRelaunchOptions(panel: PtyPanelData): AddPanelOpt
     // the launch that was originally asked for.
     agentPresetColor: panel.agentPresetColor,
     agentAccountId: panel.agentAccountId,
+    agentLauncherPresetId: panel.agentLauncherPresetId,
     env: readPresetEnv(panel),
     // Since env is persisted onto the panel (#10922), dropping these would let
     // a session-scoped secret leak into the on-disk snapshot on relaunch.

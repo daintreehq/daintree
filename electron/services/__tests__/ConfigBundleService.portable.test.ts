@@ -168,6 +168,18 @@ describe("agent settings travel by field", () => {
     );
   });
 
+  it("leaves a preset with a launcher behind, which would run plain without it (#18595)", async () => {
+    agents().claude.presetId = "local";
+    (agents().claude.customPresets as unknown[]).push({
+      id: "local",
+      name: "Local",
+      launcher: { command: "flynn" },
+    });
+    const { agentSettings } = await makeService().collect(["agentSettings"]);
+    const claude = (agentSettings as Record<string, Record<string, unknown>>).claude;
+    expect(JSON.stringify(claude)).not.toContain("local");
+  });
+
   it("merges env per name and presets per id, leaving what the copy didn't carry", async () => {
     const report = await makeService().apply({
       agentSettings: {

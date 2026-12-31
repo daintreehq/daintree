@@ -11,9 +11,10 @@ import { BehavioralControls } from "./BehavioralControls";
 import { EnvBlock } from "./EnvBlock";
 import { FallbackChainEditor } from "./FallbackChainEditor";
 import { PresetAccountRow } from "./PresetAccountRow";
+import { PresetLauncherRow } from "./PresetLauncherRow";
 import { ReadOnlyDetail } from "./ReadOnlyDetail";
 import { savedPresetStatus, storedFallbacksFor } from "./scopeUtils";
-import type { AgentPreset } from "@/config/agents";
+import { getAgentConfig, type AgentPreset } from "@/config/agents";
 import type { AgentSettingsEntry } from "@shared/types";
 import type { PresetInventoryState } from "@shared/utils/agentPresets";
 
@@ -192,6 +193,24 @@ export function AgentScopeEditor(props: AgentScopeEditorProps) {
                 accounts={props.activeEntry.accounts}
                 onChange={(accountId) =>
                   scope.handleUpdatePreset(scope.selectedPreset!.id, { accountId })
+                }
+              />
+            )}
+
+            {scope.scopeKind === "custom" && scope.selectedPreset && (
+              <PresetLauncherRow
+                key={`launcher-${scope.selectedPreset.id}`}
+                agentName={agentName}
+                agentCommand={getAgentConfig(props.agentId)?.command ?? props.agentId}
+                presetName={scope.selectedPreset.name}
+                stored={
+                  scope.customPresets?.find((preset) => preset.id === scope.selectedPreset!.id)
+                    ?.launcher
+                }
+                onChange={(launcher) =>
+                  scope.handleUpdatePreset(scope.selectedPreset!.id, {
+                    launcher,
+                  })
                 }
               />
             )}

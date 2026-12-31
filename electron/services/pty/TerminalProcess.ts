@@ -682,6 +682,7 @@ export class TerminalProcess {
       agentPresetColor: options.agentPresetColor,
       originalAgentPresetId: options.originalAgentPresetId ?? options.agentPresetId,
       agentAccountId: options.agentAccountId,
+      agentLauncherPresetId: options.agentLauncherPresetId,
       fallbackChainIndex: options.fallbackChainIndex,
       launchGeneration: options.launchGeneration,
       spawnArgs,
@@ -1402,6 +1403,7 @@ export class TerminalProcess {
       agentPresetColor: t.agentPresetColor,
       originalAgentPresetId: t.originalAgentPresetId,
       agentAccountId: t.agentAccountId,
+      agentLauncherPresetId: t.agentLauncherPresetId,
     };
   }
 

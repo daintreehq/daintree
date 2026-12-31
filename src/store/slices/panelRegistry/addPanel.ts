@@ -61,6 +61,7 @@ import { readConversationStore } from "@shared/utils/conversationStore";
 import { addNonPtyPanel } from "./nonPtyPanel";
 import { startSpawnEnvFetch } from "./spawnEnv";
 import { enqueuePtyStartup, terminalStartupQueue } from "./ptyStartup";
+import { withCurrentLauncher } from "./currentLauncher";
 
 // Lazy accessor to break circular dependency: addPanel -> projectStore -> panelPersistence -> addPanel.
 // Resolved on first call (after app init), then cached.
@@ -155,7 +156,9 @@ export const createAddPanelActions = (set: Set, get: Get): Pick<PanelRegistrySli
       ? dropRetiredAgentModel(requestedOptions.launchAgentId, requestedOptions)
       : { launch: requestedOptions, droppedModelIds: [] };
     const options = startsLaunch
-      ? dropUnselectedAgentModel(requestedOptions.launchAgentId, withoutRetired)
+      ? withCurrentLauncher(
+          dropUnselectedAgentModel(requestedOptions.launchAgentId, withoutRetired)
+        )
       : withoutRetired;
 
     // PTY panels: terminal / dev-preview. Agent identity lives on `launchAgentId`.
@@ -438,6 +441,9 @@ export const createAddPanelActions = (set: Set, get: Get): Pick<PanelRegistrySli
       ...(options.env && { env: options.env }),
       ...(options.settingsRecipe && { settingsRecipe: options.settingsRecipe }),
       ...(options.agentAccountId && { agentAccountId: options.agentAccountId }),
+      ...(options.agentLauncherPresetId && {
+        agentLauncherPresetId: options.agentLauncherPresetId,
+      }),
       isUsingFallback: options.isUsingFallback,
       fallbackChainIndex: options.fallbackChainIndex,
       sessionLostOnRestore: options.sessionLostOnRestore,

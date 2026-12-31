@@ -51,6 +51,37 @@ describe("the carrier a replay rebuilds after spending a session assignment (#16
     expect(replay.command).toBe(`& 'C:\\npm\\claude.cmd' "one\`n\`ntwo's"`);
   });
 
+  it("puts the launcher back in front of the rebuilt command (#18595)", () => {
+    const replay = replayedAfterDelivery("darwin", {
+      shell: "/bin/zsh",
+      command: `claude --session-id ${SESSION} 'a prompt'`,
+      agentLauncher: {
+        executable: "/opt/flynn",
+        args: ["--local"],
+        agentCommand: "claude",
+      },
+    });
+
+    expect(replay.command).toBe("claude 'a prompt'");
+    expect(replay.args?.join(" ")).toContain("/opt/flynn --local claude 'a prompt'");
+  });
+
+  it("spends only the agent's assigned id in a typed launch, not the launcher's own flag (#18595)", () => {
+    const own = "22222222-2222-4222-8222-222222222222";
+    const replay = replayedAfterDelivery("linux", {
+      shell: "/usr/bin/fish",
+      command: `claude --session-id ${SESSION} 'a prompt'`,
+      postSpawnInput: `/opt/flynn --session-id ${own} claude --session-id ${SESSION} 'a prompt'\r`,
+      agentLauncher: {
+        executable: "/opt/flynn",
+        args: ["--session-id", own],
+        agentCommand: "claude",
+      },
+    });
+
+    expect(replay.postSpawnInput).toBe(`/opt/flynn --session-id ${own} claude 'a prompt'\r`);
+  });
+
   it("leaves a single-line prompt as it was on Windows", () => {
     const replay = replayedAfterDelivery("win32", {
       shell: "powershell.exe",

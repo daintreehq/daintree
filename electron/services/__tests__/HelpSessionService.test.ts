@@ -4199,6 +4199,31 @@ describe("HelpSessionService", () => {
         return result;
       }
 
+      it("keeps the launcher a conversation ran through for its resume, and no other (#18595)", async () => {
+        const first = await service.provisionSession(provisionInput());
+        if (!first) throw new Error("expected provision");
+        service.markTerminalForToken(first.token, "term-x");
+        await service.recordLaneLaunchForToken(first.token, "claude-conv-x", {
+          agentLauncherPresetId: "local",
+        });
+        expect(backing.get(slotKey("proj-1", 0))).toMatchObject({ agentLauncherPresetId: "local" });
+        // A restart of its own terminal carries no token.
+        expect(service.launcherPresetOfTerminal("term-x")).toBe("local");
+        await service.revokeSession(first.sessionId);
+
+        const next = await service.provisionSession(provisionInput());
+        if (!next) throw new Error("expected provision");
+        const launcherFor = (agentSessionId: string) =>
+          service.keptLauncherPresetFor(next.token, agentSessionId);
+        expect(launcherFor("claude-conv-x")).toBe("local");
+        expect(launcherFor("claude-conv-new")).toBeUndefined();
+
+        service.markTerminalForToken(next.token, "term-y");
+        await service.recordLaneLaunchForToken(next.token, "claude-conv-new");
+        expect(backing.get(slotKey("proj-1", 0))).not.toHaveProperty("agentLauncherPresetId");
+        expect(launcherFor("claude-conv-new")).toBeNull();
+      });
+
       describe("starting a stopped pause over from a view that may be behind (#14981)", () => {
         const stopped = { agentId: "claude", agentSessionId: "claude-conv-x" };
         const startOver = (extra: Record<string, unknown> = {}) =>

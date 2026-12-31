@@ -74,6 +74,8 @@ const PTY_FIELD_CLASSIFICATION = {
   // The account the pane launched on (#16040), written beside the env that
   // holds its folder.
   agentAccountId: true,
+  // Whose launcher the pane runs through (#18595); a restore refuses without it.
+  agentLauncherPresetId: true,
   originalPresetId: true,
   // Captured launch env replayed on restore so a session keeps its provider
   // environment (#10922); sanitized on the serialize/restore boundary.
@@ -487,6 +489,7 @@ const terminalFixture: PtySerializeInput = {
   agentPresetId: "blue-provider",
   agentPresetColor: "#3366ff",
   agentAccountId: "company",
+  agentLauncherPresetId: "local-launcher",
   originalPresetId: "primary-provider",
   env: {
     ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",

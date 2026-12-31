@@ -22,6 +22,8 @@ import {
   assignmentReopensSession,
   stripAssignedSessionIdArgs,
 } from "../../../shared/types/agentSettings.js";
+import { typedLaunchCommand } from "../../../shared/utils/launchPromptArg.js";
+import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js";
 import { buildCommandLaunchShell } from "../../ipc/handlers/terminal/commandLaunch.js";
 import { windowsCommandWithPromptOnOneLine } from "../../utils/windowsAgentLaunch.js";
 import { getPluginAgentRegistry } from "../../../shared/config/pluginAgentRegistry.js";
@@ -316,16 +318,26 @@ export class ShardRecoveryCoordinator {
     // `args` — PowerShell base64-encodes it there — so disarming `command`
     // alone would leave the spent flag running. Rebuild the carrier from the
     // disarmed command using the same pure builder that produced it.
+    // The stored command is the agent's own, so its launcher goes back in front
+    // here too (#18595); one that can't be isn't replayed without it.
+    const launched = stored.agentLauncher
+      ? applyAgentLauncher(
+          command,
+          stored.agentLauncher,
+          process.platform === "win32" ? "windows" : "posix"
+        )
+      : command;
+    if (launched === null) return;
     const relaunch = buildCommandLaunchShell(
-      process.platform === "win32" ? windowsCommandWithPromptOnOneLine(command) : command,
+      process.platform === "win32" ? windowsCommandWithPromptOnOneLine(launched) : launched,
       stored.shell
     );
     if (relaunch) disarmed.args = relaunch.args;
     if (stored.postSpawnInput) {
-      disarmed.postSpawnInput = stripAssignedSessionIdArgs(
-        stored.postSpawnInput,
-        stored.launchAgentId
-      );
+      // Built again behind a launcher, whose own arguments may hold the same flag.
+      disarmed.postSpawnInput = stored.agentLauncher
+        ? `${typedLaunchCommand(launched, stored.shell ?? "")}\r`
+        : stripAssignedSessionIdArgs(stored.postSpawnInput, stored.launchAgentId);
     }
     this.deps.pendingSpawns.set(id, disarmed);
   }
