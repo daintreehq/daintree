@@ -54,6 +54,7 @@ import { isRemoteWindow, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { agentClipboardDirectory } from "@shared/types/agentSettings";
 import { isRemoteShellSupported } from "@/lib/remoteHosts";
 import { publishWakeCandidates } from "@/services/wakeContinue/wakeContinue";
+import { getWorktreeSelectionSnapshot } from "@/store/storeAccessors";
 import { beginPanelRestore, holdPanelAdoption } from "./panelRestoreGate";
 
 /**
@@ -819,30 +820,6 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
       }
     }
 
-    // A folder that became a repository while it was closed saved its panels
-    // with no worktree, and the grid shows only the selected worktree's (#18591).
-    // The view's own list too: it can arrive while panels restore, after the
-    // one prefetched above came back empty.
-    if (currentProject) {
-      try {
-        const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
-          import("@/store/createWorktreeStore"),
-          import("@/store/adoptUnassignedGridPanels"),
-        ]);
-        // Released before the read: a list landing later is the live view's to act on.
-        releasePanelAdoption();
-        const live = getCurrentViewStoreOrNull()?.getState().worktrees.values() ?? [];
-        const known = [...(worktrees ?? []), ...live];
-        // The selection made below, so the panels land where it will show them.
-        const home =
-          (workspaceHasWorktrees && known.find((wt) => wt.id === savedActiveId)) ||
-          known.find((wt) => wt.isMainWorktree);
-        if (home) adoptUnassignedGridPanels(home.id);
-      } catch (error) {
-        logWarn("Failed to file restored panels under the main worktree", { error });
-      }
-    }
-
     // A worktree-less workspace has nothing to select, now or ever, so its
     // selection stays null. The empty-list branch below reads an empty list as
     // "the host hasn't reported yet" (#11234) — true while a project's host is
@@ -882,6 +859,30 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
           `Active worktree ${savedActiveId ?? "(none)"} not found, falling back to: ${fallbackWorktree.name}`
         );
         setActiveWorktree(fallbackWorktree.id);
+      }
+    }
+
+    // A folder that became a repository while it was closed saved its panels
+    // with no worktree, and the grid shows only the selected worktree's (#18591).
+    // After the selection above, whoever made it, so they land where it shows
+    // them. Against the view's own list too: it can arrive while panels restore,
+    // after the one prefetched above came back empty.
+    if (currentProject) {
+      try {
+        const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
+          import("@/store/createWorktreeStore"),
+          import("@/store/adoptUnassignedGridPanels"),
+        ]);
+        // Released before the read: a list landing later is the live view's to act on.
+        releasePanelAdoption();
+        const live = getCurrentViewStoreOrNull()?.getState().worktrees.values() ?? [];
+        const known = [...(worktrees ?? []), ...live];
+        const activeId = getWorktreeSelectionSnapshot()?.activeWorktreeId;
+        const home =
+          known.find((wt) => wt.id === activeId) ?? known.find((wt) => wt.isMainWorktree);
+        if (home) adoptUnassignedGridPanels(home.id);
+      } catch (error) {
+        logWarn("Failed to file restored panels under their worktree", { error });
       }
     }
 

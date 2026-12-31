@@ -326,6 +326,7 @@ describe("a repository created outside Daintree (#18591)", () => {
     const read = () => client.getAllStatesWithGitBackedForProjectAsync(PROJECT, projectId);
     await expect(read()).resolves.toMatchObject({ gitBacked: null });
     MockWorkspaceHostProcess.nextVerdict = true;
+    vi.mocked(projectStore.promoteToGitBacked).mockReturnValue({ id: projectId } as never);
     await client.loadProject(PROJECT, WINDOW_A);
 
     hosts[0].emit("host-event", detected(true));

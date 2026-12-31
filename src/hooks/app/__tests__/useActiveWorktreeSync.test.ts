@@ -396,22 +396,26 @@ describe("useActiveWorktreeSync initialization", () => {
     ["main when the selection is another project's", "/other/project", "main"],
   ])("files them under %s when the list comes late (#18591)", (_name, selected, expected) => {
     adoptUnassignedGridPanels.mockClear();
+    mocks.useWorktrees.mockReturnValue({ worktrees: [], isInitialized: false });
+    const { rerender } = renderHook(() => useActiveWorktreeSync());
     mocks.selectionState.activeWorktreeId = selected;
     mocks.useWorktrees.mockReturnValue({
       worktrees: [featureWorktree, mainWorktree],
       isInitialized: true,
     });
-    renderHook(() => useActiveWorktreeSync());
+    rerender();
 
     expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(expected);
   });
 
   it("leaves them to the view's own restore while that runs (#18591)", () => {
     adoptUnassignedGridPanels.mockClear();
-    mocks.useWorktrees.mockReturnValue({ worktrees: [mainWorktree], isInitialized: true });
+    mocks.useWorktrees.mockReturnValue({ worktrees: [], isInitialized: true });
+    const { rerender } = renderHook(() => useActiveWorktreeSync());
     const release = holdPanelAdoption();
     try {
-      renderHook(() => useActiveWorktreeSync());
+      mocks.useWorktrees.mockReturnValue({ worktrees: [mainWorktree], isInitialized: true });
+      rerender();
       expect(adoptUnassignedGridPanels).not.toHaveBeenCalled();
     } finally {
       release();

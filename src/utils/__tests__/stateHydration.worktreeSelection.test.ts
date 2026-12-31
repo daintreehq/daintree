@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { HydrationOptions } from "../stateHydration";
+import { setWorktreeSelectionAccessor } from "@/store/storeAccessors";
 import { isPanelAdoptionHeld } from "../stateHydration/panelRestoreGate";
 
 const appClientMock = {
@@ -70,6 +71,7 @@ vi.mock("@/store/adoptUnassignedGridPanels", () => ({
 
 // The view's own list, which a replaced host can fill while panels restore.
 let liveWorktrees: unknown[] = [];
+let selectedWorktreeId: string | null = null;
 vi.mock("@/store/createWorktreeStore", () => ({
   cleanupOrphanedTerminals: vi.fn(),
   getCurrentViewStoreOrNull: () => ({
@@ -151,7 +153,9 @@ async function hydrateWith(payload: {
     agentSettings,
   });
 
-  const setActiveWorktree = vi.fn();
+  const setActiveWorktree = vi.fn((id: string | null) => {
+    selectedWorktreeId = id;
+  });
   await hydrateAppState({
     addPanel: payload.addPanel ?? vi.fn().mockResolvedValue("panel-id"),
     setActiveWorktree,
@@ -165,6 +169,11 @@ describe("hydrateAppState active-worktree selection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     liveWorktrees = [];
+    selectedWorktreeId = null;
+    setWorktreeSelectionAccessor(() => ({
+      activeWorktreeId: selectedWorktreeId,
+      restoreWorktreeId: null,
+    }));
     terminalClientMock.getForProject.mockResolvedValue([]);
     terminalClientMock.reconnect.mockResolvedValue({ exists: false });
     terminalClientMock.reconnectBulk.mockResolvedValue({});
@@ -284,6 +293,30 @@ describe("hydrateAppState active-worktree selection", () => {
       });
     }
   );
+
+  it.each([
+    ["the worktree another screen selected meanwhile", "wt-feature"],
+    ["main when nothing is selected", null],
+  ])("files unassigned panels under %s, with no saved selection (#18591)", async (_name, live) => {
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], null));
+
+    const { setActiveWorktree } = await hydrateWith({
+      project: gitProject,
+      workspaceId: gitProject.id,
+      terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+      addPanel: async () => {
+        liveWorktrees = [
+          { id: "/project", isMainWorktree: true },
+          { id: "wt-feature", isMainWorktree: false },
+        ];
+        selectedWorktreeId = live;
+        return "browser-1";
+      },
+    });
+
+    expect(setActiveWorktree).not.toHaveBeenCalled();
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(live ?? "/project");
+  });
 
   it("hands panel adoption back when the restore fails (#18591)", async () => {
     appClientMock.hydrate.mockRejectedValueOnce(new Error("no answer"));
