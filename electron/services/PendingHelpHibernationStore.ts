@@ -37,6 +37,8 @@ export interface PendingHelpHibernation {
    * an entry written before it, whose next launch mints one.
    */
   conversationOwnershipId?: string;
+  /** The preset whose launcher the conversation ran through (#18595), which a resume needs. */
+  agentLauncherPresetId?: string;
   // In-memory only — whether the assistant panel was open when this token was
   // captured this session. Drives auto-reopen + auto-resume on cold
   // switch-back. Deliberately stripped before persisting (see `persist()`):
@@ -405,6 +407,7 @@ export class PendingHelpHibernationStore {
       typeof v.agentSessionId === "string" &&
       typeof v.cwd === "string" &&
       v.cwd !== "" &&
+      (v.agentLauncherPresetId === undefined || typeof v.agentLauncherPresetId === "string") &&
       typeof v.capturedAt === "number" &&
       Number.isFinite(v.capturedAt) &&
       // Reject far-future timestamps (corruption / clock skew): the staleness

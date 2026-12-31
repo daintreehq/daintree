@@ -109,6 +109,26 @@ describe("restartTerminalWithoutView", () => {
     expect((spawn.env as Record<string, string>).CLAUDE_CONFIG_DIR).toBe("/Users/me/.claude-work");
   });
 
+  it("leaves the agent running when the launcher it ran through is gone (#18595)", async () => {
+    const { deps, invoke } = setup(
+      {
+        id: "t1",
+        launchAgentId: "claude",
+        command: "claude",
+        agentLauncherPresetId: "deleted",
+      },
+      { agentState: "working", launchAgentId: "claude" },
+      "sess-123"
+    );
+    const beforeChange = vi.fn();
+
+    await expect(
+      restartTerminalWithoutView(PROJECT.id, "t1", deps, { beforeChange })
+    ).resolves.toBe("unsupported");
+    expect(beforeChange).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("names no account for a pane whose saved env lost the account's folder", async () => {
     const { deps, invoke } = setup(
       {

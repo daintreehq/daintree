@@ -1,3 +1,4 @@
+import { resolveAgentLauncher } from "../agentLauncher.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { LAUNCH_CONTEXT_AGENT_IDS } from "../../../shared/config/agentLaunchContext.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
@@ -98,6 +99,26 @@ export async function restartTerminalWithoutView(
   // session-only update can't.
   if (dropUnselectedAgentModel(agentId, snapshot, { replay: true }) !== snapshot) {
     return "unsupported";
+  }
+
+  // A launcher the spawn would refuse (#18595) mustn't cost the working agent
+  // its process first.
+  if (agentId !== undefined) {
+    try {
+      const launchLayers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
+      await resolveAgentLauncher({
+        agentSettings: await deps.agents.getSettings(),
+        agentId,
+        presetId: snapshot.agentPresetId,
+        launcherPresetId: snapshot.agentLauncherPresetId,
+        env: {
+          ...process.env,
+          ...mergeTerminalLaunchEnv(launchLayers?.global, launchLayers?.project, snapshot.env),
+        },
+      });
+    } catch {
+      return "unsupported";
+    }
   }
 
   // The reads above wait on the pty-host and the disk; the terminal may have

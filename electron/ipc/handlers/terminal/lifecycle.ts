@@ -877,7 +877,15 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           agentSettings: store.get("agentSettings"),
           agentId: launchAgentId,
           presetId: validatedOptions.agentPresetId,
-          launcherPresetId: validatedOptions.agentLauncherPresetId,
+          launcherPresetId:
+            validatedOptions.agentLauncherPresetId ??
+            (isHelpLaunch || isBoundHelpTerminal(id)
+              ? loadedHelpSessionService()?.launcherPresetFor({
+                  token: helpToken,
+                  terminalId: id,
+                  agentSessionId: validatedOptions.agentSessionId,
+                })
+              : undefined),
           env: windowsAgentEnv(),
         });
         throughLauncher(safeCommand);
@@ -1985,9 +1993,14 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         // kept running across restarts isn't marked running by it (#18177).
         const spawnRefused =
           launchGeneration === undefined || launchGeneration === generationBeforeSpawn;
-        const options = spawnRefused
-          ? ({ ...laneLaunch, spawnRefused: true } as const)
-          : laneLaunch;
+        const options =
+          spawnRefused || agentLauncher
+            ? {
+                ...laneLaunch,
+                ...(spawnRefused && { spawnRefused: true as const }),
+                ...(agentLauncher && { agentLauncherPresetId: agentLauncher.presetId }),
+              }
+            : laneLaunch;
         try {
           (options
             ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)

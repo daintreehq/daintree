@@ -561,7 +561,10 @@ export function buildArgsForBackendTerminal(
       backendTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       backendTerminal.agentPresetId,
-    agentLauncherPresetId: saved.agentLauncherPresetId ?? backendTerminal.agentLauncherPresetId,
+    // From the same side as the preset above, so the two never disagree.
+    agentLauncherPresetId:
+      saved.agentLauncherPresetId ??
+      (readPresetId(saved) === undefined ? backendTerminal.agentLauncherPresetId : undefined),
     // A live pane that was already relaunched away from its conversation's
     // folder keeps pointing lookups at that folder (#12434).
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
@@ -670,7 +673,10 @@ export function buildArgsForReconnectedFallback(
       reconnectedTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       reconnectedTerminal.agentPresetId,
-    agentLauncherPresetId: saved.agentLauncherPresetId ?? reconnectedTerminal.agentLauncherPresetId,
+    // From the same side as the preset above, so the two never disagree.
+    agentLauncherPresetId:
+      saved.agentLauncherPresetId ??
+      (readPresetId(saved) === undefined ? reconnectedTerminal.agentLauncherPresetId : undefined),
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
     conversationStore: readConversationStore(saved.conversationStore),
     // Carry the captured launch env forward so a reconnect re-serializes the

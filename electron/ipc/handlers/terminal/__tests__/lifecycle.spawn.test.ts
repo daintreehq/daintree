@@ -297,6 +297,7 @@ const mockNoteQuitCapture = vi.hoisted(() =>
   vi.fn<(lane: unknown, agentSessionId: string) => Promise<void>>(() => Promise.resolve())
 );
 
+const mockLauncherPresetFor = vi.hoisted(() => vi.fn((): string | undefined => undefined));
 vi.mock("../../../../services/HelpSessionService.js", () => ({
   helpSessionService: {
     validateToken: (token: string) => mockValidateToken(token),
@@ -314,6 +315,7 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     refuseStaleLaunch: (...args: Parameters<typeof mockRefuseStaleLaunch>) =>
       mockRefuseStaleLaunch(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
+    launcherPresetFor: () => mockLauncherPresetFor(),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
     snapshotLaneTerminals: () => mockSnapshotLaneTerminals(),
@@ -5269,6 +5271,7 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
         });
         const plain = ptyClient.spawn.mock.calls[1][1];
         expect(plain).not.toHaveProperty("agentLauncher");
+        expect(plain).not.toHaveProperty("agentLauncherPresetId");
         expect(plain.args.join(" ")).not.toContain("--profile");
       }
     );
@@ -5290,6 +5293,16 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
           agentLauncherPresetId: "spare",
         })
       ).rejects.toThrow(/deleted/);
+      await withPresets([{ id: "spare", name: "Spare" }]);
+      await expect(codexSpawn({ agentLauncherPresetId: "spare" })).rejects.toThrow(/no longer has/);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    });
+
+    it("holds an assistant's conversation to the launcher its lane kept", async () => {
+      await withPresets([]);
+      mockIsHelpTerminal.mockReturnValue(true);
+      mockLauncherPresetFor.mockReturnValueOnce("spare");
+      await expect(codexSpawn({ agentPresetId: undefined })).rejects.toThrow(/deleted/);
       expect(ptyClient.spawn).not.toHaveBeenCalled();
     });
   });

@@ -172,6 +172,20 @@ describe("resolveAgentId", () => {
 });
 
 describe("buildArgsForBackendTerminal", () => {
+  it("takes the launcher from the same side as the preset (#18595)", () => {
+    const live = {
+      id: "t1",
+      cwd: "/p",
+      agentPresetId: "wrapped",
+      agentLauncherPresetId: "wrapped",
+    };
+    const markerFor = (saved: { agentPresetId?: string; agentLauncherPresetId?: string }) =>
+      buildArgsForBackendTerminal(live, { id: "t1", ...saved }, "/p").agentLauncherPresetId;
+    expect(markerFor({})).toBe("wrapped");
+    expect(markerFor({ agentPresetId: "plain" })).toBeUndefined();
+    expect(markerFor({ agentPresetId: "other", agentLauncherPresetId: "other" })).toBe("other");
+  });
+
   it("builds args from backend terminal data", () => {
     const backend = {
       id: "t1",

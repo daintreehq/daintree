@@ -22,6 +22,7 @@ import {
   assignmentReopensSession,
   stripAssignedSessionIdArgs,
 } from "../../../shared/types/agentSettings.js";
+import { typedLaunchCommand } from "../../../shared/utils/launchPromptArg.js";
 import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js";
 import { buildCommandLaunchShell } from "../../ipc/handlers/terminal/commandLaunch.js";
 import { windowsCommandWithPromptOnOneLine } from "../../utils/windowsAgentLaunch.js";
@@ -333,10 +334,10 @@ export class ShardRecoveryCoordinator {
     );
     if (relaunch) disarmed.args = relaunch.args;
     if (stored.postSpawnInput) {
-      disarmed.postSpawnInput = stripAssignedSessionIdArgs(
-        stored.postSpawnInput,
-        stored.launchAgentId
-      );
+      // Built again behind a launcher, whose own arguments may hold the same flag.
+      disarmed.postSpawnInput = stored.agentLauncher
+        ? `${typedLaunchCommand(launched, stored.shell ?? "")}\r`
+        : stripAssignedSessionIdArgs(stored.postSpawnInput, stored.launchAgentId);
     }
     this.deps.pendingSpawns.set(id, disarmed);
   }

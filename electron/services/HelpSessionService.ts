@@ -502,6 +502,8 @@ interface HelpSessionRecord {
    * one when it started fresh. Unset for an agent that can't resume.
    */
   conversationOwnershipId?: string;
+  /** The preset whose launcher its spawn ran through (#18595), kept with the conversation. */
+  agentLauncherPresetId?: string;
   /** The earlier conversation the global assistant was asked to switch to (#18169). */
   switchingTo?: LaneConversationSwitch;
   /**
@@ -580,6 +582,13 @@ function laneOfSlotKey(slotKey: string): { projectId: string; slot: number } | n
 function ownershipOf(record: HelpSessionRecord): { conversationOwnershipId?: string } {
   return record.conversationOwnershipId !== undefined
     ? { conversationOwnershipId: record.conversationOwnershipId }
+    : {};
+}
+
+/** What a pointer write keeps of the launcher `record` runs through (#18595). */
+function launcherOf(record: HelpSessionRecord): { agentLauncherPresetId?: string } {
+  return record.agentLauncherPresetId !== undefined
+    ? { agentLauncherPresetId: record.agentLauncherPresetId }
     : {};
 }
 
@@ -2038,6 +2047,7 @@ export class HelpSessionService {
             capturedAt: this.captureDateFor(record, slotKey),
             panelWasOpen: panelOpenAtCapture,
             ...ownershipOf(record),
+            ...launcherOf(record),
           })
           .catch((err) => {
             console.warn(
@@ -2136,6 +2146,7 @@ export class HelpSessionService {
               ? this.captureDateFor(record, slotKey)
               : Date.now(),
           panelWasOpen,
+          ...launcherOf(record),
           ...this.ownershipAfterCapture(slotKey, {
             agentId: record.agentId,
             agentSessionId: record.agentSessionId ?? "",
@@ -2351,6 +2362,35 @@ export class HelpSessionService {
   }
 
   /**
+   * The preset whose launcher the assistant conversation being reopened ran
+   * through (#18595): the lane's pointer says so for the conversation it names,
+   * and the session itself for a restart of the terminal it is bound to. A
+   * resume names no preset of its own, and run plain it could reach another
+   * backend.
+   */
+  launcherPresetFor(launch: {
+    token: string;
+    terminalId: string;
+    agentSessionId: string | undefined;
+  }): string | undefined {
+    const record =
+      this.sessionsByToken.get(launch.token) ??
+      [...this.sessionsById.values()].find(
+        (session) =>
+          !session.revoked && this.terminalBySessionId.get(session.sessionId) === launch.terminalId
+      );
+    if (!record || record.revoked) return undefined;
+    if (record.agentLauncherPresetId !== undefined) return record.agentLauncherPresetId;
+    const kept = this.pendingHibernationStore?.get(assistantSlotKey(record.projectId, record.slot));
+    return kept &&
+      launch.agentSessionId &&
+      kept.agentId === record.agentId &&
+      kept.agentSessionId === launch.agentSessionId
+      ? kept.agentLauncherPresetId
+      : undefined;
+  }
+
+  /**
    * Records the conversation a freshly spawned assistant PTY is running as its
    * lane's durable pointer (#13205), so the lane survives an app quit or a
    * main-process crash — neither of which runs a capture. Called by the spawn
@@ -2365,11 +2405,17 @@ export class HelpSessionService {
   recordLaneLaunchForToken(
     token: string,
     agentSessionId?: string,
-    options?: { freshConversation?: true; forkedConversation?: true; spawnRefused?: true }
+    options?: {
+      freshConversation?: true;
+      forkedConversation?: true;
+      spawnRefused?: true;
+      agentLauncherPresetId?: string;
+    }
   ): Promise<void> {
     if (!token || !this.pendingHibernationStore) return Promise.resolve();
     const record = this.sessionsByToken.get(token);
     if (!record || record.revoked) return Promise.resolve();
+    record.agentLauncherPresetId = options?.agentLauncherPresetId;
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     // The global assistant's switch to an earlier conversation (#18169) is
@@ -2462,6 +2508,7 @@ export class HelpSessionService {
       cwd: record.sessionPath,
       capturedAt: options?.heldCapturedAt ?? Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
+      ...launcherOf(record),
       // An unconfirmed reopen leaves the entry as it was, the cold-return flag included.
       ...(options?.heldPanelWasOpen !== undefined
         ? { panelWasOpen: options.heldPanelWasOpen }

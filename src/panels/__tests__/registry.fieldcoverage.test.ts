@@ -489,7 +489,7 @@ const terminalFixture: PtySerializeInput = {
   agentPresetId: "blue-provider",
   agentPresetColor: "#3366ff",
   agentAccountId: "company",
-  agentLauncherPresetId: "blue-provider",
+  agentLauncherPresetId: "local-launcher",
   originalPresetId: "primary-provider",
   env: {
     ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
