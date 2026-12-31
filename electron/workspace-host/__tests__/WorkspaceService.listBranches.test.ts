@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "events";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { SimpleGit } from "simple-git";
 import type { WorkspaceService } from "../WorkspaceService.js";
 import type { BranchInfo, WorkspaceHostEvent } from "../../../shared/types/workspace-host.js";
 
@@ -121,6 +126,14 @@ describe("WorkspaceService.listBranches", () => {
   let service: WorkspaceService;
   let mockSendEvent: ReturnType<typeof vi.fn>;
 
+  type Listed = Record<string, { current: boolean; commit: string }>;
+
+  function mockBranches({ local, remote }: { local: Listed; remote: Listed }) {
+    mockSimpleGit.branch.mockImplementation(async (args: string[]) => ({
+      branches: args.includes("-r") ? remote : local,
+    }));
+  }
+
   function listBranchesResult(): { branches: BranchInfo[]; error?: string } {
     const event = mockSendEvent.mock.calls
       .map((call) => call[0] as WorkspaceHostEvent)
@@ -133,11 +146,9 @@ describe("WorkspaceService.listBranches", () => {
     vi.clearAllMocks();
     mockSendEvent = vi.fn();
     mockSimpleGit.raw.mockResolvedValue(undefined);
-    mockSimpleGit.branch.mockResolvedValue({
-      branches: {
-        main: { current: true, commit: "1" },
-        "remotes/origin/main": { current: false, commit: "1" },
-      },
+    mockBranches({
+      local: { main: { current: true, commit: "1" } },
+      remote: { "origin/main": { current: false, commit: "1" } },
     });
 
     const WorkspaceServiceModule = await import("../WorkspaceService.js");
@@ -191,18 +202,55 @@ describe("WorkspaceService.listBranches", () => {
   });
 
   it("filters pseudo HEAD references", async () => {
-    mockSimpleGit.branch.mockResolvedValue({
-      branches: {
+    mockBranches({
+      local: {
         main: { current: true, commit: "1" },
-        "remotes/origin/main": { current: false, commit: "1" },
-        "HEAD -> origin/main": { current: false, commit: "1" },
-        "remotes/origin/HEAD": { current: false, commit: "1" },
         "(detached from abc123)": { current: false, commit: "1" },
+      },
+      remote: {
+        "origin/main": { current: false, commit: "1" },
+        "HEAD -> origin/main": { current: false, commit: "1" },
+        "origin/HEAD": { current: false, commit: "1" },
       },
     });
 
     await service.listBranches("req-4", "/test/root");
 
     expect(listBranchesResult().branches.map((b) => b.name)).toEqual(["main", "origin/main"]);
+  });
+
+  it("tells local branches from remote-tracking ones by ref, not by name", async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "daintree-list-branches-"));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
+          cwd: repo,
+        });
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "first");
+      git("branch", "remotes/topic");
+      git("branch", "remotes/origin/foo");
+      git("update-ref", "refs/remotes/origin/foo", "HEAD");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/foo");
+
+      const { simpleGit } = await vi.importActual<typeof import("simple-git")>("simple-git");
+      const real: SimpleGit = simpleGit(repo);
+      mockSimpleGit.branch.mockImplementation((args: string[]) => real.branch(args));
+      mockSimpleGit.raw.mockImplementation((args: string[]) => real.raw(args));
+
+      await service.listBranches("req-5", repo);
+
+      const { branches, error } = listBranchesResult();
+      expect(error).toBeUndefined();
+      expect(branches.map((b) => [b.name, b.remote, b.current])).toEqual([
+        ["main", undefined, true],
+        ["remotes/origin/foo", undefined, false],
+        ["remotes/topic", undefined, false],
+        ["origin/foo", "origin", false],
+      ]);
+      expect(branches.every((b) => b.committerDate)).toBe(true);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

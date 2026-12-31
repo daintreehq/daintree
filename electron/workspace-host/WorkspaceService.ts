@@ -5271,13 +5271,22 @@ export class WorkspaceService {
       // The date pass is optional enrichment, so it settles independently:
       // `readBranchCommitterDates` resolves to an empty map on failure rather
       // than rejecting, which keeps a metadata error from failing the list.
-      const [summary, committerDates] = await Promise.all([
-        git.branch(["-a"]) as Promise<BranchSummary>,
+      //
+      // Local and remote refs are listed separately because `git branch -a`
+      // can't tell them apart by name: a local branch called `remotes/foo` and a
+      // remote-tracking ref both print with a `remotes/` prefix.
+      const [localSummary, remoteSummary, committerDates] = await Promise.all([
+        git.branch([]) as Promise<BranchSummary>,
+        git.branch(["-r"]) as Promise<BranchSummary>,
         readBranchCommitterDates(git),
       ]);
       const branches: BranchInfo[] = [];
+      const entries = [
+        ...Object.entries(localSummary.branches).map((entry) => [...entry, false] as const),
+        ...Object.entries(remoteSummary.branches).map((entry) => [...entry, true] as const),
+      ];
 
-      for (const [branchName, branchDetail] of Object.entries(summary.branches)) {
+      for (const [branchName, branchDetail, isRemote] of entries) {
         if (
           branchName.includes("HEAD ->") ||
           branchName.endsWith("/HEAD") ||
@@ -5286,15 +5295,12 @@ export class WorkspaceService {
           continue;
         }
 
-        const isRemote = branchName.startsWith("remotes/");
-        const displayName = isRemote ? branchName.replace("remotes/", "") : branchName;
-
         branches.push({
-          name: displayName,
+          name: branchName,
           current: branchDetail.current,
           commit: branchDetail.commit,
-          remote: isRemote ? displayName.split("/")[0] : undefined,
-          committerDate: committerDates.get(branchRefName(displayName, isRemote)),
+          remote: isRemote ? branchName.split("/")[0] : undefined,
+          committerDate: committerDates.get(branchRefName(branchName, isRemote)),
         });
       }
 
