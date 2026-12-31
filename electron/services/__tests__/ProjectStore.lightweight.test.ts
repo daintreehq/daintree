@@ -294,6 +294,35 @@ describe("opening a folder without git (#11405)", () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
+  it("promotes a row in place without counting it as an open (#18591)", async () => {
+    const folder = await makeDir("adopted");
+    const lightweight = await store.addProject(folder, { gitBacked: false });
+    const named = store.updateProject(lightweight.id, {
+      name: "Mine",
+      emoji: "🌵",
+    });
+
+    expect(store.promoteToGitBacked(lightweight.id, path.join(folder, "elsewhere"))).toBeNull();
+    const promoted = store.promoteToGitBacked(lightweight.id, folder);
+
+    const { gitBacked: _gitBacked, ...rest } = named;
+    expect(promoted).toEqual(rest);
+    expect(new ProjectStore().getProjectById(lightweight.id)?.gitBacked).toBeUndefined();
+    expect(store.promoteToGitBacked(lightweight.id, folder)).toBeNull();
+  });
+
+  it("still opens the folder itself after a parent directory becomes a repository (#18591)", async () => {
+    const parent = await makeDir("parent");
+    const folder = await makeDir("parent/child");
+    const lightweight = await store.addProject(folder, { gitBacked: false });
+    getRepositoryRoot.mockResolvedValueOnce(parent);
+
+    const reopened = await store.addProject(folder);
+
+    expect(reopened).toMatchObject({ id: lightweight.id, gitBacked: false });
+    expect(store.getAllProjects()).toHaveLength(1);
+  });
+
   it("persists a mode change even while writes are suppressed", async () => {
     const folder = await makeDir("adopted");
     const lightweight = await store.addProject(folder, { gitBacked: false });

@@ -45,6 +45,7 @@ vi.mock("../../ProjectStore.js", () => ({
   projectStore: {
     getProjectSettings: vi.fn().mockResolvedValue(null),
     resolveProjectIdForPath: vi.fn((p: string) => `id-for-${p}`),
+    getProjectById: vi.fn(() => null),
   },
 }));
 

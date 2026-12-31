@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -43,9 +43,13 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
   let root: string;
   const services: WorkspaceService[] = [];
 
-  async function loadedService(): Promise<{
+  async function loadedService(
+    folder = root,
+    openedWithoutGit = false
+  ): Promise<{
     service: WorkspaceService;
     states: () => AllStates;
+    detected: () => boolean[];
   }> {
     const events: WorkspaceHostEvent[] = [];
     const { WorkspaceService } = await import("../WorkspaceService.js");
@@ -53,7 +57,7 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
       events.push(event);
     });
     services.push(service);
-    await service.loadProject("load", root, "project-id", {}, {});
+    await service.loadProject("load", folder, "project-id", {}, {}, undefined, openedWithoutGit);
     const loaded = events.find((e) => e.type === "load-project-result");
     expect(loaded).toMatchObject({ success: true });
     return {
@@ -62,6 +66,7 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
         service.getAllStates("states");
         return events.filter((e): e is AllStates => e.type === "all-states").at(-1)!;
       },
+      detected: () => events.flatMap((e) => (e.type === "repository-detected" ? [e.loaded] : [])),
     };
   }
 
@@ -104,5 +109,62 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
     expect(gitBacked).toBe(true);
     expect(states).toHaveLength(1);
     expect(states[0]).toMatchObject({ path: root, isMainWorktree: true });
+  });
+
+  describe("a folder opened without git (#18591)", () => {
+    // Its first probe and first retry, each one git process.
+    const detectorSettled = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+
+    it("reports a repository created outside Daintree, without a commit or a write", async () => {
+      const { states, detected } = await loadedService(root, true);
+      expect(states()).toMatchObject({ states: [], gitBacked: false });
+
+      git(root, "init", "-q", "-b", "main");
+
+      await vi.waitFor(() => expect(detected()).toEqual([false]), {
+        timeout: 10_000,
+      });
+      // Still no monitor here: main replaces this host (#11405).
+      expect(states()).toMatchObject({ states: [], gitBacked: false });
+      expect(readdirSync(root).sort()).toEqual([".git", "README.md"]);
+      expect(readdirSync(path.join(root, ".git"))).not.toContain("index");
+      expect(() => git(root, "rev-parse", "--verify", "HEAD")).toThrow();
+    });
+
+    it("reports one that was already there when it loaded", async () => {
+      git(root, "init", "-q", "-b", "main");
+      const { states, detected } = await loadedService(root, true);
+      expect(detected()).toEqual([true]);
+      expect(states().states).toHaveLength(1);
+    });
+
+    it("ignores a repository in a parent directory, even behind a broken .git", async () => {
+      const child = path.join(root, "child");
+      mkdirSync(child);
+      git(root, "init", "-q", "-b", "main");
+
+      const inside = await loadedService(child, true);
+      expect(inside.states()).toMatchObject({ states: [], gitBacked: false });
+
+      mkdirSync(path.join(child, ".git"));
+      const broken = await loadedService(child, true);
+      expect(broken.states()).toMatchObject({ states: [], gitBacked: false });
+      await detectorSettled();
+      expect([...inside.detected(), ...broken.detected()]).toEqual([]);
+    });
+
+    it("ignores a repository in a subfolder", async () => {
+      mkdirSync(path.join(root, "sub"));
+      git(path.join(root, "sub"), "init", "-q");
+      const { states, detected } = await loadedService(root, true);
+      expect(states()).toMatchObject({ states: [], gitBacked: false });
+      await detectorSettled();
+      expect(detected()).toEqual([]);
+    });
+
+    it("says nothing of a repository that was opened as one", async () => {
+      git(root, "init", "-q", "-b", "main");
+      expect((await loadedService()).detected()).toEqual([]);
+    });
   });
 });

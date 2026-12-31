@@ -974,6 +974,22 @@ export async function restorePanelsPhase(
     const ctx = await getWorktreeMoveContext();
     return ctx?.knownIds ?? null;
   };
+  // Only re-home onto the active worktree when it is itself live. With a
+  // complete, authoritative list (#11387) an activeWorktreeId absent from
+  // `known` is a deleted/stale selection, so re-homing onto it would strand
+  // the panel on a dead worktree — worse than keeping the saved id, which the
+  // boot's own active-selection fallback (index.ts) repairs on this and the
+  // next boot.
+  //
+  // An unknown list (null) can't vouch for it either: the id is app-global, so
+  // it may be another project's, and a panel filed there is out of reach once
+  // this one's worktrees arrive. Left unassigned, it is filed under main then
+  // (`adoptUnassignedGridPanels`, #18591).
+  const getRehomeTarget = async (): Promise<string | undefined> => {
+    if (effectiveActiveWorktreeId === null) return undefined;
+    const known = await getKnownWorktreeIds();
+    return known?.has(effectiveActiveWorktreeId) ? effectiveActiveWorktreeId : undefined;
+  };
   const resolveRestoredWorktreeId = async (
     worktreeId: string | undefined
   ): Promise<string | undefined> => {
@@ -984,18 +1000,7 @@ export async function restorePanelsPhase(
     // when nothing is selected.
     if (!workspaceHasWorktrees) return undefined;
     const known = await getKnownWorktreeIds();
-    // Only re-home onto the active worktree when it is itself live. With a
-    // complete, authoritative list (#11387) an activeWorktreeId absent from
-    // `known` is a deleted/stale selection, so re-homing onto it would strand
-    // the panel on a dead worktree — worse than keeping the saved id, which the
-    // boot's own active-selection fallback (index.ts) repairs on this and the
-    // next boot. When the list is unknown (null) there is nothing to validate
-    // against, so preserve the prior behavior of trusting activeWorktreeId
-    // (#11234). This closes PR #11235's own unaddressed follow-up.
-    const rehomeTarget =
-      effectiveActiveWorktreeId !== null && (known === null || known.has(effectiveActiveWorktreeId))
-        ? effectiveActiveWorktreeId
-        : undefined;
+    const rehomeTarget = await getRehomeTarget();
     // No saved worktree (undefined, or a corrupt empty string): fall to the
     // validated active worktree, or leave it unset rather than guess onto a
     // dead id — never echo back the falsy saved value.
@@ -1605,10 +1610,9 @@ export async function restorePanelsPhase(
                 kind,
                 projectRoot || "",
                 // The builder falls back to this when rescuing a non-dockable
-                // dock panel that saved no worktree of its own. The clear below
-                // already covers that today; passing the gated id keeps the two
-                // from having to agree.
-                effectiveActiveWorktreeId
+                // dock panel that saved no worktree of its own, so it is held to
+                // the same check as every other fallback.
+                await getRehomeTarget()
               );
               // Same normalization the PTY paths get from
               // `resolveRestoredWorktreeId`: this builder keeps `saved.worktreeId`
@@ -1760,8 +1764,8 @@ export async function restorePanelsPhase(
 
     // Resolve worktreeId for orphaned terminals by matching the terminal's
     // cwd against known worktree paths (longest-prefix wins). worktreesPromise
-    // is awaited once; if it resolves to null or hasn't loaded, orphans fall
-    // back to activeWorktreeId so they still appear in the grid.
+    // is awaited once; an orphan it can't place goes to the active worktree if
+    // that is a known one, so it still appears in the grid.
     const worktreesForInfer = await worktreesPromise;
 
     const restoreOrphan = async (terminal: (typeof orphanedTerminals)[number]): Promise<void> => {
@@ -1784,9 +1788,12 @@ export async function restorePanelsPhase(
         if (inferred) {
           orphanArgs.worktreeId = inferred;
           orphanArgs.worktreeIdSource = "inferred";
-        } else if (effectiveActiveWorktreeId) {
-          orphanArgs.worktreeId = effectiveActiveWorktreeId;
-          orphanArgs.worktreeIdSource = "inferred";
+        } else {
+          const rehomeTarget = await getRehomeTarget();
+          if (rehomeTarget) {
+            orphanArgs.worktreeId = rehomeTarget;
+            orphanArgs.worktreeIdSource = "inferred";
+          }
         }
         // Same prewarm-before-target ordering as the saved-panel paths, and an
         // orphan can land in a worktree that is not the selected one. An orphan

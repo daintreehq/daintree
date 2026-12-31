@@ -39,3 +39,25 @@ export function markPanelsCleared(): void {
 export function arePanelsRestored(): boolean {
   return restored && inFlight === 0;
 }
+
+let adoptionHolds = 0;
+
+/**
+ * Hold off filing worktree-less panels while the view's own restore runs. The
+ * saved selection they belong under is only applied at its end, so a worktree
+ * list arriving halfway would file them under main instead (#18591). The
+ * restore files them itself; the returned call hands the job back, once.
+ */
+export function holdPanelAdoption(): () => void {
+  adoptionHolds += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    adoptionHolds -= 1;
+  };
+}
+
+export function isPanelAdoptionHeld(): boolean {
+  return adoptionHolds > 0;
+}

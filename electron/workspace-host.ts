@@ -581,7 +581,8 @@ port.on("message", async (rawMsg: any) => {
                 forgeDefaultProviderId: request.forgeDefaultProviderId ?? null,
                 forgeRemote: request.forgeRemote ?? null,
               }
-            : undefined
+            : undefined,
+          request.openedWithoutGit === true
         );
         break;
 

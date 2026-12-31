@@ -572,6 +572,12 @@ export type WorkspaceHostRequest =
        * equals `sha256(path)`, so hashing would read the wrong state directory.
        */
       projectId: string;
+      /**
+       * The project row is a folder opened without git. The host then accepts
+       * only a repository rooted at `rootPath` itself: one in a parent directory
+       * doesn't make this folder a worktrees project (#18591).
+       */
+      openedWithoutGit?: boolean;
       globalEnvVars?: Record<string, string>;
       /**
        * Persisted per-worktree WSL git opt-in state (Windows only). Map key is
@@ -1321,6 +1327,10 @@ export type WorkspaceHostEvent =
   // https remotes can embed credentials, and the renderer re-resolves through
   // main's own precedence chain anyway.
   | { type: "forge-remote-changed" }
+  // A folder opened without git has a repository of its own (#18591). `loaded`
+  // says whether this host already enumerates it (it loaded that way), or found
+  // it after answering "no repository" and has to be replaced to see it.
+  | { type: "repository-detected"; loaded: boolean }
   // CopyTree events
   | { type: "copytree:progress"; operationId: string; progress: CopyTreeProgress }
   | {

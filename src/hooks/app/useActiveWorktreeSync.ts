@@ -3,8 +3,10 @@ import { getDriveLeaseSnapshot } from "@/services/terminal/inputGate";
 import { useWorktreeStore, useWorktreeStoreApi } from "@/hooks/useWorktreeStore";
 import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
+import { adoptUnassignedGridPanels } from "@/store/adoptUnassignedGridPanels";
 import { useProjectStore } from "@/store";
 import { useScratchStore } from "@/store/scratchStore";
+import { isPanelAdoptionHeld } from "@/utils/stateHydration/panelRestoreGate";
 import { useHomeDir } from "@/hooks/app/useHomeDir";
 import { resolveWorkspaceCwd } from "@/utils/workspaceCwd";
 import {
@@ -46,6 +48,12 @@ export function useActiveWorktreeSync() {
       ? null
       : pickFallbackWorktreeId(s.worktrees)
   );
+  const mainWorktreeId = useWorktreeStore((s) => {
+    for (const worktree of s.worktrees.values()) {
+      if (worktree.isMainWorktree) return worktree.id;
+    }
+    return null;
+  });
   const worktreeStore = useWorktreeStoreApi();
   // The activation sync used to re-run on every worktree Map change, and two
   // things lean on that: a failed `set-active` is retried on the next change,
@@ -75,6 +83,20 @@ export function useActiveWorktreeSync() {
   const recordActivationRequest = useEffectEvent((worktreeId: string) => {
     markActivationRequested(worktreeId, restoreWorktreeId === worktreeId);
   });
+
+  const adoptionTarget = useEffectEvent(() =>
+    activeWorktreeIsLive ? activeWorktreeId : mainWorktreeId
+  );
+
+  // A folder opened without git that becomes a repository gains a main worktree
+  // while its panels belong to none, and the grid is about to show only main's
+  // (#18591). Before the selection below, so a maximized panel stays maximized,
+  // but not tied to it: another screen driving the project can select main
+  // first, and a project whose list came late already has its own selection.
+  useEffect(() => {
+    if (!isInitialized || mainWorktreeId === null || isPanelAdoptionHeld()) return;
+    adoptUnassignedGridPanels(adoptionTarget() ?? mainWorktreeId);
+  }, [isInitialized, mainWorktreeId]);
 
   useEffect(() => {
     if (!isInitialized) return;

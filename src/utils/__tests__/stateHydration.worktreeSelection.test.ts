@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { HydrationOptions } from "../stateHydration";
+import { setWorktreeSelectionAccessor } from "@/store/storeAccessors";
+import { isPanelAdoptionHeld } from "../stateHydration/panelRestoreGate";
 
 const appClientMock = {
   hydrate: vi.fn(),
@@ -59,6 +62,24 @@ vi.mock("@/store", () => ({
   usePerformanceModeStore: { getState: () => performanceState },
   useTerminalInputStore: { getState: () => terminalInputState },
   usePanelStore: { getState: () => terminalStoreState },
+}));
+
+const adoptUnassignedGridPanels = vi.fn();
+vi.mock("@/store/adoptUnassignedGridPanels", () => ({
+  adoptUnassignedGridPanels: (id: string) => adoptUnassignedGridPanels(id),
+}));
+
+// The view's own list, which a replaced host can fill while panels restore.
+let liveWorktrees: unknown[] = [];
+let selectedWorktreeId: string | null = null;
+vi.mock("@/store/createWorktreeStore", () => ({
+  cleanupOrphanedTerminals: vi.fn(),
+  getCurrentViewStoreOrNull: () => ({
+    getState: () => ({
+      isInitialized: liveWorktrees.length > 0,
+      worktrees: new Map(liveWorktrees.map((wt, i) => [i, wt])),
+    }),
+  }),
 }));
 
 vi.mock("@/store/projectStore", () => ({
@@ -124,18 +145,22 @@ async function hydrateWith(payload: {
   project: unknown;
   workspaceId?: string;
   activeWorktreeId?: string;
+  terminals?: unknown[];
+  addPanel?: HydrationOptions["addPanel"];
 }): Promise<{ setActiveWorktree: ReturnType<typeof vi.fn> }> {
   appClientMock.hydrate.mockResolvedValue({
-    appState: { terminals: [], activeWorktreeId: payload.activeWorktreeId },
+    appState: { terminals: payload.terminals ?? [], activeWorktreeId: payload.activeWorktreeId },
     terminalConfig,
     project: payload.project,
     workspaceId: payload.workspaceId,
     agentSettings,
   });
 
-  const setActiveWorktree = vi.fn();
+  const setActiveWorktree = vi.fn((id: string | null) => {
+    selectedWorktreeId = id;
+  });
   await hydrateAppState({
-    addPanel: vi.fn().mockResolvedValue("panel-id"),
+    addPanel: payload.addPanel ?? vi.fn().mockResolvedValue("panel-id"),
     setActiveWorktree,
     loadRecipes: vi.fn().mockResolvedValue(undefined),
     openDiagnosticsDock: vi.fn(),
@@ -146,6 +171,12 @@ async function hydrateWith(payload: {
 describe("hydrateAppState active-worktree selection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    liveWorktrees = [];
+    selectedWorktreeId = null;
+    setWorktreeSelectionAccessor(() => ({
+      activeWorktreeId: selectedWorktreeId,
+      restoreWorktreeId: null,
+    }));
     terminalClientMock.getForProject.mockResolvedValue([]);
     terminalClientMock.reconnect.mockResolvedValue({ exists: false });
     terminalClientMock.reconnectBulk.mockResolvedValue({});
@@ -183,6 +214,183 @@ describe("hydrateAppState active-worktree selection", () => {
       activeWorktreeId: "wt-foreign",
     });
     expect(setActiveWorktree).not.toHaveBeenCalled();
+    expect(adoptUnassignedGridPanels).not.toHaveBeenCalled();
+  });
+
+  it.each([{ gitBacked: false }, {}])(
+    "files restored panels under main once the folder has a repository (row: %o, #18591)",
+    async (row) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(
+        hostReports([{ id: "/project", name: "main", isMainWorktree: true }], true)
+      );
+      await hydrateWith({
+        project: { ...gitProject, ...row },
+        workspaceId: gitProject.id,
+      });
+      expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+    }
+  );
+
+  it("files panels still restoring when the repository arrives, after the last one (#18591)", async () => {
+    const order: string[] = [];
+    adoptUnassignedGridPanels.mockImplementationOnce(() => order.push("adopt"));
+    // The list prefetched at the start answers "no repository"; the replacement
+    // host reports main while the panel is still being added.
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], false));
+    const addPanel = vi.fn(async () => {
+      liveWorktrees = [{ id: "/project", isMainWorktree: true }];
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push("restored");
+      return "browser-1";
+    });
+
+    await hydrateWith({
+      project: { ...gitProject, gitBacked: false },
+      workspaceId: gitProject.id,
+      terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+      addPanel,
+    });
+
+    expect(order).toEqual(["restored", "adopt"]);
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+  });
+
+  it.each([
+    ["its saved selection", {}, "wt-feature", "wt-feature"],
+    ["main when the saved selection is another project's", {}, "/other/project", "/project"],
+    [
+      "main when the row still says there is no git",
+      { gitBacked: false },
+      "wt-feature",
+      "/project",
+    ],
+  ])(
+    "files unassigned panels under %s when the list comes late (#18591)",
+    async (_name, row, activeWorktreeId, expected) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], null));
+      let heldDuringRestore = false;
+      let heldAtAdoption = true;
+      adoptUnassignedGridPanels.mockImplementationOnce(() => {
+        heldAtAdoption = isPanelAdoptionHeld();
+      });
+
+      await hydrateWith({
+        project: { ...gitProject, ...row },
+        workspaceId: gitProject.id,
+        activeWorktreeId,
+        terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+        addPanel: async () => {
+          heldDuringRestore = isPanelAdoptionHeld();
+          liveWorktrees = [
+            { id: "wt-feature", isMainWorktree: false },
+            { id: "/project", isMainWorktree: true },
+          ];
+          return "browser-1";
+        },
+      });
+
+      expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(expected);
+      expect({ heldDuringRestore, heldAtAdoption }).toEqual({
+        heldDuringRestore: true,
+        heldAtAdoption: false,
+      });
+    }
+  );
+
+  it.each([
+    ["the worktree another screen selected meanwhile", "wt-feature"],
+    ["main when nothing is selected", null],
+  ])("files unassigned panels under %s, with no saved selection (#18591)", async (_name, live) => {
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], null));
+
+    const { setActiveWorktree } = await hydrateWith({
+      project: gitProject,
+      workspaceId: gitProject.id,
+      terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+      addPanel: async () => {
+        liveWorktrees = [
+          { id: "/project", isMainWorktree: true },
+          { id: "wt-feature", isMainWorktree: false },
+        ];
+        selectedWorktreeId = live;
+        return "browser-1";
+      },
+    });
+
+    expect(setActiveWorktree).not.toHaveBeenCalled();
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(live ?? "/project");
+  });
+
+  it("never files panels under a worktree deleted since the prefetch (#18591)", async () => {
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(
+      hostReports(
+        [
+          { id: "wt-deleted", name: "gone", isMainWorktree: false },
+          { id: "/project", name: "main", isMainWorktree: true },
+        ],
+        true
+      )
+    );
+    // Its row stays selected while a terminal survives it.
+    liveWorktrees = [
+      { id: "wt-other", isMainWorktree: false },
+      { id: "/project", isMainWorktree: true },
+    ];
+
+    await hydrateWith({
+      project: gitProject,
+      workspaceId: gitProject.id,
+      activeWorktreeId: "wt-deleted",
+    });
+
+    expect(selectedWorktreeId).toBe("wt-deleted");
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+  });
+
+  it("hands panel adoption back when the restore fails (#18591)", async () => {
+    appClientMock.hydrate.mockRejectedValueOnce(new Error("no answer"));
+    await hydrateAppState({
+      addPanel: vi.fn(),
+      setActiveWorktree: vi.fn(),
+      loadRecipes: vi.fn(),
+      openDiagnosticsDock: vi.fn(),
+    }).catch(() => {});
+    expect(isPanelAdoptionHeld()).toBe(false);
+  });
+
+  describe("a row that predates its promotion (#18591)", () => {
+    type Row = { id: string; gitBacked?: boolean };
+    type Slice = { projects: Row[]; currentProject: Row | null };
+
+    // Replays the store writes over a store that already heard the promotion.
+    const storeAfterHydration = async (gitBacked: boolean | null) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], gitBacked));
+      const other = { id: "other", gitBacked: false };
+      let store: Slice = { projects: [gitProject, other], currentProject: gitProject };
+      projectStoreSetStateMock.mockImplementation((update: (state: Slice) => Partial<Slice>) => {
+        store = { ...store, ...update(store) };
+      });
+      try {
+        await hydrateWith({
+          project: { ...gitProject, gitBacked: false },
+          workspaceId: gitProject.id,
+        });
+      } finally {
+        projectStoreSetStateMock.mockReset();
+      }
+      return store;
+    };
+
+    it("doesn't undo the promotion once the host lists a repository", async () => {
+      const store = await storeAfterHydration(true);
+      expect(store.currentProject?.gitBacked).toBeUndefined();
+      expect(store.projects.map((p) => p.gitBacked)).toEqual([undefined, false]);
+    });
+
+    it.each([false, null])("stays as it is while the host answers %s", async (verdict) => {
+      const store = await storeAfterHydration(verdict);
+      expect(store.currentProject?.gitBacked).toBe(false);
+    });
   });
 
   it("leaves the selection unset in a project opened without git", async () => {

@@ -103,6 +103,11 @@ export interface WorkspaceHostPoolDeps {
   isHostBusy?: (projectId: string) => boolean;
 }
 
+/** Read per load, not per entry: the row is promoted while its host lives on. */
+function isOpenedWithoutGit(projectId: string): boolean {
+  return projectStore.getProjectById(projectId)?.gitBacked === false;
+}
+
 export class WorkspaceHostPool {
   private config: Required<WorkspaceClientConfig>;
 
@@ -268,6 +273,7 @@ export class WorkspaceHostPool {
         requestId,
         rootPath: normalizedPath,
         projectId,
+        openedWithoutGit: isOpenedWithoutGit(projectId),
         globalEnvVars: store.get("globalEnvironmentVariables") ?? {},
         wslGitByWorktree: store.get("wslGitByWorktree") ?? {},
         forgeProviderOverride: forgeSettings.forgeProviderOverride,
@@ -869,6 +875,7 @@ export class WorkspaceHostPool {
       requestId,
       rootPath: entry.projectPath,
       projectId: entry.projectId,
+      openedWithoutGit: isOpenedWithoutGit(entry.projectId),
       globalEnvVars: store.get("globalEnvironmentVariables") ?? {},
       wslGitByWorktree: store.get("wslGitByWorktree") ?? {},
       forgeProviderOverride: forgeSettings.forgeProviderOverride,

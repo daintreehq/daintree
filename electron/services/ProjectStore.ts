@@ -794,7 +794,18 @@ export class ProjectStore {
     // symlinked path, a trailing separator, or different casing on a
     // case-insensitive volume as a mismatch and silently discard an identity
     // the user actually chose.
-    const mintsRequestedPath = (await this.canonicalizeForCompare(projectPath)) === normalizedPath;
+    const requestedPath = await this.canonicalizeForCompare(projectPath);
+    const mintsRequestedPath = requestedPath === normalizedPath;
+
+    // A repository created in a parent directory doesn't change a folder opened
+    // without git: reopening it still opens that folder, not the parent (#18591).
+    if (!mintsRequestedPath && requestedPath !== null && !options?.fresh) {
+      const adopted = await this.getProjectByPath(requestedPath);
+      if (adopted?.gitBacked === false) {
+        return this.touchExistingProject(adopted, { gitBacked: false });
+      }
+    }
+
     const mintIdentity = mintsRequestedPath ? creationIdentity : undefined;
 
     const existing = await this.getProjectByPath(normalizedPath);
@@ -907,6 +918,19 @@ export class ProjectStore {
       lastAccessedAt: now,
       ...(modeChanged ? { gitBacked: nextGitBacked } : {}),
     });
+  }
+
+  /**
+   * Record that a folder opened without git now has a repository at its own
+   * root, as the workspace host that enumerates it proved (#18591). Touches only
+   * the mode: nobody opened the project, so its ranking stays put. `null` when
+   * the row isn't a lightweight one at `projectPath` any more.
+   */
+  promoteToGitBacked(projectId: string, projectPath: string): Project | null {
+    const project = this.getProjectById(projectId);
+    if (project?.gitBacked !== false) return null;
+    if (normalizeProjectPath(project.path) !== normalizeProjectPath(projectPath)) return null;
+    return this.updateProject(projectId, { gitBacked: undefined });
   }
 
   /**

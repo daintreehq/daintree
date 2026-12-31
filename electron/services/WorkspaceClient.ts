@@ -33,6 +33,9 @@ import {
   isHostHeldForMergedWorktreeRemoval,
 } from "./mergedWorktreeCleanup/removalHolds.js";
 import { isCheckoutPendingPath } from "./projectClone/checkoutGate.js";
+import { projectStore } from "./ProjectStore.js";
+import { broadcastToRenderer } from "../ipc/utils.js";
+import { logError } from "../utils/logger.js";
 import { AppError } from "../utils/errorTypes.js";
 import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js";
 import type {
@@ -211,6 +214,7 @@ export class WorkspaceClient extends EventEmitter {
       worktreePathToProject: this.pool.worktreePathToProject,
       copyTreeProgressCallbacks: this.copyTree.copyTreeProgressCallbacks,
       currentProjectId: (projectPath) => this.pool.currentProjectId(projectPath),
+      onRepositoryDetected: (entry, loaded) => this.handleRepositoryDetected(entry, loaded),
     });
 
     this.pool.setRouteHostEvent((entry, event) => {
@@ -304,19 +308,56 @@ export class WorkspaceClient extends EventEmitter {
     if (this.isDisposed || this.pool.entries.get(normalized) !== entry || entry.host !== host) {
       return false;
     }
+    this.replaceHostAfterGitInit(entry);
+    return true;
+  }
 
-    // A coalesced read started against the old host would hand back its empty map.
+  private forgetInflightStates(): void {
     this._statesInflight.clear();
     this._statesWithGitBackedInflight.clear();
     this._statesResultInflight.clear();
+  }
+
+  private replaceHostAfterGitInit(entry: ProcessEntry): void {
+    // A coalesced read started against the old host would hand back its empty map.
+    this.forgetInflightStates();
 
     this.pool.replaceHost(entry, "git-initialized").catch((error) => {
       console.error(
-        `[WorkspaceClient] Replacement host failed to load ${normalized} after git init:`,
+        `[WorkspaceClient] Replacement host failed to load ${entry.projectPath} after git init:`,
         error
       );
     });
-    return true;
+  }
+
+  /**
+   * A folder opened without git turned out to have a repository of its own,
+   * made by an agent or in a terminal rather than by Daintree (#18591). The host
+   * that found it after loading can't enumerate it, so it is replaced first; the
+   * replacement reports the repository again as it loads, and only that promotes
+   * the row. The two then agree: a row is never promoted on a host with nothing
+   * to list.
+   */
+  private handleRepositoryDetected(entry: ProcessEntry, loaded: boolean): void {
+    if (!loaded) {
+      // Replaced on the spot, with no read of its verdict first: the host only
+      // sends this after answering "no repository", it says so once, and a read
+      // that timed out would leave the project stuck. Only an entry's current
+      // host is heard, so a refresh racing this one can't replace it twice.
+      if (this.pool.entries.get(entry.projectPath) === entry) this.replaceHostAfterGitInit(entry);
+      return;
+    }
+    // Nor may one from before the host loaded: a view that applies its older row
+    // after the broadcast below reads the states to learn of the repository.
+    this.forgetInflightStates();
+    try {
+      const promoted = projectStore.promoteToGitBacked(entry.projectId, entry.projectPath);
+      if (promoted) broadcastToRenderer(CHANNELS.PROJECT_UPDATED, promoted);
+    } catch (error) {
+      logError("Couldn't promote a folder to a repository", error, {
+        projectId: entry.projectId,
+      });
+    }
   }
 
   /**

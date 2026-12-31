@@ -37,6 +37,8 @@ export interface WorkspaceHostEventRouterDeps {
    * a path with no row gets a generated hash.
    */
   currentProjectId?: (projectPath: string) => string | null;
+  /** A folder opened without git has a repository now (#18591). */
+  onRepositoryDetected?: (entry: ProcessEntry, loaded: boolean) => void;
 }
 
 export class WorkspaceHostEventRouter {
@@ -68,6 +70,7 @@ export class WorkspaceHostEventRouter {
   /** Resource teardowns already announced, by worktree and start: a settled status repeats on every update. */
   private resourceTeardownSuccessKeys = new Set<string>();
   private readonly currentProjectId?: (projectPath: string) => string | null;
+  private readonly onRepositoryDetected?: (entry: ProcessEntry, loaded: boolean) => void;
   private pruneRetainedToastKeys = new Set<string>();
   /**
    * A project's latest kept entries no view was attached to hear, retried
@@ -94,6 +97,7 @@ export class WorkspaceHostEventRouter {
     this.worktreePathToProject = deps.worktreePathToProject;
     this.copyTreeProgressCallbacks = deps.copyTreeProgressCallbacks;
     this.currentProjectId = deps.currentProjectId;
+    this.onRepositoryDetected = deps.onRepositoryDetected;
   }
 
   updateForgeCredentials(
@@ -465,6 +469,11 @@ export class WorkspaceHostEventRouter {
           name: "forge:remote-changed",
           payload: { projectId: entry.projectId },
         });
+        break;
+      }
+
+      case "repository-detected": {
+        this.onRepositoryDetected?.(entry, event.loaded);
         break;
       }
 

@@ -19,7 +19,7 @@ import type { ApprovalKind, WaitingReason } from "@shared/types/agent";
 import type { PanelRestoreRecovery, SessionLostReason } from "@shared/types/panel";
 import type { BackendTerminalInfo, TerminalReconnectResult } from "@shared/types/ipc/terminal";
 import { panelKindHasPty } from "@shared/config/panelKindRegistry";
-import { isGitBackedProject, type WorktreeState } from "@shared/types";
+import { isGitBackedProject, type Project, type WorktreeState } from "@shared/types";
 import { isSmokeTestTerminalId } from "@shared/utils/smokeTestTerminals";
 import { inferKind } from "./statePatcher";
 import { RECONNECT_TIMEOUT_MS } from "./reconnectManager";
@@ -54,7 +54,8 @@ import { isRemoteWindow, setHostPlatformInfo } from "@/hooks/useHostPlatform";
 import { agentClipboardDirectory } from "@shared/types/agentSettings";
 import { isRemoteShellSupported } from "@/lib/remoteHosts";
 import { publishWakeCandidates } from "@/services/wakeContinue/wakeContinue";
-import { beginPanelRestore } from "./panelRestoreGate";
+import { getWorktreeSelectionSnapshot } from "@/store/storeAccessors";
+import { beginPanelRestore, holdPanelAdoption } from "./panelRestoreGate";
 
 /**
  * Record which machine this view's project lives on. A remote view also asks
@@ -214,6 +215,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
   } = options;
   const hydrationStartedAt = Date.now();
   const endPanelRestore = beginPanelRestore();
+  const releasePanelAdoption = holdPanelAdoption();
 
   /**
    * Wrap a restore phase in a hydration batch so every `addPanel` call inside `run`
@@ -369,6 +371,22 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
       logWarn("Failed to prefetch worktrees during hydration", { error });
       return null;
     });
+
+    // The row can predate its own promotion: the host reports a repository found
+    // in a folder opened without git, main broadcasts the promoted row, and the
+    // write above then puts the older one back (#18591). Asked after that write,
+    // so a host still loading here broadcasts later, and one already loaded says so.
+    if (currentProject?.gitBacked === false) {
+      void statusPromise.then((status) => {
+        if (status?.gitBacked !== true) return;
+        const promote = (project: Project): Project =>
+          project.id === currentProject.id ? { ...project, gitBacked: undefined } : project;
+        useProjectStore.setState((state) => ({
+          projects: state.projects.map(promote),
+          currentProject: state.currentProject && promote(state.currentProject),
+        }));
+      });
+    }
 
     const worktreesPromise = statusPromise.then((status) => status?.worktrees ?? null);
     // A second look, only for panes the first answer couldn't place (#18009),
@@ -845,6 +863,30 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
       }
     }
 
+    // A folder that became a repository while it was closed saved its panels
+    // with no worktree, and the grid shows only the selected worktree's (#18591).
+    // After the selection above, whoever made it, so they land where it shows
+    // them. Against the view's own list once it has one: it can arrive while
+    // panels restore, and drops a worktree deleted since the prefetch above.
+    if (currentProject) {
+      try {
+        const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
+          import("@/store/createWorktreeStore"),
+          import("@/store/adoptUnassignedGridPanels"),
+        ]);
+        // Released before the read: a list landing later is the live view's to act on.
+        releasePanelAdoption();
+        const view = getCurrentViewStoreOrNull()?.getState();
+        const known = view?.isInitialized ? [...view.worktrees.values()] : (worktrees ?? []);
+        const activeId = getWorktreeSelectionSnapshot()?.activeWorktreeId;
+        const home =
+          known.find((wt) => wt.id === activeId) ?? known.find((wt) => wt.isMainWorktree);
+        if (home) adoptUnassignedGridPanels(home.id);
+      } catch (error) {
+        logWarn("Failed to file restored panels under their worktree", { error });
+      }
+    }
+
     // Recipe load starts earlier to overlap with hydration work.
     // Recipes are non-critical for first paint; fire-and-forget on both initial load and project switch.
     if (recipeLoadPromise) {
@@ -895,6 +937,7 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
     throw error;
   } finally {
     suppressMruRecording(false);
+    releasePanelAdoption();
     endPanelRestore();
     markRendererPerformance(PERF_MARKS.HYDRATE_COMPLETE, {
       durationMs: Date.now() - hydrationStartedAt,

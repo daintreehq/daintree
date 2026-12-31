@@ -283,13 +283,12 @@ export const createTrashActions = (
       set((state) => {
         const t = state.panelsById[id];
         if (!t) return state;
-        // A worktree-less panel rescued dock→grid adopts the active worktree so
+        // A worktree-less panel restored to the grid adopts the active worktree so
         // it lands in a visible bucket rather than the global-only one (#11290).
-        const rescuedToGrid = restoreLocation === "grid" && rawRestoreLocation === "dock";
         const nextWorktreeId =
           targetWorktreeId !== undefined
             ? targetWorktreeId
-            : rescuedToGrid && t.worktreeId == null && activeWorktreeId !== null
+            : restoreLocation === "grid" && t.worktreeId == null && activeWorktreeId !== null
               ? activeWorktreeId
               : t.worktreeId;
         const newById = {
@@ -388,12 +387,17 @@ export const createTrashActions = (
       }
       const restoreLocation = normalizeGroupDockLocation(groupMemberKinds, rawGroupLocation);
       const activeWorktreeId = getWorktreeSelectionSnapshot()?.activeWorktreeId ?? null;
-      const rescuedToGrid = restoreLocation === "grid" && rawGroupLocation === "dock";
+      // The grid shows only the active worktree's panels, so a group filed under
+      // none would come back unseen, wherever it was hidden from (#18591).
+      const adoptsActive =
+        restoreLocation === "grid" &&
+        activeWorktreeId !== null &&
+        groupPanels.every(({ id }) => get().panelsById[id]?.worktreeId == null);
       const worktreeId =
         targetWorktreeId !== undefined
           ? targetWorktreeId
           : (anchorPanel?.groupMetadata?.worktreeId ??
-            (rescuedToGrid && activeWorktreeId !== null ? activeWorktreeId : undefined));
+            (adoptsActive ? activeWorktreeId : undefined));
 
       // Captured before the commit: read afterwards, every member would already
       // describe the destination and no move would look like one.
@@ -548,9 +552,8 @@ export const createTrashActions = (
         newTrashed.delete(id);
         const t = state.panelsById[id];
         if (!t) return { trashedTerminals: newTrashed };
-        const rescuedToGrid = restoreLocation === "grid" && rawRestoreLocation === "dock";
         const nextWorktreeId =
-          rescuedToGrid && t.worktreeId == null && activeWorktreeId !== null
+          restoreLocation === "grid" && t.worktreeId == null && activeWorktreeId !== null
             ? activeWorktreeId
             : t.worktreeId;
         const newById = {
