@@ -504,6 +504,19 @@ describe("rehydrateHostProjectState following the driver (#13280)", () => {
     expect(store.removePanel).not.toHaveBeenCalled();
   });
 
+  it("keeps a grid panel filed when the save predates the repository (#18591)", async () => {
+    watcherHas([{ id: "t1", kind: "terminal", location: "grid", worktreeId: "wt-main" }]);
+    hydrate.mockResolvedValue(
+      hostSaved({
+        appState: { terminals: [{ id: "t1", kind: "terminal", location: "grid" }] },
+      })
+    );
+
+    await rehydrateHostProjectState("proj-1", following);
+
+    expect(store.panelsById.t1!.worktreeId).toBe("wt-main");
+  });
+
   it("queues the host's tab groups after taking them, over any a removal queued", async () => {
     watcherHas([
       { id: "t1", kind: "terminal", location: "grid" },

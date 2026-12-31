@@ -66,6 +66,15 @@ vi.mock("@/store/adoptUnassignedGridPanels", () => ({
   adoptUnassignedGridPanels: (id: string) => adoptUnassignedGridPanels(id),
 }));
 
+// The view's own list, which a replaced host can fill while panels restore.
+let liveWorktrees: unknown[] = [];
+vi.mock("@/store/createWorktreeStore", () => ({
+  cleanupOrphanedTerminals: vi.fn(),
+  getCurrentViewStoreOrNull: () => ({
+    getState: () => ({ worktrees: new Map(liveWorktrees.map((wt, i) => [i, wt])) }),
+  }),
+}));
+
 vi.mock("@/store/projectStore", () => ({
   useProjectStore: { setState: projectStoreSetStateMock },
 }));
@@ -129,9 +138,11 @@ async function hydrateWith(payload: {
   project: unknown;
   workspaceId?: string;
   activeWorktreeId?: string;
+  terminals?: unknown[];
+  addPanel?: ReturnType<typeof vi.fn>;
 }): Promise<{ setActiveWorktree: ReturnType<typeof vi.fn> }> {
   appClientMock.hydrate.mockResolvedValue({
-    appState: { terminals: [], activeWorktreeId: payload.activeWorktreeId },
+    appState: { terminals: payload.terminals ?? [], activeWorktreeId: payload.activeWorktreeId },
     terminalConfig,
     project: payload.project,
     workspaceId: payload.workspaceId,
@@ -140,7 +151,7 @@ async function hydrateWith(payload: {
 
   const setActiveWorktree = vi.fn();
   await hydrateAppState({
-    addPanel: vi.fn().mockResolvedValue("panel-id"),
+    addPanel: payload.addPanel ?? vi.fn().mockResolvedValue("panel-id"),
     setActiveWorktree,
     loadRecipes: vi.fn().mockResolvedValue(undefined),
     openDiagnosticsDock: vi.fn(),
@@ -151,6 +162,7 @@ async function hydrateWith(payload: {
 describe("hydrateAppState active-worktree selection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    liveWorktrees = [];
     terminalClientMock.getForProject.mockResolvedValue([]);
     terminalClientMock.reconnect.mockResolvedValue({ exists: false });
     terminalClientMock.reconnectBulk.mockResolvedValue({});
@@ -204,6 +216,30 @@ describe("hydrateAppState active-worktree selection", () => {
       expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
     }
   );
+
+  it("files panels still restoring when the repository arrives, after the last one (#18591)", async () => {
+    const order: string[] = [];
+    adoptUnassignedGridPanels.mockImplementationOnce(() => order.push("adopt"));
+    // The list prefetched at the start answers "no repository"; the replacement
+    // host reports main while the panel is still being added.
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], false));
+    const addPanel = vi.fn(async () => {
+      liveWorktrees = [{ id: "/project", isMainWorktree: true }];
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push("restored");
+      return "browser-1";
+    });
+
+    await hydrateWith({
+      project: { ...gitProject, gitBacked: false },
+      workspaceId: gitProject.id,
+      terminals: [{ id: "browser-1", kind: "browser", title: "Docs", location: "grid" }],
+      addPanel,
+    });
+
+    expect(order).toEqual(["restored", "adopt"]);
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+  });
 
   it("leaves the selection unset in a project opened without git", async () => {
     const { setActiveWorktree } = await hydrateWith({

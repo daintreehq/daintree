@@ -2,6 +2,7 @@ import { usePanelStore, type PanelGridState } from "@/store/panelStore";
 import { getPanelKindConfig, panelKindIsDockable } from "@shared/config/panelKindRegistry";
 import { transferBetweenWorktreeIndex } from "@/store/slices/panelRegistry/worktreeIndex";
 import { saveNormalized } from "@/store/slices/panelRegistry/persistence";
+import { getWorktreeSelectionSnapshot } from "@/store/storeAccessors";
 
 /**
  * Relocate every docked panel whose kind is no longer dockable back to the grid
@@ -143,5 +144,14 @@ export function restorePendingDockPanels(): void {
 
   for (const id of pending) {
     usePanelStore.getState().placeTerminal(id, "dock");
+  }
+
+  // Staying in the grid for good, where a panel with no worktree shows only
+  // while none is selected.
+  const activeWorktreeId = getWorktreeSelectionSnapshot()?.activeWorktreeId;
+  if (!activeWorktreeId) return;
+  for (const id of dropped) {
+    const { panelsById, moveTerminalToWorktree } = usePanelStore.getState();
+    if (panelsById[id]?.worktreeId == null) moveTerminalToWorktree(id, activeWorktreeId);
   }
 }

@@ -3,7 +3,12 @@ import type { PtyPanelData } from "@shared/types/panel";
 import { load as loadTerminalService } from "@/services/terminal/terminalInstanceServiceAccessor";
 
 vi.mock("@/clients", () => ({
-  terminalClient: { resize: vi.fn(), updateWorktreeId: vi.fn() },
+  terminalClient: {
+    resize: vi.fn(),
+    updateWorktreeId: vi.fn(),
+    trash: vi.fn().mockResolvedValue(undefined),
+    restore: vi.fn().mockResolvedValue(undefined),
+  },
   agentSettingsClient: { get: vi.fn().mockResolvedValue(null) },
 }));
 
@@ -29,6 +34,7 @@ const { usePanelStore } = await import("../panelStore");
 const { useWorktreeSelectionStore } = await import("../worktreeStore");
 const { buildWorktreeIndex } = await import("../slices/panelRegistry/worktreeIndex");
 const { adoptUnassignedGridPanels } = await import("../adoptUnassignedGridPanels");
+const { setWorktreeSelectionAccessor } = await import("../storeAccessors");
 const { terminalClient } = await import("@/clients");
 
 const MAIN = "/folder";
@@ -82,6 +88,7 @@ describe("adoptUnassignedGridPanels (#18591)", () => {
     usePanelStore.setState({ focusedId: "b" });
 
     adoptUnassignedGridPanels(MAIN);
+    useWorktreeSelectionStore.getState().selectWorktree(MAIN);
 
     const state = usePanelStore.getState();
     expect(state.panelIdsByWorktreeId).toEqual({ [MAIN]: ["a", "b", "c"] });
@@ -122,5 +129,58 @@ describe("adoptUnassignedGridPanels (#18591)", () => {
     useWorktreeSelectionStore.getState().selectWorktree(MAIN);
 
     expect(usePanelStore.getState().maximizedId).toBe("a");
+  });
+
+  it("keeps the maximize when main is already selected", () => {
+    seed([panel("a"), panel("b")]);
+    useWorktreeSelectionStore.setState({ activeWorktreeId: MAIN });
+    usePanelStore.setState({ maximizedId: "a", maximizeTarget: { type: "panel", id: "a" } });
+
+    adoptUnassignedGridPanels(MAIN);
+
+    expect(usePanelStore.getState().maximizedId).toBe("a");
+    expect(usePanelStore.getState().panelsById.a?.worktreeId).toBe(MAIN);
+  });
+
+  describe("a grid panel hidden before the folder had a repository", () => {
+    beforeEach(() => {
+      useWorktreeSelectionStore.setState({ activeWorktreeId: null });
+      setWorktreeSelectionAccessor(() => useWorktreeSelectionStore.getState());
+    });
+
+    const hide = {
+      background: () => usePanelStore.getState().backgroundTerminal("a"),
+      trash: () => usePanelStore.getState().trashPanel("a"),
+      "background group": () => usePanelStore.getState().backgroundPanelGroup("a"),
+      "trash group": () => usePanelStore.getState().trashPanelGroup("a"),
+    };
+    const restore = {
+      background: () => usePanelStore.getState().restoreBackgroundTerminal("a"),
+      trash: () => usePanelStore.getState().restoreTerminal("a"),
+      "background group": () => usePanelStore.getState().restoreBackgroundTerminal("a"),
+      "trash group": () => {
+        const { trashedTerminals, restoreTrashedGroup } = usePanelStore.getState();
+        restoreTrashedGroup(trashedTerminals.get("a")!.groupRestoreId!);
+      },
+    };
+
+    it.each(["background", "trash", "background group", "trash group"] as const)(
+      "comes back into main's grid (%s)",
+      (how) => {
+        seed([panel("a"), panel("b")]);
+        if (how.endsWith("group")) {
+          usePanelStore.getState().createTabGroup("grid", undefined, ["a", "b"], "a");
+        }
+        hide[how]();
+        adoptUnassignedGridPanels(MAIN);
+        useWorktreeSelectionStore.setState({ activeWorktreeId: MAIN });
+
+        restore[how]();
+
+        const { panelsById, panelIdsByWorktreeId } = usePanelStore.getState();
+        expect(panelsById.a).toMatchObject({ location: "grid", worktreeId: MAIN });
+        expect([...(panelIdsByWorktreeId[MAIN] ?? [])].sort()).toEqual(["a", "b"]);
+      }
+    );
   });
 });

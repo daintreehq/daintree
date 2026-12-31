@@ -308,7 +308,11 @@ export class WorkspaceClient extends EventEmitter {
     if (this.isDisposed || this.pool.entries.get(normalized) !== entry || entry.host !== host) {
       return false;
     }
+    this.replaceHostAfterGitInit(entry);
+    return true;
+  }
 
+  private replaceHostAfterGitInit(entry: ProcessEntry): void {
     // A coalesced read started against the old host would hand back its empty map.
     this._statesInflight.clear();
     this._statesWithGitBackedInflight.clear();
@@ -316,11 +320,10 @@ export class WorkspaceClient extends EventEmitter {
 
     this.pool.replaceHost(entry, "git-initialized").catch((error) => {
       console.error(
-        `[WorkspaceClient] Replacement host failed to load ${normalized} after git init:`,
+        `[WorkspaceClient] Replacement host failed to load ${entry.projectPath} after git init:`,
         error
       );
     });
-    return true;
   }
 
   /**
@@ -333,11 +336,11 @@ export class WorkspaceClient extends EventEmitter {
    */
   private handleRepositoryDetected(entry: ProcessEntry, loaded: boolean): void {
     if (!loaded) {
-      this.refreshProjectAfterGitInit(entry.projectPath).catch((error) => {
-        logError("Couldn't replace the workspace host for a new repository", error, {
-          projectId: entry.projectId,
-        });
-      });
+      // Replaced on the spot, with no read of its verdict first: the host only
+      // sends this after answering "no repository", it says so once, and a read
+      // that timed out would leave the project stuck. Only an entry's current
+      // host is heard, so a refresh racing this one can't replace it twice.
+      if (this.pool.entries.get(entry.projectPath) === entry) this.replaceHostAfterGitInit(entry);
       return;
     }
     try {

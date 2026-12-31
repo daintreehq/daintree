@@ -112,6 +112,9 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
   });
 
   describe("a folder opened without git (#18591)", () => {
+    // Its first probe and first retry, each one git process.
+    const detectorSettled = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+
     it("reports a repository created outside Daintree, without a commit or a write", async () => {
       const { states, detected } = await loadedService(root, true);
       expect(states()).toMatchObject({ states: [], gitBacked: false });
@@ -125,6 +128,7 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
       expect(states()).toMatchObject({ states: [], gitBacked: false });
       expect(readdirSync(root).sort()).toEqual([".git", "README.md"]);
       expect(readdirSync(path.join(root, ".git"))).not.toContain("index");
+      expect(() => git(root, "rev-parse", "--verify", "HEAD")).toThrow();
     });
 
     it("reports one that was already there when it loaded", async () => {
@@ -145,6 +149,7 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
       mkdirSync(path.join(child, ".git"));
       const broken = await loadedService(child, true);
       expect(broken.states()).toMatchObject({ states: [], gitBacked: false });
+      await detectorSettled();
       expect([...inside.detected(), ...broken.detected()]).toEqual([]);
     });
 
@@ -153,6 +158,7 @@ describe("WorkspaceService enumeration across git init (#14178)", () => {
       git(path.join(root, "sub"), "init", "-q");
       const { states, detected } = await loadedService(root, true);
       expect(states()).toMatchObject({ states: [], gitBacked: false });
+      await detectorSettled();
       expect(detected()).toEqual([]);
     });
 

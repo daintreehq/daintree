@@ -375,6 +375,21 @@ describe("useActiveWorktreeSync initialization", () => {
     );
   });
 
+  it("files them when another screen selected main first, once per main worktree (#18591)", () => {
+    adoptUnassignedGridPanels.mockClear();
+    mocks.selectionState.activeWorktreeId = mainWorktree.id;
+    mocks.useWorktrees.mockReturnValue({ worktrees: [mainWorktree], isInitialized: true });
+    const { rerender } = renderHook(() => useActiveWorktreeSync());
+    mocks.useWorktrees.mockReturnValue({
+      worktrees: [featureWorktree, mainWorktree],
+      isInitialized: true,
+    });
+    rerender();
+
+    expect(mocks.selectionState.selectWorktree).not.toHaveBeenCalled();
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(mainWorktree.id);
+  });
+
   it("waits for the authoritative snapshot before selecting a fallback worktree", () => {
     mocks.useWorktrees.mockReturnValue({
       worktrees: [featureWorktree],

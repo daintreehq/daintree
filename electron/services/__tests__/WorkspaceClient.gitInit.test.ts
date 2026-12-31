@@ -297,15 +297,23 @@ describe("a repository created outside Daintree (#18591)", () => {
 
   afterEach(() => client.dispose());
 
+  const loadFlag = (host: (typeof hosts)[number]) =>
+    host.sendWithResponse.mock.calls
+      .map(([request]) => request as { type: string; openedWithoutGit?: boolean })
+      .find((request) => request.type === "load-project")?.openedWithoutGit;
+
   it("replaces the host that found it, then promotes the row once the new one lists it", async () => {
     const promoted = { id: `id-for-${PROJECT}`, path: PROJECT };
+    vi.mocked(projectStore.getProjectById).mockReturnValue({ gitBacked: false } as never);
     vi.mocked(projectStore.promoteToGitBacked).mockReturnValue(promoted as never);
     await client.loadProject(PROJECT, WINDOW_A);
     MockWorkspaceHostProcess.nextVerdict = true;
 
     hosts[0].emit("host-event", detected(false));
-    await vi.waitFor(() => expect(hosts).toHaveLength(2));
+    await vi.waitFor(() => expect(hosts[1]?.gitBacked).toBe(true));
     expect(projectStore.promoteToGitBacked).not.toHaveBeenCalled();
+    // Without the flag the replacement would never report back.
+    expect(loadFlag(hosts[1])).toBe(true);
 
     hosts[1].emit("host-event", detected(true));
     expect(projectStore.promoteToGitBacked).toHaveBeenCalledWith(promoted.id, PROJECT);
@@ -314,13 +322,38 @@ describe("a repository created outside Daintree (#18591)", () => {
   });
 
   it("replaces the host even when re-adding the folder promoted the row first", async () => {
+    vi.mocked(projectStore.getProjectById).mockReturnValue({ gitBacked: false } as never);
     await client.loadProject(PROJECT, WINDOW_A);
+    vi.mocked(projectStore.getProjectById).mockReturnValue({} as never);
     MockWorkspaceHostProcess.nextVerdict = true;
 
     hosts[0].emit("host-event", detected(false));
-    await vi.waitFor(() => expect(hosts).toHaveLength(2));
-    hosts[1].emit("host-event", detected(true));
-    expect(broadcastToRenderer).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => expect(hosts[1]?.gitBacked).toBe(true));
+    expect(loadFlag(hosts[1])).toBe(false);
+    expect(client.getHostForWindow(WINDOW_A)).toBe(hosts[1]);
+  });
+
+  it("doesn't depend on the old host answering anything more", async () => {
+    await client.loadProject(PROJECT, WINDOW_A);
+    MockWorkspaceHostProcess.nextVerdict = true;
+    hosts[0].sendWithResponse.mockRejectedValue(new Error("timed out"));
+
+    hosts[0].emit("host-event", detected(false));
+
+    await vi.waitFor(() => expect(hosts[1]?.gitBacked).toBe(true));
+  });
+
+  it("replaces once when Daintree's own init refreshes at the same moment", async () => {
+    await client.loadProject(PROJECT, WINDOW_A);
+    MockWorkspaceHostProcess.nextVerdict = true;
+
+    const refreshed = client.refreshProjectAfterGitInit(PROJECT);
+    hosts[0].emit("host-event", detected(false));
+
+    await expect(refreshed).resolves.toBe(false);
+    hosts[0].emit("host-event", detected(false));
+    expect(hosts).toHaveLength(2);
   });
 
   it("tells the host which folders were opened without git, on every load", async () => {

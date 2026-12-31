@@ -213,7 +213,7 @@ export const createBackgroundActions = (
     const rawRestoreLocation = backgroundedInfo.originalLocation ?? "grid";
     const terminal = get().panelsById[id];
     // Normalize a persisted dock location to grid if the kind is no longer
-    // dockable (#11375); adopt the active worktree when a rescued worktree-less
+    // dockable (#11375); adopt the active worktree when a worktree-less grid
     // panel would otherwise strand in the global-only grid bucket (#11290).
     const restoreLocation = normalizeDockLocation(terminal?.kind, rawRestoreLocation);
     const activeWorktreeId = getWorktreeSelectionSnapshot()?.activeWorktreeId ?? null;
@@ -221,11 +221,10 @@ export const createBackgroundActions = (
     set((state) => {
       const t = state.panelsById[id];
       if (!t) return state;
-      const rescuedToGrid = restoreLocation === "grid" && rawRestoreLocation === "dock";
       const nextWorktreeId =
         targetWorktreeId !== undefined
           ? targetWorktreeId
-          : rescuedToGrid && t.worktreeId == null && activeWorktreeId !== null
+          : restoreLocation === "grid" && t.worktreeId == null && activeWorktreeId !== null
             ? activeWorktreeId
             : t.worktreeId;
       const newById = {
@@ -311,12 +310,16 @@ export const createBackgroundActions = (
     }
     const restoreLocation = normalizeGroupDockLocation(groupMemberKinds, rawGroupLocation);
     const activeWorktreeId = getWorktreeSelectionSnapshot()?.activeWorktreeId ?? null;
-    const rescuedToGrid = restoreLocation === "grid" && rawGroupLocation === "dock";
+    // The grid shows only the active worktree's panels, so a group filed under
+    // none would come back unseen, wherever it was hidden from (#18591).
+    const adoptsActive =
+      restoreLocation === "grid" &&
+      activeWorktreeId !== null &&
+      groupPanels.every(({ id }) => get().panelsById[id]?.worktreeId == null);
     const worktreeId =
       targetWorktreeId !== undefined
         ? targetWorktreeId
-        : (anchorPanel?.groupMetadata?.worktreeId ??
-          (rescuedToGrid && activeWorktreeId !== null ? activeWorktreeId : undefined));
+        : (anchorPanel?.groupMetadata?.worktreeId ?? (adoptsActive ? activeWorktreeId : undefined));
 
     // Captured before the commit: read afterwards, every member would already
     // describe the destination and no move would look like one.

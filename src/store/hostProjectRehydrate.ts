@@ -324,6 +324,7 @@ function followSavedPanels(
   const savedIds = new Set(saved.map((entry) => entry.id));
   const ownedByScreen = (panel: PanelState["panelsById"][string]) =>
     !FOLLOWED_LOCATIONS.has(panel.location) || panel.excludeFromPersistence === true;
+  const hasWorktrees = (getWorktreeIdSet()?.size ?? 0) > 0;
   let moved = false;
   store.setState((state) => {
     let panelsById = state.panelsById;
@@ -333,7 +334,14 @@ function followSavedPanels(
       if (!panel || ownedByScreen(panel)) continue;
       const location = isFollowedLocation(entry.location) ? entry.location : panel.location;
       // An absent worktree is the save's own answer: the panel is filed globally.
-      const worktreeId = typeof entry.worktreeId === "string" ? entry.worktreeId : undefined;
+      // Except in the grid of a repository, where that hides it: the save is from
+      // before the folder had one, and this view has filed the panel since (#18591).
+      const worktreeId =
+        typeof entry.worktreeId === "string"
+          ? entry.worktreeId
+          : location === "grid" && hasWorktrees
+            ? panel.worktreeId
+            : undefined;
       if (location === panel.location && worktreeId === panel.worktreeId) continue;
       panelsById = { ...panelsById, [entry.id]: { ...panel, location, worktreeId } };
       panelIdsByWorktreeId = deps.transferBetweenWorktreeIndex(

@@ -804,15 +804,19 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
 
     // A folder that became a repository while it was closed saved its panels
     // with no worktree, and the grid shows only the selected worktree's (#18591).
-    const mainWorktree = currentProject ? worktrees?.find((wt) => wt.isMainWorktree) : undefined;
-    if (mainWorktree) {
+    // The view's own list too: the repository can arrive while panels restore,
+    // after the list prefetched above answered "none".
+    if (currentProject) {
       try {
-        const { adoptUnassignedGridPanels } = await import("@/store/adoptUnassignedGridPanels");
-        adoptUnassignedGridPanels(mainWorktree.id);
+        const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
+          import("@/store/createWorktreeStore"),
+          import("@/store/adoptUnassignedGridPanels"),
+        ]);
+        const live = getCurrentViewStoreOrNull()?.getState().worktrees.values() ?? [];
+        const main = [...(worktrees ?? []), ...live].find((wt) => wt.isMainWorktree);
+        if (main) adoptUnassignedGridPanels(main.id);
       } catch (error) {
-        logWarn("Failed to file restored panels under the main worktree", {
-          error,
-        });
+        logWarn("Failed to file restored panels under the main worktree", { error });
       }
     }
 

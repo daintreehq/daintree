@@ -390,6 +390,31 @@ describe("docked plugin panels across a cold restart (#13907)", () => {
     expect(panel?.pendingDockWorktreeId).toBeUndefined();
   });
 
+  it("files an unassigned one under the active worktree when its kind can't dock (#18591)", async () => {
+    // Restored while the folder had no repository, so with nothing selected.
+    setWorktreeSelectionAccessor(() => ({ activeWorktreeId: null, restoreWorktreeId: null }));
+    await restore(undefined);
+    usePanelStore.setState((s) => ({
+      panelsById: {
+        "plugin-1": { ...s.panelsById["plugin-1"]!, worktreeId: undefined },
+      },
+      panelIdsByWorktreeId: { __none__: ["plugin-1"] },
+    }));
+    setWorktreeSelectionAccessor(() => ({
+      activeWorktreeId: "wt-active",
+      restoreWorktreeId: null,
+    }));
+
+    registerPanelKind(pluginConfig(false));
+    restorePendingDockPanels();
+
+    expect(usePanelStore.getState().panelsById["plugin-1"]).toMatchObject({
+      location: "grid",
+      worktreeId: "wt-active",
+    });
+    expect(usePanelStore.getState().panelIdsByWorktreeId).toEqual({ "wt-active": ["plugin-1"] });
+  });
+
   it("does not leave a maximized placeholder pointing at a panel that left the grid", async () => {
     await restore("wt-saved");
     usePanelStore.setState({ maximizedId: "plugin-1", focusedId: "plugin-1" });
