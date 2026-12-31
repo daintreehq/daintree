@@ -865,8 +865,8 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
     // A folder that became a repository while it was closed saved its panels
     // with no worktree, and the grid shows only the selected worktree's (#18591).
     // After the selection above, whoever made it, so they land where it shows
-    // them. Against the view's own list too: it can arrive while panels restore,
-    // after the one prefetched above came back empty.
+    // them. Against the view's own list once it has one: it can arrive while
+    // panels restore, and drops a worktree deleted since the prefetch above.
     if (currentProject) {
       try {
         const [{ getCurrentViewStoreOrNull }, { adoptUnassignedGridPanels }] = await Promise.all([
@@ -875,8 +875,8 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
         ]);
         // Released before the read: a list landing later is the live view's to act on.
         releasePanelAdoption();
-        const live = getCurrentViewStoreOrNull()?.getState().worktrees.values() ?? [];
-        const known = [...(worktrees ?? []), ...live];
+        const view = getCurrentViewStoreOrNull()?.getState();
+        const known = view?.isInitialized ? [...view.worktrees.values()] : (worktrees ?? []);
         const activeId = getWorktreeSelectionSnapshot()?.activeWorktreeId;
         const home =
           known.find((wt) => wt.id === activeId) ?? known.find((wt) => wt.isMainWorktree);

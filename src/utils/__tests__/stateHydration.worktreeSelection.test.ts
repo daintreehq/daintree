@@ -75,7 +75,10 @@ let selectedWorktreeId: string | null = null;
 vi.mock("@/store/createWorktreeStore", () => ({
   cleanupOrphanedTerminals: vi.fn(),
   getCurrentViewStoreOrNull: () => ({
-    getState: () => ({ worktrees: new Map(liveWorktrees.map((wt, i) => [i, wt])) }),
+    getState: () => ({
+      isInitialized: liveWorktrees.length > 0,
+      worktrees: new Map(liveWorktrees.map((wt, i) => [i, wt])),
+    }),
   }),
 }));
 
@@ -316,6 +319,32 @@ describe("hydrateAppState active-worktree selection", () => {
 
     expect(setActiveWorktree).not.toHaveBeenCalled();
     expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(live ?? "/project");
+  });
+
+  it("never files panels under a worktree deleted since the prefetch (#18591)", async () => {
+    worktreeClientMock.getAllWithStatus.mockResolvedValue(
+      hostReports(
+        [
+          { id: "wt-deleted", name: "gone", isMainWorktree: false },
+          { id: "/project", name: "main", isMainWorktree: true },
+        ],
+        true
+      )
+    );
+    // Its row stays selected while a terminal survives it.
+    liveWorktrees = [
+      { id: "wt-other", isMainWorktree: false },
+      { id: "/project", isMainWorktree: true },
+    ];
+
+    await hydrateWith({
+      project: gitProject,
+      workspaceId: gitProject.id,
+      activeWorktreeId: "wt-deleted",
+    });
+
+    expect(selectedWorktreeId).toBe("wt-deleted");
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
   });
 
   it("hands panel adoption back when the restore fails (#18591)", async () => {
