@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { HydrationOptions } from "../stateHydration";
 
 const appClientMock = {
   hydrate: vi.fn(),
@@ -139,7 +140,7 @@ async function hydrateWith(payload: {
   workspaceId?: string;
   activeWorktreeId?: string;
   terminals?: unknown[];
-  addPanel?: ReturnType<typeof vi.fn>;
+  addPanel?: HydrationOptions["addPanel"];
 }): Promise<{ setActiveWorktree: ReturnType<typeof vi.fn> }> {
   appClientMock.hydrate.mockResolvedValue({
     appState: { terminals: payload.terminals ?? [], activeWorktreeId: payload.activeWorktreeId },
@@ -239,6 +240,41 @@ describe("hydrateAppState active-worktree selection", () => {
 
     expect(order).toEqual(["restored", "adopt"]);
     expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+  });
+
+  describe("a row that predates its promotion (#18591)", () => {
+    type Row = { id: string; gitBacked?: boolean };
+    type Slice = { projects: Row[]; currentProject: Row | null };
+
+    // Replays the store writes over a store that already heard the promotion.
+    const storeAfterHydration = async (gitBacked: boolean | null) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(hostReports([], gitBacked));
+      const other = { id: "other", gitBacked: false };
+      let store: Slice = { projects: [gitProject, other], currentProject: gitProject };
+      projectStoreSetStateMock.mockImplementation((update: (state: Slice) => Partial<Slice>) => {
+        store = { ...store, ...update(store) };
+      });
+      try {
+        await hydrateWith({
+          project: { ...gitProject, gitBacked: false },
+          workspaceId: gitProject.id,
+        });
+      } finally {
+        projectStoreSetStateMock.mockReset();
+      }
+      return store;
+    };
+
+    it("doesn't undo the promotion once the host lists a repository", async () => {
+      const store = await storeAfterHydration(true);
+      expect(store.currentProject?.gitBacked).toBeUndefined();
+      expect(store.projects.map((p) => p.gitBacked)).toEqual([undefined, false]);
+    });
+
+    it.each([false, null])("stays as it is while the host answers %s", async (verdict) => {
+      const store = await storeAfterHydration(verdict);
+      expect(store.currentProject?.gitBacked).toBe(false);
+    });
   });
 
   it("leaves the selection unset in a project opened without git", async () => {

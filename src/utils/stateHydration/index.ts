@@ -19,7 +19,7 @@ import type { ApprovalKind, WaitingReason } from "@shared/types/agent";
 import type { PanelRestoreRecovery, SessionLostReason } from "@shared/types/panel";
 import type { BackendTerminalInfo, TerminalReconnectResult } from "@shared/types/ipc/terminal";
 import { panelKindHasPty } from "@shared/config/panelKindRegistry";
-import { isGitBackedProject, type WorktreeState } from "@shared/types";
+import { isGitBackedProject, type Project, type WorktreeState } from "@shared/types";
 import { isSmokeTestTerminalId } from "@shared/utils/smokeTestTerminals";
 import { inferKind } from "./statePatcher";
 import { RECONNECT_TIMEOUT_MS } from "./reconnectManager";
@@ -368,6 +368,22 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
       logWarn("Failed to prefetch worktrees during hydration", { error });
       return null;
     });
+
+    // The row can predate its own promotion: the host reports a repository found
+    // in a folder opened without git, main broadcasts the promoted row, and the
+    // write above then puts the older one back (#18591). Asked after that write,
+    // so a host still loading here broadcasts later, and one already loaded says so.
+    if (currentProject?.gitBacked === false) {
+      void statusPromise.then((status) => {
+        if (status?.gitBacked !== true) return;
+        const promote = (project: Project): Project =>
+          project.id === currentProject.id ? { ...project, gitBacked: undefined } : project;
+        useProjectStore.setState((state) => ({
+          projects: state.projects.map(promote),
+          currentProject: state.currentProject && promote(state.currentProject),
+        }));
+      });
+    }
 
     const worktreesPromise = statusPromise.then((status) => status?.worktrees ?? null);
     // A second look, only for panes the first answer couldn't place (#18009),

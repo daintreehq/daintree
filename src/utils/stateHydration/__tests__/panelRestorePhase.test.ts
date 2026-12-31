@@ -179,12 +179,15 @@ vi.mock("../statePatcher", async () => {
         extensionStateVersion?: number;
         pluginId?: string;
       },
-      kind: string
+      kind: string,
+      _projectRoot?: string,
+      activeWorktreeId?: string | null
     ) => ({
       cwd: s.cwd ?? "/cwd",
       kind,
       location: s.location === "dock" ? "dock" : "grid",
-      worktreeId: s.worktreeId,
+      // The real builder rescues a dock panel whose kind isn't dockable onto it.
+      worktreeId: s.worktreeId ?? (s.location === "dock" ? activeWorktreeId : undefined),
       requestedId: s.id,
       // Forwarded like the real builder does: the bag and the version that
       // describes it must arrive together, or a restored panel reads state at a
@@ -1036,10 +1039,42 @@ describe("restorePanelsPhase — orphan reconnection", () => {
   });
 
   it("falls back to activeWorktreeId for orphans when cwd inference returns undefined", async () => {
-    const ctx = makeContext({ activeWorktreeId: "wA" });
+    const ctx = makeContext({
+      activeWorktreeId: "wA",
+      worktreesPromise: Promise.resolve(wtList("wA")),
+    });
     ctx.backendTerminalMap.set("o1", backend("o1"));
     await restorePanelsPhase([], ctx);
     expect(ctx.addPanel.mock.calls[0]![0]).toMatchObject({ worktreeId: "wA" });
+  });
+
+  it("leaves unassigned panels unassigned while the active id can't be checked (#18591)", async () => {
+    // The id is app-global: here it is the last project's, inherited by a folder
+    // whose new repository the host hasn't listed yet.
+    const ctx = makeContext({
+      activeWorktreeId: "/other/project",
+      worktreesPromise: Promise.resolve([]),
+    });
+    ctx.backendTerminalMap.set("saved", backend("saved"));
+    ctx.backendTerminalMap.set("orphan", backend("orphan"));
+
+    await restorePanelsPhase(
+      [
+        panel("saved", { worktreeId: undefined }),
+        panel("docked", {
+          kind: "ext-a.viewer",
+          pluginId: "ext-a",
+          location: "dock",
+          worktreeId: undefined,
+        }),
+      ],
+      ctx
+    );
+
+    expect(ctx.addPanel).toHaveBeenCalledTimes(3);
+    for (const [args] of ctx.addPanel.mock.calls) {
+      expect(args.worktreeId).toBeUndefined();
+    }
   });
 
   it("skips startup default- terminals when there are no saved panels", async () => {
