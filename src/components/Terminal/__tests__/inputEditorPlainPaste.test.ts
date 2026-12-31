@@ -14,6 +14,7 @@ function pasteInto(readText: () => Promise<string>): EditorView {
   const event = new KeyboardEvent("keydown", {
     key: "V",
     code: "KeyV",
+    keyCode: 86,
     shiftKey: true,
     metaKey: mac,
     ctrlKey: !mac,
