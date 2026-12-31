@@ -308,13 +308,16 @@ export async function restartTerminalWithoutView(
     const nextSessionId = supportsSessionIdAssignment(agentId)
       ? (resumedSessionId ?? freshSessionId)
       : undefined;
+    // The spawn read the preset again, which may have gained a launcher while
+    // the old agent was quitting, so what it recorded is what gets saved.
+    const running = await pty.getTerminalAsync(terminalId).catch(() => null);
     await recordAgentSession(
       deps,
       projectId,
       terminalId,
       nextSessionId,
       startsOver,
-      launcherPresetId
+      running?.agentLauncherPresetId ?? launcherPresetId
     );
   }
   return "restarted";
