@@ -297,7 +297,10 @@ const mockNoteQuitCapture = vi.hoisted(() =>
   vi.fn<(lane: unknown, agentSessionId: string) => Promise<void>>(() => Promise.resolve())
 );
 
-const mockLauncherPresetFor = vi.hoisted(() => vi.fn((): string | undefined => undefined));
+const { mockKeptLauncher, mockTerminalLauncher } = vi.hoisted(() => ({
+  mockKeptLauncher: vi.fn((..._args: unknown[]): string | null | undefined => undefined),
+  mockTerminalLauncher: vi.fn((..._args: unknown[]): string | undefined => undefined),
+}));
 vi.mock("../../../../services/HelpSessionService.js", () => ({
   helpSessionService: {
     validateToken: (token: string) => mockValidateToken(token),
@@ -315,7 +318,8 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     refuseStaleLaunch: (...args: Parameters<typeof mockRefuseStaleLaunch>) =>
       mockRefuseStaleLaunch(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
-    launcherPresetFor: () => mockLauncherPresetFor(),
+    keptLauncherPresetFor: (...args: unknown[]) => mockKeptLauncher(...args),
+    launcherPresetOfTerminal: (...args: unknown[]) => mockTerminalLauncher(...args),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
     snapshotLaneTerminals: () => mockSnapshotLaneTerminals(),
@@ -5298,13 +5302,56 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
       expect(ptyClient.spawn).not.toHaveBeenCalled();
     });
 
-    it("holds an assistant's conversation to the launcher its lane kept", async () => {
+    it("restarts an assistant's own terminal through the launcher its session ran through", async () => {
       await withPresets([]);
       mockIsHelpTerminal.mockReturnValue(true);
-      mockLauncherPresetFor.mockReturnValueOnce("spare");
+      mockTerminalLauncher.mockReturnValueOnce("spare");
       await expect(codexSpawn({ agentPresetId: undefined })).rejects.toThrow(/deleted/);
+      expect(mockTerminalLauncher).toHaveBeenCalledWith("terminal-codex");
       expect(ptyClient.spawn).not.toHaveBeenCalled();
     });
+
+    it.skipIf(process.platform === "win32")(
+      "reopens an assistant's conversation as it ran, whatever today's preset is",
+      async () => {
+        await withPresets([
+          { id: "spare", name: "Spare", launcher: nodeLauncher },
+          { id: "work", name: "Work", launcher: { command: process.execPath, args: ["--work"] } },
+        ]);
+        mockValidateToken.mockReturnValue("core");
+        mockGetCodexLaunchArgs.mockReturnValue(["-c", "x=1"]);
+        const reopen = (id: string) =>
+          codexSpawn({
+            id,
+            command: "codex resume conv-1",
+            agentSessionId: "conv-1",
+            agentPresetId: "spare",
+            agentLauncherPresetId: "spare",
+            env: { DAINTREE_MCP_TOKEN: "help-token" },
+          });
+        try {
+          mockKeptLauncher.mockReturnValueOnce("work");
+          await reopen("assistant-wrapped");
+          expect(mockKeptLauncher).toHaveBeenCalledWith("help-token", "conv-1");
+          expect(ptyClient.spawn.mock.calls[0][1]).toMatchObject({
+            agentLauncherPresetId: "work",
+            agentLauncher: { args: ["--work"] },
+          });
+          expect(mockRecordLaneLaunchForToken).toHaveBeenLastCalledWith(
+            "help-token",
+            "conv-1",
+            expect.objectContaining({ agentLauncherPresetId: "work" })
+          );
+
+          mockKeptLauncher.mockReturnValueOnce(null);
+          await reopen("assistant-plain");
+          expect(ptyClient.spawn.mock.calls[1][1]).not.toHaveProperty("agentLauncher");
+        } finally {
+          mockGetCodexLaunchArgs.mockReturnValue(null);
+          mockValidateToken.mockReturnValue(false);
+        }
+      }
+    );
   });
 
   it("reads what the previous run saved before the spawn goes out (#18193)", async () => {

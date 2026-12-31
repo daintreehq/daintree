@@ -1,3 +1,5 @@
+import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js";
+import { resolveWindowsAgentExecutable } from "../../utils/windowsAgentLaunch.js";
 import { resolveAgentLauncher } from "../agentLauncher.js";
 import { CHANNELS } from "../../ipc/channels.js";
 import { LAUNCH_CONTEXT_AGENT_IDS } from "../../../shared/config/agentLaunchContext.js";
@@ -106,16 +108,24 @@ export async function restartTerminalWithoutView(
   if (agentId !== undefined) {
     try {
       const launchLayers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
-      await resolveAgentLauncher({
+      const env = {
+        ...process.env,
+        ...mergeTerminalLaunchEnv(launchLayers?.global, launchLayers?.project, snapshot.env),
+      };
+      const launcher = await resolveAgentLauncher({
         agentSettings: await deps.agents.getSettings(),
         agentId,
         presetId: snapshot.agentPresetId,
         launcherPresetId: snapshot.agentLauncherPresetId,
-        env: {
-          ...process.env,
-          ...mergeTerminalLaunchEnv(launchLayers?.global, launchLayers?.project, snapshot.env),
-        },
+        env,
       });
+      if (launcher && process.platform === "win32") {
+        const { error } = await resolveWindowsAgentExecutable(
+          applyAgentLauncher(launcher.agentCommand, launcher, "windows") ?? "",
+          { env, cwd: snapshot.cwd ?? info.cwd }
+        );
+        if (error !== undefined) return "unsupported";
+      }
     } catch {
       return "unsupported";
     }

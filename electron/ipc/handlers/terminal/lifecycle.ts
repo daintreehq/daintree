@@ -872,20 +872,24 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       return wrapped;
     };
     if (typeof launchAgentId === "string" && safeCommand) {
+      // An assistant's conversation goes back through what it ran through,
+      // whatever preset the launch reopening it was built on.
+      const keptLauncher = isHelpLaunch
+        ? helpSessions.keptLauncherPresetFor(helpToken, validatedOptions.agentSessionId)
+        : undefined;
+      const boundLauncher =
+        !isHelpLaunch && validatedOptions.agentPresetId === undefined && isBoundHelpTerminal(id)
+          ? loadedHelpSessionService()?.launcherPresetOfTerminal(id)
+          : undefined;
       try {
         agentLauncher = await resolveAgentLauncher({
           agentSettings: store.get("agentSettings"),
           agentId: launchAgentId,
-          presetId: validatedOptions.agentPresetId,
+          presetId: keptLauncher === null ? undefined : validatedOptions.agentPresetId,
           launcherPresetId:
-            validatedOptions.agentLauncherPresetId ??
-            (isHelpLaunch || isBoundHelpTerminal(id)
-              ? loadedHelpSessionService()?.launcherPresetFor({
-                  token: helpToken,
-                  terminalId: id,
-                  agentSessionId: validatedOptions.agentSessionId,
-                })
-              : undefined),
+            keptLauncher === null
+              ? undefined
+              : (keptLauncher ?? validatedOptions.agentLauncherPresetId ?? boundLauncher),
           env: windowsAgentEnv(),
         });
         throughLauncher(safeCommand);

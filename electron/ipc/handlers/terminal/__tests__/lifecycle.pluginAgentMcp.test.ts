@@ -174,7 +174,8 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
     refuseStaleLaunch: (...args: unknown[]) => mockRefuseStaleLaunch(...args),
     unbindTerminal: vi.fn(),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
-    launcherPresetFor: () => undefined,
+    keptLauncherPresetFor: () => undefined,
+    launcherPresetOfTerminal: () => undefined,
   },
 }));
 

@@ -4208,21 +4208,20 @@ describe("HelpSessionService", () => {
         });
         expect(backing.get(slotKey("proj-1", 0))).toMatchObject({ agentLauncherPresetId: "local" });
         // A restart of its own terminal carries no token.
-        expect(
-          service.launcherPresetFor({ token: "", terminalId: "term-x", agentSessionId: undefined })
-        ).toBe("local");
+        expect(service.launcherPresetOfTerminal("term-x")).toBe("local");
         await service.revokeSession(first.sessionId);
 
         const next = await service.provisionSession(provisionInput());
         if (!next) throw new Error("expected provision");
         const launcherFor = (agentSessionId: string) =>
-          service.launcherPresetFor({ token: next.token, terminalId: "term-y", agentSessionId });
+          service.keptLauncherPresetFor(next.token, agentSessionId);
         expect(launcherFor("claude-conv-x")).toBe("local");
         expect(launcherFor("claude-conv-new")).toBeUndefined();
 
         service.markTerminalForToken(next.token, "term-y");
         await service.recordLaneLaunchForToken(next.token, "claude-conv-new");
         expect(backing.get(slotKey("proj-1", 0))).not.toHaveProperty("agentLauncherPresetId");
+        expect(launcherFor("claude-conv-new")).toBeNull();
       });
 
       describe("starting a stopped pause over from a view that may be behind (#14981)", () => {

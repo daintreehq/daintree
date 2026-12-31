@@ -2362,32 +2362,31 @@ export class HelpSessionService {
   }
 
   /**
-   * The preset whose launcher the assistant conversation being reopened ran
-   * through (#18595): the lane's pointer says so for the conversation it names,
-   * and the session itself for a restart of the terminal it is bound to. A
-   * resume names no preset of its own, and run plain it could reach another
-   * backend.
+   * The preset whose launcher the conversation this session's launch reopens
+   * ran through (#18595), `null` when it ran through none, or `undefined` when
+   * the lane's pointer names another conversation or a new one is starting. A
+   * resume is launched on today's default preset or on none, and through
+   * anything else it could reach another backend.
    */
-  launcherPresetFor(launch: {
-    token: string;
-    terminalId: string;
-    agentSessionId: string | undefined;
-  }): string | undefined {
-    const record =
-      this.sessionsByToken.get(launch.token) ??
-      [...this.sessionsById.values()].find(
-        (session) =>
-          !session.revoked && this.terminalBySessionId.get(session.sessionId) === launch.terminalId
-      );
-    if (!record || record.revoked) return undefined;
-    if (record.agentLauncherPresetId !== undefined) return record.agentLauncherPresetId;
+  keptLauncherPresetFor(
+    token: string,
+    agentSessionId: string | undefined
+  ): string | null | undefined {
+    const record = this.sessionsByToken.get(token);
+    if (!record || record.revoked || !agentSessionId) return undefined;
     const kept = this.pendingHibernationStore?.get(assistantSlotKey(record.projectId, record.slot));
-    return kept &&
-      launch.agentSessionId &&
-      kept.agentId === record.agentId &&
-      kept.agentSessionId === launch.agentSessionId
-      ? kept.agentLauncherPresetId
-      : undefined;
+    if (kept?.agentId !== record.agentId || kept.agentSessionId !== agentSessionId) {
+      return undefined;
+    }
+    return kept.agentLauncherPresetId ?? null;
+  }
+
+  /** The same for a restart of a session's own terminal, which carries no token. */
+  launcherPresetOfTerminal(terminalId: string): string | undefined {
+    return [...this.sessionsById.values()].find(
+      (session) =>
+        !session.revoked && this.terminalBySessionId.get(session.sessionId) === terminalId
+    )?.agentLauncherPresetId;
   }
 
   /**
