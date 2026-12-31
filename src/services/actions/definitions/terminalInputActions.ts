@@ -296,7 +296,8 @@ export function registerTerminalInputActions(
       if (!managed || managed.isInputLocked) return;
       try {
         const text = await navigator.clipboard.readText();
-        if (!text) return;
+        // Text copied on another device can take a while to arrive.
+        if (!text || managed.isInputLocked) return;
         // A clipboard carries whatever was copied, a web page's escape
         // sequences included. `denyPluginDispatch` keeps agents off this action,
         // so both modes going through the paste boundary is the boundary being

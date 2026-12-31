@@ -105,6 +105,9 @@ export type AppErrorCode =
   | "PROJECT_HELD_ELSEWHERE"
   | "CLIPBOARD_EMPTY"
   | "CLIPBOARD_INVALID"
+  // The clipboard holds an item from another device that never arrived. Main
+  // has already told the user (#18590).
+  | "CLIPBOARD_UNAVAILABLE"
   | "UNSUPPORTED"
   | "CANCELLED"
   | "RATE_LIMITED"

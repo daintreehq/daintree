@@ -1,6 +1,8 @@
 import { clipboard, ClipboardItem, nativeImage, type NativeImage } from "electron";
+import { prepareClipboardRead, remoteClipboardError } from "../services/clipboardPreflight.js";
 
 export async function readClipboardImage(): Promise<NativeImage> {
+  if (!(await prepareClipboardRead())) throw remoteClipboardError();
   const items = await clipboard.read();
   for (const item of items) {
     const type = item.types.find((candidate) => candidate.startsWith("image/"));

@@ -1057,7 +1057,7 @@ export function createPlainPasteKeymap(): Extension {
       {
         key: "Mod-Shift-v",
         run(view) {
-          navigator.clipboard.readText().then((text) => {
+          const insert = (text: string) => {
             if (!text) return;
             const { from, to } = view.state.selection.main;
             view.dispatch({
@@ -1065,7 +1065,9 @@ export function createPlainPasteKeymap(): Extension {
               selection: { anchor: from + text.length },
               annotations: userEdit.of(true),
             });
-          });
+          };
+          // A refused read has nothing to insert, and Main has said why.
+          navigator.clipboard.readText().then(insert, () => {});
           return true;
         },
       },

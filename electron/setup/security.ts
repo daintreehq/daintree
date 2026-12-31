@@ -15,6 +15,7 @@ import { isIpcEnvelope, type IpcEnvelope } from "../../shared/types/ipc/errors.j
 import { channelToCategory, type IpcChannelCategory } from "../ipc/utils.js";
 import { AppError } from "../utils/errorTypes.js";
 import { sanitizeErrorMessage, toTransportSafeError } from "../ipc/transportSafeError.js";
+import { prepareClipboardRead } from "../services/clipboardPreflight.js";
 import { getCurrentCorrelationId } from "../services/TelemetryService.js";
 import { PLUGIN_INVOKE_MAX_ARGS_BYTES } from "../../shared/config/pluginBudgets.js";
 import {
@@ -519,6 +520,11 @@ export function setupPermissionLockdown(): void {
       const granted = allowed.has(permission);
       if (!granted) {
         logPermissionDenial(label, "request", permission, details?.requestingUrl);
+      }
+      // `navigator.clipboard` reads the pasteboard on Main once this answers.
+      if (granted && permission === "clipboard-read" && process.platform === "darwin") {
+        void prepareClipboardRead().then(callback, () => callback(false));
+        return;
       }
       callback(granted);
     });

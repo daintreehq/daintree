@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 type PermissionRequestHandler = (
   wc: Electron.WebContents,
@@ -55,6 +55,11 @@ appMock.on = vi.fn((event: string, listener: (ses: any) => void) => {
     sessionCreatedListeners.push(listener);
   }
 });
+
+const prepareClipboardRead = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+vi.mock("../../services/clipboardPreflight.js", () => ({
+  prepareClipboardRead,
+}));
 
 vi.mock("electron", () => ({
   app: appMock,
@@ -126,10 +131,48 @@ function testPermissionRequest(
 }
 
 describe("setupPermissionLockdown", () => {
+  const platform = process.platform;
+  const setPlatform = (value: string) =>
+    Object.defineProperty(process, "platform", { value, configurable: true });
+
+  afterEach(() => setPlatform(platform));
+
   beforeEach(() => {
     vi.clearAllMocks();
+    setPlatform("linux");
     sessionCreatedListeners.length = 0;
     _resetPermissionLockdownForTesting();
+  });
+
+  describe("clipboard-read on macOS", () => {
+    function request(permission: string) {
+      setPlatform("darwin");
+      setupPermissionLockdown();
+      const callback = vi.fn<(granted: boolean) => void>();
+      getRequestHandler(defaultSession)(mockWebContents, permission, callback, {});
+      return callback;
+    }
+
+    it.each([true, false])("holds the grant until the clipboard is ready: %s", async (ready) => {
+      let answer!: (ready: boolean) => void;
+      prepareClipboardRead.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const callback = request("clipboard-read");
+      await Promise.resolve();
+      expect(callback).not.toHaveBeenCalled();
+      answer(ready);
+      await vi.waitFor(() => expect(callback).toHaveBeenCalledExactlyOnceWith(ready));
+    });
+
+    it("refuses the read when readiness can't be told", async () => {
+      prepareClipboardRead.mockRejectedValue(new Error("no pasteboard"));
+      const callback = request("clipboard-read");
+      await vi.waitFor(() => expect(callback).toHaveBeenCalledExactlyOnceWith(false));
+    });
+
+    it("answers clipboard writes at once", () => {
+      expect(request("clipboard-sanitized-write")).toHaveBeenCalledExactlyOnceWith(true);
+      expect(prepareClipboardRead).not.toHaveBeenCalled();
+    });
   });
 
   it("configures handlers on default and daintree-app sessions eagerly", () => {

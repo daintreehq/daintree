@@ -32,6 +32,12 @@ const consentMock = vi.hoisted(() => ({
   requestConsentInWebContents: vi.fn(async (): Promise<string> => "approved-once"),
 }));
 
+const prepareClipboardRead = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../../services/clipboardPreflight.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  prepareClipboardRead,
+}));
+
 vi.mock("electron", () => ({
   ipcMain: electronMock.ipcMain,
   clipboard: electronMock.clipboard,
@@ -486,6 +492,29 @@ describe("Shell answers for a host's plugins", () => {
     await expect(
       ask(PluginFrontendMethod.CLIPBOARD, { op: "readText", pluginId: "acme.deploy" })
     ).rejects.toMatchObject({ code: "PERMISSION" });
+  });
+
+  it("refuses a read whose data never arrived, or whose view went away meanwhile", async () => {
+    const wc = makeView(undefined, true);
+    askGrant.mockResolvedValue("approved-once");
+    electronMock.clipboard.readText.mockClear();
+    const read = () =>
+      ask(PluginFrontendMethod.CLIPBOARD, {
+        op: "readText",
+        pluginId: "acme.deploy",
+      });
+
+    prepareClipboardRead.mockResolvedValueOnce(false);
+    await expect(read()).rejects.toMatchObject({
+      code: "CLIPBOARD_UNAVAILABLE",
+    });
+
+    prepareClipboardRead.mockImplementationOnce(async () => {
+      vi.spyOn(wc, "isDestroyed").mockReturnValue(true);
+      return true;
+    });
+    await expect(read()).rejects.toMatchObject({ code: "HOST_DISCONNECTED" });
+    expect(electronMock.clipboard.readText).not.toHaveBeenCalled();
   });
 
   it("carries out a first call the person took a minute to approve", async () => {

@@ -59,6 +59,10 @@ const applicationMenu = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../services/clipboardPreflight.js", () => ({
+  pasteClipboard: (wc: { paste(): void }) => wc.paste(),
+}));
+
 vi.mock("electron", () => ({
   Menu: {
     buildFromTemplate: vi.fn((template: Electron.MenuItemConstructorOptions[]) => {

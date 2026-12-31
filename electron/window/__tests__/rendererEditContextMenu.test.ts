@@ -10,6 +10,10 @@ vi.mock("electron", () => ({
   Menu: { buildFromTemplate: buildFromTemplateMock },
 }));
 
+vi.mock("../../services/clipboardPreflight.js", () => ({
+  pasteClipboard: (wc: { paste(): void }) => wc.paste(),
+}));
+
 import {
   attachRendererEditContextMenu,
   buildRendererEditMenuTemplate,

@@ -1,5 +1,6 @@
 import { writeClipboardImage } from "../../utils/clipboardAccess.js";
 import { clipboard } from "electron";
+import { prepareClipboardRead } from "../clipboardPreflight.js";
 import { decodeClipboardPng, MAX_CLIPBOARD_IMAGE_BYTES } from "../../utils/clipboardImage.js";
 
 import {
@@ -166,6 +167,13 @@ export function buildClipboardApi(
         }
         return text;
       }
+      // The plugin hears of a failed read itself; it may have no gesture behind it.
+      if (!(await prepareClipboardRead({ notify: false }))) {
+        throw new Error(
+          `TIMEOUT: plugin "${pluginId}" clipboard.readText waited for data from another device that didn't arrive`
+        );
+      }
+      requireLoaded("readText");
       // Electron returns "" for empty or non-text clipboard content.
       return clipboard.readText();
     },
