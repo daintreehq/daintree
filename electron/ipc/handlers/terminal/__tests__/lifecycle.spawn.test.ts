@@ -5259,7 +5259,10 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
       "runs the launcher and stores the agent's own command, then launches plain as before",
       async () => {
         await withPresets([{ id: "spare", name: "Spare", launcher: nodeLauncher }]);
-        await codexSpawn({ command: "codex --model x 'a prompt'" });
+        await codexSpawn({
+          command: "codex --model x 'a prompt'",
+          agentLauncherPresetId: "spare",
+        });
         const wrapped = ptyClient.spawn.mock.calls[0][1];
         expect(wrapped.command).toBe("codex --model x 'a prompt'");
         expect(wrapped.agentLauncherPresetId).toBe("spare");
@@ -5279,6 +5282,12 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
         expect(plain.args.join(" ")).not.toContain("--profile");
       }
     );
+
+    it("spawns nothing for a launch that doesn't record the launcher its preset has now", async () => {
+      await withPresets([{ id: "spare", name: "Spare", launcher: nodeLauncher }]);
+      await expect(codexSpawn()).rejects.toThrow(/after this launch was prepared/);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    });
 
     it("spawns nothing when the launcher is missing or its preset was deleted", async () => {
       await withPresets([

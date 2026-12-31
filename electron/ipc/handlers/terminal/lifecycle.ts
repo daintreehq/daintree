@@ -882,16 +882,24 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           ? loadedHelpSessionService()?.launcherPresetOfTerminal(id)
           : undefined;
       try {
+        const launcherPresetId =
+          keptLauncher === null
+            ? undefined
+            : (keptLauncher ?? validatedOptions.agentLauncherPresetId ?? boundLauncher);
         agentLauncher = await resolveAgentLauncher({
           agentSettings: store.get("agentSettings"),
           agentId: launchAgentId,
           presetId: keptLauncher === null ? undefined : validatedOptions.agentPresetId,
-          launcherPresetId:
-            keptLauncher === null
-              ? undefined
-              : (keptLauncher ?? validatedOptions.agentLauncherPresetId ?? boundLauncher),
+          launcherPresetId,
           env: windowsAgentEnv(),
         });
+        // The launch was prepared before its preset had a launcher, so its pane
+        // wouldn't know what it ran through, and a later restart could run plain.
+        if (agentLauncher && launcherPresetId === undefined) {
+          throw launcherRefusal(
+            "This preset's launcher was added after this launch was prepared, so nothing was started. Start it again"
+          );
+        }
         throughLauncher(safeCommand);
       } catch (error) {
         // As for an unsupported version below: a scheduled run hears it now.

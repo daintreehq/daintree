@@ -151,26 +151,6 @@ describe("restartTerminalWithoutView", () => {
     }
   );
 
-  it("saves the launcher the spawn ran through when the preset gained it mid-restart (#18595)", async () => {
-    const record: ViewlessTerminalRecord = { agentState: "working", launchAgentId: "claude" };
-    const { deps, invoke, store } = setup(
-      { id: "t1", launchAgentId: "claude", command: "claude", agentPresetId: "local" },
-      record,
-      "sess-123"
-    );
-    const pty = makePty({ t1: { projectId: PROJECT.id, cwd: "/repo", ...record } });
-    deps.getPtyReader = () => pty;
-    const answer = invoke.getMockImplementation()!;
-    invoke.mockImplementation(async (projectId, channel, args) => {
-      if (channel === CHANNELS.TERMINAL_SPAWN) pty.records.t1!.agentLauncherPresetId = "local";
-      return answer(projectId, channel, args);
-    });
-
-    await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
-    expect(spawned(invoke).agentLauncherPresetId).toBeUndefined();
-    expect(store.read()?.terminals[0]?.agentLauncherPresetId).toBe("local");
-  });
-
   it("names no account for a pane whose saved env lost the account's folder", async () => {
     const { deps, invoke } = setup(
       {

@@ -112,8 +112,6 @@ export interface ViewlessTerminalRecord {
   detectedAgentId?: string;
   /** The conversation the agent was launched or resumed with, as the spawn recorded it. */
   agentSessionId?: string;
-  /** The preset whose launcher the agent runs through, as the spawn recorded it (#18595). */
-  agentLauncherPresetId?: string;
   /** New agent sessions observed taking the PTY over after the launched one exited (#12535). */
   agentIncarnation?: number;
   agentState?: AgentState | string;
