@@ -13,6 +13,7 @@ import {
 } from "@/lib/animationUtils";
 import { createTrustedHTML, setTrustedInnerHTML } from "@/lib/trustedTypesPolicy";
 import { isMac } from "@/lib/platform";
+import { composerDraftGeneration } from "./composerDraftGeneration";
 import { userEdit } from "./userEdit";
 
 const MAX_TEXTAREA_HEIGHT_PX = 160;
@@ -1057,8 +1058,10 @@ export function createPlainPasteKeymap(): Extension {
       {
         key: "Mod-Shift-v",
         run(view) {
+          const generation = composerDraftGeneration(view);
           const insert = (text: string) => {
-            if (!text) return;
+            // The draft it was pasted into may have been sent or replaced since.
+            if (!text || composerDraftGeneration(view) !== generation) return;
             const { from, to } = view.state.selection.main;
             view.dispatch({
               changes: { from, to, insert: text },

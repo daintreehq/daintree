@@ -44,6 +44,14 @@ export function buildClipboardApi(
       );
     }
   };
+  const requireReadable = (): void => {
+    requireLoaded("readText");
+    if (!deps.declaredCapabilities(pluginId).has("clipboard:read")) {
+      throw new Error(
+        `PERMISSION_REQUIRED: plugin "${pluginId}" clipboard.readText requires the "clipboard:read" capability, which is not declared in manifest.capabilities`
+      );
+    }
+  };
   // The clipboard is the person's: when another machine drives the project,
   // theirs is the one the plugin means. A window on this machine, or a project
   // nobody drives, keeps this machine's, as it always was. A call made for a
@@ -147,12 +155,7 @@ export function buildClipboardApi(
       });
     },
     readText: async (): Promise<string> => {
-      requireLoaded("readText");
-      if (!deps.declaredCapabilities(pluginId).has("clipboard:read")) {
-        throw new Error(
-          `PERMISSION_REQUIRED: plugin "${pluginId}" clipboard.readText requires the "clipboard:read" capability, which is not declared in manifest.capabilities`
-        );
-      }
+      requireReadable();
       const remote = remoteDriver("readText");
       if (remote) {
         const text = await remote.request(
@@ -173,7 +176,8 @@ export function buildClipboardApi(
           `TIMEOUT: plugin "${pluginId}" clipboard.readText waited for data from another device that didn't arrive`
         );
       }
-      requireLoaded("readText");
+      // It may have been unloaded or replaced while the data was on its way.
+      requireReadable();
       // Electron returns "" for empty or non-text clipboard content.
       return clipboard.readText();
     },

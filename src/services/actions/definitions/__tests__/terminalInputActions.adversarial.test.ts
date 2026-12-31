@@ -316,6 +316,26 @@ describe("terminalInputActions adversarial", () => {
     }
   );
 
+  it("paste drops text that arrives after the terminal was replaced", async () => {
+    clipboardText = "ls";
+    setPanelState({
+      focusedId: "t1",
+      panelsById: { t1: { isInputLocked: false, kind: "terminal" } },
+    });
+    const instance = () => ({
+      terminal: { getSelection: () => "", modes: { bracketedPasteMode: false } },
+      isInputLocked: false,
+    });
+    terminalInstanceMock.get.mockReturnValue(instance());
+
+    const { run } = setupActions();
+    const pasting = run("terminal.paste");
+    terminalInstanceMock.get.mockReturnValue(instance());
+    await pasting;
+
+    expect(terminalClientMock.write).not.toHaveBeenCalled();
+  });
+
   it("paste drops text that arrives after the terminal was locked", async () => {
     clipboardText = "ls";
     setPanelState({

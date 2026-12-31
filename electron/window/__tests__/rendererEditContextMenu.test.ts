@@ -10,9 +10,8 @@ vi.mock("electron", () => ({
   Menu: { buildFromTemplate: buildFromTemplateMock },
 }));
 
-vi.mock("../../services/clipboardPreflight.js", () => ({
-  pasteClipboard: (wc: { paste(): void }) => wc.paste(),
-}));
+const pasteClipboard = vi.hoisted(() => vi.fn());
+vi.mock("../../services/clipboardPreflight.js", () => ({ pasteClipboard }));
 
 import {
   attachRendererEditContextMenu,
@@ -117,7 +116,8 @@ describe("buildRendererEditMenuTemplate", () => {
     }
     expect(wc.cut).toHaveBeenCalledOnce();
     expect(wc.copy).toHaveBeenCalledOnce();
-    expect(wc.paste).toHaveBeenCalledOnce();
+    expect(pasteClipboard).toHaveBeenCalledExactlyOnceWith(wc);
+    expect(wc.paste).not.toHaveBeenCalled();
     expect(wc.selectAll).toHaveBeenCalledOnce();
   });
 });

@@ -494,7 +494,7 @@ describe("Shell answers for a host's plugins", () => {
     ).rejects.toMatchObject({ code: "PERMISSION" });
   });
 
-  it("refuses a read whose data never arrived, or whose view went away meanwhile", async () => {
+  it("refuses a read whose data never arrived, or whose grant or view went away meanwhile", async () => {
     const wc = makeView(undefined, true);
     askGrant.mockResolvedValue("approved-once");
     electronMock.clipboard.readText.mockClear();
@@ -508,6 +508,12 @@ describe("Shell answers for a host's plugins", () => {
     await expect(read()).rejects.toMatchObject({
       code: "CLIPBOARD_UNAVAILABLE",
     });
+
+    prepareClipboardRead.mockImplementationOnce(async () => {
+      forgetRunClipboardGrants(HOST);
+      return true;
+    });
+    await expect(read()).rejects.toMatchObject({ code: "PERMISSION" });
 
     prepareClipboardRead.mockImplementationOnce(async () => {
       vi.spyOn(wc, "isDestroyed").mockReturnValue(true);

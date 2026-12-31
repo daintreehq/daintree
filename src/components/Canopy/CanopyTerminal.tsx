@@ -775,11 +775,13 @@ export function CanopyTerminal({
       // Chosen from the menu, so the user's own input: sent through the stream
       // like a typed paste, formatted as the grid's paste is.
       paste: () => {
+        const watchId = stream.watchId;
         void navigator.clipboard
           ?.readText()
           .then((text) => {
-            const watchId = stream.watchId;
             if (!text || disposed || watchId === null || reconnectingRef.current) return;
+            // Reopened on another stream while the text was on its way.
+            if (stream.watchId !== watchId) return;
             const data = formatForTerminalPaste(text, {
               bracketedPasteMode: terminal.modes.bracketedPasteMode,
             });

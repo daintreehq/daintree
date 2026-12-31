@@ -169,6 +169,15 @@ describe("setupPermissionLockdown", () => {
       await vi.waitFor(() => expect(callback).toHaveBeenCalledExactlyOnceWith(false));
     });
 
+    it("never prepares a clipboard for a session that may not read it", () => {
+      setPlatform("darwin");
+      setupPermissionLockdown();
+      const ses = createMockSession();
+      sessionCreatedListeners[0]!({ ...ses, partition: "persist:browser-x" });
+      expect(testPermissionRequest(getRequestHandler(ses), "clipboard-read")).toBe(false);
+      expect(prepareClipboardRead).not.toHaveBeenCalled();
+    });
+
     it("answers clipboard writes at once", () => {
       expect(request("clipboard-sanitized-write")).toHaveBeenCalledExactlyOnceWith(true);
       expect(prepareClipboardRead).not.toHaveBeenCalled();

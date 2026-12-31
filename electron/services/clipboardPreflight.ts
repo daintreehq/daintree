@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, type Input, type WebContents } from "electron";
+import { BrowserWindow, clipboard, webContents, type Input, type WebContents } from "electron";
 import { execFile } from "node:child_process";
 import type { MainProcessToastPayload } from "../../shared/types/ipc/maps.js";
 import { CHANNELS } from "../ipc/channels.js";
@@ -52,7 +52,7 @@ const NOTICE_KEY = "remote-clipboard";
 const NOT_ARRIVED: MainProcessToastPayload = {
   type: "info",
   title: "Clipboard data didn't arrive",
-  message: "It's still on your other device. Bring the device closer, then paste again.",
+  message: "Bring your other device closer, then try again.",
   rateLimitKey: NOTICE_KEY,
   replaceKey: NOTICE_KEY,
 };
@@ -64,48 +64,69 @@ const PASTE_INTERRUPTED: MainProcessToastPayload = {
   replaceKey: NOTICE_KEY,
 };
 
-let fetching: Promise<boolean> | null = null;
+interface RemoteFetch {
+  startedAt: number;
+  fetched: Promise<boolean>;
+}
 
-function fetchRemoteItem(): Promise<boolean> {
-  if (fetching) return fetching;
-  const fetch = new Promise<boolean>((resolve) => {
+/** Oldest first. More than one only when an earlier one is stuck on its device. */
+let fetches: RemoteFetch[] = [];
+const MAX_FETCHES = 3;
+
+function startFetch(): RemoteFetch {
+  const fetched = new Promise<boolean>((resolve) => {
     let killOnExit: (() => void) | null = null;
-    const settle = (fetched: boolean): void => {
+    const settle = (ok: boolean): void => {
       if (killOnExit) process.off("exit", killOnExit);
-      resolve(fetched);
+      resolve(ok);
     };
     try {
       const child = execFile(
         "/usr/bin/osascript",
         ["-l", "JavaScript", "-e", FETCH_SCRIPT],
-        {
-          env: minimalSpawnEnv(),
-          timeout: FETCH_TIMEOUT_MS,
-          killSignal: "SIGKILL",
-        },
+        { env: minimalSpawnEnv(), timeout: FETCH_TIMEOUT_MS, killSignal: "SIGKILL" },
         (error, stdout) => settle(!error && stdout.trim() === "ok")
       );
       killOnExit = () => child.kill("SIGKILL");
       process.once("exit", killOnExit);
     } catch (error) {
-      logWarn("[clipboard] Couldn't start the remote clipboard fetch", {
-        error,
-      });
+      logWarn("[clipboard] Couldn't start the remote clipboard fetch", { error });
       settle(false);
     }
   });
-  fetching = fetch;
-  void fetch.then(() => {
-    fetching = null;
+  const fetch = { startedAt: performance.now(), fetched };
+  void fetched.then(() => {
+    fetches = fetches.filter((other) => other !== fetch);
   });
   return fetch;
 }
 
+/**
+ * Reads close together share a fetch. One already past the wait may be stuck on
+ * an item since replaced, so a later read starts another beside it and takes
+ * whichever arrives: each says the clipboard was complete as it finished.
+ */
+function fetchRemoteItem(): Promise<boolean> {
+  const latest = fetches.at(-1);
+  const stuck = latest && performance.now() - latest.startedAt >= REMOTE_CLIPBOARD_WAIT_MS;
+  if (!latest || (stuck && fetches.length < MAX_FETCHES)) fetches.push(startFetch());
+  return Promise.any(
+    fetches.map(async ({ fetched }) => {
+      if (!(await fetched)) throw new Error("Remote clipboard item didn't arrive");
+    })
+  ).then(
+    () => true,
+    () => false
+  );
+}
+
+/** A marker that can't be read is taken as there, so Main never reads unchecked. */
 async function holdsRemoteItem(): Promise<boolean> {
   try {
     return await clipboard.has(REMOTE_ITEM_FORMAT);
-  } catch {
-    return false;
+  } catch (error) {
+    logWarn("[clipboard] Couldn't tell where the clipboard item is from", { error });
+    return true;
   }
 }
 
@@ -119,11 +140,13 @@ async function remoteItemArrives(): Promise<boolean> {
   return arrived;
 }
 
-function showNotice(payload: MainProcessToastPayload): void {
-  const win = BrowserWindow.getFocusedWindow();
-  const wc = win && !win.isDestroyed() ? getAppWebContents(win) : null;
-  if (wc && !wc.isDestroyed()) wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
-  else broadcastToVisibleRenderersOrAll(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+/** Tells the window the read was asked for in, wherever the user is by then. */
+function noticeFor(win: BrowserWindow | null): (payload: MainProcessToastPayload) => void {
+  return (payload) => {
+    const wc = win && !win.isDestroyed() ? getAppWebContents(win) : null;
+    if (wc && !wc.isDestroyed()) wc.send(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+    else broadcastToVisibleRenderersOrAll(CHANNELS.NOTIFICATION_SHOW_TOAST, payload);
+  };
 }
 
 /**
@@ -134,9 +157,10 @@ function showNotice(payload: MainProcessToastPayload): void {
  */
 export async function prepareClipboardRead(options: { notify?: boolean } = {}): Promise<boolean> {
   if (process.platform !== "darwin") return true;
+  const notice = options.notify === false ? null : noticeFor(BrowserWindow.getFocusedWindow());
   if (!(await holdsRemoteItem())) return true;
   if (await remoteItemArrives()) return true;
-  if (options.notify !== false) showNotice(NOT_ARRIVED);
+  notice?.(NOT_ARRIVED);
   return false;
 }
 
@@ -152,53 +176,69 @@ const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift", "CapsLock", "F
 const waitingPastes = new WeakSet<WebContents>();
 
 /**
+ * Settles once the user does something in `wc` that the paste must not
+ * land after. Enter is held back rather than counted: it would submit a prompt
+ * without the text about to land in it.
+ */
+function watchForInterruption(wc: WebContents): { interrupted: Promise<void>; stop(): void } {
+  let interrupt!: () => void;
+  const interrupted = new Promise<void>((resolve) => {
+    interrupt = resolve;
+  });
+  const onInput = (event: { preventDefault(): void }, input: Input): void => {
+    if (input.type !== "keyDown" || MODIFIER_KEYS.has(input.key)) return;
+    const bareCommand = input.meta && !input.shift && !input.alt && !input.control;
+    if (bareCommand && input.key.toLowerCase() === "v") return;
+    if (input.key === "Enter") event.preventDefault();
+    else interrupt();
+  };
+  const onMouse = (_event: unknown, mouse: { type: string }): void => {
+    if (mouse.type === "mouseDown") interrupt();
+  };
+  wc.on("before-input-event", onInput);
+  wc.on("before-mouse-event", onMouse);
+  wc.on("did-navigate", interrupt);
+  return {
+    interrupted,
+    stop() {
+      if (wc.isDestroyed()) return;
+      wc.off("before-input-event", onInput);
+      wc.off("before-mouse-event", onMouse);
+      wc.off("did-navigate", interrupt);
+    },
+  };
+}
+
+/**
  * Paste into `wc`, as its Paste command does. A paste that has to wait for
  * another device lands wherever the caret is by then, so typing, clicking or
- * leaving in the meantime cancels it. Enter is held back rather than counted as
- * typing: it would submit a prompt without the text about to land in it.
+ * moving to another view in the meantime cancels it.
  */
 export async function pasteClipboard(wc: WebContents): Promise<void> {
   if (process.platform !== "darwin") {
     wc.paste();
     return;
   }
+  const focused = webContents.getFocusedWebContents();
+  const notice = noticeFor(BrowserWindow.getFocusedWindow());
   if (!(await holdsRemoteItem())) {
     if (!wc.isDestroyed()) wc.paste();
     return;
   }
   if (wc.isDestroyed() || waitingPastes.has(wc)) return;
 
-  let interrupted = false;
-  const onInput = (event: { preventDefault(): void }, input: Input): void => {
-    if (input.type !== "keyDown" || MODIFIER_KEYS.has(input.key)) return;
-    if (input.meta && input.key.toLowerCase() === "v") return;
-    if (input.key === "Enter") event.preventDefault();
-    else interrupted = true;
-  };
-  const onMouse = (_event: unknown, mouse: { type: string }): void => {
-    if (mouse.type === "mouseDown") interrupted = true;
-  };
-  const onLeave = (): void => {
-    interrupted = true;
-  };
   waitingPastes.add(wc);
-  wc.on("before-input-event", onInput);
-  wc.on("before-mouse-event", onMouse);
-  wc.on("blur", onLeave);
-  wc.on("did-navigate", onLeave);
-  let arrived: boolean;
-  try {
-    arrived = await remoteItemArrives();
-  } finally {
-    waitingPastes.delete(wc);
-    if (!wc.isDestroyed()) {
-      wc.off("before-input-event", onInput);
-      wc.off("before-mouse-event", onMouse);
-      wc.off("blur", onLeave);
-      wc.off("did-navigate", onLeave);
-    }
-  }
-  if (!arrived) showNotice(NOT_ARRIVED);
-  else if (interrupted) showNotice(PASTE_INTERRUPTED);
-  else if (!wc.isDestroyed()) wc.paste();
+  const watch = watchForInterruption(wc);
+  const outcome = await Promise.race([
+    remoteItemArrives(),
+    watch.interrupted.then(() => "interrupted" as const),
+  ]);
+  watch.stop();
+  waitingPastes.delete(wc);
+
+  if (outcome === false) notice(NOT_ARRIVED);
+  else if (wc.isDestroyed()) return;
+  else if (outcome === "interrupted" || webContents.getFocusedWebContents() !== focused) {
+    notice(PASTE_INTERRUPTED);
+  } else wc.paste();
 }

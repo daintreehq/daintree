@@ -324,8 +324,13 @@ export function installPluginShellRequests(deps: PluginShellRequestDeps = {}): (
           : `A plugin on ${hostName(request.hostId)} isn't allowed to write to this computer's clipboard`
       );
     }
-    if (payload.op === "readText" && !(await prepareClipboardRead({ notify: false }))) {
-      throw remoteClipboardError();
+    if (payload.op === "readText") {
+      const epoch = grantEpochs.get(request.hostId) ?? 0;
+      if (!(await prepareClipboardRead({ notify: false }))) throw remoteClipboardError();
+      // Reset in Settings while the data was on its way.
+      if ((grantEpochs.get(request.hostId) ?? 0) !== epoch) {
+        throw refuseClipboard("Clipboard access was reset before the data arrived");
+      }
     }
     // The question may have taken a while: the view must still be the one in
     // front, on the same host, when the clipboard is actually touched.
