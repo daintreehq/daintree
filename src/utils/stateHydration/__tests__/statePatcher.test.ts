@@ -1583,6 +1583,27 @@ describe("buildArgsForRespawn", () => {
     expect(result.title).not.toContain("Deleted");
   });
 
+  it("keeps the launcher marker when its preset is gone, so the host can refuse (#18595)", () => {
+    const result = buildArgsForRespawn(
+      {
+        id: "t1",
+        kind: "terminal" as const,
+        agentId: "claude",
+        cwd: "/p",
+        location: "grid",
+        agentPresetId: "user-deleted",
+        agentLauncherPresetId: "user-deleted",
+      },
+      "agent",
+      "/p",
+      { agents: { claude: {} } },
+      false,
+      undefined
+    );
+    expect(result.agentPresetId).toBeUndefined();
+    expect(result.agentLauncherPresetId).toBe("user-deleted");
+  });
+
   // A user-locked title never contains preset branding — the stale-preset
   // strip must not destroy a human rename or drop its lock. The preset badge
   // fields are still cleared.

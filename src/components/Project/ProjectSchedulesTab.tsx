@@ -88,6 +88,9 @@ function sessionRecordFor(run: ScheduledRun, schedule: Schedule): AgentSessionRe
     agentLaunchFlags: resume.agentLaunchFlags,
     ...(resume.agentModelId ? { agentModelId: resume.agentModelId } : {}),
     ...(resume.agentPresetId ? { agentPresetId: resume.agentPresetId } : {}),
+    ...(resume.agentLauncherPresetId
+      ? { agentLauncherPresetId: resume.agentLauncherPresetId }
+      : {}),
     cwd: resume.cwd,
     scheduledRun: { scheduleId: run.scheduleId, runId: run.id },
   };

@@ -96,6 +96,8 @@ export interface TerminalSpawnOptions {
   agentPresetId?: string;
   /** The account the launch runs on (#16040), kept so a session it captures names it (#18191). */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Preset brand color captured at launch time. */
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops. */
@@ -220,6 +222,8 @@ export interface TerminalState {
   env?: Record<string, string>;
   /** The account the pane launched on (#16040); its folder is in `env` */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Whether this panel is currently running on a fallback preset */
   isUsingFallback?: boolean;
   /** How many fallback hops have been consumed */
@@ -333,6 +337,8 @@ export interface BackendTerminalInfo {
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops */
   originalAgentPresetId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /**
    * Sticky live-session flag. True once runtime detection fires in this
    * session, even if no agent is currently detected. Not persisted;
@@ -400,6 +406,8 @@ export interface TerminalReconnectResult {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Sticky live-session flag. Rehydrated on reconnect. */
   everDetectedAgent?: boolean;
   /**
@@ -498,6 +506,8 @@ export interface TerminalInfoPayload {
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops */
   originalAgentPresetId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Exit code when terminal has exited */
   exitCode?: number;
   /**

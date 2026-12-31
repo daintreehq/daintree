@@ -1,4 +1,5 @@
 import type { PanelKind, AgentState } from "@/types";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import {
   coerceAgentState,
   coerceApprovalKind,
@@ -237,6 +238,8 @@ export interface SavedTerminalData {
   settingsRecipe?: unknown;
   /** Untrusted on-disk value (#16040) — read through `readAccountId`. */
   agentAccountId?: unknown;
+  /** The launcher the pane ran through (#18595), kept when its preset is gone so the host refuses it. */
+  agentLauncherPresetId?: string;
   isUsingFallback?: boolean;
   fallbackChainIndex?: number;
   /** Untrusted on-disk values (#12434) — sanitized in `restoreRecovery.ts`. */
@@ -351,6 +354,7 @@ interface BackendTerminalData {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  agentLauncherPresetId?: string;
   everDetectedAgent?: boolean;
   /**
    * Observed respawn count for the live PTY (#12535). Absent when unobserved —
@@ -383,6 +387,7 @@ interface ReconnectedTerminalData {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  agentLauncherPresetId?: string;
   everDetectedAgent?: boolean;
   /**
    * Observed respawn count for the live PTY (#12535). Absent when unobserved —
@@ -556,6 +561,7 @@ export function buildArgsForBackendTerminal(
       backendTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       backendTerminal.agentPresetId,
+    agentLauncherPresetId: saved.agentLauncherPresetId ?? backendTerminal.agentLauncherPresetId,
     // A live pane that was already relaunched away from its conversation's
     // folder keeps pointing lookups at that folder (#12434).
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
@@ -664,6 +670,7 @@ export function buildArgsForReconnectedFallback(
       reconnectedTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       reconnectedTerminal.agentPresetId,
+    agentLauncherPresetId: saved.agentLauncherPresetId ?? reconnectedTerminal.agentLauncherPresetId,
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
     conversationStore: readConversationStore(saved.conversationStore),
     // Carry the captured launch env forward so a reconnect re-serializes the
@@ -1235,6 +1242,11 @@ export function buildArgsForRespawn(
     agentPresetId: respawnAgentPresetId,
     agentPresetColor: respawnAgentPresetColor,
     originalPresetId: respawnOriginalPresetId,
+    // Outlives a stale preset: the host refuses the launch rather than run it
+    // on the plain CLI's backend (#18595).
+    agentLauncherPresetId: isAgentPanel
+      ? (saved.agentLauncherPresetId ?? presetLauncherId(preset))
+      : undefined,
     isUsingFallback: presetWasStale ? undefined : saved.isUsingFallback,
     fallbackChainIndex: presetWasStale ? undefined : saved.fallbackChainIndex,
     sessionLostOnRestore,
@@ -1397,5 +1409,6 @@ export function buildArgsForOrphanedTerminal(
     agentPresetId: terminal.agentPresetId,
     agentPresetColor: terminal.agentPresetColor,
     originalPresetId: terminal.originalAgentPresetId ?? terminal.agentPresetId,
+    agentLauncherPresetId: terminal.agentLauncherPresetId,
   };
 }

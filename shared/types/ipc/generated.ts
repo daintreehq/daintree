@@ -4643,6 +4643,7 @@ export interface GeneratedIpcInvokeMap {
         agentLaunchFlags: string[];
         agentModelId: string | null;
         agentPresetId: string | null;
+        agentLauncherPresetId?: string | undefined;
       } | null;
       newWorktree?: { branch: string; baseBranch: string; worktreeId: string | null } | undefined;
       assistant?: true | undefined;
@@ -4765,6 +4766,7 @@ export interface GeneratedIpcInvokeMap {
         agentLaunchFlags: string[];
         agentModelId: string | null;
         agentPresetId: string | null;
+        agentLauncherPresetId?: string | undefined;
       } | null;
       newWorktree?: { branch: string; baseBranch: string; worktreeId: string | null } | undefined;
       assistant?: true | undefined;
@@ -5243,6 +5245,7 @@ export interface GeneratedIpcInvokeMap {
         agentPresetColor?: string | undefined;
         originalAgentPresetId?: string | undefined;
         agentAccountId?: string | undefined;
+        agentLauncherPresetId?: string | undefined;
         fallbackChainIndex?: number | undefined;
         handbackCode?: string | undefined;
         whenDone?: "background" | "close" | undefined;

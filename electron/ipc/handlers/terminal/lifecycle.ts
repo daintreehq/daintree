@@ -317,6 +317,12 @@ import { refreshWindowsPathForSpawn } from "../../../setup/windowsPath.js";
 import { formatErrorMessage } from "../../../../shared/utils/errorMessage.js";
 import { quoteCommandArg, isPowerShellShell } from "../../../../shared/utils/shellEscape.js";
 import { hasInferenceEndpointLink } from "../../../../shared/utils/inferenceEndpoints.js";
+import { applyAgentLauncher } from "../../../../shared/utils/agentPresetLauncher.js";
+import {
+  launcherNotFound,
+  launcherRefusal,
+  resolveAgentLauncher,
+} from "../../../services/agentLauncher.js";
 import { typedLaunchCommand } from "../../../../shared/utils/launchPromptArg.js";
 import {
   buildWindowsAgentLaunchScript,
@@ -844,11 +850,72 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     const windowsAgentEnv = (): NodeJS.ProcessEnv =>
       mergeEnvVars(filterEnvironment(process.env), spawnEnv ?? {});
     let windowsAgentExecutable: WindowsAgentExecutable | undefined;
+
+    // The launcher the preset runs its agent through (#18595). Everything below
+    // reads and edits the agent's own command, and the launcher goes in front
+    // only where that command is handed over, so no pane stores it and a
+    // resume is built as for any other. Refused here, before anything is
+    // bound, when it's gone: a plain launch could reach another backend.
+    let agentLauncher: Awaited<ReturnType<typeof resolveAgentLauncher>> = null;
+    const throughLauncher = (command: string): string => {
+      if (!agentLauncher) return command;
+      const wrapped = applyAgentLauncher(
+        command,
+        agentLauncher,
+        process.platform === "win32" ? "windows" : "posix"
+      );
+      if (wrapped === null) {
+        throw launcherRefusal(
+          "This command doesn't start the agent its launcher expects, so nothing was started"
+        );
+      }
+      return wrapped;
+    };
+    if (typeof launchAgentId === "string" && safeCommand) {
+      try {
+        agentLauncher = await resolveAgentLauncher({
+          agentSettings: store.get("agentSettings"),
+          agentId: launchAgentId,
+          presetId: validatedOptions.agentPresetId,
+          launcherPresetId: validatedOptions.agentLauncherPresetId,
+          env: windowsAgentEnv(),
+        });
+        throughLauncher(safeCommand);
+      } catch (error) {
+        // As for an unsupported version below: a scheduled run hears it now.
+        refuseScheduledSpawn(
+          {
+            terminalId: id,
+            projectId,
+            scheduledRun: validatedOptions.scheduledRun,
+            launchAgentId,
+            assistant: isHelpLaunch,
+          },
+          error
+        );
+        throw error;
+      }
+    }
+
     if (process.platform === "win32" && launchAgentId && safeCommand) {
-      windowsAgentExecutable = await resolveWindowsAgentExecutable(safeCommand, {
+      windowsAgentExecutable = await resolveWindowsAgentExecutable(throughLauncher(safeCommand), {
         env: windowsAgentEnv(),
         cwd,
       });
+      if (agentLauncher && windowsAgentExecutable.error !== undefined) {
+        const error = launcherNotFound(agentLauncher.executable);
+        refuseScheduledSpawn(
+          {
+            terminalId: id,
+            projectId,
+            scheduledRun: validatedOptions.scheduledRun,
+            launchAgentId,
+            assistant: isHelpLaunch,
+          },
+          error
+        );
+        throw error;
+      }
     }
 
     // A CLI major whose parser rejects this launch would print its help and
@@ -857,7 +924,8 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     // from the pane's directory and PATH, and refused here, before anything
     // below is bound to the pane.
     const versions = getAgentVersionService();
-    if (typeof launchAgentId === "string" && safeCommand && versions) {
+    // A launcher picks the copy it starts, so there is no executable to ask.
+    if (typeof launchAgentId === "string" && safeCommand && versions && !agentLauncher) {
       // The pane's own spelling wins: POSIX reads `PATH` alone, and Windows
       // reads the env the PTY's is built from, with its names case-folded.
       const lookupEnv: Record<string, string> = {};
@@ -1587,9 +1655,13 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     // template that named the executable itself, or a PATH adopted mid-spawn.
     if (
       windowsAgentExecutable &&
-      !isWindowsAgentExecutableFor(windowsAgentExecutable, safeCommand, windowsAgentEnv())
+      !isWindowsAgentExecutableFor(
+        windowsAgentExecutable,
+        throughLauncher(safeCommand),
+        windowsAgentEnv()
+      )
     ) {
-      windowsAgentExecutable = await resolveWindowsAgentExecutable(safeCommand, {
+      windowsAgentExecutable = await resolveWindowsAgentExecutable(throughLauncher(safeCommand), {
         env: windowsAgentEnv(),
         cwd,
       });
@@ -1625,7 +1697,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       const relaunch = relaunchResumeAsAssignedSession(safeCommand, launchAgentId);
       if (!relaunch) return;
       if (spawnAgentSessionId && spawnAgentSessionId !== relaunch.sessionId) return;
-      return { assignedCommand: relaunch.command, sessionId: relaunch.sessionId };
+      return { assignedCommand: throughLauncher(relaunch.command), sessionId: relaunch.sessionId };
     })();
 
     try {
@@ -1654,14 +1726,15 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       }
       // Inside the try: a failed resolution throws here, and the catch below is
       // what releases the pane config and help binding made above.
+      const launchCommand = throughLauncher(safeCommand);
       const startupCommand = windowsAgentExecutable
         ? buildWindowsAgentLaunchScript(
-            safeCommand,
+            launchCommand,
             windowsAgentExecutable,
             windowsAgentEnv(),
             windowsClaudeResume
           )
-        : safeCommand;
+        : launchCommand;
       // A relay removal's exit is the only word of how it went (#16202), so it
       // runs nothing but the pinned CLI, as the PTY's own process. A removal
       // pane without a command (a restart) is a plain shell.
@@ -1713,7 +1786,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       // user's own text and goes in as written.
       const postSpawnInput =
         safeCommand.length > 0 && !commandLaunchShell
-          ? `${launchAgentId ? typedLaunchCommand(safeCommand, quotingShell) : safeCommand}\r`
+          ? `${launchAgentId ? typedLaunchCommand(launchCommand, quotingShell) : launchCommand}\r`
           : undefined;
 
       // A scheduled run's first spawn registers the run in its history from
@@ -1730,6 +1803,7 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         agentLaunchFlags: validatedOptions.agentLaunchFlags,
         agentModelId: validatedOptions.agentModelId,
         agentPresetId: validatedOptions.agentPresetId,
+        agentLauncherPresetId: agentLauncher?.presetId,
         agentSessionId: spawnAgentSessionId,
         handbackCode: validatedOptions.handbackCode,
         assistant: isHelpLaunch,
@@ -1819,6 +1893,14 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         originalAgentPresetId:
           validatedOptions.originalAgentPresetId ?? validatedOptions.agentPresetId,
         agentAccountId: validatedOptions.agentAccountId,
+        ...(agentLauncher && {
+          agentLauncherPresetId: agentLauncher.presetId,
+          agentLauncher: {
+            executable: agentLauncher.executable,
+            args: agentLauncher.args,
+            agentCommand: agentLauncher.agentCommand,
+          },
+        }),
         fallbackChainIndex: validatedOptions.fallbackChainIndex,
         handbackCode: validatedOptions.handbackCode,
         // Only the spawn that registered a scheduled run reports for it

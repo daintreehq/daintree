@@ -299,6 +299,17 @@ export type AgentAccountDeclaration =
   | { kind: "api-key"; keyVars: readonly string[] }
   | { kind: "fixed" };
 
+/**
+ * A command that starts the agent in its place (#18595): `flynn claude …`.
+ * Words, never a shell expression.
+ */
+export interface AgentPresetLauncher {
+  /** A command name found on PATH, or an absolute (or `~/`) path. */
+  command: string;
+  /** Fixed arguments ahead of the agent's command, one element per argument. */
+  args?: string[];
+}
+
 export interface AgentPreset {
   id: string;
   name: string;
@@ -363,6 +374,12 @@ export interface AgentPreset {
    * it: a link from a project file or any other bucket is dropped on read.
    */
   inferenceEndpoint?: InferenceEndpointLink;
+  /**
+   * Runs the agent through another command (#18595). Honoured only on the
+   * user's own presets, and applied by the host at spawn, so the commands
+   * panes store still start with the agent.
+   */
+  launcher?: AgentPresetLauncher;
 }
 
 /**

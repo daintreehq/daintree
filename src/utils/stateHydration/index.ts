@@ -151,6 +151,7 @@ export interface HydrationOptions {
     agentPresetId?: string;
     agentPresetColor?: string;
     agentAccountId?: string;
+    agentLauncherPresetId?: string;
     settingsRecipe?: import("@shared/types/panel").SettingsRecipeRef;
     originalPresetId?: string;
     isUsingFallback?: boolean;

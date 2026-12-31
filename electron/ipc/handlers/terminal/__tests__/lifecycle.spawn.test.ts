@@ -5234,6 +5234,66 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
     expect(ptyClient.spawn.mock.calls[0][1].agentAccountId).toBeUndefined();
   });
 
+  describe("through a preset's launcher (#18595)", () => {
+    const nodeLauncher = {
+      command: process.execPath,
+      args: ["--profile", "my local"],
+    };
+    const withPresets = async (customPresets: unknown[]) => {
+      const { store } = await import("../../../../store.js");
+      vi.mocked(store.get).mockImplementation(((key: string) =>
+        key === "agentSettings" ? { agents: { codex: { customPresets } } } : undefined) as never);
+    };
+    afterEach(async () => {
+      const { store } = await import("../../../../store.js");
+      vi.mocked(store.get).mockReset();
+    });
+
+    it.skipIf(process.platform === "win32")(
+      "runs the launcher and stores the agent's own command, then launches plain as before",
+      async () => {
+        await withPresets([{ id: "spare", name: "Spare", launcher: nodeLauncher }]);
+        await codexSpawn({ command: "codex --model x 'a prompt'" });
+        const wrapped = ptyClient.spawn.mock.calls[0][1];
+        expect(wrapped.command).toBe("codex --model x 'a prompt'");
+        expect(wrapped.agentLauncherPresetId).toBe("spare");
+        const line = wrapped.args.join(" ");
+        expect(line).toMatch(/--profile 'my local' codex --model x 'a prompt'/);
+        expect(line).toContain(process.execPath.split("/").pop());
+
+        await codexSpawn({
+          id: "terminal-plain",
+          command: "codex --model x 'a prompt'",
+          agentPresetId: undefined,
+          originalAgentPresetId: undefined,
+        });
+        const plain = ptyClient.spawn.mock.calls[1][1];
+        expect(plain).not.toHaveProperty("agentLauncher");
+        expect(plain.args.join(" ")).not.toContain("--profile");
+      }
+    );
+
+    it("spawns nothing when the launcher is missing or its preset was deleted", async () => {
+      await withPresets([
+        {
+          id: "spare",
+          name: "Spare",
+          launcher: { command: "no-such-launcher-18595" },
+        },
+      ]);
+      await expect(codexSpawn()).rejects.toThrow(/no-such-launcher-18595/);
+
+      await withPresets([]);
+      await expect(
+        codexSpawn({
+          agentPresetId: undefined,
+          agentLauncherPresetId: "spare",
+        })
+      ).rejects.toThrow(/deleted/);
+      expect(ptyClient.spawn).not.toHaveBeenCalled();
+    });
+  });
+
   it("reads what the previous run saved before the spawn goes out (#18193)", async () => {
     let finishRead!: () => void;
     mockPrepareContinuationLaunch.mockImplementationOnce(

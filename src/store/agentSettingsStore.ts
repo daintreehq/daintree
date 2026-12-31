@@ -15,7 +15,7 @@ import { DEFAULT_AGENT_SETTINGS } from "@shared/types";
 import { getEffectiveAgentIds } from "../../shared/config/agentRegistry";
 import { useCliAvailabilityStore } from "./cliAvailabilityStore";
 import { formatErrorMessage } from "@shared/utils/errorMessage";
-import { keepStoredLimitResets } from "@shared/utils/agentPresets";
+import { keepStoredLaunchers, keepStoredLimitResets } from "@shared/utils/agentPresets";
 import { setAgentSettingsEntryAccessor, setGlobalSkipPermissionsAccessor } from "./storeAccessors";
 
 /**
@@ -220,7 +220,7 @@ type StoreSet = (partial: Partial<AgentSettingsStore>) => void;
 type StoreGet = () => AgentSettingsStore;
 
 /**
- * A locked write's patch keeps each preset's continuation switch as the
+ * A locked write's patch keeps each preset's continuation switch and launcher as the
  * snapshot it lands on holds it (#17912), so the write's own older copy never
  * shows here, nor reaches a Settings save made while it is in flight.
  */
@@ -235,8 +235,8 @@ function keepingLimitResets(agentId: string, patch: Patch): Patch {
         ...next.agents,
         [agentId]: {
           ...entry,
-          customPresets: keepStoredLimitResets(
-            entry.customPresets,
+          customPresets: keepStoredLaunchers(
+            keepStoredLimitResets(entry.customPresets, settings.agents?.[agentId]?.customPresets),
             settings.agents?.[agentId]?.customPresets
           ) as typeof entry.customPresets,
         },

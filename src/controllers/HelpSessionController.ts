@@ -22,7 +22,12 @@ import {
   reconcileInlineModeFlag,
   resolveKeepDecorations,
 } from "@shared/types/agentSettings";
-import { getAgentSettingsEntrySnapshot } from "@/store/storeAccessors";
+import {
+  getAgentSettingsEntrySnapshot,
+  getWorktreeSelectionSnapshot,
+} from "@/store/storeAccessors";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
+import { settleLaunchPreset } from "@shared/utils/agentPresets";
 import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
 import { resolveCurrentAgentLaunchBaseCommand } from "@/utils/agentLaunchCommand";
 import {
@@ -59,6 +64,18 @@ export interface VersionTooOld {
   agentName: string;
   installedVersion: string;
   requiredVersion: string;
+}
+
+/**
+ * The launcher a fresh assistant would run through (#18595). A resume builds its
+ * own command and names no preset, so it says so itself, or it would reopen
+ * the conversation on the plain CLI.
+ */
+function assistantLauncherPresetId(agentId: string): string | undefined {
+  const entry = getAgentSettingsEntrySnapshot(agentId);
+  if (!entry) return undefined;
+  const worktreeId = getWorktreeSelectionSnapshot()?.activeWorktreeId;
+  return presetLauncherId(settleLaunchPreset(agentId, entry, worktreeId, undefined).preset);
 }
 
 /**
@@ -1660,6 +1677,7 @@ export class HelpSessionController {
         // rather than starting a blank one under its id.
         ...(exact && { exactResume: true as const }),
         ...(env && { env }),
+        agentLauncherPresetId: assistantLauncherPresetId(launchAgentId),
         ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
       });
       if (!newId) return null;

@@ -711,6 +711,7 @@ export function enqueuePtyStartup(
             agentAccountId: paneAccountEnv(launchAgentId, options)
               ? options.agentAccountId
               : undefined,
+            agentLauncherPresetId: options.agentLauncherPresetId,
             fallbackChainIndex: options.fallbackChainIndex,
             handbackCode: options.handbackCode,
             ...(options.whenDone !== undefined && { whenDone: options.whenDone }),

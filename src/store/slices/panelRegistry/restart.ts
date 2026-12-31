@@ -13,6 +13,7 @@ import {
   systemClient,
   globalEnvClient,
 } from "@/clients";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import {
   generateAgentCommand,
   buildAgentLaunchFlags,
@@ -783,6 +784,10 @@ export const createRestartActions = (
       !!effectiveAgentId &&
       !!runtimeForEnv?.settings.preset &&
       getEffectiveAgentConfig(effectiveAgentId)?.presetsPluginName !== undefined;
+    // Kept when its preset is gone, so the host refuses the restart instead of
+    // running it on the plain CLI's backend (#18595).
+    const nextLauncherPresetId =
+      currentTerminal.agentLauncherPresetId ?? presetLauncherId(runtimeForEnv?.settings.preset);
     if (runtimeForEnv?.settings.presetWasStale && effectiveAgentId) {
       nextAgentLaunchFlags = buildAgentLaunchFlagsForRuntimeSettings(
         runtimeForEnv.settings.effectiveEntry,
@@ -1247,6 +1252,7 @@ export const createRestartActions = (
           agentPresetId: nextAgentPresetId,
           agentPresetColor: nextAgentPresetColor,
           originalPresetId: nextOriginalPresetId,
+          agentLauncherPresetId: nextLauncherPresetId,
           agentSessionId: nextSessionId,
           // A fresh conversation begins where this pane runs.
           conversationCwd: consumedSessionId ? resumedConversationCwd : undefined,
@@ -1379,6 +1385,7 @@ export const createRestartActions = (
           isAgent && paneAccountEnv(effectiveAgentId, currentTerminal)
             ? currentTerminal.agentAccountId
             : undefined,
+        agentLauncherPresetId: isAgent ? nextLauncherPresetId : undefined,
         // The hops already taken, so the host can tell whether one is left (#17909).
         fallbackChainIndex:
           nextAgentPresetId === undefined ? undefined : currentTerminal.fallbackChainIndex,
@@ -2178,6 +2185,7 @@ async function respawnAgentOnPreset(
     env: terminal.env,
     settingsRecipe: terminal.settingsRecipe,
     agentAccountId: terminal.agentAccountId,
+    agentLauncherPresetId: terminal.agentLauncherPresetId,
   };
   // Set only when a switch retitled the pane, so a failure can put back the
   // stamp it replaced — unless the user renamed it in the meantime.
@@ -2272,6 +2280,12 @@ async function respawnAgentOnPreset(
         : paneAccountEnv(effectiveAgentId, terminal)
           ? terminal.agentAccountId
           : undefined;
+
+    // A preset chosen for the pane brings its own launcher or none; an account
+    // switch keeps the pane on what it ran through (#18595).
+    const nextLauncherPresetId =
+      (mode.kind === "account" ? terminal.agentLauncherPresetId : undefined) ??
+      presetLauncherId(nextPreset);
 
     const effectiveEntry = runtimeSettings.effectiveEntry;
 
@@ -2494,6 +2508,7 @@ async function respawnAgentOnPreset(
         // plugin recipe's no longer (#18546).
         settingsRecipe: undefined,
         agentAccountId: nextAccountId,
+        agentLauncherPresetId: nextLauncherPresetId,
         agentLaunchFlags: nextLaunchFlags,
         agentModelId: terminal.agentModelId,
         callerLaunchFlags: callerLaunchFlags.length > 0 ? callerLaunchFlags : undefined,
@@ -2642,6 +2657,7 @@ async function respawnAgentOnPreset(
       agentPresetColor: nextPreset?.color,
       originalAgentPresetId: nextOriginalPresetId,
       agentAccountId: nextAccountId,
+      agentLauncherPresetId: nextLauncherPresetId,
       // As the panel records it below (#17909).
       fallbackChainIndex:
         mode.kind === "fallback"

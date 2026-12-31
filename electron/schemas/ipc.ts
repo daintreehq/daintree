@@ -209,6 +209,7 @@ export const TerminalSnapshotSchema = z
     agentPresetId: z.string().optional(),
     agentPresetColor: z.string().optional(),
     originalPresetId: z.string().optional(),
+    agentLauncherPresetId: z.string().optional(),
     // Captured launch env replayed on restore so a session keeps its provider
     // environment (#10922). Re-sanitized on the renderer serialize/respawn
     // boundary; validated here only as a string map.
@@ -456,6 +457,8 @@ export const TerminalSpawnOptionsSchema = z.object({
   // Listed or zod strips it, and a session the run captures loses its account
   // (#18191). One that isn't an account id is dropped, never the spawn.
   agentAccountId: z.string().refine(isAccountId).optional().catch(undefined),
+  // Never caught: a marker dropped here would run the plain CLI (#18595).
+  agentLauncherPresetId: z.string().min(1).max(100).optional(),
   fallbackChainIndex: z.number().int().nonnegative().optional(),
   // Handback code for the initial prompt (#12488). Listed or zod strips it, and
   // held to the marker grammar because the pty-host searches for it literally.

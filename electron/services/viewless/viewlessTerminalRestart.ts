@@ -243,6 +243,7 @@ export async function restartTerminalWithoutView(
               agentAccountId: paneAccountEnv(agentId, snapshot)
                 ? snapshot.agentAccountId
                 : undefined,
+              agentLauncherPresetId: snapshot.agentLauncherPresetId,
               fallbackChainIndex: snapshot.fallbackChainIndex,
               ...(keepsFirstPrompt ? { hasFirstPrompt: true } : {}),
               // Still the scheduled run's pane, so its next session names the

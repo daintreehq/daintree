@@ -118,6 +118,7 @@ export function mapTerminalInfo(
     agentPresetColor: t.agentPresetColor,
     originalAgentPresetId: t.originalAgentPresetId,
     agentAccountId: t.agentAccountId,
+    agentLauncherPresetId: t.agentLauncherPresetId,
     fallbackChainIndex: t.fallbackChainIndex,
     everDetectedAgent: t.everDetectedAgent,
     agentIncarnation: t.agentIncarnation,

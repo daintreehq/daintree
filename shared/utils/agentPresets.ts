@@ -5,6 +5,7 @@ import {
 } from "../config/agentRegistry.js";
 import { hasShellMetachar } from "./shellEscape.js";
 import { isAccountId } from "./agentAccountId.js";
+import { readPresetLauncher } from "./agentPresetLauncher.js";
 import { isSafeAgentEnvEntry } from "./agentEnvEntry.js";
 import { isPresetHexColor } from "./presetColor.js";
 import { isInferenceEndpointLink } from "../config/inferenceEndpoints.js";
@@ -152,6 +153,7 @@ export function sanitizePreset(preset: AgentPreset): AgentPreset | null {
           family: preset.inferenceEndpoint.family,
         }
       : undefined,
+    launcher: readPresetLauncher(preset.launcher) ?? undefined,
   };
 }
 
@@ -210,17 +212,44 @@ export function keepStoredLimitResets(incoming: unknown[], stored: unknown): unk
 }
 
 /**
- * A preset with no pinned account and no endpoint link. Accounts are this
+ * A preset list from a writer that may not choose an executable (#18595): each
+ * preset keeps the launcher the stored preset with its id holds and its own is
+ * dropped, so an agent can neither add one nor turn a preset back to the plain
+ * CLI by leaving it out. The stored value is kept as written, valid or not: a
+ * launch refuses a malformed one, where dropping it would run plain.
+ */
+export function keepStoredLaunchers(incoming: unknown[], stored: unknown): unknown[] {
+  const launchers = new Map<string, unknown>();
+  const seen = new Set<string>();
+  for (const preset of Array.isArray(stored) ? stored : []) {
+    if (preset === null || typeof preset !== "object") continue;
+    const { id, name, launcher } = preset as Record<string, unknown>;
+    if (typeof id !== "string" || typeof name !== "string" || seen.has(id)) continue;
+    if (!sanitizePreset(preset as AgentPreset)) continue;
+    seen.add(id);
+    if (launcher !== undefined) launchers.set(id, launcher);
+  }
+  return incoming.map((preset) => {
+    if (preset === null || typeof preset !== "object" || Array.isArray(preset)) return preset;
+    const { launcher: _written, ...rest } = preset as Record<string, unknown>;
+    const launcher = typeof rest.id === "string" ? launchers.get(rest.id) : undefined;
+    return launcher === undefined ? rest : { ...rest, launcher };
+  });
+}
+
+/**
+ * A preset with no pinned account, endpoint link or launcher. Accounts are this
  * machine's folders, so only the user's own presets can pin one (#16133): a
  * repository's preset file naming an account id could otherwise refuse every
  * launch of it. A link would hand the launch the endpoint's key (#18446),
- * which only a preset the endpoint itself created may ask for.
+ * which only a preset the endpoint itself created may ask for. A launcher names
+ * an executable, which a shared project never gets to choose (#18595).
  */
 function withoutLocalBindings(preset: AgentPreset): AgentPreset {
-  const { accountId, inferenceEndpoint } = preset;
-  return accountId === undefined && inferenceEndpoint === undefined
+  const { accountId, inferenceEndpoint, launcher } = preset;
+  return accountId === undefined && inferenceEndpoint === undefined && launcher === undefined
     ? preset
-    : { ...preset, accountId: undefined, inferenceEndpoint: undefined };
+    : { ...preset, accountId: undefined, inferenceEndpoint: undefined, launcher: undefined };
 }
 
 /**

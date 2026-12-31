@@ -434,6 +434,7 @@ export type PresetSwitchPriorLaunch = Pick<
   | "env"
   | "settingsRecipe"
   | "agentAccountId"
+  | "agentLauncherPresetId"
   | "conversationCwd"
   | "conversationStore"
 > & { cwd: string };
@@ -453,6 +454,7 @@ export function presetSwitchLaunchOf(panel: PtyPanelData): PresetSwitchPriorLaun
     env: panel.env,
     settingsRecipe: panel.settingsRecipe,
     agentAccountId: panel.agentAccountId,
+    agentLauncherPresetId: panel.agentLauncherPresetId,
     conversationCwd: panel.conversationCwd,
     conversationStore: panel.conversationStore,
     cwd: panel.cwd,
@@ -860,6 +862,8 @@ export interface PtyPanelData extends BasePanelData {
    * the CLI's default login. Persisted.
    */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Origin that spawned this terminal */
   spawnedBy?: TerminalSpawnSource;
   /** The scheduled run this terminal was launched for; present exactly when `spawnedBy` is `"schedule"`. */
@@ -1557,6 +1561,8 @@ export interface TerminalInstance {
    * the CLI's default login. Persisted.
    */
   agentAccountId?: string;
+  /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
+  agentLauncherPresetId?: string;
   /** Origin that spawned this terminal */
   spawnedBy?: TerminalSpawnSource;
   /** The scheduled run this terminal was launched for; present exactly when `spawnedBy` is `"schedule"`. */

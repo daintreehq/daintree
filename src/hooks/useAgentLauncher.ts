@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { usePanelStore, type AddPanelOptions } from "@/store/panelStore";
 import { exitProjectHome } from "@/store/storeAccessors";
 import type { PanelLimitSnapshot } from "@/store/panelLimitStore";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import type { PtyPanelData, ScheduledRunRef } from "@shared/types/panel";
 import { isAwaitingClone } from "@shared/types/project";
 import { useProjectStore } from "@/store/projectStore";
@@ -796,6 +797,7 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
               agentPresetId: preset?.id,
               agentPresetColor: preset?.color,
               agentAccountId: plan.account?.id,
+              agentLauncherPresetId: presetLauncherId(preset),
               env: plan.env,
               activateDockOnCreate: launchOptions?.activateDockOnCreate,
               excludeFromPersistence: launchOptions?.excludeFromPersistence,
@@ -858,6 +860,7 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
               agentPresetId: preset?.id,
               agentPresetColor: preset?.color,
               agentAccountId: plan.account?.id,
+              agentLauncherPresetId: presetLauncherId(preset),
               // The folder the account is, kept with it so a reload restores
               // the gate's launch on that account, not the default login.
               ...(plan.account && plan.env && { env: plan.env }),

@@ -1,0 +1,106 @@
+import os from "node:os";
+
+import {
+  getEffectiveAgentConfig,
+  type AgentPreset,
+  type AgentPresetLauncher,
+} from "../../shared/config/agentRegistry.js";
+import {
+  readPresetLauncher,
+  type ResolvedAgentLauncher,
+} from "../../shared/utils/agentPresetLauncher.js";
+import { sanitizePreset } from "../../shared/utils/agentPresets.js";
+import { AppError } from "../utils/errorTypes.js";
+import { findOnPath } from "../utils/findOnPath.js";
+
+export function launcherRefusal(message: string): AppError {
+  return new AppError({ code: "VALIDATION", message, userMessage: message });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The user's own preset `presetId`, read as a launch reads it: the first valid one of the id. */
+function ownPreset(
+  agentSettings: unknown,
+  agentId: string,
+  presetId: string
+): { name: string; launcher: unknown } | null {
+  const agents = isRecord(agentSettings) ? agentSettings.agents : undefined;
+  const entry = isRecord(agents) && Object.hasOwn(agents, agentId) ? agents[agentId] : undefined;
+  const presets = isRecord(entry) ? entry.customPresets : undefined;
+  if (!Array.isArray(presets)) return null;
+  for (const raw of presets as unknown[]) {
+    if (!isRecord(raw) || raw.id !== presetId || typeof raw.name !== "string") continue;
+    const valid = sanitizePreset(raw as unknown as AgentPreset);
+    if (valid) return { name: valid.name, launcher: raw.launcher };
+  }
+  return null;
+}
+
+/**
+ * The launcher an agent launch runs through (#18595), as the user's own preset
+ * names it now, or null for a plain launch. `launcherPresetId` is what the pane
+ * recorded when it first ran through one: with that preset or its launcher gone
+ * the launch is refused, never run plain, since the launcher may be what picked
+ * the backend the conversation belongs to.
+ */
+export async function resolveAgentLauncher(options: {
+  agentSettings: unknown;
+  agentId: string;
+  presetId: string | undefined;
+  launcherPresetId: string | undefined;
+  env: NodeJS.ProcessEnv;
+}): Promise<(ResolvedAgentLauncher & { presetId: string }) | null> {
+  const { agentSettings, agentId, launcherPresetId, env } = options;
+  const presetId = launcherPresetId ?? options.presetId;
+  if (presetId === undefined) return null;
+  const preset = ownPreset(agentSettings, agentId, presetId);
+  if (preset?.launcher === undefined || preset.launcher === null) {
+    if (launcherPresetId === undefined) return null;
+    throw launcherRefusal(
+      preset
+        ? `This session runs through a launcher that "${preset.name}" no longer has. Add it back in Settings, under Agents, or switch this panel to another preset`
+        : "This session runs through a launcher from a preset that was deleted. Switch this panel to another preset, or start a new one"
+    );
+  }
+  const launcher = readPresetLauncher(preset.launcher);
+  if (!launcher) {
+    throw launcherRefusal(
+      `The launcher saved for "${preset.name}" can't be used. Edit the preset in Settings, under Agents`
+    );
+  }
+  const agentCommand = getEffectiveAgentConfig(agentId)?.command;
+  if (!agentCommand) {
+    throw launcherRefusal(`"${preset.name}" has a launcher, but its agent has no command to run`);
+  }
+  return {
+    presetId,
+    executable: await findLauncher(launcher, preset.name, env),
+    args: launcher.args ?? [],
+    agentCommand,
+  };
+}
+
+async function findLauncher(
+  launcher: AgentPresetLauncher,
+  presetName: string,
+  env: NodeJS.ProcessEnv
+): Promise<string> {
+  const command = launcher.command.startsWith("~/")
+    ? os.homedir() + launcher.command.slice(1)
+    : launcher.command;
+  // The Windows launch script resolves the executable itself, shims included.
+  if (process.platform === "win32") return command;
+  const found = await findOnPath(command, { env });
+  if (found === null) throw launcherNotFound(launcher.command, presetName);
+  return found;
+}
+
+export function launcherNotFound(command: string, presetName?: string): AppError {
+  const owner = presetName === undefined ? "" : ` for "${presetName}"`;
+  return launcherRefusal(
+    `Couldn't find the launcher "${command}"${owner} on this machine. Install it, or give its full path in Settings, under Agents`
+  );
+}

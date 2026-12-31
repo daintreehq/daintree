@@ -275,12 +275,21 @@ type DetailRow = { label: string; value: string; mono?: boolean };
 function configurationRows(
   preset: Pick<
     PluginPresetLaunchSummary,
-    "dangerousMode" | "permissionLevel" | "args" | "customFlags" | "envNames"
+    "dangerousMode" | "permissionLevel" | "launcher" | "args" | "customFlags" | "envNames"
   >,
   agentName: string
 ): DetailRow[] {
   const rows: DetailRow[] = [
     { label: "Permission prompts", value: presetBypassLabel(preset, agentName) },
+    ...(preset.launcher
+      ? [
+          {
+            label: "Launcher",
+            value: formatPresetArgs(preset.launcher),
+            mono: true,
+          },
+        ]
+      : []),
     {
       label: "Arguments",
       value: preset.args.length > 0 ? formatPresetArgs(preset.args) : "None",

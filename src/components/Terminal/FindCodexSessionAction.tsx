@@ -351,6 +351,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
     agentPresetId,
     agentPresetColor,
     originalPresetId,
+    agentLauncherPresetId,
     isUsingFallback,
     fallbackChainIndex,
   } = usePanelStore(
@@ -388,6 +389,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         // would present the fallback as though it were the original choice,
         // losing the "was X → now Y" state the fallback chain tracks.
         originalPresetId: pty?.originalPresetId,
+        agentLauncherPresetId: pty?.agentLauncherPresetId,
         isUsingFallback: pty?.isUsingFallback,
         fallbackChainIndex: pty?.fallbackChainIndex,
       };
@@ -488,6 +490,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         agentPresetId,
         agentPresetColor,
         originalPresetId,
+        agentLauncherPresetId,
         isUsingFallback,
         fallbackChainIndex,
         env,

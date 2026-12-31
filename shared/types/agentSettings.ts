@@ -181,6 +181,8 @@ export interface AgentSettingsEntry {
     continueAtLimitReset?: boolean;
     /** The account a launch of this preset signs in as, unless overridden (#16133). */
     accountId?: string;
+    /** Runs the agent through another command (#18595). */
+    launcher?: { command: string; args?: string[] };
   }>;
   /**
    * Environment variables applied to every launch of this agent, regardless of preset.

@@ -44,4 +44,13 @@ describe("launchChoiceForRecord", () => {
     expect(launchChoiceForRecord({ agentPresetId: "x".repeat(101) })).toEqual({});
     expect(launchChoiceForRecord({ agentAccountId: 7, agentPresetId: { id: "zai" } })).toEqual({});
   });
+
+  it("keeps the launcher's preset for the launched run only (#18595)", () => {
+    const run = { agentLauncherPresetId: "local", launchAgentId: "claude" };
+    expect(launchChoiceForRecord(run)).toEqual({
+      agentLauncherPresetId: "local",
+    });
+    expect(launchChoiceForRecord({ ...run, agentIncarnation: 1 })).toEqual({});
+    expect(launchChoiceForRecord({ ...run, detectedAgentId: "codex" })).toEqual({});
+  });
 });

@@ -4,6 +4,7 @@ import { isAccountId } from "./agentAccountId.js";
 export interface SessionLaunchChoice {
   agentPresetId?: string;
   agentAccountId?: string;
+  agentLauncherPresetId?: string;
 }
 
 /** Launchable preset ids, as `sanitizePreset` admits them. */
@@ -23,11 +24,12 @@ const PRESET_ID = /^[A-Za-z0-9_.-]{1,100}$/;
 export function launchChoiceForRecord(terminal: {
   agentPresetId?: unknown;
   agentAccountId?: unknown;
+  agentLauncherPresetId?: unknown;
   agentIncarnation?: number;
   launchAgentId?: unknown;
   detectedAgentId?: unknown;
 }): SessionLaunchChoice {
-  const { agentPresetId, agentAccountId, detectedAgentId } = terminal;
+  const { agentPresetId, agentAccountId, agentLauncherPresetId, detectedAgentId } = terminal;
   const launchedRun = (terminal.agentIncarnation ?? 0) === 0;
   const otherCli =
     typeof detectedAgentId === "string" && detectedAgentId !== terminal.launchAgentId;
@@ -36,5 +38,9 @@ export function launchChoiceForRecord(terminal: {
       typeof agentPresetId === "string" &&
       PRESET_ID.test(agentPresetId) && { agentPresetId }),
     ...(launchedRun && !otherCli && isAccountId(agentAccountId) && { agentAccountId }),
+    ...(launchedRun &&
+      !otherCli &&
+      typeof agentLauncherPresetId === "string" &&
+      PRESET_ID.test(agentLauncherPresetId) && { agentLauncherPresetId }),
   };
 }

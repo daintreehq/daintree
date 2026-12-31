@@ -1,3 +1,4 @@
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import {
   buildResumeCommand,
   buildResumeLatestCommand,
@@ -112,6 +113,9 @@ export function buildResumePanelOptions(
     agentSessionId: session.sessionId,
     // So a restart of the resumed pane reconciles against the same preset.
     ...(preset ? { agentPresetId: preset.id } : {}),
+    // What it ran through (#18595), even with that preset gone: the host refuses
+    // the resume instead of reopening it on the plain CLI.
+    agentLauncherPresetId: session.agentLauncherPresetId ?? presetLauncherId(preset ?? undefined),
     // A conversation recorded in another account's folder reopens from there
     // (#17087); the launch's own folder is looked up by id.
     conversationStore: conversationStoreFor(session.conversationStore, session.sessionId),

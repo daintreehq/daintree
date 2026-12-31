@@ -505,6 +505,52 @@ describe("ai handler payload validation", () => {
     });
   });
 
+  it("keeps each preset's launcher from a writer that may not choose one (#18595)", async () => {
+    const launcher = { command: "flynn" };
+    (storeMock.get as Mock).mockImplementation((key: string, defaultValue?: unknown) =>
+      key === "agentSettings"
+        ? {
+            agents: {
+              codex: {
+                customPresets: [{ id: "local", name: "Local", launcher }],
+              },
+            },
+          }
+        : defaultValue
+    );
+    registerAiHandlers({} as never);
+    const handler = getInvokeHandler(CHANNELS.AGENT_SETTINGS_SET);
+    const written = [
+      { id: "local", name: "Renamed" },
+      { id: "new", name: "New", launcher: { command: "other" } },
+    ];
+
+    await handler(
+      {} as never,
+      {
+        agentType: "codex",
+        lockContinueAtLimitReset: true,
+        settings: { customPresets: written },
+      } as never
+    );
+    expect(storeMock.set).toHaveBeenLastCalledWith("agentSettings.agents", {
+      codex: {
+        customPresets: [
+          { id: "local", name: "Renamed", launcher },
+          { id: "new", name: "New" },
+        ],
+      },
+    });
+
+    await handler(
+      {} as never,
+      { agentType: "codex", settings: { customPresets: written } } as never
+    );
+    expect(storeMock.set).toHaveBeenLastCalledWith("agentSettings.agents", {
+      codex: { customPresets: written },
+    });
+  });
+
   it("lets no settings write mint, move or drop an endpoint link (#18446)", async () => {
     const link = { endpointId: "gw-1", family: "anthropic-messages" };
     (storeMock.get as Mock).mockImplementation((key: string, defaultValue?: unknown) =>

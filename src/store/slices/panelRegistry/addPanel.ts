@@ -438,6 +438,9 @@ export const createAddPanelActions = (set: Set, get: Get): Pick<PanelRegistrySli
       ...(options.env && { env: options.env }),
       ...(options.settingsRecipe && { settingsRecipe: options.settingsRecipe }),
       ...(options.agentAccountId && { agentAccountId: options.agentAccountId }),
+      ...(options.agentLauncherPresetId && {
+        agentLauncherPresetId: options.agentLauncherPresetId,
+      }),
       isUsingFallback: options.isUsingFallback,
       fallbackChainIndex: options.fallbackChainIndex,
       sessionLostOnRestore: options.sessionLostOnRestore,

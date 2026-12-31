@@ -59,6 +59,14 @@ interface PresetField {
 
 const PRESET_FIELDS: readonly PresetField[] = [
   {
+    label: "Launcher",
+    read: (p) =>
+      p.launcher && typeof p.launcher.command === "string"
+        ? [p.launcher.command, ...(p.launcher.args ?? [])].map(quote).join(" ")
+        : undefined,
+    unset: "none",
+  },
+  {
     label: "Arguments",
     read: (p) =>
       Array.isArray(p.args) && p.args.length > 0 ? p.args.map(quote).join(" ") : undefined,

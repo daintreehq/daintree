@@ -11,6 +11,7 @@ import { isResumeOnRestart, type ResumeOnRestart } from "../../../shared/types/a
 import { sanitizeLoginName } from "../../../shared/utils/agentAccounts.js";
 import {
   keepStoredEndpointLinks,
+  keepStoredLaunchers,
   keepStoredLimitResets,
 } from "../../../shared/utils/agentPresets.js";
 import { AgentHelpService } from "../../services/AgentHelpService.js";
@@ -92,11 +93,15 @@ export function writeAgentEntry(
   // A writer that may not arm panes (#17912), the agent-settings action that
   // MCP reaches, keeps each preset's stored switch: checked against the
   // stored presets in this same synchronous merge, so a switch the user
-  // changed a moment ago can't be written back from an older read.
+  // changed a moment ago can't be written back from an older read. Nor may it
+  // choose the executable a preset launches through (#18595).
   const storedPresets = currentEntry.customPresets;
   const lockedResets =
     options.lockContinueAtLimitReset && Array.isArray(settings.customPresets)
-      ? keepStoredLimitResets(settings.customPresets, storedPresets)
+      ? keepStoredLaunchers(
+          keepStoredLimitResets(settings.customPresets, storedPresets),
+          storedPresets
+        )
       : settings.customPresets;
   // No writer here may link a preset to an inference endpoint, or move or
   // drop a link (#18446): only the endpoint's own operations do, since a

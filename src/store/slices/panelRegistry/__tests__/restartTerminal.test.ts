@@ -2010,6 +2010,29 @@ describe("restartTerminal keeps the launch's standing instruction", () => {
     });
   });
 
+  it("still names the launcher's preset to the host once that preset is gone (#18595)", async () => {
+    const active = {
+      ...agentPanelBase,
+      agentState: "working" as const,
+      agentPresetId: "deleted-preset",
+      agentLauncherPresetId: "deleted-preset",
+    };
+    usePanelStore.setState({
+      panelsById: { [active.id]: active },
+      panelIds: [active.id],
+    });
+
+    await usePanelStore.getState().restartTerminal("test-1");
+
+    expect(mockSpawn.mock.calls[0]![0]).toMatchObject({
+      agentPresetId: undefined,
+      agentLauncherPresetId: "deleted-preset",
+    });
+    expect(usePanelStore.getState().panelsById["test-1"]).toMatchObject({
+      agentLauncherPresetId: "deleted-preset",
+    });
+  });
+
   it("replays the pane's own environment when its preset went with an unloaded plugin (#18545)", async () => {
     const active = {
       ...agentPanelBase,

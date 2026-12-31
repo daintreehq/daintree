@@ -1672,6 +1672,15 @@ export const SETTINGS_REGISTRY = [
         keywords: ["args", "arguments", "flags", "cli", "custom", "launch", "options"],
       },
       {
+        id: "agents-preset-launcher",
+        subtab: "claude",
+        subtabLabel: "Claude",
+        section: "Launch preset",
+        title: "Launcher",
+        description: "Run a custom preset's agent through another command",
+        keywords: ["launcher", "wrapper", "command", "preset", "backend", "prefix", "executable"],
+      },
+      {
         id: "agents-installation",
         subtab: "claude",
         subtabLabel: "Claude",
