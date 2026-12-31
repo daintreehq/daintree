@@ -183,6 +183,7 @@ import {
 } from "./worktreeUtils.js";
 import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js";
 import { ForgeRemoteDetector } from "./ForgeRemoteDetector.js";
+import { RepositoryDetector } from "./RepositoryDetector.js";
 import { applyResourceConfigToMonitor } from "./resourceConfigHelpers.js";
 import {
   ResourceActionExecutor,
@@ -573,6 +574,7 @@ export class WorkspaceService {
   // 60 s elevated poll.
   private agentRecursiveWatcherCap: number = DEFAULT_AGENT_RECURSIVE_WATCHER_CAP;
   private readonly forgeRemoteDetector: ForgeRemoteDetector;
+  private readonly repositoryDetector: RepositoryDetector;
   // Re-asks main for the issues provider's branch keys while the answer isn't
   // knowable yet (cold-start plugin scan) — see `refreshIssueBranchClaim`.
   private issueClaimRetryTimer: NodeJS.Timeout | null = null;
@@ -1136,6 +1138,12 @@ export class WorkspaceService {
       sendEvent: (event) => this.sendEvent(event),
     });
 
+    this.repositoryDetector = new RepositoryDetector({
+      isBackgrounded: () => this.backgrounded,
+      isRepositoryRoot: () => this.isRepositoryRoot(),
+      onDetected: () => this.sendEvent({ type: "repository-detected", loaded: false }),
+    });
+
     this.forgeRemoteDetector = new ForgeRemoteDetector({
       getProjectRootPath: () => this.projectRootPath,
       getMonitor: (id) => this.monitors.get(id),
@@ -1171,7 +1179,8 @@ export class WorkspaceService {
       forgeProviderOverride: string | null;
       forgeDefaultProviderId: string | null;
       forgeRemote: string | null;
-    }
+    },
+    openedWithoutGit = false
   ): Promise<void> {
     this.statusTiming.beginLoad();
     try {
@@ -1227,11 +1236,15 @@ export class WorkspaceService {
       // repository (#11922). For the same reason there is no persisted-row
       // sanity check here: a row saying "git-backed" must not override a live
       // `false`, which is exactly the deleted-`.git` case above.
-      if (!(await this.isGitRepository())) {
+      const isRepository = openedWithoutGit
+        ? await this.isRepositoryRoot()
+        : await this.isGitRepository();
+      if (!isRepository) {
         this.gitBacked = false;
         this.statusTiming.markEnumerated();
         this.statusTiming.markLoaded();
         this.sendEvent({ type: "load-project-result", requestId, success: true });
+        this.repositoryDetector.start(projectRootPath);
         return;
       }
       this.gitBacked = true;
@@ -1301,6 +1314,7 @@ export class WorkspaceService {
 
       this.statusTiming.markLoaded();
       this.sendEvent({ type: "load-project-result", requestId, success: true });
+      if (openedWithoutGit) this.sendEvent({ type: "repository-detected", loaded: true });
 
       // Automatic: a load is not proof anyone is looking. Hover-prefetch and
       // dormant crash recovery reach this same path, and an ordinary load can
@@ -3103,6 +3117,32 @@ export class WorkspaceService {
       // whole point of capturing it is that the next repro says which branch
       // fired and why.
       logWarn("Repository probe failed; folder left unclassified", {
+        projectRootPath: this.projectRootPath,
+        gitReason: reason,
+        probeError: extractGitErrorMessage(error),
+      });
+      throw new RepositoryProbeError(reason, error);
+    }
+  }
+
+  /**
+   * Whether this folder is the top of a work tree of its own (#18591). Stricter
+   * than {@link isGitRepository}, which a repository in any parent directory
+   * satisfies. Asks git for the prefix rather than comparing paths, so symlinks,
+   * casing and drive aliases can't turn a match into a mismatch. A broken `.git`
+   * inside a parent's repository resolves to the parent, and a bare one has no
+   * work tree; both answer no. Read-only, and throws when git couldn't answer.
+   */
+  private async isRepositoryRoot(): Promise<boolean> {
+    if (!this.git) throw new RepositoryProbeError("unknown");
+    try {
+      const output = await this.git.raw(["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
+      const [insideWorkTree, prefix = ""] = output.split(/\r?\n/);
+      return insideWorkTree === "true" && prefix === "";
+    } catch (error) {
+      const reason = classifyGitError(error);
+      if (reason === "not-a-repository") return false;
+      logWarn("Repository root probe failed", {
         projectRootPath: this.projectRootPath,
         gitReason: reason,
         probeError: extractGitErrorMessage(error),
@@ -5831,6 +5871,7 @@ export class WorkspaceService {
     this.pendingResumeSettle = null;
     this.reconcilePolling();
     this.prService.pause();
+    this.repositoryDetector.pause();
     this.forgeRemoteDetector.pause();
     this.wslGit.pause();
     try {
@@ -5853,6 +5894,7 @@ export class WorkspaceService {
     // screen is locked or every window is hidden must not start polling that
     // the app-wide policy has withdrawn.
     this.reconcilePolling();
+    this.repositoryDetector.resume();
     this.wslGit.resume();
     // The PR poller restarts only once the remotes have settled.
     const settle = wasBackgrounded ? this.forgeRemoteDetector.resume() : null;
@@ -6025,6 +6067,7 @@ export class WorkspaceService {
   }
 
   async onProjectSwitch(requestId: string): Promise<void> {
+    this.repositoryDetector.stop();
     this.topologyWatcher.stop();
     // Stop the WSL distro poller before clearing monitors so a poll tick can't
     // fire setWslEligible against a half-torn-down or next-project monitor map.
@@ -6213,6 +6256,7 @@ export class WorkspaceService {
     // Cancel git before releasing any watcher: a native unsubscribe can block
     // this thread, and fetches signalled before it are already stopping.
     this.fetchCoordinator.destroy();
+    this.repositoryDetector.stop();
     // stop() clears the pending sets and their safety timers.
     this.topologyWatcher.stop();
     this.wslGit.stop();

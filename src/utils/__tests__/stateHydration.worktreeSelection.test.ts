@@ -61,6 +61,11 @@ vi.mock("@/store", () => ({
   usePanelStore: { getState: () => terminalStoreState },
 }));
 
+const adoptUnassignedGridPanels = vi.fn();
+vi.mock("@/store/adoptUnassignedGridPanels", () => ({
+  adoptUnassignedGridPanels: (id: string) => adoptUnassignedGridPanels(id),
+}));
+
 vi.mock("@/store/projectStore", () => ({
   useProjectStore: { setState: projectStoreSetStateMock },
 }));
@@ -183,7 +188,22 @@ describe("hydrateAppState active-worktree selection", () => {
       activeWorktreeId: "wt-foreign",
     });
     expect(setActiveWorktree).not.toHaveBeenCalled();
+    expect(adoptUnassignedGridPanels).not.toHaveBeenCalled();
   });
+
+  it.each([{ gitBacked: false }, {}])(
+    "files restored panels under main once the folder has a repository (row: %o, #18591)",
+    async (row) => {
+      worktreeClientMock.getAllWithStatus.mockResolvedValue(
+        hostReports([{ id: "/project", name: "main", isMainWorktree: true }], true)
+      );
+      await hydrateWith({
+        project: { ...gitProject, ...row },
+        workspaceId: gitProject.id,
+      });
+      expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith("/project");
+    }
+  );
 
   it("leaves the selection unset in a project opened without git", async () => {
     const { setActiveWorktree } = await hydrateWith({

@@ -802,6 +802,20 @@ export async function hydrateAppState(options: HydrationOptions): Promise<void> 
       }
     }
 
+    // A folder that became a repository while it was closed saved its panels
+    // with no worktree, and the grid shows only the selected worktree's (#18591).
+    const mainWorktree = currentProject ? worktrees?.find((wt) => wt.isMainWorktree) : undefined;
+    if (mainWorktree) {
+      try {
+        const { adoptUnassignedGridPanels } = await import("@/store/adoptUnassignedGridPanels");
+        adoptUnassignedGridPanels(mainWorktree.id);
+      } catch (error) {
+        logWarn("Failed to file restored panels under the main worktree", {
+          error,
+        });
+      }
+    }
+
     // A worktree-less workspace has nothing to select, now or ever, so its
     // selection stays null. The empty-list branch below reads an empty list as
     // "the host hasn't reported yet" (#11234) — true while a project's host is

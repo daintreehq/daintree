@@ -151,6 +151,7 @@ vi.mock("../ProjectStore.js", () => ({
   projectStore: {
     getProjectSettings: vi.fn().mockResolvedValue({ runCommands: [] }),
     resolveProjectIdForPath: vi.fn((p: string) => `id-for-${p}`),
+    getProjectById: vi.fn(() => null),
   },
 }));
 

@@ -50,6 +50,11 @@ vi.mock("@/store/worktreeStore", () => ({
     selector(mocks.selectionState),
 }));
 
+const adoptUnassignedGridPanels = vi.hoisted(() => vi.fn());
+vi.mock("@/store/adoptUnassignedGridPanels", () => ({
+  adoptUnassignedGridPanels,
+}));
+
 vi.mock("@/store", () => ({
   useProjectStore: (selector: (state: typeof mocks.projectState) => unknown): unknown =>
     selector(mocks.projectState),
@@ -350,6 +355,24 @@ describe("useActiveWorktreeSync initialization", () => {
     mocks.useWorktrees.mockReset();
     mocks.projectState.currentProject = { id: "project-1", path: "/repo" };
     mocks.scratchState.currentScratch = null;
+  });
+
+  it("files worktree-less panels under main before selecting it (#18591)", () => {
+    adoptUnassignedGridPanels.mockClear();
+    mocks.useWorktrees.mockReturnValue({ worktrees: [], isInitialized: true });
+    const { rerender } = renderHook(() => useActiveWorktreeSync());
+    expect(adoptUnassignedGridPanels).not.toHaveBeenCalled();
+
+    mocks.useWorktrees.mockReturnValue({
+      worktrees: [mainWorktree],
+      isInitialized: true,
+    });
+    rerender();
+
+    expect(adoptUnassignedGridPanels).toHaveBeenCalledExactlyOnceWith(mainWorktree.id);
+    expect(adoptUnassignedGridPanels.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.selectionState.selectWorktree.mock.invocationCallOrder[0]!
+    );
   });
 
   it("waits for the authoritative snapshot before selecting a fallback worktree", () => {

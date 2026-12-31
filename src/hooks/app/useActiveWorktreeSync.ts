@@ -3,6 +3,7 @@ import { getDriveLeaseSnapshot } from "@/services/terminal/inputGate";
 import { useWorktreeStore, useWorktreeStoreApi } from "@/hooks/useWorktreeStore";
 import { pickFallbackWorktreeId } from "@/lib/pickFallbackWorktree";
 import { useWorktreeSelectionStore } from "@/store/worktreeStore";
+import { adoptUnassignedGridPanels } from "@/store/adoptUnassignedGridPanels";
 import { useProjectStore } from "@/store";
 import { useScratchStore } from "@/store/scratchStore";
 import { useHomeDir } from "@/hooks/app/useHomeDir";
@@ -106,6 +107,9 @@ export function useActiveWorktreeSync() {
       return;
     }
 
+    // Coming from no worktree at all, a folder opened without git just became a
+    // repository: its panels follow it, or the selection would hide them.
+    if (activeWorktreeId === null) adoptUnassignedGridPanels(fallbackWorktreeId);
     selectWorktree(fallbackWorktreeId);
   }, [
     activeWorktreeIsLive,

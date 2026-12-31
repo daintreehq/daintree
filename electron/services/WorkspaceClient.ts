@@ -33,6 +33,9 @@ import {
   isHostHeldForMergedWorktreeRemoval,
 } from "./mergedWorktreeCleanup/removalHolds.js";
 import { isCheckoutPendingPath } from "./projectClone/checkoutGate.js";
+import { projectStore } from "./ProjectStore.js";
+import { broadcastToRenderer } from "../ipc/utils.js";
+import { logError } from "../utils/logger.js";
 import { AppError } from "../utils/errorTypes.js";
 import type { ForgeProviderMatcher } from "../../shared/utils/forgeHostnames.js";
 import type {
@@ -211,6 +214,7 @@ export class WorkspaceClient extends EventEmitter {
       worktreePathToProject: this.pool.worktreePathToProject,
       copyTreeProgressCallbacks: this.copyTree.copyTreeProgressCallbacks,
       currentProjectId: (projectPath) => this.pool.currentProjectId(projectPath),
+      onRepositoryDetected: (entry, loaded) => this.handleRepositoryDetected(entry, loaded),
     });
 
     this.pool.setRouteHostEvent((entry, event) => {
@@ -317,6 +321,33 @@ export class WorkspaceClient extends EventEmitter {
       );
     });
     return true;
+  }
+
+  /**
+   * A folder opened without git turned out to have a repository of its own,
+   * made by an agent or in a terminal rather than by Daintree (#18591). The host
+   * that found it after loading can't enumerate it, so it is replaced first; the
+   * replacement reports the repository again as it loads, and only that promotes
+   * the row. The two then agree: a row is never promoted on a host with nothing
+   * to list.
+   */
+  private handleRepositoryDetected(entry: ProcessEntry, loaded: boolean): void {
+    if (!loaded) {
+      this.refreshProjectAfterGitInit(entry.projectPath).catch((error) => {
+        logError("Couldn't replace the workspace host for a new repository", error, {
+          projectId: entry.projectId,
+        });
+      });
+      return;
+    }
+    try {
+      const promoted = projectStore.promoteToGitBacked(entry.projectId, entry.projectPath);
+      if (promoted) broadcastToRenderer(CHANNELS.PROJECT_UPDATED, promoted);
+    } catch (error) {
+      logError("Couldn't promote a folder to a repository", error, {
+        projectId: entry.projectId,
+      });
+    }
   }
 
   /**
