@@ -6,6 +6,12 @@ import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
+const prepareClipboardRead = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../clipboardPreflight.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  prepareClipboardRead,
+}));
+
 vi.mock("electron", () => ({
   app: {
     getPath: vi.fn((key: string) => `/mock/electron/${key}`),
@@ -123,6 +129,34 @@ describe("host.clipboard capability gating", () => {
     mockClipboard.readText.mockResolvedValue("from-os");
     const host = registerPlugin(["clipboard:read"]);
     expect(await host.clipboard.readText()).toBe("from-os");
+  });
+
+  it("fails readText rather than touch a clipboard whose data never arrived", async () => {
+    prepareClipboardRead.mockResolvedValueOnce(false);
+    const host = registerPlugin(["clipboard:read"]);
+    await expect(host.clipboard.readText()).rejects.toThrow(/TIMEOUT/);
+    expect(mockClipboard.readText).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing for a plugin unloaded while the data was on its way", async () => {
+    prepareClipboardRead.mockImplementationOnce(async () => {
+      svc.unloadPlugin("acme.clip");
+      return true;
+    });
+    const host = registerPlugin(["clipboard:read"]);
+    await expect(host.clipboard.readText()).rejects.toThrow(/PLUGIN_UNLOADED/);
+    expect(mockClipboard.readText).not.toHaveBeenCalled();
+  });
+
+  it("reads nothing for a plugin replaced under its own id meanwhile", async () => {
+    prepareClipboardRead.mockImplementationOnce(async () => {
+      svc.unloadPlugin("acme.clip");
+      registerPlugin(["clipboard:read"]);
+      return true;
+    });
+    const host = registerPlugin(["clipboard:read"]);
+    await expect(host.clipboard.readText()).rejects.toThrow(/PLUGIN_UNLOADED/);
+    expect(mockClipboard.readText).not.toHaveBeenCalled();
   });
 
   it("rejects readText without clipboard:read", async () => {

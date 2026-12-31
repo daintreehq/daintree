@@ -334,14 +334,15 @@ describe("remote materialize", () => {
     expect(deps.reportFailure).not.toHaveBeenCalled();
   });
 
-  it("stays quiet when the clipboard has no image", async () => {
+  it.each([
+    ["the clipboard has no image", "CLIPBOARD_EMPTY"],
+    ["Main has already said the clipboard never arrived", "CLIPBOARD_UNAVAILABLE"],
+  ])("stays quiet when %s", async (_why, code) => {
     const saveClipboardImage = vi.fn(async () => {
-      throw Object.assign(new Error("empty"), { code: "CLIPBOARD_EMPTY" });
+      throw Object.assign(new Error("refused"), { code });
     });
     const { materialize, deps } = setup({ saveClipboardImage });
-    await expect(materialize({ kind: "clipboard-image" })).rejects.toMatchObject({
-      code: "CLIPBOARD_EMPTY",
-    });
+    await expect(materialize({ kind: "clipboard-image" })).rejects.toMatchObject({ code });
     expect(deps.reportFailure).not.toHaveBeenCalled();
   });
 

@@ -2,6 +2,7 @@ import { Menu, dialog, BrowserWindow, app, webContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { projectStore } from "./services/ProjectStore.js";
 import { notificationService } from "./services/NotificationService.js";
+import { pasteClipboard } from "./services/clipboardPreflight.js";
 import { openExternalUrl } from "./utils/openExternal.js";
 import { CHANNELS } from "./ipc/channels.js";
 import { getProjectHistory } from "./services/ProjectHistoryService.js";
@@ -593,7 +594,7 @@ export function createApplicationMenu(
           registerAccelerator: false,
           click: () => {
             const focused = webContents.getFocusedWebContents();
-            if (focused && !focused.isDestroyed()) focused.paste();
+            if (focused && !focused.isDestroyed()) void pasteClipboard(focused);
           },
         },
         {

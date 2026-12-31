@@ -526,8 +526,9 @@ export function createRemoteMaterializer(deps: RemoteMaterializerDeps): Material
       // Once cancelled from its chip, whatever a step answered late is not news.
       if (options?.signal?.aborted) throw cancelled();
       const code = codeOf(error);
-      // Nothing to say: the user cancelled, or pasted with no image to send.
-      if (code !== "CANCELLED" && code !== "CLIPBOARD_EMPTY") {
+      // Nothing to say: the user cancelled, pasted with no image to send, or has
+      // heard from Main that the clipboard never arrived from another device.
+      if (code !== "CANCELLED" && code !== "CLIPBOARD_EMPTY" && code !== "CLIPBOARD_UNAVAILABLE") {
         const name =
           source.kind === "local-file" || source.kind === "host-file"
             ? basename(source.path)

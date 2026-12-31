@@ -7,6 +7,12 @@ const mocks = vi.hoisted(() => ({
   createEmpty: vi.fn(),
 }));
 
+const prepareClipboardRead = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../services/clipboardPreflight.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  prepareClipboardRead,
+}));
+
 vi.mock("electron", () => ({
   clipboard: { read: mocks.read, write: mocks.write },
   nativeImage: { createFromBuffer: mocks.createFromBuffer, createEmpty: mocks.createEmpty },
@@ -26,6 +32,15 @@ describe("Electron clipboard access", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.write.mockResolvedValue(undefined);
+    prepareClipboardRead.mockResolvedValue(true);
+  });
+
+  it("never touches a clipboard whose data didn't arrive", async () => {
+    prepareClipboardRead.mockResolvedValue(false);
+    await expect(readClipboardImage()).rejects.toMatchObject({
+      code: "CLIPBOARD_UNAVAILABLE",
+    });
+    expect(mocks.read).not.toHaveBeenCalled();
   });
 
   it("reads and decodes an image after obtaining its asynchronous payload", async () => {

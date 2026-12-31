@@ -1,5 +1,6 @@
 import { writeClipboardImage } from "../../utils/clipboardAccess.js";
 import { clipboard } from "electron";
+import { prepareClipboardRead } from "../clipboardPreflight.js";
 import { decodeClipboardPng, MAX_CLIPBOARD_IMAGE_BYTES } from "../../utils/clipboardImage.js";
 
 import {
@@ -40,6 +41,23 @@ export function buildClipboardApi(
     if (!deps.plugins.has(pluginId)) {
       throw new Error(
         `PLUGIN_UNLOADED: plugin "${pluginId}" clipboard.${op}: plugin is no longer loaded`
+      );
+    }
+  };
+  const requireReadable = (): void => {
+    requireLoaded("readText");
+    if (!deps.declaredCapabilities(pluginId).has("clipboard:read")) {
+      throw new Error(
+        `PERMISSION_REQUIRED: plugin "${pluginId}" clipboard.readText requires the "clipboard:read" capability, which is not declared in manifest.capabilities`
+      );
+    }
+  };
+  // A plugin reloaded under the same id is not the one that asked.
+  const requireSame = (asking: unknown): void => {
+    requireReadable();
+    if (deps.plugins.get(pluginId) !== asking) {
+      throw new Error(
+        `PLUGIN_UNLOADED: plugin "${pluginId}" clipboard.readText: plugin was reloaded before the data arrived`
       );
     }
   };
@@ -146,12 +164,8 @@ export function buildClipboardApi(
       });
     },
     readText: async (): Promise<string> => {
-      requireLoaded("readText");
-      if (!deps.declaredCapabilities(pluginId).has("clipboard:read")) {
-        throw new Error(
-          `PERMISSION_REQUIRED: plugin "${pluginId}" clipboard.readText requires the "clipboard:read" capability, which is not declared in manifest.capabilities`
-        );
-      }
+      requireReadable();
+      const asking = deps.plugins.get(pluginId);
       const remote = remoteDriver("readText");
       if (remote) {
         const text = await remote.request(
@@ -164,8 +178,16 @@ export function buildClipboardApi(
             `VALIDATION: plugin "${pluginId}" clipboard.readText got an unusable answer from the driving machine`
           );
         }
+        requireSame(asking);
         return text;
       }
+      // The plugin hears of a failed read itself; it may have no gesture behind it.
+      if (!(await prepareClipboardRead({ notify: false }))) {
+        throw new Error(
+          `TIMEOUT: plugin "${pluginId}" clipboard.readText waited for data from another device that didn't arrive`
+        );
+      }
+      requireSame(asking);
       // Electron returns "" for empty or non-text clipboard content.
       return clipboard.readText();
     },

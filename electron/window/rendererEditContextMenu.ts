@@ -4,6 +4,7 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from "electron";
+import { pasteClipboard } from "../services/clipboardPreflight.js";
 
 const attached = new WeakSet<WebContents>();
 
@@ -50,7 +51,7 @@ export function buildRendererEditMenuTemplate(
         accelerator: "CmdOrCtrl+V",
         registerAccelerator: false,
         enabled: params.editFlags.canPaste,
-        click: () => wc.paste(),
+        click: () => void pasteClipboard(wc),
       },
       { type: "separator" },
       {

@@ -59,6 +59,9 @@ const applicationMenu = vi.hoisted(() => ({
   },
 }));
 
+const pasteClipboard = vi.hoisted(() => vi.fn());
+vi.mock("../services/clipboardPreflight.js", () => ({ pasteClipboard }));
+
 vi.mock("electron", () => ({
   Menu: {
     buildFromTemplate: vi.fn((template: Electron.MenuItemConstructorOptions[]) => {
@@ -506,7 +509,13 @@ describe("createApplicationMenu", () => {
           mockBrowserWindow as unknown as Electron.BaseWindow,
           {} as Electron.KeyboardEvent
         );
-        expect(mockFocusedWebContents[method]).toHaveBeenCalled();
+        if (method === "paste") {
+          // Never straight to Chromium, which would wait on another device (#18590).
+          expect(pasteClipboard).toHaveBeenCalledExactlyOnceWith(mockFocusedWebContents);
+          expect(mockFocusedWebContents.paste).not.toHaveBeenCalled();
+        } else {
+          expect(mockFocusedWebContents[method]).toHaveBeenCalled();
+        }
       });
     }
 
