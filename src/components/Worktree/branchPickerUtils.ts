@@ -290,6 +290,18 @@ function toBranchSearchResult(
   };
 }
 
+/**
+ * Worktrees only ever check out local branches, but a remote-tracking
+ * `origin/foo` can share its display name with a local one, so a lookup by name
+ * alone would mark both as in use.
+ */
+function findInUseWorktree(
+  branch: BranchOption,
+  worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>
+): BranchWorktreeRef | null {
+  return branch.isRemote ? null : (worktreeByBranch.get(branch.name) ?? null);
+}
+
 export interface BranchRowsResult {
   rows: BranchPickerRow[];
   /**
@@ -336,9 +348,7 @@ function buildEmptyQueryRows(
   worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>,
   limit: number
 ): BranchPickerRow[] {
-  const rows: BranchPickerRow[] = [];
-  if (limit <= 0) return rows;
-
+  const inUseBranches: BranchSearchResult[] = [];
   const recentBranches: BranchSearchResult[] = [];
   const otherBranches: BranchSearchResult[] = [];
 
@@ -346,40 +356,43 @@ function buildEmptyQueryRows(
     const result = toBranchSearchResult(branch, {
       isRecent: recentSet.has(branch.name),
       recentRank: recentRankMap.get(branch.name) ?? 0,
-      inUseWorktree: worktreeByBranch.get(branch.name) ?? null,
+      inUseWorktree: findInUseWorktree(branch, worktreeByBranch),
     });
 
-    if (result.isRecent) {
+    if (result.inUseWorktree) {
+      inUseBranches.push(result);
+    } else if (result.isRecent) {
       recentBranches.push(result);
     } else {
       otherBranches.push(result);
     }
   }
 
+  // "Recent" is read from the repo root's reflog, so a branch only ever checked
+  // out in a linked worktree has no rank: those follow the ranked ones, in
+  // source order.
+  const recency = (branch: BranchSearchResult) =>
+    branch.isRecent ? branch.recentRank : Number.MAX_SAFE_INTEGER;
+  inUseBranches.sort((a, b) => recency(a) - recency(b));
   recentBranches.sort((a, b) => a.recentRank - b.recentRank);
 
-  // The cap counts Recent rows too. Letting the Recent band overrun it (as the
-  // previous `limit - recentBranches.length` did, once that went negative)
-  // would put more rows on screen than the footnote claims.
-  const cappedRecent = recentBranches.slice(0, limit);
-  if (cappedRecent.length > 0) {
-    rows.push({ kind: "section", label: "Recent" });
-    for (const branch of cappedRecent) {
-      rows.push({ kind: "option", ...branch });
-    }
-  }
+  const rows: BranchPickerRow[] = [];
+  // One budget across every band, spent in display order, so the rows on screen
+  // never outnumber what the footnote claims and in-use branches are cut last.
+  let remaining = Math.max(0, limit);
+  const pushBand = (label: string | null, band: readonly BranchSearchResult[]) => {
+    const capped = band.slice(0, remaining);
+    if (capped.length === 0) return;
+    if (label) rows.push({ kind: "section", label });
+    for (const branch of capped) rows.push({ kind: "option", ...branch });
+    remaining -= capped.length;
+  };
 
-  let remaining = limit - cappedRecent.length;
-  // Under a Recent band the rest need their own heading, or they read as more
-  // of the recent ones. Without one there is nothing to tell them apart from.
-  if (cappedRecent.length > 0 && remaining > 0 && otherBranches.length > 0) {
-    rows.push({ kind: "section", label: "All branches" });
-  }
-  for (const branch of otherBranches) {
-    if (remaining <= 0) break;
-    rows.push({ kind: "option", ...branch });
-    remaining--;
-  }
+  pushBand("In use", inUseBranches);
+  pushBand("Recent", recentBranches);
+  // Under another band the rest need their own heading, or they read as more of
+  // it. Without one there is nothing to tell them apart from.
+  pushBand(rows.length > 0 ? "All branches" : null, otherBranches);
 
   return rows;
 }
@@ -454,7 +467,7 @@ function buildFuzzyQueryRows(
       matchRanges,
       isRecent: recentSet.has(option.name),
       recentRank: recentRankMap.get(option.name) ?? 0,
-      inUseWorktree: worktreeByBranch.get(option.name) ?? null,
+      inUseWorktree: findInUseWorktree(option, worktreeByBranch),
     }),
   });
 

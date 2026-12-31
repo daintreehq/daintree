@@ -215,6 +215,123 @@ describe("branchPickerUtils", () => {
       });
     });
 
+    describe("empty query (in-use branches)", () => {
+      function layout(rows: BranchPickerRow[]): string[] {
+        return rows.map((r) => (r.kind === "section" ? `# ${r.label}` : r.name));
+      }
+
+      function inUse(...names: string[]) {
+        return new Map(names.map((name) => [name, makeWorktreeState(name)]));
+      }
+
+      it("lists in-use branches first, with recent ones leading, and repeats none of them", () => {
+        const { rows } = buildBranchRows(branches, {
+          query: "",
+          recentBranchNames: ["feature/ui-improvements", "gone-1", "gone-2", "bugfix/login-crash"],
+          worktreeByBranch: inUse("feature/auth", "bugfix/login-crash", "main"),
+        });
+
+        expect(layout(rows)).toEqual([
+          "# In use",
+          "bugfix/login-crash",
+          "main",
+          "feature/auth",
+          "# Recent",
+          "feature/ui-improvements",
+          "# All branches",
+          "feature/issue-2841-improve-branch-picker-fuzzy",
+        ]);
+      });
+
+      it("orders in-use branches by how recently they were checked out", () => {
+        const { rows } = buildBranchRows(branches, {
+          query: "",
+          recentBranchNames: ["bugfix/login-crash", "main"],
+          worktreeByBranch: inUse("main", "bugfix/login-crash"),
+        });
+
+        expect(layout(rows).slice(0, 4)).toEqual([
+          "# In use",
+          "bugfix/login-crash",
+          "main",
+          "# All branches",
+        ]);
+      });
+
+      it("adds no other heading when every branch is in use", () => {
+        const { rows } = buildBranchRows(branches, {
+          query: "",
+          recentBranchNames: ["main"],
+          worktreeByBranch: inUse(...branches.map((b) => b.name)),
+        });
+
+        expect(rows.filter((r) => r.kind === "section")).toEqual([
+          { kind: "section", label: "In use" },
+        ]);
+        expect(getSelectableRows(rows)).toHaveLength(branches.length);
+      });
+
+      it("keeps an in-use branch from past the cap, ahead of recent ones", () => {
+        const manyBranches = Array.from({ length: 600 }, (_, i) => makeBranchOption(`branch-${i}`));
+        const { rows, matchedTotal } = buildBranchRows(manyBranches, {
+          query: "",
+          recentBranchNames: manyBranches.slice(0, 550).map((b) => b.name),
+          worktreeByBranch: inUse("branch-599"),
+          emptyQueryLimit: 500,
+        });
+
+        const names = getSelectableRows(rows).map((r) => r.name);
+        expect(names).toHaveLength(500);
+        expect(names[0]).toBe("branch-599");
+        expect(names[1]).toBe("branch-0");
+        expect(matchedTotal).toBe(600);
+      });
+
+      it("does not promote a remote-tracking ref that shares an in-use branch's name", () => {
+        const { rows } = buildBranchRows(
+          [
+            makeBranchOption("origin/foo", { isRemote: true, remoteName: "origin" }),
+            makeBranchOption("origin/foo"),
+            makeBranchOption("zebra"),
+          ],
+          {
+            query: "",
+            recentBranchNames: [],
+            worktreeByBranch: inUse("origin/foo", "zebra", "deleted-branch"),
+            emptyQueryLimit: 2,
+          }
+        );
+
+        expect(layout(rows)).toEqual(["# In use", "origin/foo", "zebra"]);
+        expect(getSelectableRows(rows).every((r) => !r.isRemote)).toBe(true);
+      });
+
+      it("marks only the local row in use when a search finds both", () => {
+        const { rows } = buildBranchRows(
+          [
+            makeBranchOption("origin/foo", { isRemote: true, remoteName: "origin" }),
+            makeBranchOption("origin/foo"),
+          ],
+          { query: "foo", recentBranchNames: [], worktreeByBranch: inUse("origin/foo") }
+        );
+
+        const found = getSelectableRows(rows);
+        expect(found.map((r) => [r.isRemote, r.inUseWorktree !== null])).toEqual([
+          [true, false],
+          [false, true],
+        ]);
+      });
+
+      it("leaves search results ranked by match, not by use", () => {
+        const { rows } = buildBranchRows(
+          [makeBranchOption("hotfix/two"), makeBranchOption("fix/one")],
+          { query: "f", recentBranchNames: [], worktreeByBranch: inUse("hotfix/two") }
+        );
+
+        expect(layout(rows)).toEqual(["fix/one", "hotfix/two"]);
+      });
+    });
+
     describe("search", () => {
       it("finds branches from a single character instead of emptying the list", () => {
         // The reported regression: `minMatchCharLength: 2` made every 1-char
