@@ -476,6 +476,21 @@ function callerLaunchFlagsFor(
   return caller.length > 0 ? caller : undefined;
 }
 
+/**
+ * The launcher a live pane ran through (#18595), from the side its preset is
+ * taken from so the two never disagree. The process knows best about a preset
+ * both name, which may have gained its launcher since the pane was saved.
+ */
+function reconnectedLauncherPresetId(
+  saved: SavedTerminalData,
+  live: { agentPresetId?: string; agentLauncherPresetId?: string }
+): string | undefined {
+  const savedPresetId = readPresetId(saved);
+  return savedPresetId === undefined || savedPresetId === live.agentPresetId
+    ? live.agentLauncherPresetId
+    : saved.agentLauncherPresetId;
+}
+
 export function buildArgsForBackendTerminal(
   backendTerminal: BackendTerminalData,
   saved: SavedTerminalData,
@@ -561,9 +576,7 @@ export function buildArgsForBackendTerminal(
       backendTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       backendTerminal.agentPresetId,
-    // From the same side as the preset above, so the two never disagree.
-    agentLauncherPresetId: (readPresetId(saved) === undefined ? backendTerminal : saved)
-      .agentLauncherPresetId,
+    agentLauncherPresetId: reconnectedLauncherPresetId(saved, backendTerminal),
     // A live pane that was already relaunched away from its conversation's
     // folder keeps pointing lookups at that folder (#12434).
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
@@ -672,9 +685,7 @@ export function buildArgsForReconnectedFallback(
       reconnectedTerminal.originalAgentPresetId ??
       readPresetId(saved) ??
       reconnectedTerminal.agentPresetId,
-    // From the same side as the preset above, so the two never disagree.
-    agentLauncherPresetId: (readPresetId(saved) === undefined ? reconnectedTerminal : saved)
-      .agentLauncherPresetId,
+    agentLauncherPresetId: reconnectedLauncherPresetId(saved, reconnectedTerminal),
     conversationCwd: sanitizeConversationCwd(saved.conversationCwd),
     conversationStore: readConversationStore(saved.conversationStore),
     // Carry the captured launch env forward so a reconnect re-serializes the

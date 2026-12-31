@@ -185,6 +185,7 @@ describe("buildArgsForBackendTerminal", () => {
     expect(markerFor({ agentPresetId: "plain" })).toBeUndefined();
     expect(markerFor({ agentPresetId: "other", agentLauncherPresetId: "other" })).toBe("other");
     expect(markerFor({ agentLauncherPresetId: "deleted" })).toBe("wrapped");
+    expect(markerFor({ agentPresetId: "wrapped" })).toBe("wrapped");
   });
 
   it("builds args from backend terminal data", () => {

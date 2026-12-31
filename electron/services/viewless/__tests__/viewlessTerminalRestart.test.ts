@@ -129,6 +129,28 @@ describe("restartTerminalWithoutView", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it.skipIf(process.platform === "win32")(
+    "saves the launcher a preset gained since the pane was saved (#18595)",
+    async () => {
+      const { deps, invoke, store } = setup(
+        { id: "t1", launchAgentId: "claude", command: "claude", agentPresetId: "local" },
+        { agentState: "working", launchAgentId: "claude" },
+        "sess-123"
+      );
+      const launcher = { command: process.execPath };
+      deps.agents.getSettings = async () => ({
+        agents: { claude: { customPresets: [{ id: "local", name: "Local", launcher }] } },
+      });
+
+      await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
+      expect(spawned(invoke).agentLauncherPresetId).toBe("local");
+      expect(store.read()?.terminals[0]).toMatchObject({
+        agentSessionId: "sess-123",
+        agentLauncherPresetId: "local",
+      });
+    }
+  );
+
   it("names no account for a pane whose saved env lost the account's folder", async () => {
     const { deps, invoke } = setup(
       {

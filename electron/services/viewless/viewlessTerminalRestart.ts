@@ -103,6 +103,7 @@ export async function restartTerminalWithoutView(
     return "unsupported";
   }
 
+  let launcherPresetId = snapshot.agentLauncherPresetId;
   // A launcher the spawn would refuse (#18595) mustn't cost the working agent
   // its process first.
   if (agentId !== undefined) {
@@ -119,6 +120,7 @@ export async function restartTerminalWithoutView(
         launcherPresetId: snapshot.agentLauncherPresetId,
         env,
       });
+      launcherPresetId = launcher?.presetId;
       if (launcher && process.platform === "win32") {
         const { error } = await resolveWindowsAgentExecutable(
           applyAgentLauncher(launcher.agentCommand, launcher, "windows") ?? "",
@@ -274,7 +276,7 @@ export async function restartTerminalWithoutView(
               agentAccountId: paneAccountEnv(agentId, snapshot)
                 ? snapshot.agentAccountId
                 : undefined,
-              agentLauncherPresetId: snapshot.agentLauncherPresetId,
+              agentLauncherPresetId: launcherPresetId,
               fallbackChainIndex: snapshot.fallbackChainIndex,
               ...(keepsFirstPrompt ? { hasFirstPrompt: true } : {}),
               // Still the scheduled run's pane, so its next session names the
@@ -306,7 +308,14 @@ export async function restartTerminalWithoutView(
     const nextSessionId = supportsSessionIdAssignment(agentId)
       ? (resumedSessionId ?? freshSessionId)
       : undefined;
-    await recordAgentSession(deps, projectId, terminalId, nextSessionId, startsOver);
+    await recordAgentSession(
+      deps,
+      projectId,
+      terminalId,
+      nextSessionId,
+      startsOver,
+      launcherPresetId
+    );
   }
   return "restarted";
 }
@@ -337,8 +346,15 @@ async function recordAgentSession(
   projectId: string,
   terminalId: string,
   agentSessionId: string | undefined,
-  startedOver = false
+  startedOver = false,
+  launcherPresetId?: string
 ): Promise<void> {
+  // A preset may have gained its launcher since the pane was saved (#18595), and
+  // a later restore has to know what the conversation ran through.
+  const session = {
+    agentSessionId,
+    ...(launcherPresetId !== undefined && { agentLauncherPresetId: launcherPresetId }),
+  };
   await deps.stateWriter
     .enqueueProjectStateUpdate(projectId, (existing) =>
       existing
@@ -347,10 +363,10 @@ async function recordAgentSession(
             terminals: existing.terminals.map((terminal) => {
               if (terminal.id !== terminalId) return terminal;
               if (!startedOver || terminal.firstPrompt?.via !== "send") {
-                return { ...terminal, agentSessionId };
+                return { ...terminal, ...session };
               }
               const { firstPrompt: _dropped, ...rest } = terminal;
-              return { ...rest, agentSessionId };
+              return { ...rest, ...session };
             }),
           }
         : existing
