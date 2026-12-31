@@ -18,7 +18,7 @@ import {
   GIT_FILE_DIFF_MAX_SOURCE_BYTES,
 } from "../../shared/config/gitReadLimits.js";
 import { settingsFilePath } from "../services/projectStorePaths.js";
-import { SimpleGit, BranchSummary } from "simple-git";
+import type { SimpleGit } from "simple-git";
 import {
   createAuthenticatedGit,
   createBoundRepositoryGit,
@@ -101,7 +101,7 @@ import {
 } from "../utils/worktreeDiffStatCache.js";
 import { StatusTimingRecorder } from "./StatusTimingRecorder.js";
 import { WorktreeEmitGate } from "./WorktreeEmitGate.js";
-import { branchRefName, readBranchCommitterDates } from "../utils/branchCommitterDates.js";
+import { readBranchCommitterDates } from "../utils/branchCommitterDates.js";
 import { withTimeout } from "../utils/withTimeout.js";
 import { sweepWorktreeAdminEntries } from "./worktreeAdminSweep.js";
 import { writeWorktreeCreationStamp } from "../utils/worktreeCreationStamp.js";
@@ -294,6 +294,31 @@ interface CreateBaseSource {
   sourceRef: string;
   /** The remote-tracking ref the fetch writes and the start commit is read from. */
   trackingRef: string;
+}
+
+const LOCAL_REF_PREFIX = "refs/heads/";
+const REMOTE_REF_PREFIX = "refs/remotes/";
+
+/**
+ * What to hand `git worktree add` for a base. Git resolves a short name against
+ * `refs/<name>` before `refs/heads/<name>`, so a local branch called
+ * `remotes/origin/foo` loses to the remote-tracking `origin/foo` unless it is
+ * spelled in full. Only that prefix can collide, so no other base pays a spawn.
+ */
+async function resolveBaseStartPoint(
+  git: Pick<SimpleGit, "raw">,
+  baseBranch: string,
+  fromRemote: boolean
+): Promise<string> {
+  if (fromRemote || !baseBranch.startsWith("remotes/")) return baseBranch;
+  const localRef = `${LOCAL_REF_PREFIX}${baseBranch}`;
+  const listing = await git.raw(["for-each-ref", "--format=%(refname)", localRef]);
+  // The pattern also lists branches nested under the name, so match exactly.
+  return String(listing ?? "")
+    .split("\n")
+    .includes(localRef)
+    ? localRef
+    : baseBranch;
 }
 
 /** A remote base names its own source: `origin/develop` is `develop` on `origin`. */
@@ -3502,7 +3527,7 @@ export class WorkspaceService {
         this.reportCreateProgress(path, { stage: "fetching" });
         startCommit = await this.fetchCreateBase(git, rootPath, baseBranch, fromRemote);
       }
-      const startPoint = startCommit ?? baseBranch;
+      const startPoint = startCommit ?? (await resolveBaseStartPoint(git, baseBranch, fromRemote));
 
       const parentDir = dirname(absoluteCreatePath);
       if (!existsSync(parentDir)) {
@@ -5272,35 +5297,33 @@ export class WorkspaceService {
       // `readBranchCommitterDates` resolves to an empty map on failure rather
       // than rejecting, which keeps a metadata error from failing the list.
       //
-      // Local and remote refs are listed separately because `git branch -a`
-      // can't tell them apart by name: a local branch called `remotes/foo` and a
-      // remote-tracking ref both print with a `remotes/` prefix.
-      const [localSummary, remoteSummary, committerDates] = await Promise.all([
-        git.branch([]) as Promise<BranchSummary>,
-        git.branch(["-r"]) as Promise<BranchSummary>,
+      // Full refnames, because the short ones `git branch -a` prints are
+      // ambiguous: a local branch called `remotes/foo` looks remote-tracking.
+      const [listing, committerDates] = await Promise.all([
+        git.raw([
+          "branch",
+          "-a",
+          "--no-column",
+          "--format=%(refname)%09%(objectname:short)%09%(HEAD)",
+        ]),
         readBranchCommitterDates(git),
       ]);
       const branches: BranchInfo[] = [];
-      const entries = [
-        ...Object.entries(localSummary.branches).map((entry) => [...entry, false] as const),
-        ...Object.entries(remoteSummary.branches).map((entry) => [...entry, true] as const),
-      ];
 
-      for (const [branchName, branchDetail, isRemote] of entries) {
-        if (
-          branchName.includes("HEAD ->") ||
-          branchName.endsWith("/HEAD") ||
-          branchName.startsWith("(")
-        ) {
-          continue;
-        }
+      for (const line of String(listing ?? "").split("\n")) {
+        const [ref = "", commit = "", head] = line.split("\t");
+        const isRemote = ref.startsWith(REMOTE_REF_PREFIX);
+        // Anything else is a detached or rebasing HEAD, printed as a phrase.
+        if (!isRemote && !ref.startsWith(LOCAL_REF_PREFIX)) continue;
+        if (isRemote && ref.endsWith("/HEAD")) continue;
 
+        const name = ref.slice((isRemote ? REMOTE_REF_PREFIX : LOCAL_REF_PREFIX).length);
         branches.push({
-          name: branchName,
-          current: branchDetail.current,
-          commit: branchDetail.commit,
-          remote: isRemote ? branchName.split("/")[0] : undefined,
-          committerDate: committerDates.get(branchRefName(branchName, isRemote)),
+          name,
+          current: head === "*",
+          commit,
+          remote: isRemote ? name.split("/")[0] : undefined,
+          committerDate: committerDates.get(ref),
         });
       }
 

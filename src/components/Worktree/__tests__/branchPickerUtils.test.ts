@@ -227,7 +227,7 @@ describe("branchPickerUtils", () => {
       it("lists in-use branches first, with recent ones leading, and repeats none of them", () => {
         const { rows } = buildBranchRows(branches, {
           query: "",
-          recentBranchNames: ["feature/ui-improvements", "bugfix/login-crash"],
+          recentBranchNames: ["feature/ui-improvements", "gone-1", "gone-2", "bugfix/login-crash"],
           worktreeByBranch: inUse("feature/auth", "bugfix/login-crash", "main"),
         });
 
@@ -316,8 +316,10 @@ describe("branchPickerUtils", () => {
         );
 
         const found = getSelectableRows(rows);
-        expect(found).toHaveLength(2);
-        expect(found.filter((r) => r.inUseWorktree).map((r) => r.isRemote)).toEqual([false]);
+        expect(found.map((r) => [r.isRemote, r.inUseWorktree !== null])).toEqual([
+          [true, false],
+          [false, true],
+        ]);
       });
 
       it("leaves search results ranked by match, not by use", () => {

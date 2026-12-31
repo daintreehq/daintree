@@ -4,13 +4,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { SimpleGit } from "simple-git";
 import type { WorkspaceService } from "../WorkspaceService.js";
 import type { BranchInfo, WorkspaceHostEvent } from "../../../shared/types/workspace-host.js";
 
 const mockSimpleGit = {
   raw: vi.fn().mockResolvedValue(undefined),
-  branch: vi.fn().mockResolvedValue({ branches: {} }),
 };
 
 vi.mock("simple-git", () => ({
@@ -126,12 +124,18 @@ describe("WorkspaceService.listBranches", () => {
   let service: WorkspaceService;
   let mockSendEvent: ReturnType<typeof vi.fn>;
 
-  type Listed = Record<string, { current: boolean; commit: string }>;
+  const BRANCH_LISTING = ["refs/heads/main\t1\t*", "refs/remotes/origin/main\t1\t "].join("\n");
 
-  function mockBranches({ local, remote }: { local: Listed; remote: Listed }) {
-    mockSimpleGit.branch.mockImplementation(async (args: string[]) => ({
-      branches: args.includes("-r") ? remote : local,
-    }));
+  function mockGit({
+    listing = async () => BRANCH_LISTING,
+    dates = async () => "",
+  }: {
+    listing?: () => Promise<string>;
+    dates?: () => Promise<string>;
+  }) {
+    mockSimpleGit.raw.mockImplementation((args: string[]) =>
+      args[0] === "branch" ? listing() : dates()
+    );
   }
 
   function listBranchesResult(): { branches: BranchInfo[]; error?: string } {
@@ -145,11 +149,7 @@ describe("WorkspaceService.listBranches", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mockSendEvent = vi.fn();
-    mockSimpleGit.raw.mockResolvedValue(undefined);
-    mockBranches({
-      local: { main: { current: true, commit: "1" } },
-      remote: { "origin/main": { current: false, commit: "1" } },
-    });
+    mockGit({});
 
     const WorkspaceServiceModule = await import("../WorkspaceService.js");
     service = new WorkspaceServiceModule.WorkspaceService(
@@ -162,12 +162,13 @@ describe("WorkspaceService.listBranches", () => {
   });
 
   it("carries each branch's tip date through to the renderer", async () => {
-    mockSimpleGit.raw.mockResolvedValue(
-      [
-        "refs/heads/main\t2026-08-01T10:00:00+00:00",
-        "refs/remotes/origin/main\t2026-07-30T09:00:00+00:00",
-      ].join("\n")
-    );
+    mockGit({
+      dates: async () =>
+        [
+          "refs/heads/main\t2026-08-01T10:00:00+00:00",
+          "refs/remotes/origin/main\t2026-07-30T09:00:00+00:00",
+        ].join("\n"),
+    });
 
     await service.listBranches("req-1", "/test/root");
 
@@ -180,7 +181,7 @@ describe("WorkspaceService.listBranches", () => {
   });
 
   it("emits the branch list without dates when the date pass fails", async () => {
-    mockSimpleGit.raw.mockRejectedValue(new Error("for-each-ref exploded"));
+    mockGit({ dates: () => Promise.reject(new Error("for-each-ref exploded")) });
 
     await service.listBranches("req-2", "/test/root");
 
@@ -192,7 +193,7 @@ describe("WorkspaceService.listBranches", () => {
   });
 
   it("still reports a real branch-listing failure", async () => {
-    mockSimpleGit.branch.mockRejectedValue(new Error("fatal: not a git repository"));
+    mockGit({ listing: () => Promise.reject(new Error("fatal: not a git repository")) });
 
     await service.listBranches("req-3", "/test/root");
 
@@ -202,16 +203,14 @@ describe("WorkspaceService.listBranches", () => {
   });
 
   it("filters pseudo HEAD references", async () => {
-    mockBranches({
-      local: {
-        main: { current: true, commit: "1" },
-        "(detached from abc123)": { current: false, commit: "1" },
-      },
-      remote: {
-        "origin/main": { current: false, commit: "1" },
-        "HEAD -> origin/main": { current: false, commit: "1" },
-        "origin/HEAD": { current: false, commit: "1" },
-      },
+    mockGit({
+      listing: async () =>
+        [
+          "(HEAD detached at abc123)\tabc123\t*",
+          "refs/heads/main\t1\t ",
+          "refs/remotes/origin/HEAD\t1\t ",
+          "refs/remotes/origin/main\t1\t ",
+        ].join("\n"),
     });
 
     await service.listBranches("req-4", "/test/root");
@@ -219,24 +218,32 @@ describe("WorkspaceService.listBranches", () => {
     expect(listBranchesResult().branches.map((b) => b.name)).toEqual(["main", "origin/main"]);
   });
 
-  it("tells local branches from remote-tracking ones by ref, not by name", async () => {
+  it("tells local branches from remote-tracking ones by ref, in git's own order", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "daintree-list-branches-"));
     try {
+      // Isolated from the machine's git config, whose hooks or `branch.sort`
+      // would otherwise decide what this sees.
       const git = (...args: string[]) =>
-        execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
+        execFileSync("git", args, {
           cwd: repo,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: os.devNull,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_AUTHOR_NAME: "T",
+            GIT_AUTHOR_EMAIL: "t@example.com",
+            GIT_COMMITTER_NAME: "T",
+            GIT_COMMITTER_EMAIL: "t@example.com",
+          },
         });
       git("init", "-q", "-b", "main");
-      git("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "first");
+      git("commit", "-q", "--allow-empty", "-m", "first");
       git("branch", "remotes/topic");
       git("branch", "remotes/origin/foo");
       git("update-ref", "refs/remotes/origin/foo", "HEAD");
       git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/foo");
-
-      const { simpleGit } = await vi.importActual<typeof import("simple-git")>("simple-git");
-      const real: SimpleGit = simpleGit(repo);
-      mockSimpleGit.branch.mockImplementation((args: string[]) => real.branch(args));
-      mockSimpleGit.raw.mockImplementation((args: string[]) => real.raw(args));
+      mockSimpleGit.raw.mockImplementation(async (args: string[]) => git(...args));
 
       await service.listBranches("req-5", repo);
 
@@ -249,6 +256,17 @@ describe("WorkspaceService.listBranches", () => {
         ["origin/foo", "origin", false],
       ]);
       expect(branches.every((b) => b.committerDate)).toBe(true);
+
+      git("config", "branch.sort", "-refname");
+      mockSendEvent.mockClear();
+      await service.listBranches("req-6", repo);
+
+      expect(listBranchesResult().branches.map((b) => b.name)).toEqual([
+        "origin/foo",
+        "remotes/topic",
+        "remotes/origin/foo",
+        "main",
+      ]);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }

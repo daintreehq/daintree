@@ -584,6 +584,26 @@ describe("WorkspaceService.createWorktree", () => {
     );
   });
 
+  it.each([
+    ["a local branch of that name exists", "refs/heads/remotes/origin/foo\n", true],
+    ["only a nested one does", "refs/heads/remotes/origin/foo/bar\n", false],
+  ])("spells a remotes/ base in full when %s", async (_case, listing, qualified) => {
+    mockSimpleGit.raw.mockImplementation(async (args: string[]) =>
+      args[0] === "for-each-ref" ? listing : undefined
+    );
+
+    await service.createWorktree("req-remotes-base", "/test/root", {
+      baseBranch: "remotes/origin/foo",
+      newBranch: "feature/test",
+      path: "/test/worktree",
+    });
+
+    const add = mockSimpleGit.raw.mock.calls
+      .map((call: unknown[]) => call[0] as string[])
+      .find((args: string[]) => args[0] === "worktree" && args[1] === "add");
+    expect(add?.at(-1)).toBe(qualified ? "refs/heads/remotes/origin/foo" : "remotes/origin/foo");
+  });
+
   it("handles delayed directory creation", async () => {
     const requestId = "test-request-delayed";
     const options = {
