@@ -78,10 +78,8 @@ export function deriveDefaultBaseBranch(branchList: readonly BranchInfo[]): {
 } {
   const currentBranch = branchList.find((b) => b.current);
   const mainBranch =
-    branchList.find((b) => b.name === "main") ||
-    branchList.find((b) => b.name === "master");
-  const name =
-    currentBranch?.name || mainBranch?.name || branchList[0]?.name || "";
+    branchList.find((b) => b.name === "main") || branchList.find((b) => b.name === "master");
+  const name = currentBranch?.name || mainBranch?.name || branchList[0]?.name || "";
   const info = branchList.find((b) => b.name === name);
   return { name, fromRemote: !!info?.remote };
 }
@@ -128,9 +126,7 @@ function tokenize(query: string): string[] {
 /** True when Fuse's extended parser would mangle this query's intent. */
 function needsLiteralMatch(tokens: readonly string[]): boolean {
   return tokens.some(
-    (token) =>
-      token.length < SHORT_TOKEN_LENGTH ||
-      EXTENDED_SEARCH_OPERATORS.test(token),
+    (token) => token.length < SHORT_TOKEN_LENGTH || EXTENDED_SEARCH_OPERATORS.test(token)
   );
 }
 
@@ -140,20 +136,14 @@ interface BranchSearchIndex {
   foldedFields: readonly (readonly string[])[];
 }
 
-const searchIndexCache = new WeakMap<
-  readonly BranchOption[],
-  BranchSearchIndex
->();
+const searchIndexCache = new WeakMap<readonly BranchOption[], BranchSearchIndex>();
 
 function getSearchIndex(branches: readonly BranchOption[]): BranchSearchIndex {
   let index = searchIndexCache.get(branches);
   if (!index) {
     index = {
       fuse: new Fuse(branches, BRANCH_FUSE_OPTIONS),
-      foldedFields: branches.map((b) => [
-        b.name.toLowerCase(),
-        b.searchText.toLowerCase(),
-      ]),
+      foldedFields: branches.map((b) => [b.name.toLowerCase(), b.searchText.toLowerCase()]),
     };
     searchIndexCache.set(branches, index);
   }
@@ -195,8 +185,8 @@ function compileFuzzyPattern(token: string): FuzzyPattern {
     pieces.push(
       token.slice(
         Math.floor((i * token.length) / count),
-        Math.floor(((i + 1) * token.length) / count),
-      ),
+        Math.floor(((i + 1) * token.length) / count)
+      )
     );
   }
   const peq = new Map<number, number>();
@@ -245,11 +235,7 @@ function withinEditDistance(text: string, pattern: FuzzyPattern): boolean {
  * fuzzy matcher's `/^(.*)$/` can't span, so Fuse silently drops that token.
  */
 function fuzzyPatterns(query: string): string[] | null {
-  if (
-    EXTENDED_SEARCH_OPERATORS.test(query) ||
-    /[\0\n\r\u2028\u2029]/.test(query)
-  )
-    return null;
+  if (EXTENDED_SEARCH_OPERATORS.test(query) || /[\0\n\r\u2028\u2029]/.test(query)) return null;
   const tokens = query
     .toLowerCase()
     .trim()
@@ -257,8 +243,7 @@ function fuzzyPatterns(query: string): string[] | null {
     .filter((token) => token && token.trim())
     .map((token) => token.toLowerCase());
   if (tokens.length === 0) return null;
-  if (tokens.some((token) => token.length > BITAP_MAX_PATTERN_LENGTH))
-    return null;
+  if (tokens.some((token) => token.length > BITAP_MAX_PATTERN_LENGTH)) return null;
   return tokens;
 }
 
@@ -269,10 +254,7 @@ function fuzzyPatterns(query: string): string[] | null {
  * positions, so scores, match indices and the score-then-position order are
  * exactly what a search over the full list returns.
  */
-export function searchBranches(
-  branches: readonly BranchOption[],
-  query: string,
-) {
+export function searchBranches(branches: readonly BranchOption[], query: string) {
   const { fuse, foldedFields } = getSearchIndex(branches);
   const patterns = fuzzyPatterns(query);
   if (!patterns) return fuse.search(query);
@@ -282,22 +264,20 @@ export function searchBranches(
     compiled.every((pattern) => withinEditDistance(field, pattern));
 
   const { keys, records } = fuse.getIndex();
-  const candidates = records.filter((record) =>
-    foldedFields[record.i]!.some(fieldCanMatch),
-  );
+  const candidates = records.filter((record) => foldedFields[record.i]!.some(fieldCanMatch));
   if (candidates.length === records.length) return fuse.search(query);
 
   const narrowed = new Fuse(
     branches,
     BRANCH_FUSE_OPTIONS,
-    Fuse.parseIndex<BranchOption>({ keys, records: candidates }),
+    Fuse.parseIndex<BranchOption>({ keys, records: candidates })
   );
   return narrowed.search(query);
 }
 
 function toBranchSearchResult(
   option: BranchOption,
-  overrides: Partial<BranchSearchResult>,
+  overrides: Partial<BranchSearchResult>
 ): BranchSearchResult {
   return {
     ...option,
@@ -317,7 +297,7 @@ function toBranchSearchResult(
  */
 function findInUseWorktree(
   branch: BranchOption,
-  worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>,
+  worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>
 ): BranchWorktreeRef | null {
   return branch.isRemote ? null : (worktreeByBranch.get(branch.name) ?? null);
 }
@@ -336,14 +316,9 @@ export interface BranchRowsResult {
 
 export function buildBranchRows(
   branches: readonly BranchOption[],
-  options: FilterBranchesOptions,
+  options: FilterBranchesOptions
 ): BranchRowsResult {
-  const {
-    query,
-    recentBranchNames,
-    worktreeByBranch,
-    emptyQueryLimit = 500,
-  } = options;
+  const { query, recentBranchNames, worktreeByBranch, emptyQueryLimit = 500 } = options;
   const trimmedQuery = query.trim();
 
   const recentSet = new Set(recentBranchNames);
@@ -357,19 +332,13 @@ export function buildBranchRows(
         recentSet,
         recentRankMap,
         worktreeByBranch,
-        emptyQueryLimit,
+        emptyQueryLimit
       ),
       matchedTotal: branches.length,
     };
   }
 
-  return buildFuzzyQueryRows(
-    branches,
-    trimmedQuery,
-    recentSet,
-    recentRankMap,
-    worktreeByBranch,
-  );
+  return buildFuzzyQueryRows(branches, trimmedQuery, recentSet, recentRankMap, worktreeByBranch);
 }
 
 function buildEmptyQueryRows(
@@ -377,7 +346,7 @@ function buildEmptyQueryRows(
   recentSet: Set<string>,
   recentRankMap: Map<string, number>,
   worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>,
-  limit: number,
+  limit: number
 ): BranchPickerRow[] {
   const inUseBranches: BranchSearchResult[] = [];
   const recentBranches: BranchSearchResult[] = [];
@@ -411,10 +380,7 @@ function buildEmptyQueryRows(
   // One budget across every band, spent in display order, so the rows on screen
   // never outnumber what the footnote claims and in-use branches are cut last.
   let remaining = Math.max(0, limit);
-  const pushBand = (
-    label: string | null,
-    band: readonly BranchSearchResult[],
-  ) => {
+  const pushBand = (label: string | null, band: readonly BranchSearchResult[]) => {
     const capped = band.slice(0, remaining);
     if (capped.length === 0) return;
     if (label) rows.push({ kind: "section", label });
@@ -431,10 +397,7 @@ function buildEmptyQueryRows(
   return rows;
 }
 
-function nameMatchRanges(
-  name: string,
-  tokens: readonly string[],
-): BranchMatchRange[] {
+function nameMatchRanges(name: string, tokens: readonly string[]): BranchMatchRange[] {
   const lowerName = name.toLowerCase();
   // Indices are found in the folded string but applied to the original, so they
   // only line up while folding is length-preserving. It isn't universally —
@@ -459,16 +422,9 @@ function nameMatchRanges(
  */
 function matchBranchesLiterally(
   branches: readonly BranchOption[],
-  tokens: readonly string[],
-): {
-  matches: { option: BranchOption; matchRanges: BranchMatchRange[] }[];
-  matchedTotal: number;
-} {
-  const ranked: {
-    option: BranchOption;
-    rank: number;
-    matchRanges: BranchMatchRange[];
-  }[] = [];
+  tokens: readonly string[]
+): { matches: { option: BranchOption; matchRanges: BranchMatchRange[] }[]; matchedTotal: number } {
+  const ranked: { option: BranchOption; rank: number; matchRanges: BranchMatchRange[] }[] = [];
 
   for (const option of branches) {
     if (!tokens.every((token) => option.searchText.includes(token))) continue;
@@ -477,11 +433,7 @@ function matchBranchesLiterally(
     const inName = tokens.every((token) => lowerName.includes(token));
     const rank = !inName ? 2 : lowerName.startsWith(tokens[0]!) ? 0 : 1;
 
-    ranked.push({
-      option,
-      rank,
-      matchRanges: nameMatchRanges(option.name, tokens),
-    });
+    ranked.push({ option, rank, matchRanges: nameMatchRanges(option.name, tokens) });
   }
 
   // Sort before slicing so the cap keeps the best-ranked matches, not the first
@@ -501,13 +453,13 @@ function buildFuzzyQueryRows(
   query: string,
   recentSet: Set<string>,
   recentRankMap: Map<string, number>,
-  worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>,
+  worktreeByBranch: ReadonlyMap<string, BranchWorktreeRef>
 ): BranchRowsResult {
   const tokens = tokenize(query);
   const enrich = (
     option: BranchOption,
     score: number,
-    matchRanges: readonly BranchMatchRange[],
+    matchRanges: readonly BranchMatchRange[]
   ): BranchPickerRow => ({
     kind: "option" as const,
     ...toBranchSearchResult(option, {
@@ -522,12 +474,10 @@ function buildFuzzyQueryRows(
   if (needsLiteralMatch(tokens)) {
     const { matches, matchedTotal } = matchBranchesLiterally(
       branches,
-      tokens.map((t) => t.toLowerCase()),
+      tokens.map((t) => t.toLowerCase())
     );
     return {
-      rows: matches.map(({ option, matchRanges }) =>
-        enrich(option, 0, matchRanges),
-      ),
+      rows: matches.map(({ option, matchRanges }) => enrich(option, 0, matchRanges)),
       matchedTotal,
     };
   }

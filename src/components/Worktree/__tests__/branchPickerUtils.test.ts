@@ -10,10 +10,7 @@ import {
 import type { BranchInfo } from "@/types/electron";
 import type { WorktreeState } from "@shared/types";
 
-function makeBranchOption(
-  name: string,
-  overrides?: Partial<BranchOption>,
-): BranchOption {
+function makeBranchOption(name: string, overrides?: Partial<BranchOption>): BranchOption {
   return {
     name,
     isCurrent: false,
@@ -57,11 +54,7 @@ function namesFor(query: string, branches: readonly BranchOption[]): string[] {
 describe("branchPickerUtils", () => {
   describe("formatBranchLabel", () => {
     it("formats a current branch", () => {
-      const branch: BranchInfo = {
-        name: "main",
-        current: true,
-        commit: "def456",
-      };
+      const branch: BranchInfo = { name: "main", current: true, commit: "def456" };
       expect(formatBranchLabel(branch)).toBe("main (current)");
     });
 
@@ -78,11 +71,7 @@ describe("branchPickerUtils", () => {
 
   describe("toBranchOption", () => {
     it("converts BranchInfo to BranchOption", () => {
-      const branch: BranchInfo = {
-        name: "feature/test",
-        current: false,
-        commit: "abc123",
-      };
+      const branch: BranchInfo = { name: "feature/test", current: false, commit: "abc123" };
       const option = toBranchOption(branch);
 
       expect(option).toEqual({
@@ -123,11 +112,7 @@ describe("branchPickerUtils", () => {
         commit: "abc123",
         committerDate: "2026-08-01T10:00:00+00:00",
       });
-      const withoutDate = toBranchOption({
-        name: "dev",
-        current: false,
-        commit: "def456",
-      });
+      const withoutDate = toBranchOption({ name: "dev", current: false, commit: "def456" });
 
       expect(withDate.committerDate).toBe("2026-08-01T10:00:00+00:00");
       // Normalized to null rather than left undefined so row rendering has one
@@ -218,9 +203,7 @@ describe("branchPickerUtils", () => {
       it("counts the Recent band against the cap instead of letting it overrun", () => {
         // Every branch is "recent", so an implementation that budgets only the
         // non-recent tail would render all 600 while the footnote claims fewer.
-        const manyBranches = Array.from({ length: 600 }, (_, i) =>
-          makeBranchOption(`branch-${i}`),
-        );
+        const manyBranches = Array.from({ length: 600 }, (_, i) => makeBranchOption(`branch-${i}`));
         const { rows } = buildBranchRows(manyBranches, {
           query: "",
           recentBranchNames: manyBranches.map((b) => b.name),
@@ -234,9 +217,7 @@ describe("branchPickerUtils", () => {
 
     describe("empty query (in-use branches)", () => {
       function layout(rows: BranchPickerRow[]): string[] {
-        return rows.map((r) =>
-          r.kind === "section" ? `# ${r.label}` : r.name,
-        );
+        return rows.map((r) => (r.kind === "section" ? `# ${r.label}` : r.name));
       }
 
       function inUse(...names: string[]) {
@@ -246,15 +227,15 @@ describe("branchPickerUtils", () => {
       it("lists in-use branches first, with recent ones leading, and repeats none of them", () => {
         const { rows } = buildBranchRows(branches, {
           query: "",
-          recentBranchNames: ["feature/ui-improvements", "main"],
+          recentBranchNames: ["feature/ui-improvements", "bugfix/login-crash"],
           worktreeByBranch: inUse("feature/auth", "bugfix/login-crash", "main"),
         });
 
         expect(layout(rows)).toEqual([
           "# In use",
+          "bugfix/login-crash",
           "main",
           "feature/auth",
-          "bugfix/login-crash",
           "# Recent",
           "feature/ui-improvements",
           "# All branches",
@@ -291,9 +272,7 @@ describe("branchPickerUtils", () => {
       });
 
       it("keeps an in-use branch from past the cap, ahead of recent ones", () => {
-        const manyBranches = Array.from({ length: 600 }, (_, i) =>
-          makeBranchOption(`branch-${i}`),
-        );
+        const manyBranches = Array.from({ length: 600 }, (_, i) => makeBranchOption(`branch-${i}`));
         const { rows, matchedTotal } = buildBranchRows(manyBranches, {
           query: "",
           recentBranchNames: manyBranches.slice(0, 550).map((b) => b.name),
@@ -311,10 +290,7 @@ describe("branchPickerUtils", () => {
       it("does not promote a remote-tracking ref that shares an in-use branch's name", () => {
         const { rows } = buildBranchRows(
           [
-            makeBranchOption("origin/foo", {
-              isRemote: true,
-              remoteName: "origin",
-            }),
+            makeBranchOption("origin/foo", { isRemote: true, remoteName: "origin" }),
             makeBranchOption("origin/foo"),
             makeBranchOption("zebra"),
           ],
@@ -323,21 +299,31 @@ describe("branchPickerUtils", () => {
             recentBranchNames: [],
             worktreeByBranch: inUse("origin/foo", "zebra", "deleted-branch"),
             emptyQueryLimit: 2,
-          },
+          }
         );
 
         expect(layout(rows)).toEqual(["# In use", "origin/foo", "zebra"]);
         expect(getSelectableRows(rows).every((r) => !r.isRemote)).toBe(true);
       });
 
+      it("marks only the local row in use when a search finds both", () => {
+        const { rows } = buildBranchRows(
+          [
+            makeBranchOption("origin/foo", { isRemote: true, remoteName: "origin" }),
+            makeBranchOption("origin/foo"),
+          ],
+          { query: "foo", recentBranchNames: [], worktreeByBranch: inUse("origin/foo") }
+        );
+
+        const found = getSelectableRows(rows);
+        expect(found).toHaveLength(2);
+        expect(found.filter((r) => r.inUseWorktree).map((r) => r.isRemote)).toEqual([false]);
+      });
+
       it("leaves search results ranked by match, not by use", () => {
         const { rows } = buildBranchRows(
           [makeBranchOption("hotfix/two"), makeBranchOption("fix/one")],
-          {
-            query: "f",
-            recentBranchNames: [],
-            worktreeByBranch: inUse("hotfix/two"),
-          },
+          { query: "f", recentBranchNames: [], worktreeByBranch: inUse("hotfix/two") }
         );
 
         expect(layout(rows)).toEqual(["fix/one", "hotfix/two"]);
@@ -358,19 +344,12 @@ describe("branchPickerUtils", () => {
 
       it("requires every token of a multi-token query to match", () => {
         const matches = namesFor("feature 2841", branches);
-        expect(matches).toEqual([
-          "feature/issue-2841-improve-branch-picker-fuzzy",
-        ]);
+        expect(matches).toEqual(["feature/issue-2841-improve-branch-picker-fuzzy"]);
       });
 
       it("matches multi-token queries against long slash-separated names", () => {
-        const withTerrain = [
-          ...branches,
-          makeBranchOption("feature/voxel-terrain"),
-        ];
-        expect(namesFor("feat terr", withTerrain)).toContain(
-          "feature/voxel-terrain",
-        );
+        const withTerrain = [...branches, makeBranchOption("feature/voxel-terrain")];
+        expect(namesFor("feat terr", withTerrain)).toContain("feature/voxel-terrain");
       });
 
       it("rejects a query whose second token matches nothing", () => {
@@ -379,7 +358,7 @@ describe("branchPickerUtils", () => {
 
       it("matches deep in branch name (ignoreLocation: true)", () => {
         expect(namesFor("2841", branches)[0]).toBe(
-          "feature/issue-2841-improve-branch-picker-fuzzy",
+          "feature/issue-2841-improve-branch-picker-fuzzy"
         );
       });
 
@@ -389,7 +368,7 @@ describe("branchPickerUtils", () => {
             query: "auth",
             recentBranchNames: [],
             worktreeByBranch: new Map(),
-          }).rows,
+          }).rows
         );
 
         expect(row!.matchRanges.length).toBeGreaterThan(0);
@@ -428,9 +407,7 @@ describe("branchPickerUtils", () => {
         // Single character, so this is the literal matcher, where prefix beats
         // interior. The one prefix match sits past the 200-row cap in source
         // order, so slicing before sorting would discard it entirely.
-        const filler = Array.from({ length: 400 }, (_, i) =>
-          makeBranchOption(`zz-f-${i}`),
-        );
+        const filler = Array.from({ length: 400 }, (_, i) => makeBranchOption(`zz-f-${i}`));
         const candidates = [...filler, makeBranchOption("f-wins")];
 
         const names = namesFor("f", candidates);
@@ -479,15 +456,11 @@ describe("branchPickerUtils", () => {
       it("treats a leading ! as text, never as fuse's inverse operator", () => {
         // Extended search reads `!foo` as "must NOT contain foo". A user typing a
         // branch name that starts with `!` must get that branch, not its complement.
-        expect(namesFor("!hotfix", specialBranches)).toEqual([
-          "!hotfix/urgent",
-        ]);
+        expect(namesFor("!hotfix", specialBranches)).toEqual(["!hotfix/urgent"]);
       });
 
       it("treats a leading $ as text, not fuse's suffix anchor", () => {
-        expect(namesFor("$dollar", specialBranches)).toEqual([
-          "$dollar/branch",
-        ]);
+        expect(namesFor("$dollar", specialBranches)).toEqual(["$dollar/branch"]);
       });
 
       it("treats | as text, not fuse's OR operator", () => {
@@ -499,15 +472,12 @@ describe("branchPickerUtils", () => {
         ["'", "'quote/branch"],
         ['"', '"dquote/branch'],
         ["^", "^caret/branch"],
-      ])(
-        "treats a leading %s as text rather than an operator",
-        (_operator, branchName) => {
-          // Each of these is an extended-search operator; dropping any one from the
-          // routing regex would let fuse reinterpret the query instead of matching it.
-          const candidates = [...specialBranches, makeBranchOption(branchName)];
-          expect(namesFor(branchName, candidates)).toEqual([branchName]);
-        },
-      );
+      ])("treats a leading %s as text rather than an operator", (_operator, branchName) => {
+        // Each of these is an extended-search operator; dropping any one from the
+        // routing regex would let fuse reinterpret the query instead of matching it.
+        const candidates = [...specialBranches, makeBranchOption(branchName)];
+        expect(namesFor(branchName, candidates)).toEqual([branchName]);
+      });
 
       it("matches branches with dots and underscores", () => {
         expect(namesFor("foo.bar", specialBranches)[0]).toBe("feature/foo.bar");
@@ -525,9 +495,7 @@ describe("branchPickerUtils", () => {
           worktreeByBranch,
         });
 
-        const authRow = getSelectableRows(rows).find(
-          (r) => r.name === "feature/auth",
-        );
+        const authRow = getSelectableRows(rows).find((r) => r.name === "feature/auth");
         expect(authRow?.inUseWorktree).toBe(wt);
       });
 
@@ -586,9 +554,7 @@ describe("branchPickerUtils", () => {
       it("reports how many candidates qualified before the display cap", () => {
         // What tells the panel it truncated. Without it a capped search would drop
         // results with nothing on screen saying so.
-        const many = Array.from({ length: 600 }, (_, i) =>
-          makeBranchOption(`branch-${i}`),
-        );
+        const many = Array.from({ length: 600 }, (_, i) => makeBranchOption(`branch-${i}`));
 
         const empty = buildBranchRows(many, {
           query: "",
@@ -622,9 +588,7 @@ describe("branchPickerUtils", () => {
 
       it("carries the committer date onto rows", () => {
         const dated = [
-          makeBranchOption("main", {
-            committerDate: "2026-08-01T10:00:00+00:00",
-          }),
+          makeBranchOption("main", { committerDate: "2026-08-01T10:00:00+00:00" }),
           makeBranchOption("dev"),
         ];
         const rows = getSelectableRows(
@@ -632,11 +596,11 @@ describe("branchPickerUtils", () => {
             query: "",
             recentBranchNames: [],
             worktreeByBranch: new Map(),
-          }).rows,
+          }).rows
         );
 
         expect(rows.find((r) => r.name === "main")!.committerDate).toBe(
-          "2026-08-01T10:00:00+00:00",
+          "2026-08-01T10:00:00+00:00"
         );
         expect(rows.find((r) => r.name === "dev")!.committerDate).toBeNull();
       });
@@ -653,37 +617,24 @@ describe("deriveDefaultBaseBranch", () => {
   });
 
   it("prefers the checked-out branch over main", () => {
-    expect(
-      deriveDefaultBaseBranch([b("main"), b("develop", { current: true })]),
-    ).toEqual({
+    expect(deriveDefaultBaseBranch([b("main"), b("develop", { current: true })])).toEqual({
       name: "develop",
       fromRemote: false,
     });
   });
 
   it("falls back to main, then master, then the first branch", () => {
-    expect(
-      deriveDefaultBaseBranch([b("feature"), b("master"), b("main")]).name,
-    ).toBe("main");
-    expect(deriveDefaultBaseBranch([b("feature"), b("master")]).name).toBe(
-      "master",
-    );
-    expect(deriveDefaultBaseBranch([b("feature"), b("other")]).name).toBe(
-      "feature",
-    );
+    expect(deriveDefaultBaseBranch([b("feature"), b("master"), b("main")]).name).toBe("main");
+    expect(deriveDefaultBaseBranch([b("feature"), b("master")]).name).toBe("master");
+    expect(deriveDefaultBaseBranch([b("feature"), b("other")]).name).toBe("feature");
   });
 
   it("returns an empty name for an empty list", () => {
-    expect(deriveDefaultBaseBranch([])).toEqual({
-      name: "",
-      fromRemote: false,
-    });
+    expect(deriveDefaultBaseBranch([])).toEqual({ name: "", fromRemote: false });
   });
 
   it("marks a remote default as fromRemote", () => {
-    expect(
-      deriveDefaultBaseBranch([b("origin/main", { remote: "origin" })]),
-    ).toEqual({
+    expect(deriveDefaultBaseBranch([b("origin/main", { remote: "origin" })])).toEqual({
       name: "origin/main",
       fromRemote: true,
     });
