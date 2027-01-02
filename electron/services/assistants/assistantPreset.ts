@@ -12,6 +12,7 @@ import type {
   AssistantPresetRefusal,
   KeptConversationPreset,
 } from "../../../shared/types/assistantPreset.js";
+import { resolveAgentLauncher } from "../agentLauncher.js";
 import type { ViewlessDeps } from "../viewless/ViewlessActionExecutor.js";
 import { readPresetSources } from "../viewless/viewlessAgents.js";
 
@@ -118,7 +119,23 @@ export async function resolveAssistantLaunchPreset(
     reason,
     recorded,
   });
-  if ((presetId !== null || kept?.accountId) && !sources.settingsRead) return refused("unread");
+  const needsSettings = presetId !== null || kept?.accountId || kept?.launcherPresetId;
+  if (needsSettings && !sources.settingsRead) return refused("unread");
+  if (kept?.launcherPresetId) {
+    // The spawn resolves it again; asked here so nothing is stopped for a
+    // conversation that can't be reopened.
+    try {
+      await resolveAgentLauncher({
+        agentSettings: settings,
+        agentId,
+        presetId: undefined,
+        launcherPresetId: kept.launcherPresetId,
+        env: process.env,
+      });
+    } catch {
+      return refused("missing");
+    }
+  }
   const identity = identities.find((preset) => preset.id === presetId);
   if (presetId !== null) {
     const unread = findUnloadedLaunchPreset({
@@ -168,7 +185,7 @@ export function assistantPresetRefusalMessage(refusal: {
     return "Daintree couldn't read the assistant's preset, so nothing was started. Try again.";
   }
   return refusal.recorded
-    ? "The preset or account this conversation ran on is no longer available, so it wasn't reopened. Restore it in Settings, or start a new conversation."
+    ? "The preset, account or launcher this conversation ran on is no longer available, so it wasn't reopened. Restore it in Settings, or start a new conversation."
     : "The preset chosen for this assistant is no longer available, so nothing was started. Choose another in Settings > Daintree Assistant.";
 }
 

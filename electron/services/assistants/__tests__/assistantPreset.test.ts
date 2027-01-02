@@ -175,6 +175,29 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
     });
   });
 
+  it("refuses a conversation whose launcher is gone, before anything is stopped for it", async () => {
+    const withLauncher = (launcher?: { command: string }) => async () => ({
+      agents: {
+        claude: {
+          ...settings.agents.claude,
+          customPresets: [{ id: "sub", name: "Sub", launcher }],
+        },
+      },
+    });
+    deps.conversationPreset = async () => ({
+      presetId: "sub",
+      accountId: null,
+      launcherPresetId: "sub",
+    });
+    deps.agents.getSettings = withLauncher({ command: process.execPath }) as never;
+    await expect(resolve({ agentSessionId: "conv-1" })).resolves.toMatchObject({ status: "ok" });
+    deps.agents.getSettings = withLauncher() as never;
+    await expect(resolve({ agentSessionId: "conv-1" })).resolves.toMatchObject({
+      reason: "missing",
+      recorded: true,
+    });
+  });
+
   it("signs in with the account the chosen preset pins, and refuses one that is gone", async () => {
     const pinned = (accountId: string) => async () => ({
       agents: {
