@@ -147,9 +147,13 @@ export async function runViewlessAction(
   return executeViewlessAction(request, deps ?? (await loadLiveDeps()));
 }
 
-/** The settings and presets a launch on this host resolves against. */
-export async function liveAgentSources(): Promise<ViewlessDeps["agents"]> {
-  return (await loadLiveDeps()).agents;
+/** The settings, presets and environment a launch on this host resolves against. */
+export async function liveLaunchSources(): Promise<{
+  agents: ViewlessDeps["agents"];
+  launchEnvLayers: ViewlessDeps["getLaunchEnvLayers"];
+}> {
+  const { agents, getLaunchEnvLayers } = await loadLiveDeps();
+  return { agents, launchEnvLayers: getLaunchEnvLayers };
 }
 
 /** Spawn the host's own assistant with no view (#13511); see `spawnHostAssistant`. */

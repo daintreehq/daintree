@@ -4,15 +4,19 @@ import {
   type AgentPresetSource,
 } from "../../../shared/utils/agentPresets.js";
 import { sanitizeAgentAccounts } from "../../../shared/utils/agentAccounts.js";
-import { findUnloadedLaunchPreset } from "../../../shared/utils/agentLaunchPlan.js";
+import {
+  composeAgentLaunchEnv,
+  findUnloadedLaunchPreset,
+} from "../../../shared/utils/agentLaunchPlan.js";
 import { resolveAssistantPresetChoice } from "../../../shared/utils/assistantPreset.js";
+import { mergeTerminalLaunchEnv } from "../../../shared/utils/terminalLaunchOptions.js";
 import { isGlobalAssistantId } from "../../../shared/config/globalAssistant.js";
 import type {
   AssistantPresetChoices,
   AssistantPresetRefusal,
   KeptConversationPreset,
 } from "../../../shared/types/assistantPreset.js";
-import { resolveAgentLauncher } from "../agentLauncher.js";
+import { requireRecordedLauncher } from "../agentLauncher.js";
 import type { ViewlessDeps } from "../viewless/ViewlessActionExecutor.js";
 import { readPresetSources } from "../viewless/viewlessAgents.js";
 
@@ -47,6 +51,8 @@ export type AssistantPresetResolution =
 
 export interface AssistantPresetDeps {
   agents: ViewlessDeps["agents"];
+  /** The global and project variables a launch runs under. */
+  launchEnvLayers: ViewlessDeps["getLaunchEnvLayers"];
   choices(): AssistantPresetChoices;
   /** What a conversation ran on; `undefined` for one from before it was kept, `"unread"` when that can't be told. */
   conversationPreset(
@@ -121,21 +127,6 @@ export async function resolveAssistantLaunchPreset(
   });
   const needsSettings = presetId !== null || kept?.accountId || kept?.launcherPresetId;
   if (needsSettings && !sources.settingsRead) return refused("unread");
-  if (kept?.launcherPresetId) {
-    // The spawn resolves it again; asked here so nothing is stopped for a
-    // conversation that can't be reopened.
-    try {
-      await resolveAgentLauncher({
-        agentSettings: settings,
-        agentId,
-        presetId: undefined,
-        launcherPresetId: kept.launcherPresetId,
-        env: process.env,
-      });
-    } catch {
-      return refused("missing");
-    }
-  }
   const identity = identities.find((preset) => preset.id === presetId);
   if (presetId !== null) {
     const unread = findUnloadedLaunchPreset({
@@ -163,6 +154,36 @@ export async function resolveAssistantLaunchPreset(
     !sanitizeAgentAccounts(entry?.accounts).some((account) => account.id === accountId)
   ) {
     return refused("missing");
+  }
+  if (kept?.launcherPresetId) {
+    // The spawn resolves it again; asked here, under the environment the spawn
+    // will have, so nothing is stopped for a conversation that can't be reopened.
+    const { preset } = settleLaunchPreset(
+      agentId,
+      entry ?? {},
+      null,
+      presetId,
+      ccrPresets,
+      projectPresets
+    );
+    const layers = await deps.launchEnvLayers(projectId).catch((error: unknown) => {
+      console.warn("[AssistantPreset] Could not read environment variables:", error);
+      return null;
+    });
+    try {
+      await requireRecordedLauncher({
+        agentSettings: settings,
+        agentId,
+        launcherPresetId: kept.launcherPresetId,
+        launchEnv: mergeTerminalLaunchEnv(
+          layers?.global,
+          layers?.project,
+          composeAgentLaunchEnv(entry ?? {}, preset, undefined, undefined)
+        ),
+      });
+    } catch {
+      return refused("missing");
+    }
   }
   return {
     status: "ok",
@@ -193,14 +214,14 @@ export function assistantPresetRefusalMessage(refusal: {
 export async function resolveAssistantLaunchPresetLive(
   request: AssistantPresetRequest
 ): Promise<AssistantPresetResolution> {
-  const [{ liveAgentSources }, { readAssistantPresetChoices }, { helpSessionService }] =
+  const [{ liveLaunchSources }, { readAssistantPresetChoices }, { helpSessionService }] =
     await Promise.all([
       import("../viewless/index.js"),
       import("../assistantPresetChoices.js"),
       import("../HelpSessionService.js"),
     ]);
   return resolveAssistantLaunchPreset(request, {
-    agents: await liveAgentSources(),
+    ...(await liveLaunchSources()),
     choices: readAssistantPresetChoices,
     conversationPreset: async (agentId, agentSessionId) =>
       (await helpSessionService.whenPendingHibernationStoreWired())

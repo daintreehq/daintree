@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GLOBAL_ASSISTANT_ID } from "../../../../shared/config/globalAssistant.js";
 import { EMPTY_ASSISTANT_PRESET_CHOICES } from "../../../../shared/utils/assistantPreset.js";
@@ -26,6 +29,13 @@ const settings = {
   },
 };
 
+const launcherCheck = vi.hoisted(() => ({ spy: vi.fn() }));
+vi.mock("../../agentLauncher.js", async (original) => {
+  const real = await original<typeof import("../../agentLauncher.js")>();
+  launcherCheck.spy.mockImplementation(real.requireRecordedLauncher);
+  return { ...real, requireRecordedLauncher: launcherCheck.spy };
+});
+
 describe("resolveAssistantLaunchPreset (#18600)", () => {
   let deps: AssistantPresetDeps;
 
@@ -38,6 +48,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
           claude: [{ id: "team", name: "Team" }],
         })),
       },
+      launchEnvLayers: async () => ({ global: {}, project: {} }),
       choices: () => EMPTY_ASSISTANT_PRESET_CHOICES,
       conversationPreset: async () => undefined,
     };
@@ -196,6 +207,62 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       reason: "missing",
       recorded: true,
     });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "looks for the launcher on the PATH the spawn will have, not only the app's",
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "assistant-launcher-"));
+      try {
+        writeFileSync(path.join(dir, "only-here-18600"), "#!/bin/sh\n", { mode: 0o755 });
+        deps.agents.getSettings = (async () => ({
+          agents: {
+            claude: {
+              customPresets: [{ id: "sub", name: "Sub", launcher: { command: "only-here-18600" } }],
+            },
+          },
+        })) as never;
+        deps.conversationPreset = async () => ({
+          presetId: "sub",
+          accountId: null,
+          launcherPresetId: "sub",
+        });
+        const reopened = () => resolve({ agentSessionId: "conv-1" });
+
+        await expect(reopened()).resolves.toMatchObject({ reason: "missing" });
+        deps.launchEnvLayers = async () => ({ global: {}, project: { PATH: dir } });
+        await expect(reopened()).resolves.toMatchObject({ status: "ok" });
+        deps.launchEnvLayers = async () => ({ global: { PATH: dir }, project: {} });
+        await expect(reopened()).resolves.toMatchObject({ status: "ok" });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it("looks for the launcher under the variables of the preset the conversation ran on", async () => {
+    deps.agents.getSettings = (async () => ({
+      agents: {
+        claude: {
+          customPresets: [
+            {
+              id: "sub",
+              name: "Sub",
+              env: { PATHEXT: ".CMD" },
+              launcher: { command: process.execPath },
+            },
+          ],
+        },
+      },
+    })) as never;
+    deps.launchEnvLayers = async () => ({ global: { PATHEXT: ".EXE", A: "1" }, project: {} });
+    deps.conversationPreset = async () => ({
+      presetId: "sub",
+      accountId: null,
+      launcherPresetId: "sub",
+    });
+    await resolve({ agentSessionId: "conv-1" });
+    expect(launcherCheck.spy.mock.lastCall?.[0].launchEnv).toEqual({ PATHEXT: ".CMD", A: "1" });
   });
 
   it("signs in with the account the chosen preset pins, and refuses one that is gone", async () => {

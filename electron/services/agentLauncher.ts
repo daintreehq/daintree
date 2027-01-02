@@ -10,8 +10,11 @@ import {
   type ResolvedAgentLauncher,
 } from "../../shared/utils/agentPresetLauncher.js";
 import { sanitizePreset } from "../../shared/utils/agentPresets.js";
+import { refreshWindowsPathForSpawn } from "../setup/windowsPath.js";
 import { AppError } from "../utils/errorTypes.js";
 import { findOnPath } from "../utils/findOnPath.js";
+import { resolveWindowsCliTarget } from "../utils/windowsCliSpawn.js";
+import { filterEnvironment, hasEnvVar, mergeEnvVars } from "./pty/EnvironmentFilter.js";
 
 export function launcherRefusal(message: string): AppError {
   return new AppError({ code: "VALIDATION", message, userMessage: message });
@@ -81,6 +84,43 @@ export async function resolveAgentLauncher(options: {
     args: launcher.args ?? [],
     agentCommand,
   };
+}
+
+/**
+ * Refuses, as the spawn would, a launch whose recorded launcher is gone or not
+ * installed. For a caller that stops something first: on Windows the spawn
+ * finds a missing executable only after {@link resolveAgentLauncher}.
+ * `launchEnv` is what the launch puts over the app's environment.
+ */
+export async function requireRecordedLauncher(options: {
+  agentSettings: unknown;
+  agentId: string;
+  launcherPresetId: string;
+  launchEnv: Record<string, string> | undefined;
+}): Promise<void> {
+  const { agentSettings, agentId, launcherPresetId, launchEnv = {} } = options;
+  const windows = process.platform === "win32";
+  if (windows && !hasEnvVar(launchEnv, "PATH")) {
+    await refreshWindowsPathForSpawn().catch((error: unknown) => {
+      console.warn("[AgentLauncher] Windows PATH refresh failed; using the current PATH:", error);
+    });
+  }
+  const env = mergeEnvVars(filterEnvironment(process.env), launchEnv);
+  const launcher = await resolveAgentLauncher({
+    agentSettings,
+    agentId,
+    presetId: undefined,
+    launcherPresetId,
+    env,
+  });
+  if (!launcher || !windows) return;
+  try {
+    // A launcher is a bare name or a full path, so the folder settles only the
+    // drive of one written without its own.
+    await resolveWindowsCliTarget(launcher.executable, { env, cwd: os.homedir() });
+  } catch {
+    throw launcherNotFound(launcher.executable);
+  }
 }
 
 async function findLauncher(

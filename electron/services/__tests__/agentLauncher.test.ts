@@ -2,10 +2,22 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAgentCommand } from "../../../shared/types/agentSettings.js";
 import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js";
-import { resolveAgentLauncher } from "../agentLauncher.js";
+import { requireRecordedLauncher, resolveAgentLauncher } from "../agentLauncher.js";
+
+const windows = vi.hoisted(() => ({
+  refreshPath: vi.fn(async () => undefined),
+  resolveTarget: vi.fn(),
+}));
+vi.mock("../../setup/windowsPath.js", () => ({
+  refreshWindowsPathForSpawn: windows.refreshPath,
+}));
+vi.mock("../../utils/windowsCliSpawn.js", async (original) => ({
+  ...(await original<typeof import("../../utils/windowsCliSpawn.js")>()),
+  resolveWindowsCliTarget: windows.resolveTarget,
+}));
 
 const PRESET = {
   id: "local",
@@ -99,5 +111,39 @@ describe.skipIf(process.platform === "win32")("resolveAgentLauncher (#18595)", (
     await expect(resolve([PRESET], marked)).resolves.toMatchObject({
       presetId: "local",
     });
+  });
+});
+
+describe("requireRecordedLauncher on Windows (#18600)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const require = (launchEnv?: Record<string, string>) =>
+    requireRecordedLauncher({
+      agentSettings: { agents: { claude: { customPresets: [PRESET] } } },
+      agentId: "claude",
+      launcherPresetId: "local",
+      launchEnv,
+    });
+
+  it("refuses a launcher whose executable was uninstalled", async () => {
+    windows.resolveTarget.mockRejectedValue(new Error("ENOENT"));
+    await expect(require()).rejects.toThrow(/Couldn't find the launcher "flynn"/);
+  });
+
+  it("looks on the launch's own PATH, or a freshly read one when it sets none", async () => {
+    windows.resolveTarget.mockResolvedValue({ kind: "direct", command: "flynn.exe", args: [] });
+    await require({ Path: "C:\\tools" });
+    expect(windows.refreshPath).not.toHaveBeenCalled();
+    const [command, { env }] = windows.resolveTarget.mock.calls[0]!;
+    expect(command).toBe("flynn");
+    const paths = Object.entries(env).filter(([key]) => key.toUpperCase() === "PATH");
+    expect(paths.map(([, value]) => value)).toEqual(["C:\\tools"]);
+
+    await require();
+    expect(windows.refreshPath).toHaveBeenCalledTimes(1);
   });
 });
