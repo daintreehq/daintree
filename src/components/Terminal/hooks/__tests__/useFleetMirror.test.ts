@@ -366,7 +366,7 @@ describe("useFleetMirror", () => {
         hook.rerender(params({ isFleetFollower: true, value: draft }));
         expect(view.state.doc.toString()).toBe(draft);
       };
-      return { view, mirror };
+      return { view, mirror, hook };
     }
 
     const chipsIn = (view: EditorView) => [
@@ -400,6 +400,7 @@ describe("useFleetMirror", () => {
     ])("keeps a chip when %s", (_, shown, next) => {
       const { view, mirror } = followerShowing(shown);
       const kept = chipsIn(view).at(-1);
+      expect(kept).toBeDefined();
 
       mirror(next);
 
@@ -410,11 +411,12 @@ describe("useFleetMirror", () => {
     it("doesn't animate a chip that opened the draft when text goes in before it", () => {
       const { view, mirror } = followerShowing("/commit");
 
-      mirror("/codex /commit");
+      mirror("/codex /commit /commit");
 
-      const [added, shown] = chipsIn(view) as HTMLElement[];
-      expect(added?.style.animation).toBe("");
-      expect(shown?.style.animation).toBe("none");
+      const animations = (chipsIn(view) as HTMLElement[]).map((chip) => chip.style.animation);
+      expect(animations).toHaveLength(3);
+      expect(animations.filter((animation) => animation === "none")).toHaveLength(1);
+      expect(animations[0]).toBe("");
     });
 
     it("animates a second copy of a chip already shown", () => {
@@ -480,13 +482,43 @@ describe("useFleetMirror", () => {
       expect(files()[0]).toBe(chip);
     });
 
-    it("shows the chips of a whole draft that arrives at once", () => {
-      const { view, mirror } = followerShowing("");
+    it.each([
+      ["becomes the primary", { isFleetPrimary: true }],
+      ["leaves the fleet", {}],
+    ])("shows a reference the primary left unfinished once the pane %s", (_, role) => {
+      const { view, mirror, hook } = followerShowing("see ");
+      mirror("see @src/ap");
+      mirror("see @src/app");
+      expect(chipsIn(view)).toHaveLength(0);
 
-      mirror("look at @src/app.ts");
+      hook.rerender(params({ ...role, value: "see @src/app" }));
 
       expect(chipsIn(view)).toHaveLength(1);
+      expect(undoDepth(view.state)).toBe(0);
     });
+
+    it("doesn't mark a command the primary is still typing as unknown", () => {
+      const { view, mirror } = followerShowing("run ");
+      const unknown = () => view.contentDOM.querySelector(".cm-slash-command-chip-invalid");
+
+      mirror("run /");
+      mirror("run /co");
+      expect(unknown()).toBeNull();
+
+      mirror("run /co ");
+      expect(unknown()).not.toBeNull();
+    });
+
+    it.each(["look at @src/app.ts", "look\n@src/app.ts"])(
+      "shows the chips of a whole draft that arrives at once: %j",
+      (draft) => {
+        const { view, mirror } = followerShowing("");
+
+        mirror(draft);
+
+        expect(chipsIn(view)).toHaveLength(1);
+      }
+    );
 
     it("leaves the caret where replacing the whole draft would", () => {
       const { view, mirror } = followerShowing("fix the");

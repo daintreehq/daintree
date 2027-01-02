@@ -26,6 +26,13 @@ export const mirroredEditField = StateField.define<number | null>({
   },
 });
 
+/** The pane stopped following: what is being typed goes by its own caret again. */
+export function endMirroredEdit(view: EditorView): void {
+  if ((view.state.field(mirroredEditField, false) ?? null) === null) return;
+  // A selection, even the same one, has every chip look at the caret again.
+  view.dispatch({ selection: view.state.selection });
+}
+
 /** Where the draft is being typed, here or in the fleet's primary; null while text is selected. */
 export function typingCaret(state: EditorState): number | null {
   const mirrored = state.field(mirroredEditField, false) ?? null;
@@ -192,7 +199,7 @@ export function applyMirroredDraft(view: EditorView, draft: string): void {
   // Text arriving with spaces in it was pasted, or is a whole draft: whatever
   // it ends on isn't being typed.
   const point = only && !/\s/.test(only.insert) ? only.from + only.insert.length : null;
-  const before = chipElements(view);
+  const before = new Set(chipElements(view));
   view.dispatch({
     changes,
     selection: state.selection.map(state.changes({ from: 0, to: state.doc.length, insert: draft })),
@@ -201,10 +208,10 @@ export function applyMirroredDraft(view: EditorView, draft: string): void {
 
   // A chip that had to be drawn again (text put right in front of one that
   // opens the draft, one moved past another) isn't new to the draft.
-  const after = chipElements(view);
-  const gone = before.filter((chip) => !after.includes(chip)).map(chipKey);
+  const after = new Set(chipElements(view));
+  const gone = [...before].filter((chip) => !after.has(chip)).map(chipKey);
   for (const chip of after) {
-    if (before.includes(chip)) continue;
+    if (before.has(chip)) continue;
     const index = gone.indexOf(chipKey(chip));
     if (index < 0) continue;
     gone.splice(index, 1);

@@ -37,6 +37,24 @@ describe("changesAroundChips", () => {
     expect(changesAroundChips("/commit", "/commit", chipsOf("/commit"))).toEqual([]);
   });
 
+  it.each([
+    ["steps off a chip's left edge", "a /commit", "a x /commit", { from: 1, to: 1, insert: " x" }],
+    [
+      "would rather touch a chip than make it part of a word",
+      "/commit",
+      "/commitment /commit",
+      { from: 0, to: 0, insert: "/commitment " },
+    ],
+    [
+      "types at the end of a chip where it was typed",
+      "go /commit",
+      "go /commitx",
+      { from: 10, to: 10, insert: "x" },
+    ],
+  ])("%s", (_, current, next, change) => {
+    expect(changesAroundChips(current, next, chipsOf(current))).toEqual([change]);
+  });
+
   it("edits each side of a chip separately", () => {
     expect(changesAroundChips("a /commit b", "x /commit y", chipsOf("a /commit b"))).toEqual([
       { from: 0, to: 1, insert: "x" },
