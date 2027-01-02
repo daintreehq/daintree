@@ -117,6 +117,15 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
     return help.spawnOk;
   },
 }));
+vi.mock("../assistants/assistantPreset.js", () => ({
+  resolveAssistantLaunchPresetLive: async () => ({
+    status: "ok",
+    launch: {},
+    recorded: false,
+    presetName: null,
+  }),
+  assistantPresetRefusalMessage: () => "",
+}));
 vi.mock("../viewless/index.js", () => ({ spawnHostAssistantLive: async () => ({}) }));
 const ptyListeners = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Screen checks of a reported limit stop, each answering that it still shows. */

@@ -65,6 +65,8 @@ export interface HelpAdoptedLane {
   agentState: string | null;
   waitingReason: string | null;
   lastStateChange: number | null;
+  /** The preset it runs on (#18600); absent on none, and from an older host. */
+  agentPresetId?: string;
   cols: number | null;
   rows: number | null;
 }
@@ -112,6 +114,8 @@ export interface GlobalAssistantState {
   /** Bumps with every run, so a panel can tell a new session from the one it showed. */
   generation: number;
   agentId: string | null;
+  /** The preset the run is on, by name (#18600); null on none, or while nothing runs. */
+  presetName?: string | null;
   terminalId: string | null;
   attachments: GlobalAssistantAttachmentInfo[];
   /** The attachment whose input is accepted, or null when nobody holds it. */

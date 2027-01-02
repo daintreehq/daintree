@@ -145,6 +145,24 @@ export function liveGlobalAssistantDeps(
     keptRunning: () => loadedHelp?.isLaneKeptRunning(GLOBAL_ASSISTANT_ID, slot) ?? false,
     savePinnedAgent: (agentId) => writePinnedAgent(slot, agentId),
     coordinates: () => globalAssistantCoordinatorSlot() === slot,
+    resolvePreset: async (agentId, agentSessionId) => {
+      const { assistantPresetRefusalMessage, resolveAssistantLaunchPresetLive } =
+        await import("./assistants/assistantPreset.js");
+      const resolved = await resolveAssistantLaunchPresetLive({
+        projectId: GLOBAL_ASSISTANT_ID,
+        projectPath: undefined,
+        agentId,
+        ...(agentSessionId ? { agentSessionId } : {}),
+      });
+      if (resolved.status === "ok") {
+        return { launch: resolved.launch, presetName: resolved.presetName };
+      }
+      throw new AppError({
+        code: resolved.reason === "missing" ? "NOT_FOUND" : "UNSUPPORTED",
+        message: `The global assistant's preset is ${resolved.reason}.`,
+        userMessage: assistantPresetRefusalMessage(resolved),
+      });
+    },
     spawn: async (spec) => {
       const [{ spawnAndConfirm }, { spawnHostAssistantLive }, { liveAssistantLaunchDeps }, pty] =
         await Promise.all([launch(), import("./viewless/index.js"), launch(), ptyClient()]);
@@ -167,6 +185,7 @@ export function liveGlobalAssistantDeps(
           env: spec.env,
           prompt: spec.prompt ?? "",
           agentLaunchFlags: flags,
+          ...(spec.preset ? { preset: spec.preset } : {}),
           ...(spec.resumeAgentSessionId ? { resumeAgentSessionId: spec.resumeAgentSessionId } : {}),
           ...(exact ? { exactResume: true as const } : {}),
           ...(switching ? { exactConversation: true as const } : {}),

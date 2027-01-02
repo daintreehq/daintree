@@ -34,6 +34,7 @@ function makeDeps() {
     discardResume: vi.fn(async () => {
       calls.push("discard-resume");
     }),
+    resolvePreset: vi.fn(async () => ({ launch: {}, presetName: null })),
     spawn: vi.fn(async () => true),
     revoke: vi.fn(async (sessionId: string, { capture }: { capture: boolean }) => {
       calls.push(`revoke-${sessionId}${capture ? "-capture" : ""}`);
@@ -76,6 +77,48 @@ describe("GlobalAssistantService.resumeConversation (#18169)", () => {
     expect(deps.spawn.mock.calls.at(-1)![0]).not.toHaveProperty("prompt");
     // The old run is gone before the successor provisions.
     expect(calls.indexOf("revoke-s1-capture")).toBeLessThan(calls.indexOf("provision-s2"));
+  });
+
+  it("stops nothing when the preset a run needs can't be had (#18600)", async () => {
+    const { deps, calls } = makeDeps();
+    const service = new GlobalAssistantService(deps);
+    const { generation } = await service.ensureSession();
+    const shown = { generation, phase: "running" as const };
+    deps.resolvePreset.mockRejectedValue(new Error("preset gone"));
+
+    await expect(service.resumeConversation(earlier, shown)).rejects.toThrow("preset gone");
+    expect(deps.resolvePreset).toHaveBeenLastCalledWith("claude", "conv-a");
+    await expect(service.replace({ agentId: "codex", prompt: "Go on" }, shown)).rejects.toThrow(
+      "preset gone"
+    );
+    await expect(service.restart()).rejects.toThrow("preset gone");
+
+    expect(service.getState()).toMatchObject({ phase: "running", generation });
+    expect(calls).toEqual(["provision-s1"]);
+  });
+
+  it("keeps a conversation whose preset is gone, and runs on the one it resolves to (#18600)", async () => {
+    const { deps } = makeDeps();
+    deps.takeResume.mockResolvedValue({ ...earlier, claimId: "c1" });
+    deps.resolvePreset.mockRejectedValueOnce(new Error("preset gone"));
+    const service = new GlobalAssistantService(deps);
+
+    await expect(service.ensureSession()).rejects.toThrow("preset gone");
+    expect(deps.releaseResume).toHaveBeenCalledWith("c1");
+    expect(deps.provision).not.toHaveBeenCalled();
+
+    const launch = { presetId: "sub", accountId: null };
+    deps.resolvePreset.mockResolvedValueOnce({
+      launch,
+      presetName: "Subscription",
+    });
+    await expect(service.ensureSession()).resolves.toMatchObject({
+      presetName: "Subscription",
+    });
+    expect(deps.spawn.mock.lastCall![0]).toMatchObject({
+      resumeAgentSessionId: "conv-a",
+      preset: launch,
+    });
   });
 
   it("reads the seat's work before the run is stopped", async () => {

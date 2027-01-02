@@ -4224,6 +4224,34 @@ describe("HelpSessionService", () => {
         expect(launcherFor("claude-conv-new")).toBeNull();
       });
 
+      it("holds a launch to the preset its view was told, and records none it can't vouch for (#18600)", async () => {
+        const session = await service.provisionSession(provisionInput());
+        if (!session) throw new Error("expected provision");
+        const { token } = session;
+        expect(service.allowsLaunchPreset(token, "anything")).toBe(true);
+        service.holdLaunchToPreset(token, { presetId: "sub" });
+        expect(service.allowsLaunchPreset(token, "sub")).toBe(true);
+        expect(service.allowsLaunchPreset(token, undefined)).toBe(false);
+        service.holdLaunchToPreset(token, { presetId: null });
+        expect(service.allowsLaunchPreset(token, undefined)).toBe(true);
+        expect(service.allowsLaunchPreset(token, "sub")).toBe(false);
+        expect(service.launchOfToken(token, "another-project")).toBeNull();
+
+        const launchPreset = { presetId: "sub", accountId: null };
+        const lane = slotKey("proj-1", 0);
+        service.markTerminalForToken(token, "term-x");
+        await service.recordLaneLaunchForToken(token, "conv-new", {
+          launchPreset,
+        });
+        expect(backing.get(lane)).toMatchObject({ launchPreset });
+
+        service.holdLaunchToPreset(token, { unrecorded: "conv-old" });
+        await service.recordLaneLaunchForToken(token, "conv-old", {
+          launchPreset,
+        });
+        expect(backing.get(lane)).not.toHaveProperty("launchPreset");
+      });
+
       describe("starting a stopped pause over from a view that may be behind (#14981)", () => {
         const stopped = { agentId: "claude", agentSessionId: "claude-conv-x" };
         const startOver = (extra: Record<string, unknown> = {}) =>

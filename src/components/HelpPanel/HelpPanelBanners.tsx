@@ -170,6 +170,10 @@ const LAUNCH_ERROR_BODY: Record<LaunchErrorKind, string> = {
     "Another session in this project is running a different agent. Sessions of one project share a folder and use one agent, so stop that session first or open this one with the same agent.",
   "folder-unavailable":
     "Daintree's bundled assistant files are missing. Reinstall Daintree or check the logs.",
+  "preset-missing":
+    "The preset chosen for this assistant is no longer available. Choose another in assistant settings, then try again.",
+  "conversation-preset-missing":
+    "The preset or account this conversation ran on is no longer available, so it wasn't reopened. Restore it and try again, or start a new session.",
 };
 
 // Per-kind recovery surface: one primary recovery (the banner's `action`) and
@@ -213,6 +217,8 @@ const LAUNCH_ERROR_CTAS: Record<LaunchErrorKind, LaunchErrorCtas> = {
     primary: { label: "Open installer page", handler: "installer" },
     secondary: OPEN_LOGS,
   },
+  "preset-missing": { primary: OPEN_SETTINGS, secondary: RETRY },
+  "conversation-preset-missing": { primary: RETRY },
 };
 
 interface HelpPanelBannersProps {

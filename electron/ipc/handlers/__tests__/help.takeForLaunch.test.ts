@@ -4,6 +4,17 @@ import type { IpcContext } from "../../types.js";
 const service = vi.hoisted(() => ({
   takePendingHibernation: vi.fn(async (..._args: unknown[]) => null as unknown),
   provisionSession: vi.fn(async (..._args: unknown[]) => null as unknown),
+  launchOfToken: vi.fn((token: string, projectId: string) =>
+    token === "tok-1" && projectId === "p1" ? { agentId: "claude" } : null
+  ),
+  holdLaunchToPreset: vi.fn(),
+}));
+const resolvePreset = vi.hoisted(() => vi.fn());
+vi.mock("../../../services/assistants/assistantPreset.js", () => ({
+  resolveAssistantLaunchPresetLive: resolvePreset,
+}));
+vi.mock("../../../services/ProjectStore.js", () => ({
+  projectStore: { getProjectById: () => ({ path: "/p1" }) },
 }));
 vi.mock("../../../services/HelpSessionService.js", () => ({ helpSessionService: service }));
 
@@ -14,8 +25,12 @@ vi.mock("../../../services/DriveLeaseService.js", () => ({
   peekDriveLeaseService: () => lease.current,
 }));
 
-const { handleTakePendingHibernation, handleProvisionSession, viewDrivesCheck } =
-  await import("../help.js");
+const {
+  handleResolveLaunchPreset,
+  handleTakePendingHibernation,
+  handleProvisionSession,
+  viewDrivesCheck,
+} = await import("../help.js");
 
 const endpoint = { kind: "local-view", handle: 7, projectId: "p1" };
 const view = { projectId: "p1", webContentsId: 7, endpoint } as unknown as IpcContext;
@@ -68,5 +83,54 @@ describe("whether a launch's view still drives its project (#14981)", () => {
 
     isDriving.mockReturnValue(true);
     expect(check()).toBe(true);
+  });
+});
+
+describe("what a provisioned launch must run on (#18600)", () => {
+  it("answers for the view's own launch and holds its spawn to the answer", async () => {
+    resolvePreset.mockResolvedValueOnce({
+      status: "ok",
+      launch: { presetId: null, accountId: null },
+      recorded: true,
+      presetName: null,
+    });
+    await expect(handleResolveLaunchPreset(view, "p1", "tok-1", "conv-1")).resolves.toEqual({
+      status: "ok",
+      presetId: null,
+      accountId: null,
+      recorded: true,
+    });
+    expect(resolvePreset).toHaveBeenCalledWith({
+      projectId: "p1",
+      projectPath: "/p1",
+      agentId: "claude",
+      agentSessionId: "conv-1",
+    });
+    expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
+      presetId: null,
+    });
+  });
+
+  it("marks a conversation nothing was kept for, so its resume records nothing false", async () => {
+    resolvePreset.mockResolvedValueOnce({
+      status: "ok",
+      launch: {},
+      recorded: false,
+    });
+    await handleResolveLaunchPreset(view, "p1", "tok-1", "conv-old");
+    expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
+      unrecorded: "conv-old",
+    });
+  });
+
+  it("refuses another project's launch, or a token that isn't the view's project's", async () => {
+    resolvePreset.mockClear();
+    await expect(handleResolveLaunchPreset(view, "p2", "tok-1")).resolves.toMatchObject({
+      status: "refused",
+    });
+    await expect(handleResolveLaunchPreset(view, "p1", "tok-other")).resolves.toMatchObject({
+      status: "refused",
+    });
+    expect(resolvePreset).not.toHaveBeenCalled();
   });
 });

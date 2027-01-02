@@ -89,6 +89,25 @@ function notifyInstallCorrupted(agentId: string): void {
   });
 }
 
+function notifyPresetMissing(agentId: string): void {
+  const name = getAgentConfig(agentId)?.name ?? agentId;
+  notify({
+    type: "error",
+    title: "Assistant preset missing",
+    message: `Couldn't start ${name}. The preset chosen for this assistant is no longer available.`,
+    action: {
+      label: "Open settings",
+      actionId: "app.settings.openTab",
+      actionArgs: { tab: "assistant" },
+      onClick: () => {
+        void actionService.dispatch("app.settings.openTab", {
+          tab: "assistant",
+        });
+      },
+    },
+  });
+}
+
 export interface LaunchNotificationsHost {
   patch(partial: Partial<HelpSessionSnapshot>): void;
   isPanelOpen(): boolean;
@@ -138,6 +157,13 @@ export class LaunchNotifications {
       notifyAssistantServicesUnavailable(kind);
     } else if (kind === "folder-unavailable") {
       notifyInstallCorrupted(agentId);
+    } else if (kind === "preset-missing") {
+      notifyPresetMissing(agentId);
+    } else if (kind === "conversation-preset-missing") {
+      notifyLaunchFailed(
+        agentId,
+        "The preset or account this conversation ran on is no longer available, so it wasn't reopened."
+      );
     } else if (kind === "mixed-agent-lanes") {
       // Same sentence as the inline banner and the command/MCP path — the
       // refusal reads identically wherever the user meets it.

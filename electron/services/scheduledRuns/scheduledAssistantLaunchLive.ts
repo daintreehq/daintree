@@ -6,6 +6,8 @@ import type {
 
 const NO_PROJECT = "The project couldn't be found.";
 const LAUNCH_FAILED = "The Daintree Assistant couldn't start.";
+const PRESET_MISSING =
+  "The preset chosen for this project's assistant no longer exists. Choose another in Settings > Daintree Assistant.";
 
 /**
  * Starts the project's Daintree Assistant for a schedule's run (#16169), the
@@ -45,5 +47,9 @@ export async function launchScheduledAssistantLive(
   );
   if (result.status === "started") return { status: "started" };
   if (result.reason === "no-slot") return { status: "no-session" };
-  return { status: "failed", message: result.reason === "no-project" ? NO_PROJECT : LAUNCH_FAILED };
+  if (result.reason === "no-project") return { status: "failed", message: NO_PROJECT };
+  return {
+    status: "failed",
+    message: result.reason === "preset-missing" ? PRESET_MISSING : LAUNCH_FAILED,
+  };
 }

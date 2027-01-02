@@ -372,9 +372,11 @@ export const CHANNEL_LEASE_POLICY = {
   "global:update-recipe": "free",
   "help-assistant:get-identities": "free",
   "help-assistant:get-live-session-status": "free",
+  "help-assistant:get-preset-choices": "free",
   "help-assistant:get-settings": "free",
   "help-assistant:identities-changed": "free",
   "help-assistant:set-identity": "free",
+  "help-assistant:set-preset-choice": "free",
   "help-assistant:set-settings": "free",
   "help:adopt-detached-session": "driver",
   "help:discard-conversation": "driver",
@@ -416,6 +418,8 @@ export const CHANNEL_LEASE_POLICY = {
   "help:peek-pending-hibernation": "free",
   "help:provision-session": "driver",
   "help:report-panel-open": "free",
+  // Main answers only for a session provisioned for the asking view.
+  "help:resolve-launch-preset": "free",
   // A view letting go of its own claim, which main checks is that view's: it
   // takes nothing from anyone, and a view that lost the lease must still be
   // able to, or the claim holds the lane against the new driver (#14981).

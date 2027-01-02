@@ -1098,6 +1098,9 @@ export interface GeneratedElectronAPI {
     reportWindowGlobalAssistantPanel(
       ...args: IpcInvokeMap["help:report-window-global-assistant-panel"]["args"]
     ): Promise<IpcInvokeMap["help:report-window-global-assistant-panel"]["result"]>;
+    resolveLaunchPreset(
+      ...args: IpcInvokeMap["help:resolve-launch-preset"]["args"]
+    ): Promise<IpcInvokeMap["help:resolve-launch-preset"]["result"]>;
     restartGlobalAssistant(
       ...args: IpcInvokeMap["help:global-assistant-restart"]["args"]
     ): Promise<IpcInvokeMap["help:global-assistant-restart"]["result"]>;
@@ -1139,12 +1142,18 @@ export interface GeneratedElectronAPI {
     getLiveSessionStatus(
       ...args: IpcInvokeMap["help-assistant:get-live-session-status"]["args"]
     ): Promise<IpcInvokeMap["help-assistant:get-live-session-status"]["result"]>;
+    getPresetChoices(
+      ...args: IpcInvokeMap["help-assistant:get-preset-choices"]["args"]
+    ): Promise<IpcInvokeMap["help-assistant:get-preset-choices"]["result"]>;
     getSettings(
       ...args: IpcInvokeMap["help-assistant:get-settings"]["args"]
     ): Promise<IpcInvokeMap["help-assistant:get-settings"]["result"]>;
     setIdentity(
       ...args: IpcInvokeMap["help-assistant:set-identity"]["args"]
     ): Promise<IpcInvokeMap["help-assistant:set-identity"]["result"]>;
+    setPresetChoice(
+      ...args: IpcInvokeMap["help-assistant:set-preset-choice"]["args"]
+    ): Promise<IpcInvokeMap["help-assistant:set-preset-choice"]["result"]>;
     setSettings(
       ...args: IpcInvokeMap["help-assistant:set-settings"]["args"]
     ): Promise<IpcInvokeMap["help-assistant:set-settings"]["result"]>;

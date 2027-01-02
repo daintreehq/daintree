@@ -28,6 +28,7 @@ import {
 import { terminalClient } from "@/clients";
 import { logWarn } from "@/utils/logger";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
+import { useAgentPresetName } from "@/hooks/useAgentPresetIdentities";
 import { isBuiltInAgentId } from "@shared/config/agentIds";
 import { HelpIntroBanner } from "./HelpIntroBanner";
 import { AssistantTerminalContextMenu } from "./AssistantTerminalContextMenu";
@@ -473,6 +474,8 @@ export function HelpPanel({
     if (!modelId) return null;
     return getAgentConfig(agentId)?.models?.find((m) => m.id === modelId)?.shortLabel ?? modelId;
   }, [terminalPty?.agentLaunchFlags, agentId]);
+  // What the session runs on, which a later change in Settings doesn't move.
+  const launchedPresetName = useAgentPresetName(agentId, terminalPty?.agentPresetId);
   const effectiveAgentId = isBuiltInAgentId(agentId) ? agentId : undefined;
   const showHybridInputBar = shouldShowHybridInputBar({
     hasAgentIdentity: effectiveAgentId !== undefined,
@@ -1803,6 +1806,7 @@ export function HelpPanel({
           onReturnToPinnedWorktree={returnToPinnedWorktree}
           agentConfig={agentConfig}
           launchedModelLabel={launchedModelLabel}
+          launchedPresetName={launchedPresetName}
         />
       )}
       <ConfirmDialog

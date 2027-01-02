@@ -23,6 +23,7 @@ import { SettingsSelect } from "./SettingsSelect";
 import { SettingsSwitchCard } from "./SettingsSwitchCard";
 import { SettingsPresetGroup } from "./SettingsPresetGroup";
 import { SettingsLoadErrorBanner } from "./SettingsLoadErrorBanner";
+import { AssistantPresetSection } from "./Assistant/AssistantPresetSection";
 import { AssistantIdentitySection } from "./Assistant/AssistantIdentitySection";
 import { AssistantConfirmationExceptions } from "./Assistant/AssistantConfirmationExceptions";
 import { DELEGABLE_ASSISTANT_CONFIRMATIONS } from "@shared/config/assistantConfirmationDelegation";
@@ -722,6 +723,10 @@ export function DaintreeAssistantSettingsTab() {
           />
         )}
       </SettingsSection>
+
+      {effectiveAgentId && (
+        <AssistantPresetSection key={effectiveAgentId} agentId={effectiveAgentId} />
+      )}
 
       <AssistantIdentitySection />
 

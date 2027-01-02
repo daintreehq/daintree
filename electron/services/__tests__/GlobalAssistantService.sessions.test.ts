@@ -30,6 +30,7 @@ function makeDeps(name: string, overrides: Partial<MockedDeps> = {}) {
     discardResume: vi.fn(async () => {
       calls.push("discard-resume");
     }),
+    resolvePreset: vi.fn(async () => ({ launch: {}, presetName: null })),
     spawn: vi.fn(async () => true),
     revoke: vi.fn(async (id: string) => {
       calls.push(`revoke-${id}`);

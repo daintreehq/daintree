@@ -1,3 +1,4 @@
+import type { AssistantLaunchPresetAnswer } from "../../../shared/types/assistantPreset.js";
 import { openWithDefaultApp } from "../../utils/openPath.js";
 import { defineIpcNamespace, op } from "../define.js";
 import { HELP_METHOD_CHANNELS } from "./help.preload.js";
@@ -735,6 +736,52 @@ export async function handleTakePendingHibernation(
   return helpSessionService.takePendingHibernation(projectId, slot, ctx.webContentsId, forToken);
 }
 
+/**
+ * What the launch a view was provisioned for must run on (#18600): the preset
+ * the conversation it reopens ran on, or the one chosen for the project's
+ * assistant. The session's spawn is held to the answer.
+ */
+export async function handleResolveLaunchPreset(
+  ctx: import("../types.js").IpcContext,
+  projectId: string,
+  token: string,
+  agentSessionId?: string
+): Promise<AssistantLaunchPresetAnswer> {
+  const unread = {
+    status: "refused",
+    reason: "unread",
+    recorded: false,
+  } as const;
+  if (typeof projectId !== "string" || !projectId || ctx.projectId !== projectId) return unread;
+  if (typeof token !== "string" || !token) return unread;
+  if (agentSessionId !== undefined && typeof agentSessionId !== "string") return unread;
+  const { helpSessionService } = await getHelpSessionService();
+  const launch = helpSessionService.launchOfToken(token, projectId);
+  if (!launch) return unread;
+  const [{ resolveAssistantLaunchPresetLive }, { projectStore }] = await Promise.all([
+    import("../../services/assistants/assistantPreset.js"),
+    import("../../services/ProjectStore.js"),
+  ]);
+  const resolved = await resolveAssistantLaunchPresetLive({
+    projectId,
+    projectPath: projectStore.getProjectById(projectId)?.path,
+    agentId: launch.agentId,
+    ...(agentSessionId ? { agentSessionId } : {}),
+  });
+  if (resolved.status === "refused") return resolved;
+  const { presetId, accountId } = resolved.launch;
+  helpSessionService.holdLaunchToPreset(token, {
+    ...(presetId !== undefined && { presetId }),
+    ...(agentSessionId && !resolved.recorded && { unrecorded: agentSessionId }),
+  });
+  return {
+    status: "ok",
+    ...(presetId !== undefined && { presetId }),
+    ...(accountId !== undefined && { accountId }),
+    recorded: resolved.recorded,
+  };
+}
+
 async function handleRestorePendingHibernation(
   ctx: import("../types.js").IpcContext,
   projectId: string,
@@ -1035,6 +1082,9 @@ export const helpNamespace = defineIpcNamespace({
     markTerminal: op(HELP_METHOD_CHANNELS.markTerminal, handleMarkTerminal),
     unmarkTerminal: op(HELP_METHOD_CHANNELS.unmarkTerminal, handleUnmarkTerminal),
     provisionSession: op(HELP_METHOD_CHANNELS.provisionSession, handleProvisionSession, {
+      withContext: true,
+    }),
+    resolveLaunchPreset: op(HELP_METHOD_CHANNELS.resolveLaunchPreset, handleResolveLaunchPreset, {
       withContext: true,
     }),
     revokeSession: op(HELP_METHOD_CHANNELS.revokeSession, handleRevokeSession),

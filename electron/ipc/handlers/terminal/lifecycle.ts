@@ -871,6 +871,20 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       }
       return wrapped;
     };
+    // The view builds the launch from its own copy of the presets, and falls back
+    // to the plain CLI for one it can't find: never on another backend than the
+    // one it was told to launch on (#18600).
+    if (
+      isHelpLaunch &&
+      !helpSessions.allowsLaunchPreset(helpToken, validatedOptions.agentPresetId)
+    ) {
+      throw new AppError({
+        code: "VALIDATION",
+        message: "Assistant launch refused: it isn't on the preset it was asked to run on",
+        userMessage:
+          "The assistant's preset couldn't be applied, so nothing was started. Try again.",
+      });
+    }
     if (typeof launchAgentId === "string" && safeCommand) {
       // An assistant's conversation goes back through what it ran through,
       // whatever preset the launch reopening it was built on.
@@ -2005,21 +2019,21 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
         // kept running across restarts isn't marked running by it (#18177).
         const spawnRefused =
           launchGeneration === undefined || launchGeneration === generationBeforeSpawn;
-        const options =
-          spawnRefused || agentLauncher
-            ? {
-                ...laneLaunch,
-                ...(spawnRefused && { spawnRefused: true as const }),
-                ...(agentLauncher && { agentLauncherPresetId: agentLauncher.presetId }),
-              }
-            : laneLaunch;
+        const options = {
+          ...laneLaunch,
+          ...(spawnRefused && { spawnRefused: true as const }),
+          ...(agentLauncher && { agentLauncherPresetId: agentLauncher.presetId }),
+          launchPreset: {
+            presetId: validatedOptions.agentPresetId ?? null,
+            accountId: validatedOptions.agentAccountId ?? null,
+          },
+        };
         try {
-          (options
-            ? helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)
-            : helpSessions.recordLaneLaunchForToken(helpToken, spawnAgentSessionId)
-          ).catch((err) => {
-            console.warn("[TerminalSpawn] Failed to record assistant lane pointer:", err);
-          });
+          helpSessions
+            .recordLaneLaunchForToken(helpToken, spawnAgentSessionId, options)
+            .catch((err) => {
+              console.warn("[TerminalSpawn] Failed to record assistant lane pointer:", err);
+            });
         } catch (err) {
           console.warn("[TerminalSpawn] Failed to record assistant lane pointer:", err);
         }

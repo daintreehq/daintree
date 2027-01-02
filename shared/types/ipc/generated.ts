@@ -2602,6 +2602,10 @@ export interface GeneratedIpcInvokeMap {
     args: [__1: { sessionId: string }];
     result: import("./api.js").HelpSessionLiveStatus;
   };
+  "help-assistant:get-preset-choices": {
+    args: [];
+    result: import("../assistantPreset.js").AssistantPresetChoices;
+  };
   "help-assistant:get-settings": {
     args: [];
     result: import("./api.js").HelpAssistantSettings;
@@ -2609,6 +2613,10 @@ export interface GeneratedIpcInvokeMap {
   "help-assistant:set-identity": {
     args: [request: import("../displayIdentity.js").SetAssistantIdentityRequest];
     result: import("../displayIdentity.js").AssistantIdentities;
+  };
+  "help-assistant:set-preset-choice": {
+    args: [request: import("../assistantPreset.js").SetAssistantPresetChoiceRequest];
+    result: import("../assistantPreset.js").AssistantPresetChoices;
   };
   "help-assistant:set-settings": {
     args: [patch: Partial<import("./api.js").HelpAssistantSettings>];
@@ -2804,6 +2812,10 @@ export interface GeneratedIpcInvokeMap {
   "help:report-window-global-assistant-panel": {
     args: [panel: import("./help.js").WindowGlobalAssistantPanel];
     result: void;
+  };
+  "help:resolve-launch-preset": {
+    args: [projectId: string, token: string, agentSessionId?: string | undefined];
+    result: import("../assistantPreset.js").AssistantLaunchPresetAnswer;
   };
   "help:restore-pending-hibernation": {
     args: [projectId: string, claimId: string, rawSlot?: number | undefined];

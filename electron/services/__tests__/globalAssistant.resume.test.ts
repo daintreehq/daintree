@@ -95,6 +95,15 @@ vi.mock("../assistants/assistantLaunch.js", () => ({
     return help.spawnOk;
   },
 }));
+vi.mock("../assistants/assistantPreset.js", () => ({
+  resolveAssistantLaunchPresetLive: async () => ({
+    status: "ok",
+    launch: {},
+    recorded: false,
+    presetName: null,
+  }),
+  assistantPresetRefusalMessage: () => "",
+}));
 vi.mock("../viewless/index.js", () => ({
   spawnHostAssistantLive: async (_project: unknown, spec: Record<string, unknown>) => {
     help.spawned.push(spec);

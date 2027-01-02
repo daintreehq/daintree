@@ -3,6 +3,7 @@ import { CHANNELS } from "../../ipc/channels.js";
 import { presetLauncherId } from "../../../shared/utils/agentPresetLauncher.js";
 import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { PanelSnapshot, Project } from "../../../shared/types/project.js";
+import type { AssistantLaunchPreset } from "../assistants/assistantPreset.js";
 import type { ScheduledRunRef } from "../../../shared/types/panel.js";
 import type { ResolvedModelCatalog } from "../../../shared/types/ipc/agentCapabilities.js";
 import { LAUNCH_CONTEXT_AGENT_IDS } from "../../../shared/config/agentLaunchContext.js";
@@ -160,7 +161,7 @@ function ownBucket(
 export async function readPresetSources(
   agentId: string,
   projectPath: string | undefined,
-  deps: ViewlessDeps,
+  deps: Pick<ViewlessDeps, "agents">,
   options: { strict?: boolean } = {}
 ): Promise<{
   settings: AgentSettings | null;
@@ -628,6 +629,12 @@ export async function spawnHostAssistant(
      * instruction, and the spawn handler registers the run from this spawn.
      */
     scheduledRun?: ScheduledRunRef;
+    /**
+     * The preset and account it must run on (#18600), as
+     * `resolveAssistantLaunchPreset` settled them; a field left out follows the
+     * agent's own default.
+     */
+    preset?: AssistantLaunchPreset;
   },
   deps: ViewlessDeps
 ): Promise<boolean> {
@@ -648,6 +655,7 @@ export async function spawnHostAssistant(
     projectPresets,
     presetInventory,
     options: {
+      ...spec.preset,
       env: spec.env,
       prompt:
         handbackCode !== undefined
@@ -667,6 +675,9 @@ export async function spawnHostAssistant(
     getClipboardDirectory: async () => agentClipboardDirectory(deps.hostPlatform.tmpDir, false),
   });
   if (!plan.command) return false;
+  // Deleted since it was settled: the plan fell back to the plain CLI.
+  const requiredPresetId = spec.preset?.presetId;
+  if (typeof requiredPresetId === "string" && plan.preset?.id !== requiredPresetId) return false;
   if (plan.cliDetail && !isAgentLaunchable(plan.cliDetail.state)) return false;
   // The executable a fresh launch found, so a CLI outside the shell's PATH resumes too.
   const registryCommand = getEffectiveAgentConfig(agentId)?.command;

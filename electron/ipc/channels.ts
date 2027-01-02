@@ -682,6 +682,7 @@ export const CHANNELS = {
   HELP_MARK_TERMINAL: "help:mark-terminal",
   HELP_UNMARK_TERMINAL: "help:unmark-terminal",
   HELP_PROVISION_SESSION: "help:provision-session",
+  HELP_RESOLVE_LAUNCH_PRESET: "help:resolve-launch-preset",
   HELP_REVOKE_SESSION: "help:revoke-session",
   HELP_PEEK_PENDING_HIBERNATION: "help:peek-pending-hibernation",
   HELP_TAKE_PENDING_HIBERNATION: "help:take-pending-hibernation",
@@ -1009,6 +1010,8 @@ export const CHANNELS = {
   HELP_ASSISTANT_GET_LIVE_SESSION_STATUS: "help-assistant:get-live-session-status",
   HELP_ASSISTANT_GET_IDENTITIES: "help-assistant:get-identities",
   HELP_ASSISTANT_SET_IDENTITY: "help-assistant:set-identity",
+  HELP_ASSISTANT_GET_PRESET_CHOICES: "help-assistant:get-preset-choices",
+  HELP_ASSISTANT_SET_PRESET_CHOICE: "help-assistant:set-preset-choice",
   HELP_ASSISTANT_IDENTITIES_CHANGED: "help-assistant:identities-changed",
 
   // Onboarding channels

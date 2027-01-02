@@ -392,6 +392,78 @@ describe("HelpSessionController — resume banner gating (#10057)", () => {
     ctrl.stop();
   });
 
+  describe("on the assistant's preset (#18600)", () => {
+    const resolveLaunchPreset = vi.fn();
+    const launchKept = async (answers: unknown[], hibernated = true) => {
+      const ctrl = new HelpSessionController();
+      ctrl.start();
+      primeResumeInputs(ctrl);
+      ctrl["_lastInputs"] = { isOpen: true } as never;
+      Object.assign(window.electron.help, { resolveLaunchPreset });
+      resolveLaunchPreset.mockReset();
+      for (const answer of answers) {
+        if (answer instanceof Error) resolveLaunchPreset.mockRejectedValueOnce(answer);
+        else resolveLaunchPreset.mockResolvedValueOnce(answer);
+      }
+      if (hibernated) {
+        helpPanelState.hibernateSessions[slotKey("p1", 0)] = {
+          sessionId: "abc-123",
+          cwd: "/repo",
+          agentId: "claude",
+        };
+      }
+      await ctrl["_executeLaunch"](
+        7,
+        { agentId: "claude", isAutoLaunch: true, preferredAgentLaunch: true },
+        { id: "p1", path: "/repo" },
+        undefined
+      );
+      const snapshot = ctrl.getSnapshot();
+      ctrl.stop();
+      return snapshot;
+    };
+
+    it("reopens nothing and starts nothing else when the conversation's preset is gone", async () => {
+      const snapshot = await launchKept([{ status: "refused", reason: "missing", recorded: true }]);
+
+      expect(resolveLaunchPreset).toHaveBeenCalledExactlyOnceWith("p1", "tok-1", "abc-123");
+      expect(snapshot.launchError?.kind).toBe("conversation-preset-missing");
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+      expect(window.electron.help.revokeSession).toHaveBeenCalled();
+    });
+
+    it("starts a new session on the chosen preset, an explicit none included", async () => {
+      await launchKept([{ status: "ok", presetId: null, recorded: false }], false);
+
+      expect(resolveLaunchPreset).toHaveBeenCalledExactlyOnceWith("p1", "tok-1");
+      expect(actionService.dispatch).toHaveBeenCalledWith(
+        "agent.launch",
+        expect.objectContaining({ presetId: null }),
+        { source: "user" }
+      );
+    });
+
+    it("starts nothing when the chosen preset is gone", async () => {
+      const snapshot = await launchKept(
+        [{ status: "refused", reason: "missing", recorded: false }],
+        false
+      );
+      expect(snapshot.launchError?.kind).toBe("preset-missing");
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("launches as before on a host that knows no assistant presets, and only then", async () => {
+      await launchKept([new Error("[AppError|HOST_BUILD_SKEW] older host")], false);
+      expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).not.toHaveProperty("presetId");
+
+      vi.mocked(actionService.dispatch).mockClear();
+      await launchKept([new Error("host went away")], false);
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
   it("shows the resume banner when the hibernation sessionId is specific", async () => {
     const ctrl = new HelpSessionController();
     ctrl.start();

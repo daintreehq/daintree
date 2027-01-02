@@ -154,13 +154,3 @@ export function revokeHelpSession(sessionId: string | null): void {
     }
   })();
 }
-
-export function asStringRecord(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (typeof v !== "string") return undefined;
-    out[k] = v;
-  }
-  return out;
-}

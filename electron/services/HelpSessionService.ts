@@ -52,6 +52,7 @@ import type {
   PendingHelpHibernation,
   PendingHelpHibernationStore,
 } from "./PendingHelpHibernationStore.js";
+import type { ConversationLaunchPreset } from "../../shared/types/assistantPreset.js";
 import { AssistantSessionFiles } from "./AssistantSessionFiles.js";
 import { HelpSessionError } from "./helpSessionError.js";
 import { publishHelpSessionService } from "./helpSessionRuntime.js";
@@ -504,6 +505,14 @@ interface HelpSessionRecord {
   conversationOwnershipId?: string;
   /** The preset whose launcher its spawn ran through (#18595), kept with the conversation. */
   agentLauncherPresetId?: string;
+  /** What its spawn ran on (#18600), kept with the conversation. */
+  launchPreset?: ConversationLaunchPreset;
+  /**
+   * What its view was told to launch on (#18600): the spawn is refused on any
+   * other preset. Without a `presetId` the launch follows the agent's default;
+   * `unrecorded` names a conversation whose own preset was never kept.
+   */
+  toldPreset?: { presetId?: string | null; unrecorded?: string };
   /** The earlier conversation the global assistant was asked to switch to (#18169). */
   switchingTo?: LaneConversationSwitch;
   /**
@@ -585,11 +594,16 @@ function ownershipOf(record: HelpSessionRecord): { conversationOwnershipId?: str
     : {};
 }
 
-/** What a pointer write keeps of the launcher `record` runs through (#18595). */
-function launcherOf(record: HelpSessionRecord): { agentLauncherPresetId?: string } {
-  return record.agentLauncherPresetId !== undefined
-    ? { agentLauncherPresetId: record.agentLauncherPresetId }
-    : {};
+/** What a pointer write keeps of the launcher (#18595) and preset (#18600) `record` runs on. */
+function launchChoiceOf(
+  record: HelpSessionRecord
+): Pick<PendingHelpHibernation, "agentLauncherPresetId" | "launchPreset"> {
+  return {
+    ...(record.agentLauncherPresetId !== undefined && {
+      agentLauncherPresetId: record.agentLauncherPresetId,
+    }),
+    ...(record.launchPreset !== undefined && { launchPreset: record.launchPreset }),
+  };
 }
 
 function projectPathHash(projectPath: string): string {
@@ -2047,7 +2061,7 @@ export class HelpSessionService {
             capturedAt: this.captureDateFor(record, slotKey),
             panelWasOpen: panelOpenAtCapture,
             ...ownershipOf(record),
-            ...launcherOf(record),
+            ...launchChoiceOf(record),
           })
           .catch((err) => {
             console.warn(
@@ -2146,7 +2160,7 @@ export class HelpSessionService {
               ? this.captureDateFor(record, slotKey)
               : Date.now(),
           panelWasOpen,
-          ...launcherOf(record),
+          ...launchChoiceOf(record),
           ...this.ownershipAfterCapture(slotKey, {
             agentId: record.agentId,
             agentSessionId: record.agentSessionId ?? "",
@@ -2381,7 +2395,34 @@ export class HelpSessionService {
     return kept.agentLauncherPresetId ?? null;
   }
 
-  /** The same for a restart of a session's own terminal, which carries no token. */
+  /** What a conversation ran on (#18600); undefined for one from before that was kept. */
+  conversationLaunchPreset(
+    agentId: string,
+    agentSessionId: string
+  ): ConversationLaunchPreset | undefined {
+    return this.pendingHibernationStore?.conversationPreset(agentId, agentSessionId);
+  }
+
+  /** The launch a view's session was provisioned for, or null when the token isn't that project's. */
+  launchOfToken(token: string, projectId: string): { agentId: string } | null {
+    const record = this.sessionsByToken.get(token);
+    if (!record || record.revoked || record.projectId !== projectId) return null;
+    return { agentId: record.agentId };
+  }
+
+  /** Hold the session's spawn to what its view was told to launch on (#18600). */
+  holdLaunchToPreset(token: string, told: { presetId?: string | null; unrecorded?: string }): void {
+    const record = this.sessionsByToken.get(token);
+    if (record) record.toldPreset = told;
+  }
+
+  /** Whether a spawn on `presetId` is the one the session's view was told to make. */
+  allowsLaunchPreset(token: string, presetId: string | undefined): boolean {
+    const told = this.sessionsByToken.get(token)?.toldPreset?.presetId;
+    return told === undefined || told === (presetId ?? null);
+  }
+
+  /** The launcher preset a restart of a session's own terminal goes back through, which carries no token. */
   launcherPresetOfTerminal(terminalId: string): string | undefined {
     return [...this.sessionsById.values()].find(
       (session) =>
@@ -2409,12 +2450,19 @@ export class HelpSessionService {
       forkedConversation?: true;
       spawnRefused?: true;
       agentLauncherPresetId?: string;
+      launchPreset?: ConversationLaunchPreset;
     }
   ): Promise<void> {
     if (!token || !this.pendingHibernationStore) return Promise.resolve();
     const record = this.sessionsByToken.get(token);
     if (!record || record.revoked) return Promise.resolve();
     record.agentLauncherPresetId = options?.agentLauncherPresetId;
+    // A view reopens a conversation from before presets were kept without the
+    // one it ran on, so what this spawn runs on isn't what it belongs to.
+    record.launchPreset =
+      agentSessionId !== undefined && record.toldPreset?.unrecorded === agentSessionId
+        ? undefined
+        : options?.launchPreset;
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     // The global assistant's switch to an earlier conversation (#18169) is
@@ -2507,7 +2555,7 @@ export class HelpSessionService {
       cwd: record.sessionPath,
       capturedAt: options?.heldCapturedAt ?? Date.now(),
       ...(conversationOwnershipId !== undefined ? { conversationOwnershipId } : {}),
-      ...launcherOf(record),
+      ...launchChoiceOf(record),
       // An unconfirmed reopen leaves the entry as it was, the cold-return flag included.
       ...(options?.heldPanelWasOpen !== undefined
         ? { panelWasOpen: options.heldPanelWasOpen }
@@ -3945,6 +3993,9 @@ export class HelpSessionService {
           agentState: probed.agentState ?? null,
           waitingReason: probed.waitingReason ?? null,
           lastStateChange: probed.lastStateChange ?? null,
+          ...(record.launchPreset?.presetId && {
+            agentPresetId: record.launchPreset.presetId,
+          }),
           cols: probed.cols ?? null,
           rows: probed.rows ?? null,
         },

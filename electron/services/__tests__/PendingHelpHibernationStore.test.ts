@@ -63,6 +63,32 @@ describe("PendingHelpHibernationStore", () => {
     });
   });
 
+  it("keeps what a conversation ran on after its lane moves on, across a load (#18600)", async () => {
+    const store = new PendingHelpHibernationStore(filePath);
+    await store.load();
+    const lane = slotKey("proj-1", 0);
+    const entry = { agentId: "claude", cwd: "/s", capturedAt: Date.now() };
+    const sub = { presetId: "sub", accountId: "acct-1" };
+    await store.set(lane, {
+      ...entry,
+      agentSessionId: "conv-1",
+      launchPreset: sub,
+    });
+    // An id not known yet names no conversation.
+    await store.set(lane, {
+      ...entry,
+      agentSessionId: "",
+      launchPreset: { presetId: null, accountId: null },
+    });
+    await store.clear(lane);
+
+    const fresh = new PendingHelpHibernationStore(filePath);
+    await fresh.load();
+    expect(fresh.conversationPreset("claude", "conv-1")).toEqual(sub);
+    expect(fresh.conversationPreset("codex", "conv-1")).toBeUndefined();
+    expect(fresh.conversationPreset("claude", "")).toBeUndefined();
+  });
+
   it("clear removes the entry from memory and persists the removal", async () => {
     const store = new PendingHelpHibernationStore(filePath);
     await store.load();

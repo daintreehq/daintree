@@ -378,6 +378,10 @@ function startRefusalMessage(
         : `No slot of this project is free: each runs an assistant or keeps a stopped conversation. Nothing was started; use a running one, or reopen a kept one with 'assistant.resume'.`;
     case "kept":
       return `Slot ${slot} keeps a stopped conversation. Nothing was started; reopen it with 'assistant.resume', or start in a vacant slot from 'assistant.list'.`;
+    case "preset-missing":
+      return "The preset chosen for this project's assistant no longer exists. Nothing was started; the person can choose another in Settings > Daintree Assistant.";
+    case "preset-unread":
+      return "The assistant's preset couldn't be read. Nothing was started; try again shortly.";
     default:
       return "The assistant couldn't be started here, or that agent can't run as one. Nothing is running for it.";
   }
@@ -413,6 +417,10 @@ function resumeRefusalMessage(
       return `Slot ${slot}'s conversation was cleared while it was being resumed. Nothing is running for it.`;
     case "conversation-missing":
       return `${getAgentDisplayTitle(agentId)}'s own session store has no conversation under the id slot ${slot} recorded, so it can't be reopened. Nothing was started. To start new in that slot, 'assistant.forget' {"slot":${slot}} frees it once the person confirms, then 'assistant.start'.`;
+    case "preset-missing":
+      return `The preset or account slot ${slot}'s conversation ran on no longer exists, so it can't be reopened on the backend it used. Nothing was started, and its conversation was left as it was.`;
+    case "preset-unread":
+      return `What slot ${slot}'s conversation ran on couldn't be read. Nothing was started, and its conversation was left as it was; try again shortly.`;
     default:
       return `Slot ${slot}'s conversation couldn't be reopened. Nothing is running for it.`;
   }
