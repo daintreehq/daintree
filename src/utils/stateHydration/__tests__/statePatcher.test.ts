@@ -189,21 +189,39 @@ describe("the account a live process reports (#18598)", () => {
   });
 
   it("outranks a snapshot that lost it or names an earlier one, keeping its other env", () => {
-    expect(buildArgsForBackendTerminal(live, { id: "t1" }, "/p")).toMatchObject(account);
-    expect(
-      buildArgsForReconnectedFallback(
-        live,
-        {
-          id: "t1",
-          agentAccountId: "company",
-          env: { codex_home: "/home/me/.codex-company", KEEP: "1" },
-        },
-        "/p"
-      )
-    ).toMatchObject({
-      agentAccountId: "personal",
-      env: { KEEP: "1", CODEX_HOME: "/home/me/.codex-personal" },
+    const earlier = {
+      id: "t1",
+      agentAccountId: "company",
+      env: { codex_home: "/home/me/.codex-company", KEEP: "1" },
+    };
+    for (const build of [buildArgsForBackendTerminal, buildArgsForReconnectedFallback]) {
+      expect(build(live, { id: "t1" }, "/p")).toMatchObject(account);
+      const args = build(live, earlier, "/p");
+      expect(args.agentAccountId).toBe("personal");
+      expect(args.env).toEqual({ KEEP: "1", CODEX_HOME: "/home/me/.codex-personal" });
+    }
+  });
+
+  it("doesn't pass for the whole launch env when that pane is later restored cold", () => {
+    getMergedPresetMock.mockReturnValue({
+      id: "zai",
+      name: "Z.ai",
+      env: { PROVIDER: "z", CODEX_HOME: "/home/me/.codex-preset" },
     });
+    const saved = {
+      kind: "terminal" as const,
+      agentId: "codex",
+      cwd: "/p",
+      location: "grid" as const,
+      agentPresetId: "zai",
+      agentAccountId: "personal",
+    };
+    const restoredEnv = (env: Record<string, string>) =>
+      buildArgsForRespawn({ id: "t1", ...saved, env }, "terminal", "/p").env;
+
+    expect(restoredEnv(account.env)).toEqual({ PROVIDER: "z", ...account.env });
+    // Anything beside the folder was captured at launch, and is replayed whole (#10922).
+    expect(restoredEnv({ ...account.env, KEEP: "1" })).toEqual({ ...account.env, KEEP: "1" });
   });
 
   it("leaves the snapshot's account when the host names none", () => {

@@ -425,7 +425,6 @@ async function resumeSession(
       if (typeof error === "object" && error !== null) callerRefusals.add(error);
       throw error;
     }
-    options.onBeforeSpawn?.();
     await ensureAgentSettings();
     const panelOptions = buildResumePanelOptions(
       session,
@@ -437,6 +436,8 @@ async function resumeSession(
     // restore, or a resume this guard can't see — answers instead.
     const arrived = answerFromLivePane();
     if (arrived) return arrived;
+    // After everything that can refuse, so a refusal leaves the view where it was.
+    options.onBeforeSpawn?.();
     const terminalId = await usePanelStore.getState().addPanel(panelOptions);
     // `addPanel` resolves null when the panel was removed during its async tail
     // (a PTY prewarm await, a project switch, an explicit removePanel). There is

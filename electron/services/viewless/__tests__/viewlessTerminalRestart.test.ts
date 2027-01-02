@@ -197,9 +197,15 @@ describe("restartTerminalWithoutView", () => {
     });
   });
 
-  it("relaunches on the account the running process reports when the snapshot names none (#18598)", async () => {
-    const { deps, invoke } = setup(
-      { id: "t1", launchAgentId: "codex", command: "codex" },
+  it("relaunches on the account the running process reports, over an earlier one in the snapshot (#18598)", async () => {
+    const { deps, invoke, store } = setup(
+      {
+        id: "t1",
+        launchAgentId: "codex",
+        command: "codex",
+        agentAccountId: "company",
+        env: { CODEX_HOME: "/home/me/.codex-company" },
+      },
       {
         agentState: "working",
         launchAgentId: "codex",
@@ -211,10 +217,12 @@ describe("restartTerminalWithoutView", () => {
 
     await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
 
-    expect(spawned(invoke)).toMatchObject({
+    const account = {
       agentAccountId: "personal",
       env: { CODEX_HOME: "/home/me/.codex-personal" },
-    });
+    };
+    expect(spawned(invoke)).toMatchObject(account);
+    expect(store.read()?.terminals[0]).toMatchObject(account);
   });
 
   it("relaunches with the recipe step the saved env's setting references came from (#18546)", async () => {

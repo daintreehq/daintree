@@ -3539,11 +3539,24 @@ describe("accounts on restart and switch (#16040)", () => {
       expect(pane().agentSessionId).toBe("sess-1");
     });
 
+    it("switches preset in the folder the account has in the settings", async () => {
+      await saveCompanyAccount();
+      seed(withoutFolder);
+
+      await usePanelStore.getState().restartTerminalOnPreset("test-1", "legacy");
+
+      expect(mockSpawn.mock.calls[0]![0].env.CLAUDE_CONFIG_DIR).toBe(COMPANY);
+      expect(mockSpawn.mock.calls[0]![0].agentAccountId).toBe("company");
+    });
+
     it("refuses a preset switch the same way, but still moves to a chosen account", async () => {
       seed(withoutFolder);
 
       const switched = await usePanelStore.getState().restartTerminalOnPreset("test-1", "legacy");
       expect(switched.success).toBe(false);
+      const { terminalClient } = await import("@/clients");
+      expect(terminalClient.gracefulKill).not.toHaveBeenCalled();
+      expect(terminalClient.kill).not.toHaveBeenCalled();
       expect(mockSpawn).not.toHaveBeenCalled();
 
       const moved = await usePanelStore.getState().restartTerminalOnAccount("test-1", {

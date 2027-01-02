@@ -254,8 +254,6 @@ describe("FindCodexSessionAction", () => {
       panel("t-1", {
         worktreeId: "wt-1",
         env: { CODEX_HOME: "/pane/.codex" },
-        launchAgentId: "codex",
-        agentAccountId: "personal",
         agentPresetId: "preset-1",
         agentPresetColor: "#123456",
         agentModelId: "o3",
@@ -274,12 +272,29 @@ describe("FindCodexSessionAction", () => {
     expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
       worktreeId: "wt-1",
       env: { CODEX_HOME: "/pane/.codex" },
-      // Or its first restart puts it back on the default login (#18598).
-      agentAccountId: "personal",
       agentPresetId: "preset-1",
       agentPresetColor: "#123456",
       agentModelId: "o3",
     });
+  });
+
+  it.each([
+    ["with a Codex pane's account", "codex", "personal"],
+    ["without another agent's account", "claude", undefined],
+  ])("reopens the session %s (#18598)", async (_name, launchAgentId, agentAccountId) => {
+    findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
+    const env = { CODEX_HOME: "/home/me/.codex-personal" };
+    seed(
+      panel("t-1", { env, launchAgentId, detectedAgentId: "codex", agentAccountId: "personal" })
+    );
+
+    render(<FindCodexSessionAction panelId="t-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Find session" }));
+    fireEvent.click(await screen.findByText("pick me"));
+
+    await waitFor(() => expect(addPanel).toHaveBeenCalledOnce());
+    expect(addPanel.mock.calls[0]?.[0].env).toEqual(env);
+    expect(addPanel.mock.calls[0]?.[0].agentAccountId).toBe(agentAccountId);
   });
 
   it.each([

@@ -30,7 +30,12 @@ import type { AddPanelOptionsBase } from "@shared/types/addPanelOptions";
 import type { UpdateInstalledObservation } from "@shared/types/ipc/agent";
 import type { ResumeOnRestart } from "@shared/types/agentSettings";
 import { getAgentConfig, sanitizeAgentEnv } from "@/config/agents";
-import { isAccountId, liveProcessAccount } from "@shared/utils/agentAccounts";
+import {
+  isAccountId,
+  keepPaneAccount,
+  liveProcessAccount,
+  paneAccountEnv,
+} from "@shared/utils/agentAccounts";
 import { canSelectAgentModel } from "@shared/config/agentRegistry";
 import type { AgentPreset } from "@/config/agents";
 import {
@@ -321,6 +326,25 @@ function reconnectedAccount(
       agentAccountId: readAccountId(saved),
     }
   );
+}
+
+/**
+ * The launch env a respawn replays: the saved one whole (#10922), else the one
+ * resolved now. A saved env of nothing but the account's folder may be all a
+ * pane adopted without a snapshot had (#18598), so it says nothing of the
+ * preset's env and goes over the resolved one instead of replacing it.
+ */
+function respawnEnv(
+  agentId: string | undefined,
+  saved: SavedTerminalData,
+  resolvedEnv: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  const env = sanitizeAgentEnv(saved.env);
+  if (!env) return resolvedEnv;
+  const pane = { agentAccountId: readAccountId(saved), env };
+  return Object.keys(env).length === 1 && paneAccountEnv(agentId, pane)
+    ? keepPaneAccount(resolvedEnv, agentId, pane)
+    : env;
 }
 
 /** The recipe step the saved env's setting references resolve against, only beside them (#18546). */
@@ -1310,7 +1334,7 @@ export function buildArgsForRespawn(
     // recipe's inline env) even when that preset/recipe no longer resolves in the
     // current store. Falls back to live re-resolution for legacy snapshots saved
     // before env was persisted, or when the saved env sanitizes to nothing safe.
-    env: sanitizeAgentEnv(saved.env) ?? presetEnv,
+    env: respawnEnv(agentId, saved, presetEnv),
     // The folder is in the saved env, so the account comes back only with it.
     agentAccountId: readAccountId(saved),
     settingsRecipe: savedSettingsRecipe(saved),

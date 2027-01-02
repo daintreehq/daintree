@@ -80,10 +80,10 @@ vi.mock("@/store/projectPresetsStore", () => ({
 }));
 vi.mock("@shared/config/agentRegistry", () => ({
   getEffectiveAgentConfig: getEffectiveAgentConfigMock,
-  getAgentConfigFolderAccount: () => ({
+  getAgentConfigFolderAccount: (agentId: string) => ({
     kind: "config-folder",
-    envVar: "CLAUDE_CONFIG_DIR",
-    defaultDir: ".claude",
+    envVar: agentId === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR",
+    defaultDir: `.${agentId}`,
   }),
 }));
 vi.mock("@/store/agentSettingsStore", () => ({ useAgentSettingsStore: agentSettingsStoreMock }));
@@ -321,12 +321,12 @@ describe("buildResumePanelOptions", () => {
             claude: {
               accountId: "company",
               accounts: [
-                account,
                 {
                   id: "company",
                   name: "Company",
                   configDir: "/home/me/.claude-company",
                 },
+                account,
               ],
             },
           },
@@ -349,10 +349,30 @@ describe("buildResumePanelOptions", () => {
       });
     });
 
+    it("resumes a Codex session on its recorded preset's env and its own account folder", () => {
+      const configDir = "/home/me/.codex-personal";
+      agentSettingsStoreMock.getState.mockReturnValue({
+        settings: { agents: { codex: { accounts: [{ ...account, configDir }] } } },
+      });
+      resolveAgentRuntimeSettingsMock.mockReturnValue({ env: { PROVIDER: "z" } });
+      const session = { ...recorded, agentId: "codex", agentPresetId: "zai" };
+
+      expect(buildResumePanelOptions(session, { cwd: "/active" })?.env).toEqual({
+        PROVIDER: "z",
+        CODEX_HOME: configDir,
+      });
+      for (const [request] of resolveAgentRuntimeSettingsMock.mock.calls as unknown[][]) {
+        expect(request).toMatchObject({ agentId: "codex", presetId: "zai" });
+      }
+    });
+
     it("opens nothing when the account is gone, and says which", async () => {
-      await expect(resumeSessionIntoPanel(recorded, { cwd: "/active" })).rejects.toThrow(
-        /"personal".*saved accounts/
-      );
+      const onBeforeSpawn = vi.fn();
+      await expect(
+        resumeSessionIntoPanel(recorded, { cwd: "/active" }, { onBeforeSpawn })
+      ).rejects.toThrow(/"personal".*saved accounts/);
+      // Nor moves the view to the session's worktree.
+      expect(onBeforeSpawn).not.toHaveBeenCalled();
       expect(addPanelMock).not.toHaveBeenCalled();
     });
 
