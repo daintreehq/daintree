@@ -21,10 +21,15 @@ vi.mock("../../utils/logger.js", () => ({
 }));
 
 import { AgentUpdateService, type AgentUpdateServiceDeps } from "../AgentUpdateService.js";
-import { isAgentLaunchHeld } from "../agentUpdateHold.js";
+import {
+  forgetAgentCliTerminal,
+  isAgentLaunchHeld,
+  noteAgentCliTerminal,
+} from "../agentUpdateHold.js";
 import { events } from "../events.js";
 
 interface Terminal {
+  id?: string;
   hasPty?: boolean;
   launchAgentId?: string;
   detectedAgentId?: string;
@@ -119,17 +124,20 @@ describe("AgentUpdateService", () => {
   });
 
   it("updates the copy and reports the version it reads back", async () => {
-    const { service, row, world } = setup();
+    const { service, row, world, versions } = setup();
     await service.check();
     runUpdateCommand.mockImplementation(async () => {
-      world.installed.claude = "2.0.0";
+      world.installed.claude = "1.5.0";
       return { exitCode: 0 };
     });
 
     const outcome = await service.run("claude", (await row("claude")).target!);
 
-    expect(outcome).toEqual({ status: "updated", installedVersion: "2.0.0" });
-    expect((await row("claude")).updateAvailable).toBe(false);
+    expect(outcome).toEqual({ status: "updated", installedVersion: "1.5.0" });
+    expect(runUpdateCommand).toHaveBeenCalledWith({ command: "update claude" }, expect.anything());
+    expect(versions.readVersionAt).toHaveBeenCalledWith("claude", "/bin/claude");
+    expect((await row("claude")).installedVersion).toBe("1.5.0");
+    expect((await row("codex")).installedVersion).toBe("1.0.0");
   });
 
   it("says so when the command succeeded and the version didn't move", async () => {
@@ -155,6 +163,11 @@ describe("AgentUpdateService", () => {
 
   it.each<[string, Terminal, string]>([
     ["launched and not yet detected", { hasPty: true, launchAgentId: "claude" }, "in-use"],
+    [
+      "waiting before it was detected",
+      { hasPty: true, launchAgentId: "claude", agentState: "waiting" },
+      "in-use",
+    ],
     [
       "waiting at its prompt",
       { hasPty: true, detectedAgentId: "claude", agentState: "waiting" },
@@ -200,15 +213,79 @@ describe("AgentUpdateService", () => {
   });
 
   it("refuses a target reviewed for a copy that no longer launches", async () => {
-    const { service, row, world } = setup();
+    const { service, row, world, versions } = setup();
     await service.check();
     const { target } = await row("claude");
     world.details.claude = { state: "ready", resolvedPath: "/other/claude" };
+    // The old copy's version is never shown as the new one's.
+    expect((await row("claude")).installedVersion).toBeNull();
 
     expect((await service.run("claude", target!)).status).toBe("changed");
     expect(runUpdateCommand).not.toHaveBeenCalled();
-    // Nor is the old copy's version shown as the new one's.
-    expect((await row("claude")).installedVersion).toBeNull();
+    // The refusal reads the copy that launches now.
+    expect(versions.invalidate).toHaveBeenCalledWith("claude");
+    expect((await row("claude")).installedVersion).toBe("1.0.0");
+  });
+
+  it("refuses a row another window's update got to first, and shows the new version", async () => {
+    const { service, row, world } = setup();
+    await service.check();
+    const { target } = await row("claude");
+    world.installed.claude = "2.0.0";
+
+    expect((await service.run("claude", target!)).status).toBe("changed");
+    expect(runUpdateCommand).not.toHaveBeenCalled();
+    expect(await row("claude")).toMatchObject({
+      installedVersion: "2.0.0",
+      updateAvailable: false,
+    });
+  });
+
+  it("keeps an update's version when a check that began before it ends after it", async () => {
+    const { service, row, world, versions } = setup();
+    await service.check();
+    const { target } = await row("claude");
+    const stale = await versions.getVersions();
+    let answer!: (infos: typeof stale) => void;
+    versions.getVersions.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const check = service.check();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    runUpdateCommand.mockImplementation(async () => {
+      world.installed.claude = "2.0.0";
+      return { exitCode: 0 };
+    });
+    await service.run("claude", target!);
+    answer(stale);
+    await check;
+    expect((await row("claude")).updateAvailable).toBe(false);
+  });
+
+  it("counts a terminal opened to sign in to the agent", async () => {
+    const { service, row, world } = setup();
+    await service.check();
+    world.terminals = [{ id: "sign-in", hasPty: true }];
+    noteAgentCliTerminal("sign-in", "claude");
+    try {
+      expect((await service.run("claude", (await row("claude")).target!)).status).toBe("in-use");
+    } finally {
+      forgetAgentCliTerminal("sign-in");
+    }
+  });
+
+  it("refuses launches before it counts the panes, and lets them go when it refuses", async () => {
+    const { service, row, world } = setup();
+    await service.check();
+    const { target } = await row("claude");
+    let heldAtCount: boolean | undefined;
+    Object.defineProperty(world, "terminals", {
+      get: () => {
+        heldAtCount = isAgentLaunchHeld("claude");
+        return [{ hasPty: true, launchAgentId: "claude" }];
+      },
+    });
+    expect((await service.run("claude", target!)).status).toBe("in-use");
+    expect(heldAtCount).toBe(true);
+    expect(isAgentLaunchHeld("claude")).toBe(false);
   });
 
   it("never runs a command that is only to copy", async () => {
@@ -220,6 +297,7 @@ describe("AgentUpdateService", () => {
     const { service, row } = setup();
     await service.check();
     expect((await service.run("claude", (await row("claude")).target!)).status).toBe("manual");
+    expect(runUpdateCommand).not.toHaveBeenCalled();
   });
 
   it("holds launches only while the command runs, and runs one update at a time", async () => {
@@ -264,6 +342,7 @@ describe("AgentUpdateService", () => {
     await service.check();
     reserve.mockReturnValue(null);
     expect((await service.run("claude", (await row("claude")).target!)).status).toBe("busy");
+    expect(runUpdateCommand).not.toHaveBeenCalled();
   });
 
   it("checks on its own only when that's on, and not again until due", async () => {
@@ -284,6 +363,20 @@ describe("AgentUpdateService", () => {
     service.dispose();
     await vi.advanceTimersByTimeAsync(72 * 60 * 60_000);
     expect(versions.getVersions).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes its first check a minute after start, at the chosen interval after that", async () => {
+    vi.useFakeTimers();
+    const { service, world, versions } = setup();
+    world.settings.checkFrequencyHours = 3;
+    service.start();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(versions.getVersions).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(versions.getVersions).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(versions.getVersions).toHaveBeenCalledTimes(2);
+    service.dispose();
   });
 
   it("tells views when a pane running an outdated agent comes or goes", async () => {

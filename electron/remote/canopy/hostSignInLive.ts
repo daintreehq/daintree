@@ -15,6 +15,11 @@ import {
   watchedTerminal,
   watchTerminal,
 } from "../../ipc/handlers/canopyTerminalWatch.js";
+import {
+  forgetAgentCliTerminal,
+  isAgentLaunchHeld,
+  noteAgentCliTerminal,
+} from "../../services/agentUpdateHold.js";
 import type { HostSignInDeps } from "./hostSignIn.js";
 
 /**
@@ -132,6 +137,16 @@ export function liveHostSignInDeps(): HostSignInDeps {
       const started = await spawnAndConfirm(
         client,
         async () => {
+          // It runs the agent's CLI without being launched as the agent, so the
+          // spawn's own refusal during an update can't see it (#18599).
+          if (isAgentLaunchHeld(agentId)) {
+            throw new AppError({
+              code: "INTERNAL",
+              message: `${agentId}'s CLI is being updated`,
+              userMessage: `${config.name} is being updated on this host. Try again once that finishes.`,
+            });
+          }
+          noteAgentCliTerminal(terminalId, agentId);
           client.spawn(terminalId, {
             cwd,
             shell: launch.shell,
@@ -151,6 +166,7 @@ export function liveHostSignInDeps(): HostSignInDeps {
         { unreportedStarted: false }
       );
       if (!started) {
+        forgetAgentCliTerminal(terminalId);
         throw new AppError({
           code: "INTERNAL",
           message: "The sign-in terminal didn't start",
@@ -167,7 +183,9 @@ export function liveHostSignInDeps(): HostSignInDeps {
       const client = getPtyClient();
       if (!client) return () => {};
       const hear = (id: string) => {
-        if (id === terminalId) gone();
+        if (id !== terminalId) return;
+        forgetAgentCliTerminal(terminalId);
+        gone();
       };
       client.on("exit", hear);
       client.on("terminal-lost", hear);

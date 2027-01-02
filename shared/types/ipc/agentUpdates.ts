@@ -6,6 +6,8 @@ export type AgentUpdateMethod = "npm" | "homebrew" | "uv" | "pipx" | "winget" | 
 /** One installed agent CLI, on the machine the agents run on. */
 export interface AgentUpdateRow {
   agentId: AgentId;
+  /** The copy launches start. */
+  path: string;
   installedVersion: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
@@ -20,8 +22,8 @@ export interface AgentUpdateRow {
   /** `command` needs administrator rights, which Daintree never asks for. */
   needsAdmin?: true;
   /**
-   * Names the copy and the command this row describes. An update has to quote it
-   * back, so one reviewed for a copy can't run against another.
+   * Names the copy, its version and the command this row describes. An update has
+   * to quote it back, so one reviewed for a copy can't run against another.
    */
   target: string | null;
   /** Panes running this agent now, across every project. Null when it can't be told. */

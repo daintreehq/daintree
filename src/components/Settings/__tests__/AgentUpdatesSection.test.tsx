@@ -20,6 +20,7 @@ const agents = ["claude", "codex"].map((id) => ({
 const row = (agentId: string, over: Partial<AgentUpdateRow> = {}): AgentUpdateRow =>
   ({
     agentId,
+    path: `/bin/${agentId}`,
     installedVersion: "1.0.0",
     latestVersion: "2.0.0",
     updateAvailable: true,
@@ -73,11 +74,16 @@ describe("AgentUpdatesSection", () => {
   afterEach(cleanup);
 
   it("updates the copy a row describes and shows what came of it", async () => {
-    api.run.mockResolvedValue({ status: "updated", installedVersion: "2.0.0" });
+    api.run.mockResolvedValue({ status: "updated", installedVersion: "1.9.0" });
     const { container } = show(row("claude"));
+    api.list.mockResolvedValue({
+      rows: [row("claude", { installedVersion: "1.9.0" })],
+      checkedAt: 1,
+      checking: false,
+    });
     expect(container.textContent).toContain("1.0.0 → 2.0.0");
     fireEvent.click(button("Update Claude")!);
-    await waitFor(() => expect(container.textContent).toContain("Updated to 2.0.0"));
+    await waitFor(() => expect(container.textContent).toContain("Updated to 1.9.0"));
     expect(api.run).toHaveBeenCalledWith("claude", "target-claude");
   });
 
@@ -94,7 +100,11 @@ describe("AgentUpdatesSection", () => {
   });
 
   it("offers a command to copy, not an Update, for one it won't run", () => {
-    show(row("claude", { runnable: false, needsAdmin: true }));
+    const { container } = show(
+      row("claude", { runnable: false, needsAdmin: true, runningPanes: 1 })
+    );
+    expect(container.textContent).toContain("administrator rights");
+    expect(container.textContent).toContain("Close it in 1 panel first");
     expect(button("Update Claude")).toBeNull();
     expect(button("Copy command to update Claude")).not.toBeNull();
   });
@@ -113,6 +123,26 @@ describe("AgentUpdatesSection", () => {
     expect(button("Open install docs for Claude")).not.toBeNull();
   });
 
+  it("says which agents it couldn't compare rather than calling them current", () => {
+    const { container } = show(row("claude", { updateAvailable: false, latestVersion: null }));
+    expect(container.textContent).toContain("1 agent couldn't be compared");
+  });
+
+  it("offers Retry when the list can't be read", async () => {
+    const { container } = show();
+    act(() => useAgentUpdatesStore.setState({ snapshot: null, unavailable: true }));
+    expect(container.textContent).toContain("Couldn't read CLI versions");
+    fireEvent.click(button("Retry")!);
+    await waitFor(() => expect(button("Retry")).toBeNull());
+  });
+
+  it("updates each from Update all", async () => {
+    api.run.mockResolvedValue({ status: "unchanged", installedVersion: "1.0.0" });
+    show(row("claude"), row("codex"));
+    fireEvent.click(button("Update all (2)")!);
+    await waitFor(() => expect(api.run).toHaveBeenCalledTimes(2));
+  });
+
   it("counts only what it can update now in Update all", () => {
     show(row("claude"), row("codex"));
     expect(button("Update all (2)")).not.toBeNull();
@@ -122,12 +152,16 @@ describe("AgentUpdatesSection", () => {
   });
 
   it("keeps the rest of the settings when automatic checks are turned off", async () => {
+    getSettings.mockResolvedValue({ autoCheck: true, checkFrequencyHours: 6, lastAutoCheck: 7 });
     show();
-    fireEvent.click(screen.getByRole("switch"));
+    const toggle = screen.getByRole("switch") as HTMLButtonElement;
+    expect(toggle.disabled).toBe(true);
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    fireEvent.click(toggle);
     await waitFor(() =>
       expect(setSettings).toHaveBeenCalledWith({
         autoCheck: false,
-        checkFrequencyHours: 24,
+        checkFrequencyHours: 6,
         lastAutoCheck: 7,
       })
     );
@@ -150,7 +184,7 @@ describe("SidebarAgentUpdates", () => {
     act(() =>
       useAgentUpdatesStore.setState({
         snapshot: {
-          rows: [row("claude"), row("codex")],
+          rows: [row("claude"), row("codex"), row("gemini", { updateAvailable: false })],
           checkedAt: 1,
           checking: false,
         },
@@ -159,7 +193,7 @@ describe("SidebarAgentUpdates", () => {
     fireEvent.click(screen.getByRole("button", { name: "2 agent CLI updates" }));
     expect(dispatch).toHaveBeenCalledWith(
       "app.settings.openTab",
-      expect.objectContaining({ sectionId: "agents-updates" }),
+      { tab: "agents", subtab: "general", sectionId: "agents-updates" },
       { source: "user" }
     );
   });

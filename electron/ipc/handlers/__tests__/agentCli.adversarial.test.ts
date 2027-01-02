@@ -182,7 +182,14 @@ describe("agentCli IPC adversarial", () => {
     it("takes nothing from the caller beyond the agent and its target", async () => {
       const run = vi.fn().mockResolvedValue({ status: "updated", installedVersion: "2.0.0" });
       register({ agentUpdateService: { run } });
-      await getHandler(CHANNELS.AGENT_UPDATES_RUN)(fakeEvent(), "claude", "t", "rm", ["-rf"]);
+      const answer = await getHandler(CHANNELS.AGENT_UPDATES_RUN)(
+        fakeEvent(),
+        "claude",
+        "t",
+        "rm",
+        ["-rf"]
+      );
+      expect(JSON.stringify(answer)).toContain('"installedVersion":"2.0.0"');
       expect(run).toHaveBeenCalledWith("claude", "t");
     });
   });

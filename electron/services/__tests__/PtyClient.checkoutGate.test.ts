@@ -139,6 +139,29 @@ describe("PtyClient refuses a spawn into a project still awaiting its clone (#16
     expect(spawnMessages(mockChild, "held")).toHaveLength(1);
   });
 
+  it("replays a pane of an agent being updated only once the update ends (#18599)", async () => {
+    const { client } = readyClient();
+    const { holdAgentLaunches } = await import("../agentUpdateHold.js");
+    client.spawn("kept", options());
+    client.spawn("closed", options());
+    const stored = (client as unknown as { pendingSpawns: Map<string, never> }).pendingSpawns;
+    const { recovery, defaultShard: shard } = client as unknown as {
+      recovery: { sendSpawnWithPostInput(shard: unknown, id: string, options: never): void };
+      defaultShard: unknown;
+    };
+    mockChild.postMessage.mockClear();
+
+    const release = holdAgentLaunches("claude");
+    for (const id of ["kept", "closed"])
+      recovery.sendSpawnWithPostInput(shard, id, stored.get(id)!);
+    expect(spawnMessages(mockChild, "kept")).toHaveLength(0);
+
+    stored.delete("closed");
+    release();
+    expect(spawnMessages(mockChild, "kept")).toHaveLength(1);
+    expect(spawnMessages(mockChild, "closed")).toHaveLength(0);
+  });
+
   it("spawns into the project once its clone has landed", () => {
     const { client, results } = readyClient();
     gate.markCheckoutPending("p-clone", "/work/widgets");

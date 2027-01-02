@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { access, readFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { AgentConfig, AgentInstallBlock } from "../../shared/config/agentRegistry.js";
 import type { AgentUpdateMethod } from "../../shared/types/ipc/agentUpdates.js";
@@ -44,7 +45,7 @@ export async function resolveAgentUpdatePlan(
     ? ((await windowsNpmPlan(config, launchPath)) ??
         wingetPlan(config, real) ??
         installerPlan(config, launchPath, nativePaths))
-    : (homebrewPlan(real) ??
+    : ((await homebrewPlan(config, real)) ??
         (await npmPlan(config, real)) ??
         pythonToolPlan(config, real) ??
         installerPlan(config, launchPath, nativePaths));
@@ -56,22 +57,53 @@ function npmPackages(config: AgentConfig): string[] {
 }
 
 /**
- * A keg or cask folder belongs to the formula or cask it is named for. Node's own
- * keg is the exception: a package under it was put there by npm.
+ * A keg or cask with Homebrew's own receipt, upgraded from the tap the receipt
+ * names: the same name in another tap can be another program. Node's own keg is
+ * the exception, since a package under it was put there by npm.
  */
-function homebrewPlan(real: string): AgentUpdatePlan | null {
-  const match = /^(.+?)\/(Cellar|Caskroom)\/([^/]+)\//.exec(real);
+async function homebrewPlan(config: AgentConfig, real: string): Promise<AgentUpdatePlan | null> {
+  const match = /^(.+?)\/(Cellar|Caskroom)\/([^/]+)\/([^/]+)\//.exec(real);
   if (!match) return null;
-  const [, prefix, kind, name] = match as unknown as [string, string, string, string];
+  const [, prefix, kind, name, version] = match as unknown as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
   if (/^node(@|$)/.test(name) || !PACKAGE_NAME.test(name)) return null;
-  const args = `upgrade ${kind === "Caskroom" ? "--cask" : "--formula"} ${name}`;
+  const tap = await receiptTap(
+    `${prefix}/${kind}/${name}/${kind === "Cellar" ? version : ".metadata"}/INSTALL_RECEIPT.json`
+  );
+  if (!tap) return null;
+  const fullName = /^homebrew\/(core|cask)$/.test(tap) ? name : `${tap}/${name}`;
+  // Where the registry names a tap, the same name from elsewhere is a release
+  // line Daintree doesn't support (Homebrew's own `opencode` is version 2).
+  const expected = config.update?.brew?.split(" ").at(-1);
+  if (expected?.endsWith(`/${name}`) && expected !== fullName) return null;
+  const args = `upgrade ${kind === "Caskroom" ? "--cask" : "--formula"} ${fullName}`;
   const brew = `${prefix}/bin/brew`;
+  try {
+    await access(brew, constants.X_OK);
+  } catch {
+    return null;
+  }
   return {
     method: "homebrew",
     command: `brew ${args}`,
     // The Homebrew that owns the keg, not whichever PATH finds first.
     run: requiresShell(brew) || /\s/.test(brew) ? null : { command: `${brew} ${args}` },
   };
+}
+
+async function receiptTap(file: string): Promise<string | null> {
+  try {
+    const receipt = JSON.parse(await readFile(file, "utf8")) as { source?: { tap?: unknown } };
+    const tap = receipt.source?.tap;
+    return typeof tap === "string" && /^[\w.-]+\/[\w.-]+$/.test(tap) ? tap : null;
+  } catch {
+    return null;
+  }
 }
 
 async function npmPlan(config: AgentConfig, real: string): Promise<AgentUpdatePlan | null> {
@@ -95,7 +127,9 @@ async function windowsNpmPlan(
   config: AgentConfig,
   launchPath: string
 ): Promise<AgentUpdatePlan | null> {
-  const { dir, name: base } = path.win32.parse(launchPath);
+  const { dir, name: base, ext } = path.win32.parse(launchPath);
+  // An `.exe` of the same name beside the shim is another copy.
+  if (!["", ".cmd", ".ps1"].includes(ext.toLowerCase())) return null;
   let shim: string;
   try {
     shim = await readFile(`${dir}\\${base}.cmd`, "utf8");
@@ -134,15 +168,36 @@ function npmUpdate(prefix: string, name: string, writable: boolean): AgentUpdate
 function pythonToolPlan(config: AgentConfig, real: string): AgentUpdatePlan | null {
   const name = config.packages?.pypi;
   if (!name) return null;
-  if (real.includes(`/uv/tools/${name}/`)) {
-    const command = `uv tool upgrade ${name}`;
-    return { method: "uv", command, run: { command } };
+  const share = path.join(homedir(), ".local/share");
+  const uv = real.indexOf(`/uv/tools/${name}/`);
+  if (uv > 0) {
+    const root = real.slice(0, uv + "/uv/tools".length);
+    return toolPlan("uv", `uv tool upgrade ${name}`, "UV_TOOL_DIR", root, [`${share}/uv/tools`]);
   }
-  if (real.includes(`/pipx/venvs/${name}/`)) {
-    const command = `pipx upgrade ${name}`;
-    return { method: "pipx", command, run: { command } };
+  const pipx = real.indexOf(`/pipx/venvs/${name}/`);
+  if (pipx > 0) {
+    const root = real.slice(0, pipx + "/pipx".length);
+    return toolPlan("pipx", `pipx upgrade ${name}`, "PIPX_HOME", root, [
+      `${share}/pipx`,
+      path.join(homedir(), ".local/pipx"),
+    ]);
   }
   return null;
+}
+
+/** Pointed at the folder this copy is in: the tool's default may hold another. */
+function toolPlan(
+  method: "uv" | "pipx",
+  command: string,
+  variable: string,
+  root: string,
+  defaults: string[]
+): AgentUpdatePlan {
+  return {
+    method,
+    command: defaults.includes(root) ? command : `${variable}=${quoteForShell(root)} ${command}`,
+    run: { command, env: { [variable]: root } },
+  };
 }
 
 /** A WinGet link resolves into a package folder named `<id>_<source>`. */

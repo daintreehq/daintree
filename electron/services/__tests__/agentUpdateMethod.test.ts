@@ -16,6 +16,7 @@ import { config as aider } from "../../../shared/config/agents/aider.js";
 import { config as claude } from "../../../shared/config/agents/claude.js";
 import { config as codex } from "../../../shared/config/agents/codex.js";
 import { config as gemini } from "../../../shared/config/agents/gemini.js";
+import { config as opencode } from "../../../shared/config/agents/opencode.js";
 import { resolveAgentUpdatePlan } from "../agentUpdateMethod.js";
 
 describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
@@ -39,6 +40,14 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
     return launcher;
   }
 
+  /** What Homebrew leaves: its `brew`, and a receipt naming the tap. */
+  function homebrew(receipt: string, tap: string): void {
+    mkdirSync(path.join(root, "bin"), { recursive: true });
+    writeFileSync(path.join(root, "bin/brew"), "", { mode: 0o755 });
+    mkdirSync(path.dirname(path.join(root, receipt)), { recursive: true });
+    writeFileSync(path.join(root, receipt), JSON.stringify({ source: { tap } }));
+  }
+
   const plan = (config: AgentConfig, launcher: string, native: string[] = []) =>
     resolveAgentUpdatePlan(config, launcher, native);
 
@@ -49,6 +58,7 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
     );
     const result = await plan(codex, launcher);
     expect(result?.method).toBe("npm");
+    expect(result?.run?.command).toBe("npm install -g @openai/codex@latest");
     expect(result?.run?.env).toEqual({
       npm_config_prefix: path.join(root, "node v22"),
     });
@@ -76,6 +86,7 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
   );
 
   it("updates a formula with Homebrew even when it packs an npm package inside", async () => {
+    homebrew("Cellar/gemini-cli/1.0.0/INSTALL_RECEIPT.json", "homebrew/core");
     const launcher = install(
       "bin/gemini",
       "Cellar/gemini-cli/1.0.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js"
@@ -87,11 +98,31 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
   });
 
   it("updates a cask as the cask it was installed as", async () => {
+    homebrew("Caskroom/claude-code@latest/.metadata/INSTALL_RECEIPT.json", "homebrew/cask");
     const launcher = install("bin/claude", "Caskroom/claude-code@latest/2.0.0/claude");
     expect((await plan(claude, launcher))?.command).toBe("brew upgrade --cask claude-code@latest");
   });
 
+  it("upgrades from the tap it came from, and not a namesake Daintree doesn't support", async () => {
+    const launcher = install("bin/opencode", "Cellar/opencode/1.0.0/bin/opencode");
+    const receipt = "Cellar/opencode/1.0.0/INSTALL_RECEIPT.json";
+    homebrew(receipt, "anomalyco/tap");
+    expect((await plan(opencode, launcher))?.command).toBe(
+      "brew upgrade --formula anomalyco/tap/opencode"
+    );
+    homebrew(receipt, "homebrew/core");
+    expect(await plan(opencode, launcher)).toBeNull();
+  });
+
+  it("takes a folder merely called Cellar for nothing", async () => {
+    const launcher = install("bin/claude", "Cellar/wrapper/1/bin/claude");
+    mkdirSync(path.join(root, "bin"), { recursive: true });
+    writeFileSync(path.join(root, "bin/brew"), "", { mode: 0o755 });
+    expect(await plan(claude, launcher)).toBeNull();
+  });
+
   it("doesn't upgrade Node for an agent npm put in Node's own keg", async () => {
+    homebrew("Cellar/node@22/22.1.0/INSTALL_RECEIPT.json", "homebrew/core");
     const launcher = install(
       "bin/codex",
       "Cellar/node@22/22.1.0/lib/node_modules/@openai/codex/bin/codex.js"
@@ -100,13 +131,15 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
   });
 
   it.each([
-    ["uv", "share/uv/tools/aider-chat/bin/aider", "uv tool upgrade aider-chat"],
-    ["pipx", "share/pipx/venvs/aider-chat/bin/aider", "pipx upgrade aider-chat"],
-  ])("updates a %s tool with the tool that holds it", async (method, target, command) => {
-    const launcher = install(".local/bin/aider", target);
-    expect(await plan(aider, launcher)).toMatchObject({
+    ["uv", "x/uv/tools", "aider-chat", "uv tool upgrade aider-chat", "UV_TOOL_DIR"],
+    ["pipx", "x/pipx", "venvs/aider-chat", "pipx upgrade aider-chat", "PIPX_HOME"],
+  ])("updates a %s tool in the folder that holds it", async (method, home, tool, command, name) => {
+    const launcher = install(".local/bin/aider", `${home}/${tool}/bin/aider`);
+    const folder = path.join(root, home);
+    expect(await plan(aider, launcher)).toEqual({
       method,
-      run: { command },
+      command: `${name}=${folder} ${command}`,
+      run: { command, env: { [name]: folder } },
     });
   });
 
@@ -125,5 +158,34 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
     ["a linked checkout", "src/codex/bin/codex.js"],
   ])("names no command for %s", async (_what, target) => {
     expect(await plan(codex, install("bin/codex", target))).toBeNull();
+  });
+});
+
+describe("resolveAgentUpdatePlan on Windows", () => {
+  const original = process.platform;
+  let root: string;
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), "agent-update-win-")));
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: original, configurable: true });
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.skipIf(original === "win32")("tells npm's shim from a binary beside it", async () => {
+    const at = (ext: string) => `${root}\\codex${ext}`;
+    writeFileSync(at(".cmd"), '"%_prog%" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*');
+    writeFileSync(at(".exe"), "");
+    try {
+      expect(await resolveAgentUpdatePlan(codex, at(".cmd"), [])).toMatchObject({
+        method: "npm",
+        run: { command: "npm install -g @openai/codex@latest", env: { npm_config_prefix: root } },
+      });
+      expect(await resolveAgentUpdatePlan(codex, at(".exe"), [])).toBeNull();
+    } finally {
+      rmSync(at(".cmd"));
+      rmSync(at(".exe"));
+    }
   });
 });

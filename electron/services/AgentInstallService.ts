@@ -166,6 +166,7 @@ function runInstallTarget(
 ): Promise<{ exitCode: number | null }> {
   return new Promise((resolve) => {
     let finalized = false;
+    let timedOut = false;
     const timers: NodeJS.Timeout[] = [];
     const ownGroup = timeoutMs !== undefined && process.platform !== "win32";
     const child = spawn(target.command, target.args, {
@@ -193,10 +194,10 @@ function runInstallTarget(
     };
 
     if (timeoutMs !== undefined) {
-      const kill = (signal: NodeJS.Signals) => {
+      const kill = async (signal: NodeJS.Signals): Promise<void> => {
         if (!ownGroup) {
           const tree = liveChildTreeTarget(child);
-          if (tree) void killWindowsProcessTreeInBackground(tree, "[AgentInstallService]");
+          if (tree) await killWindowsProcessTreeInBackground(tree, "[AgentInstallService]");
           return;
         }
         try {
@@ -212,11 +213,13 @@ function runInstallTarget(
             chunk: "Stopped: it took too long\n",
             stream: "stderr",
           });
-          kill("SIGTERM");
+          // From here only the end of the kill settles it: the command itself can
+          // go at once and leave a child that ignores SIGTERM still writing.
+          timedOut = true;
+          const ended = kill("SIGTERM").catch(() => {});
           timers.push(
             setTimeout(() => {
-              kill("SIGKILL");
-              finalize(null);
+              void ended.then(() => kill("SIGKILL")).finally(() => finalize(null));
             }, KILL_GRACE_MS)
           );
         }, timeoutMs)
@@ -224,11 +227,13 @@ function runInstallTarget(
       // `close` waits for the pipes, which something the command left running
       // can hold open long after the command itself is done.
       child.on("exit", (code) => {
-        timers.push(setTimeout(() => finalize(code), EXIT_DRAIN_MS));
+        if (!timedOut) timers.push(setTimeout(() => !timedOut && finalize(code), EXIT_DRAIN_MS));
       });
     }
 
-    child.on("close", (code) => finalize(code));
+    child.on("close", (code) => {
+      if (!timedOut) finalize(code);
+    });
     child.on("error", (err) => {
       onProgress({ jobId, chunk: scrubSecrets(err.message) + "\n", stream: "stderr" });
       finalize(1);

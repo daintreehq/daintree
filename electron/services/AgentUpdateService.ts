@@ -18,7 +18,7 @@ import { isAgentLaunchable } from "../../shared/utils/agentAvailability.js";
 import { formatErrorMessage } from "../../shared/utils/errorMessage.js";
 import { createLogger } from "../utils/logger.js";
 import { reserveAgentInstall, runUpdateCommand } from "./AgentInstallService.js";
-import { holdAgentLaunches } from "./agentUpdateHold.js";
+import { agentOfCliTerminal, holdAgentLaunches } from "./agentUpdateHold.js";
 import { resolveAgentUpdatePlan, type AgentUpdatePlan } from "./agentUpdateMethod.js";
 import type { AgentVersionService } from "./AgentVersionService.js";
 import type { CliAvailabilityService } from "./CliAvailabilityService.js";
@@ -66,7 +66,6 @@ interface CheckedVersion {
 interface ResolvedCopy {
   path: string;
   plan: AgentUpdatePlan | null;
-  target: string | null;
 }
 
 /**
@@ -76,6 +75,8 @@ interface ResolvedCopy {
  */
 export class AgentUpdateService {
   private readonly checked = new Map<string, CheckedVersion>();
+  /** Single-agent reads started, so an older or slower read can't undo one. */
+  private readonly reads = new Map<string, number>();
   private checkedAt: number | null = null;
   private lastAttemptAt: number | null = null;
   private checkInFlight: Promise<void> | null = null;
@@ -145,12 +146,15 @@ export class AgentUpdateService {
     if (!cli || !versions) throw new Error("Agent detection isn't available");
     // Once the in-flight check is recorded, so the list it prompts says so.
     queueMicrotask(() => this.deps.onChanged());
+    const readsBefore = new Map(this.reads);
     const details = await this.launchDetails(cli);
     const infos = await versions.getVersions(true);
-    this.checked.clear();
     for (const info of infos) {
+      // Read on its own since this began, after an update or a change of copy.
+      if (this.reads.get(info.agentId) !== readsBefore.get(info.agentId)) continue;
       const path = launchPathOf(details[info.agentId]);
       if (path) this.checked.set(info.agentId, { info, path });
+      else this.checked.delete(info.agentId);
     }
     this.checkedAt = Date.now();
   }
@@ -179,6 +183,7 @@ export class AgentUpdateService {
         const info = checked?.path === copy.path ? checked.info : undefined;
         return {
           agentId: agentId as AgentId,
+          path: copy.path,
           installedVersion: info?.installedVersion ?? null,
           latestVersion: info?.latestVersion ?? null,
           updateAvailable: info?.updateAvailable ?? false,
@@ -187,7 +192,7 @@ export class AgentUpdateService {
           command: copy.plan?.command ?? null,
           runnable: Boolean(copy.plan?.run),
           ...(copy.plan?.needsAdmin ? { needsAdmin: true as const } : {}),
-          target: copy.target,
+          target: targetOf(copy, info?.installedVersion ?? null),
           runningPanes: running === null ? null : (running.get(agentId) ?? 0),
           updating: this.pending.has(agentId),
         };
@@ -211,7 +216,14 @@ export class AgentUpdateService {
     const turn = this.queue.then(() => this.runNow(agentId, target));
     this.queue = turn.catch(() => {});
     try {
-      return await turn;
+      const outcome = await turn;
+      // The row was out of date, so the next one shouldn't be.
+      if (outcome.status === "changed") {
+        await this.readAgain(agentId).catch((error: unknown) =>
+          logger.warn("Couldn't read a changed agent's version", { error: String(error) })
+        );
+      }
+      return outcome;
     } finally {
       this.pending.delete(agentId);
       this.deps.onChanged();
@@ -234,10 +246,13 @@ export class AgentUpdateService {
     try {
       const detail = (await this.launchDetails(cli))[agentId as AgentId];
       const copy = detail && (await this.resolveCopy(cli, agentId, detail));
-      if (!copy || copy.target !== target) return refused("changed");
-      if (!copy.plan?.run) return refused("manual");
+      if (!copy) return refused("changed");
       copyPath = copy.path;
+      // Read now, not taken from the row: another window's update, or the CLI's
+      // own, may have been first.
       before = await versions.readVersionAt(agentId, copyPath);
+      if (targetOf(copy, before) !== target) return refused("changed");
+      if (!copy.plan?.run) return refused("manual");
       const running = await this.countRunning();
       if (running === null) return refused("in-use-unknown");
       if ((running.get(agentId) ?? 0) > 0) return refused("in-use");
@@ -278,9 +293,12 @@ export class AgentUpdateService {
     const cli = this.deps.getCli();
     const versions = this.deps.getVersions();
     if (!cli || !versions) return;
+    const read = (this.reads.get(agentId) ?? 0) + 1;
+    this.reads.set(agentId, read);
     versions.invalidate(agentId);
     const path = launchPathOf((await this.launchDetails(cli))[agentId as AgentId]);
     const info = await versions.getVersion(agentId as AgentId, true);
+    if (this.reads.get(agentId) !== read) return;
     if (path) this.checked.set(agentId, { info, path });
     else this.checked.delete(agentId);
   }
@@ -307,11 +325,7 @@ export class AgentUpdateService {
     const plan = isBuiltInAgentId(agentId)
       ? await resolveAgentUpdatePlan(config, path, cli.getNativePaths(config))
       : null;
-    return {
-      path,
-      plan,
-      target: plan ? JSON.stringify([path, plan.command]) : null,
-    };
+    return { path, plan };
   }
 
   /**
@@ -351,6 +365,10 @@ function refused(status: AgentUpdateOutcomeStatus): AgentUpdateOutcome {
   return { status, installedVersion: null };
 }
 
+function targetOf({ path, plan }: ResolvedCopy, version: string | null): string | null {
+  return plan && JSON.stringify([path, plan.command, version]);
+}
+
 function launchPathOf(detail: AgentCliDetail | undefined): string | null {
   return detail && isAgentLaunchable(detail.state) ? (detail.resolvedPath ?? null) : null;
 }
@@ -360,6 +378,7 @@ function liveAgentOf(terminal: HostTerminal): string | undefined {
   if (!terminal.hasPty) return undefined;
   return (
     terminal.detectedAgentId ??
-    (terminal.agentState !== "exited" ? terminal.launchAgentId : undefined)
+    (terminal.agentState !== "exited" ? terminal.launchAgentId : undefined) ??
+    agentOfCliTerminal(terminal.id)
   );
 }

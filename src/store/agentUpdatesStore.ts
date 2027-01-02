@@ -20,7 +20,7 @@ interface AgentUpdatesState {
   checkFailed: boolean;
   isUpdatingAll: boolean;
   /** By agent, until the next check or update of it. */
-  results: Record<string, AgentUpdateResult>;
+  results: Record<string, { path: string; result: AgentUpdateResult }>;
 }
 
 interface AgentUpdatesActions {
@@ -44,8 +44,41 @@ export function canUpdateNow(row: AgentUpdateRow): boolean {
   );
 }
 
-/** Counts reads, so one that answers after a newer one started is dropped. */
-let latestRead = 0;
+/**
+ * What came of this row's last update, while the row is still what it was about:
+ * another copy may launch since, or another window may have updated it.
+ */
+export function resultFor(
+  row: AgentUpdateRow,
+  results: AgentUpdatesState["results"]
+): AgentUpdateResult | undefined {
+  const entry = results[row.agentId];
+  if (!entry || entry.path !== row.path) return undefined;
+  const { result } = entry;
+  switch (result.status) {
+    // The row says what's running now, which is what matters once a pane closes.
+    case "in-use":
+    case "in-use-unknown":
+      return undefined;
+    case "updated":
+    case "unverified":
+      return row.installedVersion === result.installedVersion ? result : undefined;
+    default:
+      return row.updateAvailable ? result : undefined;
+  }
+}
+
+/** The read under way, and whether something changed since it began. */
+let reading: Promise<void> | null = null;
+let readAgain = false;
+/** Moves on when the machine is reattached, so a read of before is dropped. */
+let readEpoch = 0;
+
+function abandonReads(): void {
+  readEpoch++;
+  reading = null;
+  readAgain = false;
+}
 
 export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
   snapshot: null,
@@ -54,16 +87,31 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
   isUpdatingAll: false,
   results: {},
 
-  refresh: async () => {
-    const read = ++latestRead;
-    try {
-      const snapshot = await agentUpdatesClient.list();
-      if (read === latestRead) set({ snapshot, unavailable: false });
-    } catch (error) {
-      if (read !== latestRead) return;
-      logWarn("Couldn't read agent CLI updates", { error: String(error) });
-      set({ snapshot: null, unavailable: true });
+  // One read at a time and one more after it, however many changes arrive: each
+  // is shown, and the last one began after the last change.
+  refresh: () => {
+    if (reading) {
+      readAgain = true;
+      return reading;
     }
+    const epoch = readEpoch;
+    const read = async () => {
+      do {
+        readAgain = false;
+        try {
+          const snapshot = await agentUpdatesClient.list();
+          if (epoch !== readEpoch) return;
+          set({ snapshot, unavailable: false });
+        } catch (error) {
+          if (epoch !== readEpoch) return;
+          logWarn("Couldn't read agent CLI updates", { error: String(error) });
+          set({ snapshot: null, unavailable: true });
+        }
+      } while (readAgain);
+      reading = null;
+    };
+    reading = read();
+    return reading;
   },
 
   check: async () => {
@@ -90,7 +138,7 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
         message: formatErrorMessage(error, "No answer"),
       };
     }
-    set((state) => ({ results: { ...state.results, [row.agentId]: result } }));
+    set((state) => ({ results: { ...state.results, [row.agentId]: { path: row.path, result } } }));
     await get().refresh();
     return result;
   },
@@ -100,7 +148,10 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
     const rows = get().snapshot?.rows.filter(canUpdateNow) ?? [];
     set({ isUpdatingAll: true });
     try {
-      for (const row of rows) {
+      for (const { agentId, target } of rows) {
+        // As it is at its turn: a pane may have opened, or another window updated it.
+        const row = get().snapshot?.rows.find((candidate) => candidate.agentId === agentId);
+        if (!row || row.target !== target || !canUpdateNow(row)) continue;
         const result = await get().update(row);
         // The machine stopped answering: the rest would only fail the same way.
         if (result?.status === "lost") break;
@@ -115,10 +166,14 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
 export function initAgentUpdatesSync(): () => void {
   if (typeof window === "undefined" || !window.electron?.agentUpdates?.onChanged) return () => {};
   const refresh = () => void useAgentUpdatesStore.getState().refresh();
-  const offs = [agentUpdatesClient.onChanged(refresh), onHostResync(refresh)];
+  const reattached = () => {
+    abandonReads();
+    refresh();
+  };
+  const offs = [agentUpdatesClient.onChanged(refresh), onHostResync(reattached)];
   refresh();
   return () => {
-    latestRead++;
+    abandonReads();
     for (const off of offs) off();
   };
 }

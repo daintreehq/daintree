@@ -143,7 +143,7 @@ describe("AgentInstallService adversarial", () => {
       expect(args).toContain("x@latest");
       expect(options).toMatchObject({
         shell: false,
-        env: { npm_config_prefix: "/opt/my node" },
+        env: { npm_config_prefix: "/opt/my node", PATH: expect.any(String) },
       });
     });
 
@@ -152,15 +152,34 @@ describe("AgentInstallService adversarial", () => {
       expect(spawnMock).not.toHaveBeenCalled();
     });
 
-    it("settles a command that never ends, so launches aren't refused for good", async () => {
+    it("kills a command that takes too long with all it started, however fast it exits", async () => {
+      setPlatform("linux");
       vi.useFakeTimers();
+      const kill = vi.spyOn(process, "kill").mockReturnValue(true);
       try {
-        spawnMock.mockReturnValue(makeFakeChild());
-        const done = runUpdateCommand({ command: "brew upgrade x" }, () => {});
-        await vi.advanceTimersByTimeAsync(60 * 60_000);
-        await expect(done).resolves.toEqual({ exitCode: null });
+        const child = makeFakeChild();
+        Object.assign(child, { pid: 4321 });
+        spawnMock.mockReturnValue(child);
+        let result: unknown;
+        void runUpdateCommand({ command: "brew upgrade x" }, () => {}).then((r) => (result = r));
+        kill.mockImplementation((_pid, signal) => {
+          // The command goes at once; whatever it started is still there.
+          if (signal === "SIGTERM") {
+            child.emit("exit", 0, null);
+            child.emitClose(0);
+          }
+          return true;
+        });
+        await vi.advanceTimersByTimeAsync(15 * 60_000 + 4_000);
+        expect(kill.mock.calls).toEqual([[-4321, "SIGTERM"]]);
+        expect(result).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(kill.mock.calls.at(-1)).toEqual([-4321, "SIGKILL"]);
+        expect(result).toEqual({ exitCode: null });
       } finally {
+        kill.mockRestore();
         vi.useRealTimers();
+        setPlatform(originalPlatform);
       }
     });
 
@@ -168,6 +187,9 @@ describe("AgentInstallService adversarial", () => {
       const release = reserveAgentInstall("claude");
       expect(release).not.toBeNull();
       expect(reserveAgentInstall("claude")).toBeNull();
+      const other = reserveAgentInstall("codex");
+      expect(other).not.toBeNull();
+      other!();
       release!();
       const again = reserveAgentInstall("claude");
       expect(again).not.toBeNull();

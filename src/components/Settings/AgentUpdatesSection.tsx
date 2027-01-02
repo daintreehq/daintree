@@ -14,6 +14,7 @@ import { pluralize } from "@/lib/pluralize";
 import { cn } from "@/lib/utils";
 import {
   canUpdateNow,
+  resultFor,
   useAgentUpdatesStore,
   type AgentUpdateResult,
 } from "@/store/agentUpdatesStore";
@@ -46,8 +47,14 @@ function blockedText(row: AgentUpdateRow): string | null {
   if (row.method === null) {
     return "Daintree can't tell how this copy was installed. Update it the way you installed it.";
   }
-  if (row.needsAdmin) return "Needs administrator rights, so run the command in a terminal.";
-  if (!row.runnable) return "Run the command in a terminal to update it.";
+  if (!row.runnable) {
+    const how = row.needsAdmin
+      ? "Needs administrator rights, so run the command in a terminal."
+      : "Run the command in a terminal to update it.";
+    if (row.runningPanes === null) return `${how} Close any panel running it first.`;
+    if (row.runningPanes === 0) return how;
+    return `${how} Close it in ${pluralize(row.runningPanes, "panel")} first.`;
+  }
   if (row.runningPanes === null) {
     return "Daintree can't tell whether a panel is running it, so it won't update it yet.";
   }
@@ -122,6 +129,7 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
   const checkFailed = useAgentUpdatesStore((state) => state.checkFailed);
   const isUpdatingAll = useAgentUpdatesStore((state) => state.isUpdatingAll);
   const results = useAgentUpdatesStore((state) => state.results);
+  const refresh = useAgentUpdatesStore((state) => state.refresh);
   const check = useAgentUpdatesStore((state) => state.check);
   const update = useAgentUpdatesStore((state) => state.update);
   const updateAll = useAgentUpdatesStore((state) => state.updateAll);
@@ -131,9 +139,12 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
   const rows = (snapshot?.rows ?? []).filter((row) => byId.has(row.agentId));
   // One just updated stays in place with its outcome rather than vanishing.
-  const listed = rows.filter((row) => row.updateAvailable || results[row.agentId] !== undefined);
+  const listed = rows.filter((row) => row.updateAvailable || resultFor(row, results));
   const rest = rows.filter((row) => !listed.includes(row));
   const outdated = rows.filter((row) => row.updateAvailable).length;
+  const unknown = rows.filter(
+    (row) => !row.updateAvailable && (row.installedVersion === null || row.latestVersion === null)
+  ).length;
   const ready = rows.filter(canUpdateNow).length;
   const checkedAt = snapshot?.checkedAt ?? null;
   const isChecking = snapshot?.checking ?? false;
@@ -144,12 +155,14 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
     : checkedAt === null
       ? isChecking
         ? `Checking for updates${where}`
-        : `Not checked yet${where}`
-      : `${outdated === 0 ? "No updates found" : `${pluralize(outdated, "update")} available`}${where} · Checked ${formatRelativeTime(checkedAt)}`;
+        : snapshot
+          ? `Not checked yet${where}`
+          : ""
+      : `${outdated === 0 ? "No updates found" : `${pluralize(outdated, "update")} available`}${where}${unknown === 0 ? "" : ` · ${pluralize(unknown, "agent")} couldn't be compared`} · Checked ${formatRelativeTime(checkedAt)}`;
 
   const renderRow = (row: AgentUpdateRow) => {
     const agent = byId.get(row.agentId)!;
-    const result = results[row.agentId];
+    const result = resultFor(row, results);
     const outcome = result && !row.updating ? resultText(result, row) : null;
     const blocked = row.updateAvailable ? blockedText(row) : null;
     const docsUrl = getAgentConfig(row.agentId)?.install?.docsUrl;
@@ -172,19 +185,23 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
           description={
             <>
               <span className="tabular-nums">{versionsText(row)}</span>
-              {row.updateAvailable && row.method && ` · Installed with ${METHOD_LABEL[row.method]}`}
+              {row.updateAvailable &&
+                row.method &&
+                row.method !== "installer" &&
+                ` · Installed with ${METHOD_LABEL[row.method]}`}
               {!row.updateAvailable && row.problem && ` · ${row.problem}`}
             </>
           }
           note={outcome && !outcome.bad ? outcome.text : (blocked ?? undefined)}
           error={outcome?.bad ? outcome.text : undefined}
-          control={
+          control={({ descriptionId, disabled }) => (
             <div className="flex shrink-0 items-center gap-2">
               {offersCopy && (
                 <CopyButton
                   text={sanitizeForClipboard(row.command!)}
                   label="Copy command"
                   aria-label={`Copy command to update ${agent.name}`}
+                  aria-describedby={descriptionId}
                   variant="outline"
                   size="sm"
                 />
@@ -194,6 +211,7 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
                   size="sm"
                   variant="outline"
                   aria-label={`Open install docs for ${agent.name}`}
+                  aria-describedby={descriptionId}
                   onClick={() => void systemClient.openExternal(docsUrl)}
                 >
                   Open docs
@@ -204,15 +222,16 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
                   size="sm"
                   variant="outline"
                   aria-label={`Update ${agent.name}`}
+                  aria-describedby={descriptionId}
                   loading={row.updating}
-                  disabled={!canUpdateNow(row) || isUpdatingAll}
+                  disabled={disabled || !canUpdateNow(row) || isUpdatingAll}
                   onClick={() => void update(row)}
                 >
                   Update
                 </Button>
               )}
             </div>
-          }
+          )}
         />
         {result?.status === "failed" && result.output && !row.updating && (
           <pre className="mx-4 mb-3 max-h-40 overflow-auto rounded-[var(--radius-sm)] bg-overlay-subtle p-2 font-mono text-xs whitespace-pre-wrap text-text-secondary select-text">
@@ -250,7 +269,18 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
       }
     >
       <SettingsGroup>
-        {checkFailed && (
+        {unavailable && (
+          <SettingsEmptyRow
+            action={
+              <Button size="sm" variant="outline" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            }
+          >
+            Couldn&apos;t read CLI versions{where}
+          </SettingsEmptyRow>
+        )}
+        {checkFailed && !unavailable && (
           <SettingsEmptyRow
             action={
               <Button size="sm" variant="outline" onClick={() => void check()}>
@@ -281,8 +311,8 @@ export function AgentUpdatesSection({ agents }: { agents: InventoryAgent[] }) {
               />
               <span className="flex-1 text-sm text-text-secondary transition-colors group-hover:text-text-primary">
                 {showRest
-                  ? "Hide agents with no update"
-                  : `Show ${pluralize(rest.length, "agent")} with no update`}
+                  ? "Hide the other agents"
+                  : `Show ${pluralize(rest.length, "other agent")}`}
               </span>
             </button>
             <div id="agents-updates-rest">
@@ -304,16 +334,26 @@ function AutoCheckRow() {
   const [settings, setSettings] = useState<AgentUpdateSettings | null>(null);
   const [unsaved, setUnsaved] = useState<boolean | null>(null);
 
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let current = true;
     agentUpdatesClient.getSettings().then(
-      (loaded) => current && setSettings(loaded),
-      (error: unknown) => logError("Failed to read agent update settings", error)
+      (loaded) => {
+        if (!current) return;
+        setSettings(loaded);
+        setLoadFailed(false);
+      },
+      (error: unknown) => {
+        logError("Failed to read agent update settings", error);
+        if (current) setLoadFailed(true);
+      }
     );
     return () => {
       current = false;
     };
-  }, []);
+  }, [attempt]);
 
   // Drawn from the default until main answers.
   const isOn = settings?.autoCheck ?? true;
@@ -341,7 +381,14 @@ function AutoCheckRow() {
           onRetry={() => void save(unsaved)}
         />
       )}
+      {loadFailed && (
+        <SettingsLoadErrorBanner
+          message="Couldn't read this setting"
+          onRetry={() => setAttempt((count) => count + 1)}
+        />
+      )}
       <SettingsSwitchCard
+        disabled={settings === null}
         id="agents-updates-auto-check"
         title="Check for updates automatically"
         subtitle={`Looks for newer versions when Daintree starts and every ${pluralize(hours, "hour")}. Nothing is updated until you choose to.`}
