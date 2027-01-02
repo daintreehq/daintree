@@ -30,7 +30,12 @@ import type { AddPanelOptionsBase } from "@shared/types/addPanelOptions";
 import type { UpdateInstalledObservation } from "@shared/types/ipc/agent";
 import type { ResumeOnRestart } from "@shared/types/agentSettings";
 import { getAgentConfig, sanitizeAgentEnv } from "@/config/agents";
-import { isAccountId } from "@shared/utils/agentAccounts";
+import {
+  isAccountId,
+  keepPaneAccount,
+  liveProcessAccount,
+  paneAccountEnv,
+} from "@shared/utils/agentAccounts";
 import { canSelectAgentModel } from "@shared/config/agentRegistry";
 import type { AgentPreset } from "@/config/agents";
 import {
@@ -305,6 +310,43 @@ function readAccountId(saved: SavedTerminalData): string | undefined {
     : undefined;
 }
 
+/**
+ * A reconnected pane's launch env and account: the account its running process
+ * reports, over a snapshot saved before it or without one (#18598).
+ */
+function reconnectedAccount(
+  launchAgentId: string | undefined,
+  saved: SavedTerminalData,
+  live: { agentAccountId?: string; agentAccountDir?: string }
+): Pick<AddTerminalArgs, "env" | "agentAccountId"> {
+  const env = sanitizeAgentEnv(saved.env);
+  return (
+    liveProcessAccount(launchAgentId, live, env) ?? {
+      env,
+      agentAccountId: readAccountId(saved),
+    }
+  );
+}
+
+/**
+ * The launch env a respawn replays: the saved one whole (#10922), else the one
+ * resolved now. A saved env of nothing but the account's folder may be all a
+ * pane adopted without a snapshot had (#18598), so like an empty one it says
+ * nothing of the preset's env, and goes over the resolved one.
+ */
+function respawnEnv(
+  agentId: string | undefined,
+  saved: SavedTerminalData,
+  resolvedEnv: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  const env = sanitizeAgentEnv(saved.env);
+  if (!env) return resolvedEnv;
+  const pane = { agentAccountId: readAccountId(saved), env };
+  return Object.keys(env).length === 1 && paneAccountEnv(agentId, pane)
+    ? keepPaneAccount(resolvedEnv, agentId, pane)
+    : env;
+}
+
 /** The recipe step the saved env's setting references resolve against, only beside them (#18546). */
 function savedSettingsRecipe(saved: SavedTerminalData): SettingsRecipeRef | undefined {
   return envHasSettingReference(sanitizeAgentEnv(saved.env))
@@ -354,6 +396,8 @@ interface BackendTerminalData {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  agentAccountId?: string;
+  agentAccountDir?: string;
   agentLauncherPresetId?: string;
   everDetectedAgent?: boolean;
   /**
@@ -387,6 +431,8 @@ interface ReconnectedTerminalData {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  agentAccountId?: string;
+  agentAccountDir?: string;
   agentLauncherPresetId?: string;
   everDetectedAgent?: boolean;
   /**
@@ -586,8 +632,7 @@ export function buildArgsForBackendTerminal(
     // renderer reload to a still-live PTY) re-serializes the snapshot WITH env,
     // instead of dropping it and reintroducing the provider swap on the next
     // full restart (#10922). Not used to spawn here — the PTY already has it.
-    env: sanitizeAgentEnv(saved.env),
-    agentAccountId: readAccountId(saved),
+    ...reconnectedAccount(launchAgentId, saved, backendTerminal),
     settingsRecipe: savedSettingsRecipe(saved),
     isUsingFallback: saved.isUsingFallback,
     fallbackChainIndex: saved.fallbackChainIndex,
@@ -691,8 +736,7 @@ export function buildArgsForReconnectedFallback(
     // Carry the captured launch env forward so a reconnect re-serializes the
     // snapshot WITH env rather than dropping it and reintroducing the provider
     // swap on the next full restart (#10922). Not used to spawn — PTY has it.
-    env: sanitizeAgentEnv(saved.env),
-    agentAccountId: readAccountId(saved),
+    ...reconnectedAccount(launchAgentId, saved, reconnectedTerminal),
     settingsRecipe: savedSettingsRecipe(saved),
     isUsingFallback: saved.isUsingFallback,
     fallbackChainIndex: saved.fallbackChainIndex,
@@ -1290,7 +1334,7 @@ export function buildArgsForRespawn(
     // recipe's inline env) even when that preset/recipe no longer resolves in the
     // current store. Falls back to live re-resolution for legacy snapshots saved
     // before env was persisted, or when the saved env sanitizes to nothing safe.
-    env: sanitizeAgentEnv(saved.env) ?? presetEnv,
+    env: respawnEnv(agentId, saved, presetEnv),
     // The folder is in the saved env, so the account comes back only with it.
     agentAccountId: readAccountId(saved),
     settingsRecipe: savedSettingsRecipe(saved),
@@ -1425,5 +1469,8 @@ export function buildArgsForOrphanedTerminal(
     agentPresetColor: terminal.agentPresetColor,
     originalPresetId: terminal.originalAgentPresetId ?? terminal.agentPresetId,
     agentLauncherPresetId: terminal.agentLauncherPresetId,
+    // No snapshot holds its launch env, so the host's word is all that keeps a
+    // restart, and the sessions it captures, on this account (#18598).
+    ...liveProcessAccount(launchAgentId, terminal),
   };
 }

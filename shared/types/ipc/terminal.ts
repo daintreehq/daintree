@@ -337,6 +337,10 @@ export interface BackendTerminalInfo {
   agentPresetColor?: string;
   /** Original user-selected preset ID; unchanged across fallback hops */
   originalAgentPresetId?: string;
+  /** The account the launch runs on (#16040). */
+  agentAccountId?: string;
+  /** The folder that account's launch env named, set only beside `agentAccountId` (#18598). */
+  agentAccountDir?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
   agentLauncherPresetId?: string;
   /**
@@ -406,6 +410,10 @@ export interface TerminalReconnectResult {
   agentPresetId?: string;
   agentPresetColor?: string;
   originalAgentPresetId?: string;
+  /** The account the launch runs on (#16040). */
+  agentAccountId?: string;
+  /** The folder that account's launch env named, set only beside `agentAccountId` (#18598). */
+  agentAccountDir?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
   agentLauncherPresetId?: string;
   /** Sticky live-session flag. Rehydrated on reconnect. */

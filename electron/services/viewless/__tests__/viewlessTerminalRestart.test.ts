@@ -151,22 +151,78 @@ describe("restartTerminalWithoutView", () => {
     }
   );
 
-  it("names no account for a pane whose saved env lost the account's folder", async () => {
-    const { deps, invoke } = setup(
+  describe("a pane whose saved env lost its account's folder (#18598)", () => {
+    const lost = {
+      id: "t1",
+      launchAgentId: "claude",
+      command: "claude",
+      agentAccountId: "work",
+      env: { SHARED: "1" },
+    };
+
+    it("relaunches in the folder the account has in the settings, and saves it", async () => {
+      const { deps, invoke, store } = setup(
+        lost,
+        { agentState: "working", launchAgentId: "claude" },
+        "sess-123"
+      );
+      deps.agents.getSettings = async () => ({
+        agents: {
+          claude: {
+            accounts: [{ id: "work", name: "Work", configDir: "/home/me/.claude-work" }],
+          },
+        },
+      });
+      const env = { SHARED: "1", CLAUDE_CONFIG_DIR: "/home/me/.claude-work" };
+
+      await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
+
+      expect(spawned(invoke)).toMatchObject({ agentAccountId: "work", env });
+      expect(store.read()?.terminals[0]).toMatchObject({
+        agentAccountId: "work",
+        env,
+      });
+    });
+
+    it("leaves the agent running when the account is gone from the settings", async () => {
+      const { deps, invoke } = setup(
+        lost,
+        { agentState: "working", launchAgentId: "claude" },
+        "sess-123"
+      );
+
+      await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("unsupported");
+
+      expect(invoke).not.toHaveBeenCalled();
+    });
+  });
+
+  it("relaunches on the account the running process reports, over an earlier one in the snapshot (#18598)", async () => {
+    const { deps, invoke, store } = setup(
       {
         id: "t1",
-        launchAgentId: "claude",
-        command: "claude",
-        agentAccountId: "work",
-        env: { SHARED: "1" },
+        launchAgentId: "codex",
+        command: "codex",
+        agentAccountId: "company",
+        env: { CODEX_HOME: "/home/me/.codex-company" },
       },
-      { agentState: "working", launchAgentId: "claude" },
+      {
+        agentState: "working",
+        launchAgentId: "codex",
+        agentAccountId: "personal",
+        agentAccountDir: "/home/me/.codex-personal",
+      },
       "sess-123"
     );
 
-    await restartTerminalWithoutView(PROJECT.id, "t1", deps);
+    await expect(restartTerminalWithoutView(PROJECT.id, "t1", deps)).resolves.toBe("restarted");
 
-    expect(spawned(invoke).agentAccountId).toBeUndefined();
+    const account = {
+      agentAccountId: "personal",
+      env: { CODEX_HOME: "/home/me/.codex-personal" },
+    };
+    expect(spawned(invoke)).toMatchObject(account);
+    expect(store.read()?.terminals[0]).toMatchObject(account);
   });
 
   it("relaunches with the recipe step the saved env's setting references came from (#18546)", async () => {

@@ -126,6 +126,22 @@ describe("buildPanelSnapshotOptions", () => {
     expect(result!.agentLaunchFlags).not.toBe((panel as PtyPanelData).agentLaunchFlags);
   });
 
+  it("keeps the account a closed agent ran on, without the rest of its env (#18598)", () => {
+    const result = buildPanelSnapshotOptions(
+      makePanel({
+        launchAgentId: "claude",
+        command: "claude",
+        agentAccountId: "personal",
+        env: { CLAUDE_CONFIG_DIR: "/home/me/.claude-personal", OTHER: "1" },
+      })
+    );
+
+    expect(result).toMatchObject({ agentAccountId: "personal" });
+    expect((result as PtyPanelData).env).toEqual({
+      CLAUDE_CONFIG_DIR: "/home/me/.claude-personal",
+    });
+  });
+
   it("drops a spent session-id flag so reopening a closed agent pane can launch", () => {
     // Assignment is one-shot (#11782): reopening with the id the closed pane
     // already used is rejected by the CLI, so the pane would come back dead.

@@ -10,6 +10,7 @@ import type {
 import type { PanelTitleMode, TerminalFirstPrompt } from "../../../shared/types/panel.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import { PLAIN_SHELL_SCROLLBACK_MAX } from "../../../shared/config/scrollback.js";
+import { launchAccountDir } from "../../../shared/utils/agentAccounts.js";
 import { formatErrorMessage } from "../../../shared/utils/errorMessage.js";
 import {
   ProcessDetector,
@@ -682,6 +683,10 @@ export class TerminalProcess {
       agentPresetColor: options.agentPresetColor,
       originalAgentPresetId: options.originalAgentPresetId ?? options.agentPresetId,
       agentAccountId: options.agentAccountId,
+      agentAccountDir: launchAccountDir(options.launchAgentId, {
+        agentAccountId: options.agentAccountId,
+        env: spawnContext.env,
+      }),
       agentLauncherPresetId: options.agentLauncherPresetId,
       fallbackChainIndex: options.fallbackChainIndex,
       launchGeneration: options.launchGeneration,
@@ -1403,6 +1408,7 @@ export class TerminalProcess {
       agentPresetColor: t.agentPresetColor,
       originalAgentPresetId: t.originalAgentPresetId,
       agentAccountId: t.agentAccountId,
+      agentAccountDir: t.agentAccountDir,
       agentLauncherPresetId: t.agentLauncherPresetId,
     };
   }

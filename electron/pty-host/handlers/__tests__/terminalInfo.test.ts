@@ -149,6 +149,10 @@ describe("mapTerminalInfo", () => {
       "work"
     );
     expect(mapTerminalInfo(makeTerminal(), ctx).agentAccountId).toBeUndefined();
+    // #18598: and its folder, which a pane rebuilt with no snapshot relaunches in.
+    expect(
+      mapTerminalInfo(makeTerminal({ agentAccountDir: "/accounts/work" }), ctx).agentAccountDir
+    ).toBe("/accounts/work");
   });
 
   it("reports the Claude store the launch env named, and nothing when it named none it could resolve", () => {

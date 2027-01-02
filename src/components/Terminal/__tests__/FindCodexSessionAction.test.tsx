@@ -279,6 +279,29 @@ describe("FindCodexSessionAction", () => {
   });
 
   it.each([
+    ["with a Codex pane's account", "codex", "personal"],
+    ["without another agent's account", "claude", undefined],
+  ])("reopens the session %s (#18598)", async (_name, launchAgentId, agentAccountId) => {
+    findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
+    const env = { CODEX_HOME: "/home/me/.codex-personal" };
+    const runtimeIdentity = {
+      kind: "agent",
+      id: "codex",
+      iconId: "codex",
+      agentId: "codex",
+    } as const;
+    seed(panel("t-1", { env, launchAgentId, runtimeIdentity, agentAccountId: "personal" }));
+
+    render(<FindCodexSessionAction panelId="t-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Find session" }));
+    fireEvent.click(await screen.findByText("pick me"));
+
+    await waitFor(() => expect(addPanel).toHaveBeenCalledOnce());
+    expect(addPanel.mock.calls[0]?.[0].env).toEqual(env);
+    expect(addPanel.mock.calls[0]?.[0].agentAccountId).toBe(agentAccountId);
+  });
+
+  it.each([
     ["with its own step", "codex", [], true],
     ["with a Codex step on the same env", "claude", ["claude", "codex"], true],
     ["without another agent's step", "claude", ["claude"], false],

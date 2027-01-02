@@ -171,6 +171,78 @@ describe("resolveAgentId", () => {
   });
 });
 
+describe("the account a live process reports (#18598)", () => {
+  const live = {
+    id: "t1",
+    cwd: "/p",
+    launchAgentId: "codex",
+    agentAccountId: "personal",
+    agentAccountDir: "/home/me/.codex-personal",
+  };
+  const account = {
+    agentAccountId: "personal",
+    env: { CODEX_HOME: "/home/me/.codex-personal" },
+  };
+
+  afterEach(() => {
+    getMergedPresetMock.mockReset();
+  });
+
+  it("goes onto a pane rebuilt with no snapshot", () => {
+    expect(buildArgsForOrphanedTerminal(live, "/p")).toMatchObject(account);
+  });
+
+  it("outranks a snapshot that lost it or names an earlier one, keeping its other env", () => {
+    const earlier = {
+      id: "t1",
+      agentAccountId: "company",
+      env: { codex_home: "/home/me/.codex-company", KEEP: "1" },
+    };
+    for (const build of [buildArgsForBackendTerminal, buildArgsForReconnectedFallback]) {
+      expect(build(live, { id: "t1" }, "/p")).toMatchObject(account);
+      const args = build(live, earlier, "/p");
+      expect(args.agentAccountId).toBe("personal");
+      expect(args.env).toEqual({ KEEP: "1", CODEX_HOME: "/home/me/.codex-personal" });
+    }
+  });
+
+  it("doesn't pass for the whole launch env when that pane is later restored cold", () => {
+    getMergedPresetMock.mockReturnValue({
+      id: "zai",
+      name: "Z.ai",
+      env: { PROVIDER: "z", CODEX_HOME: "/home/me/.codex-preset" },
+    });
+    const saved = {
+      kind: "terminal" as const,
+      agentId: "codex",
+      cwd: "/p",
+      location: "grid" as const,
+      agentPresetId: "zai",
+      agentAccountId: "personal",
+    };
+    const restoredEnv = (env: Record<string, string>) =>
+      buildArgsForRespawn(
+        { id: "t1", ...saved, env },
+        "terminal",
+        "/p",
+        { agents: { codex: {} } },
+        false,
+        undefined
+      ).env;
+
+    expect(restoredEnv(account.env)).toEqual({ PROVIDER: "z", ...account.env });
+    // Anything beside the folder was captured at launch, and is replayed whole (#10922).
+    expect(restoredEnv({ ...account.env, KEEP: "1" })).toEqual({ ...account.env, KEEP: "1" });
+  });
+
+  it("leaves the snapshot's account when the host names none", () => {
+    const saved = { id: "t1", ...account };
+    expect(
+      buildArgsForBackendTerminal({ id: "t1", cwd: "/p", launchAgentId: "codex" }, saved, "/p")
+    ).toMatchObject(account);
+  });
+});
+
 describe("buildArgsForBackendTerminal", () => {
   it("takes the launcher from the same side as the preset (#18595)", () => {
     const live = {

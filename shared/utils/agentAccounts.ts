@@ -345,6 +345,92 @@ export function keepPaneAccount(
   return entry ? withAccountEnv(env, entry[0], entry[1]) : env;
 }
 
+/** The folder a process launched with `env` runs its account in, for the host to report (#18598). */
+export function launchAccountDir(
+  agentId: string | undefined,
+  launch: { agentAccountId?: string; env?: Record<string, string> }
+): string | undefined {
+  const selector = paneAccountEnv(agentId, launch);
+  return selector && Object.values(selector)[0];
+}
+
+/** What a pane carries of its account: the id, and an env holding its folder. */
+export interface PaneAccount {
+  agentAccountId: string;
+  env: Record<string, string>;
+}
+
+/**
+ * The account a live process reports running on, its folder layered over
+ * `env` (#18598). `undefined` when the host names none, or no folder with it.
+ */
+export function liveProcessAccount(
+  agentId: string | undefined,
+  live: { agentAccountId?: string; agentAccountDir?: string },
+  env?: Record<string, string>
+): PaneAccount | undefined {
+  const declaration = agentId ? getAgentConfigFolderAccount(agentId) : undefined;
+  const { agentAccountId, agentAccountDir } = live;
+  if (!declaration || !isAccountId(agentAccountId)) return undefined;
+  if (!agentAccountDir || !isUsableAccountFolder(agentAccountDir)) return undefined;
+  return {
+    agentAccountId,
+    env: withAccountEnv(env, declaration.envVar, agentAccountDir),
+  };
+}
+
+/**
+ * A pane's own account for a copy of it that is reopened later, its folder
+ * layered over `env`. `undefined` when the pane is on the default login.
+ */
+export function carriedPaneAccount(
+  agentId: string | undefined,
+  pane: { agentAccountId?: string; env?: Record<string, string> },
+  env?: Record<string, string>
+): PaneAccount | undefined {
+  const { agentAccountId } = pane;
+  return liveProcessAccount(
+    agentId,
+    { agentAccountId, agentAccountDir: launchAccountDir(agentId, pane) },
+    env
+  );
+}
+
+export type PaneAccountResolution =
+  | { kind: "default" }
+  | { kind: "account"; pane: PaneAccount }
+  /** The pane names an account whose folder can't be found. Never relaunched on another. */
+  | { kind: "missing"; accountId: string };
+
+/**
+ * The account a relaunch of a pane runs on (#18598): the folder it launched in,
+ * else the one its account has in the settings. A pane that names an account
+ * with neither is refused, since its conversation isn't in the default login's
+ * folder and a fresh run there would sign in as someone else.
+ */
+export function resolvePaneAccount(
+  agentId: string | undefined,
+  pane: { agentAccountId?: string; env?: Record<string, string> },
+  entry: AgentSettingsEntry | null | undefined
+): PaneAccountResolution {
+  const { agentAccountId } = pane;
+  if (!agentId || !agentAccountId || !getAgentConfigFolderAccount(agentId)) {
+    return { kind: "default" };
+  }
+  const agentAccountDir =
+    launchAccountDir(agentId, pane) ??
+    sanitizeAgentAccounts(entry?.accounts).find(({ id }) => id === agentAccountId)?.configDir;
+  const account = liveProcessAccount(agentId, { agentAccountId, agentAccountDir }, pane.env);
+  return account
+    ? { kind: "account", pane: account }
+    : { kind: "missing", accountId: agentAccountId };
+}
+
+/** Why a relaunch was refused for its account, for the pane's banner and the notices that quote it. */
+export function missingPaneAccountMessage(agentName: string, accountId: string): string {
+  return `Couldn't find the folder of the account ${agentName} runs on here ("${accountId}"), so it wasn't relaunched. Choose an account to restart it on.`;
+}
+
 /**
  * The folder name a new account gets beside the CLI's own: `.codex` and
  * "Company" make `.codex-company`. `undefined` when the name has nothing a
