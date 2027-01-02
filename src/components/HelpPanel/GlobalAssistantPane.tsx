@@ -450,7 +450,9 @@ export function GlobalAssistantPane({
               data-testid="help-global-agent"
             >
               {agentId && <TabAgentMark agentId={agentId} />}
-              <span className="truncate">{agentName ?? ""}</span>
+              <span className="truncate">
+                {[agentName, view?.presetName].filter(Boolean).join(" · ")}
+              </span>
             </span>
             <DropdownMenu open={isMenuOpen} onOpenChange={handleMenuOpenChange}>
               <Tooltip>

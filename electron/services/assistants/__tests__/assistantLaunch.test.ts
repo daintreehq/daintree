@@ -98,6 +98,35 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       deps
     );
 
+  it("spawns on the preset resolved for it, and takes no slot when that is gone (#18600)", async () => {
+    const launch = { presetId: "sub", accountId: "acct-1", source: "custom" as const };
+    deps.resolvePreset = vi.fn(async () => ({
+      status: "ok" as const,
+      launch,
+      recorded: false,
+      presetName: "Subscription",
+    }));
+    await expect(start()).resolves.toMatchObject({ status: "started" });
+    expect(deps.spawn.mock.calls[0]![1]).toMatchObject({ preset: launch });
+
+    deps.provision.mockClear();
+    for (const [reason, refusal] of [
+      ["missing", "preset-missing"],
+      ["unread", "preset-unread"],
+    ] as const) {
+      deps.resolvePreset = async () => ({
+        status: "refused",
+        reason,
+        recorded: false,
+      });
+      await expect(start()).resolves.toMatchObject({
+        status: "refused",
+        reason: refusal,
+      });
+    }
+    expect(deps.provision).not.toHaveBeenCalled();
+  });
+
   it("starts the default agent in the slot named, with no view, recording who asked", async () => {
     const result = await start();
     expect(result).toMatchObject({

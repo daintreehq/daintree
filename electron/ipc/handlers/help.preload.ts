@@ -6,6 +6,7 @@ export const HELP_METHOD_CHANNELS = {
   markTerminal: "help:mark-terminal",
   unmarkTerminal: "help:unmark-terminal",
   provisionSession: "help:provision-session",
+  resolveLaunchPreset: "help:resolve-launch-preset",
   revokeSession: "help:revoke-session",
   peekPendingHibernation: "help:peek-pending-hibernation",
   takePendingHibernation: "help:take-pending-hibernation",

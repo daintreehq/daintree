@@ -862,6 +862,54 @@ describe("a schedule's Assistant spawned with no frontend (#16169)", () => {
     );
   });
 
+  it("spawns an Assistant on its own preset, not the workers', under its own env (#18600)", async () => {
+    const preset = (id: string) => ({
+      id,
+      name: id,
+      env: {
+        ANTHROPIC_BASE_URL: `https://${id}`,
+        DAINTREE_MCP_TOKEN: "from-preset",
+      },
+    });
+    const settings = {
+      agents: {
+        claude: {
+          presetId: "worker",
+          customPresets: [preset("worker"), preset("sub")],
+        },
+      },
+    };
+    const { deps, invoke } = launchDeps();
+    deps.agents.getSettings = (async () => settings) as never;
+
+    await spawnHostAssistant(
+      PROJECT,
+      { ...spec, preset: { presetId: "sub", source: "custom" } },
+      deps
+    );
+    expect(spawned(invoke)).toMatchObject({
+      agentPresetId: "sub",
+      agentPresetSource: "custom",
+      env: {
+        ANTHROPIC_BASE_URL: "https://sub",
+        DAINTREE_MCP_TOKEN: spec.env.DAINTREE_MCP_TOKEN,
+      },
+    });
+
+    invoke.mockClear();
+    await spawnHostAssistant(PROJECT, { ...spec, preset: { presetId: null } }, deps);
+    expect(spawned(invoke).agentPresetId).toBeUndefined();
+    expect(spawned(invoke).env).not.toHaveProperty("ANTHROPIC_BASE_URL");
+
+    invoke.mockClear();
+    for (const gone of [{ presetId: "deleted" }, { presetId: "sub", source: "project" as const }]) {
+      await expect(spawnHostAssistant(PROJECT, { ...spec, preset: gone }, deps)).resolves.toBe(
+        false
+      );
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("spawns an Assistant no schedule started with neither", async () => {
     const { deps, invoke } = launchDeps();
 

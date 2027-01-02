@@ -20,6 +20,7 @@ import type { DecisionsHostRecord } from "../shared/types/decisionsHosts.js";
 import type { EditorConfig } from "../shared/types/editor.js";
 import type { CustomNotificationSound } from "../shared/types/ipc/notificationSounds.js";
 import type { DisplayIdentity } from "../shared/types/displayIdentity.js";
+import type { AssistantPresetChoices } from "../shared/types/assistantPreset.js";
 import type { IssueAssociation } from "../shared/types/ipc/worktree.js";
 import type { InstalledPluginRecord } from "../shared/types/plugin.js";
 import type { ErrorRecord } from "../shared/types/ipc/errors.js";
@@ -515,6 +516,12 @@ export interface StoreSchema {
       global?: DisplayIdentity;
       projects?: Record<string, DisplayIdentity>;
     };
+    /**
+     * The presets the person chose for assistants (#18600). Absent means they
+     * follow the agent's default. Sanitized at read time and written only
+     * through `electron/services/assistantPresetChoices.ts`.
+     */
+    presets?: AssistantPresetChoices;
   };
   pendingErrors: ErrorRecord[];
   /**

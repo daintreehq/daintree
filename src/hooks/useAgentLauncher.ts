@@ -3,6 +3,7 @@ import { usePanelStore, type AddPanelOptions } from "@/store/panelStore";
 import { exitProjectHome } from "@/store/storeAccessors";
 import type { PanelLimitSnapshot } from "@/store/panelLimitStore";
 import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
+import { presetSourceOf } from "@shared/utils/agentPresets";
 import type { PtyPanelData, ScheduledRunRef } from "@shared/types/panel";
 import { isAwaitingClone } from "@shared/types/project";
 import { useProjectStore } from "@/store/projectStore";
@@ -689,8 +690,13 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
           resolveAgentLaunchKind(agentId, isRegisteredAgent(agentId));
           agentConfig = getAgentConfig(agentId);
         }
+        // An assistant's launch is held to the preset it names, and its
+        // conversation to where that preset is defined (#18600).
+        const forAssistant = launchOptions?.env?.DAINTREE_MCP_TOKEN !== undefined;
+        const requiredPresetId = forAssistant ? launchOptions?.presetId : undefined;
+        const planSources = presetSources();
         const plan = await buildAgentLaunchPlan({
-          ...presetSources(),
+          ...planSources,
           agentConfig,
           shellDialect: hostShellDialect(),
           resolveBaseCommand: (registryCommand, detail) =>
@@ -711,6 +717,8 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
             ),
           getModelCatalog: (id) => agentCapabilitiesClient.getResolvedModelList(id),
           onStalePreset: (scope) => {
+            // The assistant's choice, not the default workers launch on.
+            if (requiredPresetId) return;
             if (scope === "worktree" && effectiveWorktreeId) {
               void useAgentSettingsStore
                 .getState()
@@ -722,6 +730,10 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
         });
         if (!isMounted.current) return decline("unavailable");
         if (plan.unloadedPresetId !== undefined) return declinePresetsLoading();
+        if (requiredPresetId && plan.preset?.id !== requiredPresetId) {
+          logWarn(`Declined an assistant launch of ${agentId}: its preset isn't available here`);
+          return decline("spawn-failed");
+        }
         // Checked after every await the plan makes, against the preset it will
         // launch on: the person approved that content, and a preset that
         // changed since, or a different one, runs on nobody's say-so (#16324).
@@ -796,6 +808,15 @@ export function useAgentLauncher(): UseAgentLauncherReturn {
               ...(firstPrompt && { launchPrompt: firstPrompt }),
               agentPresetId: preset?.id,
               agentPresetColor: preset?.color,
+              ...(forAssistant && {
+                agentPresetSource: presetSourceOf(
+                  agentId,
+                  preset?.id,
+                  planSources.settings?.agents?.[agentId]?.customPresets,
+                  planSources.ccrPresets,
+                  planSources.projectPresets
+                ),
+              }),
               agentAccountId: plan.account?.id,
               agentLauncherPresetId: presetLauncherId(preset),
               env: plan.env,

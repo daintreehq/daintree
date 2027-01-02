@@ -178,6 +178,36 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
     expect(updateAgent).not.toHaveBeenCalled();
   });
 
+  it("holds an assistant's launch to the preset it names, leaving the workers' default (#18600)", async () => {
+    addPanel.mockResolvedValue("terminal-1");
+    saveChoices({ presetId: "gone", customPresets: [MINE] });
+    useProjectPresetsStore.getState().setPresetsByAgent("proj-1", {});
+    const onDecline = vi.fn();
+    const { result } = renderHook(() => useAgentLauncher());
+    const launch = (presetId: string) =>
+      act(async () => {
+        await result.current.launchAgent("claude", {
+          force: true,
+          presetId,
+          env: { DAINTREE_MCP_TOKEN: "session" },
+          onDecline,
+        });
+      });
+
+    await launch("another-gone");
+    await launch("gone");
+    expect(onDecline).toHaveBeenCalledTimes(2);
+    expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ reason: "spawn-failed" }));
+    expect(addPanel).not.toHaveBeenCalled();
+    expect(updateAgent).not.toHaveBeenCalled();
+
+    await launch("mine");
+    expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
+      agentPresetId: "mine",
+      agentPresetSource: "custom",
+    });
+  });
+
   it("refuses, clearing nothing, when the agent's plugin unloads during the wait (#18545)", async () => {
     registerPluginAgents("acme.plugin", [
       {

@@ -100,6 +100,11 @@ const {
 
 // The launch executable comes from this view's CLI detection, which these tests
 // don't load: the registry command stands.
+const planner = vi.hoisted(() => ({
+  planRecordedResume: vi.fn(),
+  viewHoldsPreset: vi.fn(async () => true),
+}));
+vi.mock("../recordedResumePlan", () => planner);
 vi.mock("@/utils/agentLaunchCommand", () => ({
   resolveCurrentAgentLaunchBaseCommand: vi.fn(async () => undefined),
   getCurrentLaunchCliDetail: vi.fn(async () => undefined),
@@ -390,6 +395,107 @@ describe("HelpSessionController — resume banner gating (#10057)", () => {
     expect(panelStoreState.addPanel).not.toHaveBeenCalled();
     expect(helpPanelState.markConversationStarted).not.toHaveBeenCalled();
     ctrl.stop();
+  });
+
+  describe("on the assistant's preset (#18600)", () => {
+    const resolveLaunchPreset = vi.fn();
+    const launchKept = async (answers: unknown[], hibernated = true) => {
+      const ctrl = new HelpSessionController();
+      ctrl.start();
+      primeResumeInputs(ctrl);
+      ctrl["_lastInputs"] = { isOpen: true } as never;
+      Object.assign(window.electron.help, { resolveLaunchPreset });
+      resolveLaunchPreset.mockReset();
+      for (const answer of answers) {
+        if (answer instanceof Error) resolveLaunchPreset.mockRejectedValueOnce(answer);
+        else resolveLaunchPreset.mockResolvedValueOnce(answer);
+      }
+      if (hibernated) {
+        helpPanelState.hibernateSessions[slotKey("p1", 0)] = {
+          sessionId: "abc-123",
+          cwd: "/repo",
+          agentId: "claude",
+        };
+      }
+      await ctrl["_executeLaunch"](
+        7,
+        { agentId: "claude", isAutoLaunch: true, preferredAgentLaunch: true },
+        { id: "p1", path: "/repo" },
+        undefined
+      );
+      const snapshot = ctrl.getSnapshot();
+      ctrl.stop();
+      return snapshot;
+    };
+
+    it("reopens nothing and starts nothing else when the conversation's preset is gone", async () => {
+      const snapshot = await launchKept([{ status: "refused", reason: "missing", recorded: true }]);
+
+      expect(resolveLaunchPreset).toHaveBeenCalledExactlyOnceWith("p1", "tok-1", "abc-123");
+      expect(snapshot.launchError?.kind).toBe("conversation-preset-missing");
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+      expect(window.electron.help.revokeSession).toHaveBeenCalled();
+    });
+
+    it("starts a new session on the chosen preset, an explicit none included", async () => {
+      await launchKept([{ status: "ok", presetId: null, recorded: false }], false);
+
+      expect(resolveLaunchPreset).toHaveBeenCalledExactlyOnceWith("p1", "tok-1");
+      expect(actionService.dispatch).toHaveBeenCalledWith(
+        "agent.launch",
+        expect.objectContaining({ presetId: null }),
+        { source: "user" }
+      );
+    });
+
+    it("starts nothing when the chosen preset is gone", async () => {
+      const snapshot = await launchKept(
+        [{ status: "refused", reason: "missing", recorded: false }],
+        false
+      );
+      expect(snapshot.launchError?.kind).toBe("preset-missing");
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("hands the launcher a preset only while this view holds the host's copy of it", async () => {
+      const sub = { status: "ok", presetId: "sub", accountId: "acct-1", recorded: false };
+      await launchKept([sub], false);
+      expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).toMatchObject({
+        presetId: "sub",
+        accountId: "acct-1",
+      });
+
+      vi.mocked(actionService.dispatch).mockClear();
+      planner.viewHoldsPreset.mockResolvedValueOnce(false);
+      const snapshot = await launchKept([sub], false);
+      expect(snapshot.launchError?.kind).toBe("spawn-failed");
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the conversation when this view can't build its preset, starting nothing", async () => {
+      planner.planRecordedResume.mockResolvedValueOnce(null);
+      const snapshot = await launchKept([{ status: "ok", presetId: "sub", recorded: true }]);
+
+      expect(snapshot.launchError?.kind).toBe("spawn-failed");
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+    });
+
+    it("launches as before on a host that knows no assistant presets, and only then", async () => {
+      for (const code of ["HOST_BUILD_SKEW", "CHANNEL_NOT_REMOTABLE"]) {
+        vi.mocked(actionService.dispatch).mockClear();
+        await launchKept([new Error(`[AppError|${code}] older host`)], false);
+        expect(actionService.dispatch).toHaveBeenCalledOnce();
+        expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).not.toHaveProperty("presetId");
+      }
+
+      vi.mocked(actionService.dispatch).mockClear();
+      await launchKept([new Error("host went away")], false);
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
   });
 
   it("shows the resume banner when the hibernation sessionId is specific", async () => {

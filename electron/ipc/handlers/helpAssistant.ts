@@ -31,6 +31,14 @@ import {
   readAssistantIdentities,
   writeAssistantIdentity,
 } from "../../services/assistantIdentity.js";
+import type {
+  AssistantPresetChoices,
+  SetAssistantPresetChoiceRequest,
+} from "../../../shared/types/assistantPreset.js";
+import {
+  readAssistantPresetChoices,
+  writeAssistantPresetChoice,
+} from "../../services/assistantPresetChoices.js";
 import { CHANNELS } from "../channels.js";
 import { broadcastToRenderer } from "../utils.js";
 
@@ -360,6 +368,15 @@ export const helpAssistantNamespace = defineIpcNamespace({
         broadcastToRenderer(CHANNELS.HELP_ASSISTANT_IDENTITIES_CHANGED, identities);
         return identities;
       }
+    ),
+    getPresetChoices: op(
+      HELP_ASSISTANT_METHOD_CHANNELS.getPresetChoices,
+      async (): Promise<AssistantPresetChoices> => readAssistantPresetChoices()
+    ),
+    setPresetChoice: op(
+      HELP_ASSISTANT_METHOD_CHANNELS.setPresetChoice,
+      async (request: SetAssistantPresetChoiceRequest): Promise<AssistantPresetChoices> =>
+        writeAssistantPresetChoice(request)
     ),
   },
 });

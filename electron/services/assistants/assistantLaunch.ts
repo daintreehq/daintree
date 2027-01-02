@@ -19,6 +19,7 @@ import type { SpawnErrorCode, SpawnResult } from "../../../shared/types/pty-host
 import type { AssistantLaunchSettings } from "../../../shared/utils/assistantLaunchFlags.js";
 import { getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import { tailMatchesPattern } from "../pty/sessionIdCapture.js";
+import type { AssistantLaunchPreset, AssistantPresetResolution } from "./assistantPreset.js";
 import { READY_SCREEN_LINES, untilAssistantReady } from "./assistantReadiness.js";
 
 /** The agents started as an assistant with no view (#13511). */
@@ -142,6 +143,10 @@ export type AssistantLaunchRefusal =
   | "withdrawn"
   /** The agent's own store has no conversation under the id a resume named (#18552). */
   | "conversation-missing"
+  /** The preset chosen for the assistant, or the one a resume's conversation ran on, is gone (#18600). */
+  | "preset-missing"
+  /** Which preset it runs on couldn't be read; a retry may. */
+  | "preset-unread"
   | "launch-failed";
 
 export type AssistantLaunchResult =
@@ -212,6 +217,13 @@ export interface AssistantLaunchDeps {
   releaseUnstarted?(sessionId: string): Promise<boolean>;
   /** The flags a launch of the assistant as `agentId` carries: its saved model, its custom args. */
   launchFlags(agentId: string): Promise<string[]>;
+  /** What a launch of `agentId` in the project runs on (#18600). Absent, the agent's default. */
+  resolvePreset?(request: {
+    projectId: string;
+    projectPath: string;
+    agentId: string;
+    agentSessionId?: string;
+  }): Promise<AssistantPresetResolution>;
   /** Spawn the assistant's PTY, with how it went. */
   spawn(
     project: { id: string; path: string },
@@ -227,6 +239,7 @@ export interface AssistantLaunchDeps {
       /** The conversation to reopen, refused rather than started fresh. */
       resumeAgentSessionId?: string;
       exactResume?: true;
+      preset?: AssistantLaunchPreset;
     }
   ): Promise<SpawnOutcome>;
   /** Whether the session is still the one running in its lane. */
@@ -303,6 +316,23 @@ export async function startAssistantWithoutView(
     agentId = await firstUsableDefault(launchable, newEnough);
   }
   if (agentId === undefined) return refused("agent-unavailable");
+
+  // Before a lane is taken, so a refusal leaves every one as it was.
+  let preset: AssistantLaunchPreset | undefined;
+  if (deps.resolvePreset) {
+    const resolved = await deps
+      .resolvePreset({
+        projectId: project.id,
+        projectPath: project.path,
+        agentId,
+        ...(resume ? { agentSessionId: resume.agentSessionId } : {}),
+      })
+      .catch(() => null);
+    if (resolved?.status !== "ok") {
+      return refused(resolved?.reason === "missing" ? "preset-missing" : "preset-unread");
+    }
+    preset = resolved.launch;
+  }
 
   const occupied = new Set(deps.occupiedSlots(project.id));
   const kept = new Set(deps.keptSlots?.(project.id) ?? []);
@@ -384,6 +414,7 @@ export async function startAssistantWithoutView(
       env,
       prompt: resume ? "" : (scheduled?.prompt ?? HUB_STARTED_ASSISTANT_GREETING),
       agentLaunchFlags,
+      ...(preset ? { preset } : {}),
       ...(scheduled ? { scheduledRun: scheduled.scheduledRun } : {}),
       ...(resume
         ? { resumeAgentSessionId: resume.agentSessionId, exactResume: true as const }
@@ -580,6 +611,8 @@ export async function liveAssistantLaunchDeps(): Promise<AssistantLaunchDeps> {
         catalog ?? { models: getEffectiveAgentConfig(agentId)?.models ?? [] }
       );
     },
+    resolvePreset: async (request) =>
+      (await import("./assistantPreset.js")).resolveAssistantLaunchPresetLive(request),
     spawn: (project, spec) =>
       spawnAndReport(getPtyClient(), () => spawnHostAssistantLive(project, spec), spec.terminalId),
     isRunning: (projectId, slot, sessionId) =>

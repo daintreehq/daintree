@@ -1,3 +1,4 @@
+import type { AssistantLaunchPreset } from "./assistants/assistantPreset.js";
 import { randomUUID } from "node:crypto";
 import { AppError } from "../utils/errorTypes.js";
 import type { GlobalAssistantPhase, GlobalAssistantState } from "../../shared/types/ipc/help.js";
@@ -73,6 +74,8 @@ export interface GlobalAssistantSpawnSpec {
   exactConversation?: true;
   /** The first turn of a run that continues from a hand-off (#18140). */
   prompt?: string;
+  /** What it must run on (#18600). Absent, the agent's default. */
+  preset?: AssistantLaunchPreset;
 }
 
 /** An agent and hand-off a run is started on in place of the default (#18140). */
@@ -135,6 +138,15 @@ export interface GlobalAssistantDeps {
    * the session running across restarts goes with it unless `keepRunningChoice` (#18177).
    */
   discardResume(options?: { keepRunningChoice?: boolean }): Promise<void>;
+  /**
+   * What a run of `agentId` launches on (#18600): the preset chosen for the
+   * global assistant, or the one the conversation it reopens ran on. Throws
+   * for the person when that can't be had. Absent, the agent's default.
+   */
+  resolvePreset?(
+    agentId: string,
+    agentSessionId?: string
+  ): Promise<{ launch: AssistantLaunchPreset; presetName: string | null }>;
   /** Spawn the PTY; false when nothing started. */
   spawn(spec: GlobalAssistantSpawnSpec): Promise<boolean>;
   /**
@@ -185,6 +197,8 @@ interface Run {
   agentId: string;
   /** Started on an agent chosen for it, so a change of default leaves it be. */
   chosen: boolean;
+  /** The preset it runs on, by name; null on none. */
+  presetName: string | null;
 }
 
 const LAUNCH_ENV_KEYS = {
@@ -253,6 +267,7 @@ export class GlobalAssistantService {
       keepRunning: this.deps.keptRunning?.() ?? false,
       generation: this.generation,
       agentId: this.run?.agentId ?? this.starting?.agentId ?? this.pinnedAgentId ?? null,
+      presetName: this.run?.presetName ?? null,
       terminalId: this.run?.terminalId ?? null,
       attachments: [...this.attachments.values()].map(({ attachmentId, windowId }) => ({
         attachmentId,
@@ -504,6 +519,19 @@ export class GlobalAssistantService {
       }
     }
 
+    // Before anything is provisioned, so a refusal keeps the conversation.
+    let preset: Awaited<ReturnType<NonNullable<GlobalAssistantDeps["resolvePreset"]>>> | undefined;
+    try {
+      preset = await this.deps.resolvePreset?.(agentId, resume?.agentSessionId);
+    } catch (err) {
+      await releaseResume();
+      throw superseded() ? stoppedWhileStarting() : err;
+    }
+    if (superseded()) {
+      await releaseResume();
+      throw stoppedWhileStarting();
+    }
+
     let session: GlobalAssistantProvision | null;
     try {
       session = switchTo
@@ -529,6 +557,7 @@ export class GlobalAssistantService {
       terminalId,
       agentId,
       chosen: choice !== null || switchTo?.chosen === true || restoredElsewhere,
+      presetName: preset?.presetName ?? null,
     };
     this.starting = run;
 
@@ -552,6 +581,7 @@ export class GlobalAssistantService {
         ...(switchTo || (resume && exact !== null) ? { exactResume: true as const } : {}),
         ...(switchTo ? { exactConversation: true as const } : {}),
         ...(choice ? { prompt: choice.prompt } : {}),
+        ...(preset ? { preset: preset.launch } : {}),
       });
     } catch (err) {
       console.warn("[GlobalAssistant] Spawn failed:", err);
@@ -657,6 +687,14 @@ export class GlobalAssistantService {
       this.holds -= 1;
     };
     try {
+      // Asked before the run and its conversation go: a preset that can't be had
+      // would leave the session with neither.
+      if (this.deps.resolvePreset) {
+        const before = this.generation;
+        const agentId = this.pinnedAgentId ?? (await this.deps.agentId());
+        if (agentId) await this.deps.resolvePreset(agentId);
+        if (this.generation !== before || this.closed) throw stoppedWhileStarting();
+      }
       const torn = this.teardown("restart");
       const generation = this.generation;
       await torn;
@@ -725,6 +763,8 @@ export class GlobalAssistantService {
     if (!usable) {
       throw refuse("UNSUPPORTED", `${choice.agentId} can't run the global assistant here.`);
     }
+    await this.deps.resolvePreset?.(choice.agentId);
+    if (this.closed) throw refuse("CANCELLED", "The app is shutting down.");
     const state = this.getState();
     // One being cleared or stopped is not the one the person was shown either.
     if (
@@ -769,6 +809,8 @@ export class GlobalAssistantService {
     if (!usable) {
       throw refuse("UNSUPPORTED", `${conversation.agentId} can't run the global assistant here.`);
     }
+    await this.deps.resolvePreset?.(conversation.agentId, conversation.agentSessionId);
+    if (this.closed) throw refuse("CANCELLED", "The app is shutting down.");
     const state = this.getState();
     if (
       state.generation !== expected.generation ||

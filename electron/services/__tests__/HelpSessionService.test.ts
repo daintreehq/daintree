@@ -1,3 +1,7 @@
+import type {
+  ConversationLaunchPreset,
+  KeptConversationPreset,
+} from "../../../shared/types/assistantPreset.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_READINESS_TOOL,
@@ -4010,6 +4014,7 @@ describe("HelpSessionService", () => {
 
   describe("hibernation capture on eviction (project-switch persistence)", () => {
     let hibernationStore: {
+      conversationPreset: ReturnType<typeof vi.fn>;
       get: ReturnType<typeof vi.fn>;
       set: ReturnType<typeof vi.fn>;
       clear: ReturnType<typeof vi.fn>;
@@ -4023,6 +4028,7 @@ describe("HelpSessionService", () => {
     beforeEach(() => {
       hibernationStore = {
         get: vi.fn().mockReturnValue(null),
+        conversationPreset: vi.fn().mockReturnValue(undefined),
         set: vi.fn().mockResolvedValue(undefined),
         clear: vi.fn().mockResolvedValue(undefined),
         flush: vi.fn().mockResolvedValue(undefined),
@@ -4175,7 +4181,13 @@ describe("HelpSessionService", () => {
     });
 
     describe("durable lane pointer (#13205)", () => {
-      type Entry = { agentId: string; agentSessionId: string; cwd: string; capturedAt: number };
+      type Entry = {
+        agentId: string;
+        agentSessionId: string;
+        cwd: string;
+        capturedAt: number;
+        launchPreset?: ConversationLaunchPreset;
+      };
       let backing: Map<string, Entry>;
 
       beforeEach(() => {
@@ -4222,6 +4234,91 @@ describe("HelpSessionService", () => {
         await service.recordLaneLaunchForToken(next.token, "claude-conv-new");
         expect(backing.get(slotKey("proj-1", 0))).not.toHaveProperty("agentLauncherPresetId");
         expect(launcherFor("claude-conv-new")).toBeNull();
+      });
+
+      it("holds a launch to what it was settled on, and records none it can't vouch for (#18600)", async () => {
+        const session = await service.provisionSession(provisionInput());
+        if (!session) throw new Error("expected provision");
+        const { token } = session;
+        type Launch = Parameters<typeof service.allowsLaunchPreset>[1];
+        const allows = (launch: Launch) => service.allowsLaunchPreset(token, launch);
+        expect(allows({ presetId: "anything" })).toBe(true);
+        const sub = { presetId: "sub", accountId: "acct-1", source: "custom" as const };
+        service.holdLaunchToPreset(token, sub);
+        expect(allows(sub)).toBe(true);
+        expect(allows({ ...sub, source: "project" })).toBe(false);
+        expect(allows({ ...sub, accountId: undefined })).toBe(false);
+        expect(allows({ ...sub, presetId: undefined })).toBe(false);
+        service.holdLaunchToPreset(token, { presetId: null });
+        expect(allows({})).toBe(true);
+        expect(allows({ presetId: "sub" })).toBe(false);
+        expect(service.launchOfToken(token, "another-project")).toBeNull();
+
+        const lane = slotKey("proj-1", 0);
+        service.markTerminalForToken(token, "term-x");
+        await service.recordLaneLaunchForToken(token, "conv-new", { launchPreset: sub });
+        expect(backing.get(lane)).toMatchObject({ launchPreset: sub });
+
+        service.holdLaunchToPreset(token, { unrecorded: "conv-old" });
+        await service.recordLaneLaunchForToken(token, "conv-old", { launchPreset: sub });
+        expect(backing.get(lane)).not.toHaveProperty("launchPreset");
+      });
+
+      it("holds a conversation to what it ran on even for a view that never asked (#18600)", async () => {
+        const session = await service.provisionSession(provisionInput());
+        if (!session) throw new Error("expected provision");
+        const kept = new Map<string, KeptConversationPreset>([
+          ["conv-1", { presetId: "sub", accountId: null, source: "custom" }],
+          ["conv-lost", "forgotten"],
+        ]);
+        vi.spyOn(service, "conversationLaunchPreset").mockImplementation((_agentId, id) =>
+          kept.get(id)
+        );
+        const allows = (reopens: string, presetId?: string, source?: "custom" | "project") =>
+          service.allowsLaunchPreset(session.token, { presetId, source, reopens });
+        expect(allows("conv-1")).toBe(false);
+        expect(allows("conv-1", "sub")).toBe(true);
+        expect(allows("conv-1", "sub", "project")).toBe(false);
+        expect(allows("conv-lost")).toBe(false);
+        expect(allows("conv-2")).toBe(true);
+
+        // Such a view can't say where the preset is defined, which mustn't be lost by it.
+        service.markTerminalForToken(session.token, "term-x");
+        await service.recordLaneLaunchForToken(session.token, "conv-1", {
+          launchPreset: { presetId: "sub", accountId: null },
+        });
+        expect(backing.get(slotKey("proj-1", 0))?.launchPreset).toEqual({
+          presetId: "sub",
+          accountId: null,
+          source: "custom",
+        });
+      });
+
+      it("keeps a conversation's launcher once its lane has moved on (#18600)", async () => {
+        const session = await service.provisionSession(provisionInput());
+        if (!session) throw new Error("expected provision");
+        const { token } = session;
+        service.markTerminalForToken(token, "term-x");
+        const launchPreset = { presetId: "sub", accountId: null, source: "custom" as const };
+        await service.recordLaneLaunchForToken(token, "conv-a", {
+          launchPreset,
+          agentLauncherPresetId: "wrap",
+        });
+        const recorded = backing.get(slotKey("proj-1", 0))?.launchPreset;
+        expect(recorded).toEqual({ ...launchPreset, launcherPresetId: "wrap" });
+        await service.recordLaneLaunchForToken(token, "conv-b", { launchPreset });
+
+        const kept = new Map<string, KeptConversationPreset>([
+          ["conv-a", recorded],
+          ["conv-plain", launchPreset],
+          ["conv-lost", "forgotten"],
+        ]);
+        vi.spyOn(service, "conversationLaunchPreset").mockImplementation((_agentId, id) =>
+          kept.get(id)
+        );
+        expect(service.keptLauncherPresetFor(token, "conv-a")).toBe("wrap");
+        expect(service.keptLauncherPresetFor(token, "conv-plain")).toBeNull();
+        expect(service.keptLauncherPresetFor(token, "conv-lost")).toBeUndefined();
       });
 
       describe("starting a stopped pause over from a view that may be behind (#14981)", () => {

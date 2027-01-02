@@ -1,3 +1,4 @@
+import type { AgentPresetSource } from "../../utils/agentPresets.js";
 import type {
   ConversationStore,
   SettingsRecipeRef,
@@ -100,6 +101,8 @@ export interface TerminalSpawnOptions {
   agentLauncherPresetId?: string;
   /** Preset brand color captured at launch time. */
   agentPresetColor?: string;
+  /** Where an assistant launch's preset is defined (#18600), which its conversation is held to. */
+  agentPresetSource?: AgentPresetSource;
   /** Original user-selected preset ID; unchanged across fallback hops. */
   originalAgentPresetId?: string;
   /** Fallback hops the pane has taken from its original preset (#17909: main reads the next one). */

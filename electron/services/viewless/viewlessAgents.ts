@@ -3,6 +3,7 @@ import { CHANNELS } from "../../ipc/channels.js";
 import { presetLauncherId } from "../../../shared/utils/agentPresetLauncher.js";
 import type { ActionDispatchResult } from "../../../shared/types/actions.js";
 import type { PanelSnapshot, Project } from "../../../shared/types/project.js";
+import type { AssistantLaunchPreset } from "../assistants/assistantPreset.js";
 import type { ScheduledRunRef } from "../../../shared/types/panel.js";
 import type { ResolvedModelCatalog } from "../../../shared/types/ipc/agentCapabilities.js";
 import { LAUNCH_CONTEXT_AGENT_IDS } from "../../../shared/config/agentLaunchContext.js";
@@ -47,6 +48,7 @@ import {
 } from "../../../shared/utils/agentListing.js";
 import {
   getMergedPresetIdentities,
+  presetSourceOf,
   settleLaunchPreset,
   type PresetInventoryState,
 } from "../../../shared/utils/agentPresets.js";
@@ -160,7 +162,7 @@ function ownBucket(
 export async function readPresetSources(
   agentId: string,
   projectPath: string | undefined,
-  deps: ViewlessDeps,
+  deps: Pick<ViewlessDeps, "agents">,
   options: { strict?: boolean } = {}
 ): Promise<{
   settings: AgentSettings | null;
@@ -628,6 +630,12 @@ export async function spawnHostAssistant(
      * instruction, and the spawn handler registers the run from this spawn.
      */
     scheduledRun?: ScheduledRunRef;
+    /**
+     * The preset and account it must run on (#18600), as
+     * `resolveAssistantLaunchPreset` settled them; a field left out follows the
+     * agent's own default.
+     */
+    preset?: AssistantLaunchPreset;
   },
   deps: ViewlessDeps
 ): Promise<boolean> {
@@ -648,6 +656,8 @@ export async function spawnHostAssistant(
     projectPresets,
     presetInventory,
     options: {
+      ...(spec.preset?.presetId !== undefined && { presetId: spec.preset.presetId }),
+      ...(spec.preset?.accountId !== undefined && { accountId: spec.preset.accountId }),
       env: spec.env,
       prompt:
         handbackCode !== undefined
@@ -667,6 +677,20 @@ export async function spawnHostAssistant(
     getClipboardDirectory: async () => agentClipboardDirectory(deps.hostPlatform.tmpDir, false),
   });
   if (!plan.command) return false;
+  // Deleted since it was settled, so the plan fell back to the plain CLI, or
+  // another source's now stands under its id.
+  const required = spec.preset;
+  const source = presetSourceOf(
+    agentId,
+    plan.preset?.id,
+    settings?.agents?.[agentId]?.customPresets,
+    ccrPresets,
+    projectPresets
+  );
+  if (typeof required?.presetId === "string") {
+    if (plan.preset?.id !== required.presetId) return false;
+    if (required.source !== undefined && source !== required.source) return false;
+  }
   if (plan.cliDetail && !isAgentLaunchable(plan.cliDetail.state)) return false;
   // The executable a fresh launch found, so a CLI outside the shell's PATH resumes too.
   const registryCommand = getEffectiveAgentConfig(agentId)?.command;
@@ -725,6 +749,7 @@ export async function spawnHostAssistant(
         ...(spec.resumeAgentSessionId && spec.exactResume ? { exactResume: true } : {}),
         agentPresetId: plan.preset?.id,
         agentPresetColor: plan.preset?.color,
+        ...(source && { agentPresetSource: source }),
         originalAgentPresetId: plan.preset?.id,
         agentAccountId: plan.account?.id,
         agentLauncherPresetId: presetLauncherId(plan.preset),

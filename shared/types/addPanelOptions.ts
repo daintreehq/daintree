@@ -1,3 +1,4 @@
+import type { AgentPresetSource } from "../utils/agentPresets.js";
 import type {
   PanelKind,
   PanelLocation,
@@ -234,6 +235,8 @@ export interface AddPanelOptionsBase {
   agentPresetId?: string;
   /** Preset brand color (hex) captured at launch time, for the panel's own mark */
   agentPresetColor?: string;
+  /** Where an assistant launch's preset is defined (#18600), which its conversation is held to. */
+  agentPresetSource?: AgentPresetSource;
   /** The account the launch runs on (#16040); its folder is in `env`. */
   agentAccountId?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */

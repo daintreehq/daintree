@@ -25,6 +25,8 @@ interface HelpPanelFooterProps {
   onReturnToPinnedWorktree: () => void;
   agentConfig: AgentConfig;
   launchedModelLabel: string | null;
+  /** The preset it launched on, by name (#18600). */
+  launchedPresetName?: string | null;
 }
 
 /**
@@ -169,12 +171,13 @@ export function HelpPanelFooter({
   onReturnToPinnedWorktree,
   agentConfig,
   launchedModelLabel,
+  launchedPresetName = null,
 }: HelpPanelFooterProps) {
   const agentName = agentConfig.name;
   const AgentIcon = agentConfig.icon;
-  const agentDescription = launchedModelLabel
-    ? `${agentConfig.name} · ${launchedModelLabel}`
-    : agentConfig.name;
+  const agentDescription = [agentConfig.name, launchedPresetName, launchedModelLabel]
+    .filter(Boolean)
+    .join(" · ");
   const binding = pinnedContext ? formatPinnedBinding(pinnedContext) : null;
 
   const { rowRef, density } = useFooterDensity(
@@ -182,6 +185,7 @@ export function HelpPanelFooter({
       binding,
       isPinnedWorktreeDiverged,
       agentName,
+      launchedPresetName,
       launchedModelLabel,
       outcomeAlert,
       terminalId,
@@ -267,6 +271,11 @@ export function HelpPanelFooter({
             <AgentIcon aria-hidden className="w-3.5 h-3.5 shrink-0" />
           </BrandMark>
           <span className={density < 2 ? undefined : "sr-only"}>{agentName}</span>
+          {launchedPresetName && (
+            <span className={density < 1 ? undefined : "sr-only"}>
+              <FactSeparator /> {launchedPresetName}
+            </span>
+          )}
           {launchedModelLabel && (
             <span className={density < 1 ? undefined : "sr-only"}>
               <FactSeparator /> {launchedModelLabel}

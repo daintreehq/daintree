@@ -257,6 +257,7 @@ interface HelpApi {
 }
 
 interface HelpAssistantApi {
+  getPresetChoices: ReturnType<typeof vi.fn>;
   getSettings: ReturnType<typeof vi.fn>;
   setSettings: ReturnType<typeof vi.fn>;
   getLiveSessionStatus: ReturnType<typeof vi.fn>;
@@ -290,6 +291,7 @@ function installApi(
   help: Partial<HelpApi> = {}
 ) {
   const helpDefaults: HelpAssistantApi = {
+    getPresetChoices: vi.fn().mockResolvedValue({ app: {}, global: {}, projects: {} }),
     getSettings: vi.fn().mockResolvedValue({
       docSearch: true,
       daintreeControl: true,

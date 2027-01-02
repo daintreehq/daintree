@@ -2,6 +2,7 @@
  * Zod schemas for IPC payload validation between main and renderer processes.
  */
 
+import { AGENT_PRESET_SOURCES } from "../../shared/utils/agentPresets.js";
 import { z } from "zod";
 import { BUILT_IN_PANEL_KINDS, panelKindHasPty } from "../../shared/config/panelKindRegistry.js";
 import { BUILT_IN_AGENT_IDS } from "../../shared/config/agentIds.js";
@@ -453,6 +454,9 @@ export const TerminalSpawnOptionsSchema = z.object({
   worktreeId: z.string().optional(),
   agentPresetId: z.string().optional(),
   agentPresetColor: z.string().optional(),
+  // Listed or zod strips it, and an assistant's conversation loses which of two
+  // presets under one id it ran on (#18600).
+  agentPresetSource: z.enum(AGENT_PRESET_SOURCES).optional(),
   originalAgentPresetId: z.string().optional(),
   // Listed or zod strips it, and a session the run captures loses its account
   // (#18191). One that isn't an account id is dropped, never the spawn.

@@ -297,6 +297,9 @@ const mockNoteQuitCapture = vi.hoisted(() =>
   vi.fn<(lane: unknown, agentSessionId: string) => Promise<void>>(() => Promise.resolve())
 );
 
+const mockAllowsLaunchPreset = vi.hoisted(() => vi.fn((..._args: unknown[]) => true));
+/** What a launch on no preset and the default login is recorded as running on. */
+const ON_DEFAULTS = { launchPreset: { presetId: null, accountId: null } };
 const { mockKeptLauncher, mockTerminalLauncher } = vi.hoisted(() => ({
   mockKeptLauncher: vi.fn((..._args: unknown[]): string | null | undefined => undefined),
   mockTerminalLauncher: vi.fn((..._args: unknown[]): string | undefined => undefined),
@@ -319,6 +322,7 @@ vi.mock("../../../../services/HelpSessionService.js", () => ({
       mockRefuseStaleLaunch(...args),
     isHelpTerminal: (terminalId: string) => mockIsHelpTerminal(terminalId),
     keptLauncherPresetFor: (...args: unknown[]) => mockKeptLauncher(...args),
+    allowsLaunchPreset: (...args: unknown[]) => mockAllowsLaunchPreset(...args),
     launcherPresetOfTerminal: (...args: unknown[]) => mockTerminalLauncher(...args),
     recordLaneLaunchForToken: (...args: Parameters<typeof mockRecordLaneLaunchForToken>) =>
       mockRecordLaneLaunchForToken(...args),
@@ -3293,8 +3297,11 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
     expect(mockRecordLaneLaunchForToken).toHaveBeenCalledWith(
       "help-token",
-      "11111111-2222-3333-4444-555555555555"
+      "11111111-2222-3333-4444-555555555555",
+      ON_DEFAULTS
     );
+    // It starts the conversation its id names, so there is none to be held to (#18600).
+    expect(mockAllowsLaunchPreset.mock.lastCall?.[1]).toMatchObject({ reopens: undefined });
   });
 
   it("records the pointer of a spawn PtyClient refused without sending it as one that never ran (#18177)", async () => {
@@ -3320,7 +3327,7 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
     expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith(
       "help-token",
       "11111111-2222-3333-4444-555555555555",
-      { spawnRefused: true }
+      { spawnRefused: true, ...ON_DEFAULTS }
     );
   });
 
@@ -3349,6 +3356,7 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
 
     expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith("help-token", SESSION, {
       freshConversation: true,
+      ...ON_DEFAULTS,
     });
   });
 
@@ -3381,15 +3389,10 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
         } as unknown as Parameters<typeof handler>[1]
       );
 
-      if (expected === null) {
-        expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith("help-token", SESSION);
-      } else {
-        expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith(
-          "help-token",
-          SESSION,
-          expected
-        );
-      }
+      expect(mockRecordLaneLaunchForToken).toHaveBeenCalledExactlyOnceWith("help-token", SESSION, {
+        ...expected,
+        ...ON_DEFAULTS,
+      });
     }
   );
 
@@ -5335,6 +5338,8 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
             command: "codex resume conv-1",
             agentSessionId: "conv-1",
             agentPresetId: "spare",
+            agentPresetSource: "custom",
+            agentAccountId: "acct-1",
             agentLauncherPresetId: "spare",
             env: { DAINTREE_MCP_TOKEN: "help-token" },
           });
@@ -5351,6 +5356,22 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
             "conv-1",
             expect.objectContaining({ agentLauncherPresetId: "work" })
           );
+
+          // What it ran on is kept with the conversation (#18600).
+          expect(mockRecordLaneLaunchForToken.mock.lastCall?.[2]).toMatchObject({
+            launchPreset: { presetId: "spare", accountId: "acct-1", source: "custom" },
+          });
+
+          // A view that fell back to another backend than it was told starts nothing.
+          mockAllowsLaunchPreset.mockReturnValueOnce(false);
+          await expect(reopen("assistant-elsewhere")).rejects.toThrow(/preset/);
+          expect(mockAllowsLaunchPreset).toHaveBeenLastCalledWith("help-token", {
+            presetId: "spare",
+            accountId: "acct-1",
+            source: "custom",
+            reopens: "conv-1",
+          });
+          expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
 
           mockKeptLauncher.mockReturnValueOnce(null);
           await reopen("assistant-plain");

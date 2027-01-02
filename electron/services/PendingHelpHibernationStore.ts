@@ -10,6 +10,11 @@ import {
   slotFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 import { isRetiredAgentId } from "../../shared/config/agentIds.js";
+import { AGENT_PRESET_SOURCES } from "../../shared/utils/agentPresets.js";
+import type {
+  ConversationLaunchPreset,
+  KeptConversationPreset,
+} from "../../shared/types/assistantPreset.js";
 
 const FILE_NAME = "help-pending-hibernation.json";
 // v2 keys entries by `assistantSlotKey(projectId, slot)` instead of bare
@@ -25,6 +30,30 @@ const LEGACY_UNSLOTTED_FILE_VERSION = 1;
 // about that project" gaps without indefinitely growing the file.
 const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
+/** Most conversations whose preset is kept; recording one past it forgets the one longest unused. */
+const CONVERSATION_PRESETS_MAX = 2000;
+
+const conversationKey = (agentId: string, agentSessionId: string) => `${agentId}:${agentSessionId}`;
+
+function readLaunchPreset(value: unknown): ConversationLaunchPreset | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { presetId, accountId, source, launcherPresetId } = value as Record<string, unknown>;
+  const valid = (id: unknown): id is string | null =>
+    id === null || (typeof id === "string" && id !== "");
+  if (!valid(presetId) || !valid(accountId)) return undefined;
+  // One naming a source or a launcher that means nothing here can't say what it ran on.
+  const known = AGENT_PRESET_SOURCES.find((candidate) => candidate === source);
+  if (source !== undefined && !known) return undefined;
+  if (launcherPresetId !== undefined && !(typeof launcherPresetId === "string" && launcherPresetId))
+    return undefined;
+  return {
+    presetId,
+    accountId,
+    ...(known && { source: known }),
+    ...(launcherPresetId && { launcherPresetId }),
+  };
+}
+
 export interface PendingHelpHibernation {
   agentId: string;
   agentSessionId: string;
@@ -39,6 +68,8 @@ export interface PendingHelpHibernation {
   conversationOwnershipId?: string;
   /** The preset whose launcher the conversation ran through (#18595), which a resume needs. */
   agentLauncherPresetId?: string;
+  /** What the conversation runs on (#18600), copied to its own record as the entry is written. */
+  launchPreset?: ConversationLaunchPreset;
   // In-memory only — whether the assistant panel was open when this token was
   // captured this session. Drives auto-reopen + auto-resume on cold
   // switch-back. Deliberately stripped before persisting (see `persist()`):
@@ -97,6 +128,14 @@ interface FileShape {
   coordinators?: Record<string, number>;
   /** The lanes kept running across restarts (#18177), by slot key; optional like `resumeAtLaunch`. */
   keepRunning?: Record<string, KeptRunning>;
+  /**
+   * What each conversation ran on (#18600), by agent and conversation id, the
+   * longest unused first. Apart from the lanes' pointers, since a past
+   * conversation is reopened long after its lane has moved on.
+   */
+  conversationPresets?: Record<string, ConversationLaunchPreset>;
+  /** Some of those were lost, so a conversation not listed may have been one of them. */
+  conversationPresetsIncomplete?: true;
 }
 
 /**
@@ -127,6 +166,10 @@ export class PendingHelpHibernationStore {
   private readonly loadedConversationIds = new Set<string>();
   /** The lane chosen to coordinate each project's lanes (#18143). */
   private readonly coordinators = new Map<string, number>();
+  /** What each conversation ran on (#18600), the longest unused first. */
+  private readonly conversationPresets = new Map<string, ConversationLaunchPreset>();
+  /** Whether any of those were lost: forgotten past the limit, or unreadable on disk. */
+  private conversationPresetsIncomplete = false;
   private filePath: string;
   // Serialize writes so a rapid capture-then-clear can't race on disk.
   private writeChain: Promise<void> = Promise.resolve();
@@ -145,12 +188,15 @@ export class PendingHelpHibernationStore {
   private async readFromDisk(): Promise<void> {
     try {
       const raw = await fs.readFile(this.filePath, "utf-8");
+      // Until what it holds has been read, a conversation it doesn't name may be lost.
+      this.conversationPresetsIncomplete = true;
       const parsed = JSON.parse(raw) as Partial<FileShape>;
       if (!parsed || typeof parsed !== "object") return;
       const legacyUnslotted = parsed.version === LEGACY_UNSLOTTED_FILE_VERSION;
       if (parsed.version !== FILE_VERSION && !legacyUnslotted) return;
       const entries = parsed.entries;
       if (!entries || typeof entries !== "object") return;
+      this.conversationPresetsIncomplete = parsed.conversationPresetsIncomplete === true;
       const standing = legacyUnslotted ? [] : this.readKeepRunning(parsed.keepRunning);
       const cutoff = Date.now() - STALE_AFTER_MS;
       for (const [rawKey, entry] of Object.entries(entries)) {
@@ -169,8 +215,14 @@ export class PendingHelpHibernationStore {
         const {
           panelWasOpen: _panelWasOpen,
           conversationOwnershipId,
-          ...safeEntry
+          launchPreset: rawLaunchPreset,
+          ...rest
         } = entry as PendingHelpHibernation;
+        const launchPreset = readLaunchPreset(rawLaunchPreset);
+        if (rawLaunchPreset !== undefined && !launchPreset) {
+          this.conversationPresetsIncomplete = true;
+        }
+        const safeEntry = launchPreset ? { ...rest, launchPreset } : rest;
         // A malformed ownership id costs only the ownership, never the conversation.
         const ownershipId =
           typeof conversationOwnershipId === "string" && conversationOwnershipId !== ""
@@ -187,7 +239,10 @@ export class PendingHelpHibernationStore {
           this.loadedConversationIds.add(ownershipId);
         }
       }
-      if (!legacyUnslotted) this.readCoordinators(parsed.coordinators);
+      if (!legacyUnslotted) {
+        this.readCoordinators(parsed.coordinators);
+        this.readConversationPresets(parsed.conversationPresets);
+      }
       if (parsed.resumeAtLaunch !== undefined || standing.length > 0) {
         // Off disk before anything can resume from it: a crash during this
         // launch must bring back nothing on the next one (#10815). A launch that
@@ -204,6 +259,7 @@ export class PendingHelpHibernationStore {
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      this.conversationPresetsIncomplete = true;
       console.warn("[PendingHelpHibernationStore] Failed to load:", err);
     }
   }
@@ -232,6 +288,7 @@ export class PendingHelpHibernationStore {
   }): Promise<void> {
     for (const [slotKey, entry] of Object.entries(change.entries ?? {})) {
       this.entries.set(slotKey, entry);
+      this.noteConversationPreset(entry);
     }
     if (change.coordinator !== undefined) {
       this.coordinators.set(change.coordinator.projectId, change.coordinator.slot);
@@ -261,9 +318,53 @@ export class PendingHelpHibernationStore {
     return this.entries.get(slotKey) ?? null;
   }
 
+  /**
+   * What a conversation ran on (#18600); undefined for one from before that was
+   * kept, `forgotten` when it may have been kept and lost. A lane still naming
+   * the conversation answers for it, however long ago its record was let go.
+   */
+  conversationPreset(agentId: string, agentSessionId: string): KeptConversationPreset {
+    if (agentSessionId === "") return undefined;
+    const kept = this.conversationPresets.get(conversationKey(agentId, agentSessionId));
+    if (kept) return kept;
+    for (const entry of this.entries.values()) {
+      if (entry.agentId === agentId && entry.agentSessionId === agentSessionId) {
+        if (entry.launchPreset) return entry.launchPreset;
+      }
+    }
+    return this.conversationPresetsIncomplete ? "forgotten" : undefined;
+  }
+
+  /** In memory only: written with the entry that names it. */
+  private noteConversationPreset(entry: PendingHelpHibernation): void {
+    if (!entry.launchPreset || entry.agentSessionId === "") return;
+    const key = conversationKey(entry.agentId, entry.agentSessionId);
+    this.conversationPresets.delete(key);
+    this.conversationPresets.set(key, entry.launchPreset);
+    for (const oldest of this.conversationPresets.keys()) {
+      if (this.conversationPresets.size <= CONVERSATION_PRESETS_MAX) break;
+      this.conversationPresets.delete(oldest);
+      this.conversationPresetsIncomplete = true;
+    }
+  }
+
+  private readConversationPresets(raw: unknown): void {
+    if (raw === undefined) return;
+    if (!raw || typeof raw !== "object") {
+      this.conversationPresetsIncomplete = true;
+      return;
+    }
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      const launchPreset = readLaunchPreset(value);
+      if (launchPreset) this.conversationPresets.set(key, launchPreset);
+      else this.conversationPresetsIncomplete = true;
+    }
+  }
+
   /** With `running`, a kept lane's run is marked live or over in the same write (#18177). */
   set(slotKey: string, entry: PendingHelpHibernation, running?: boolean): Promise<void> {
     this.entries.set(slotKey, entry);
+    this.noteConversationPreset(entry);
     if (running !== undefined) this.markRunning({ [slotKey]: running });
     return this.persist();
   }
@@ -495,6 +596,12 @@ export class PendingHelpHibernationStore {
               ])
             ),
           }
+        : {}),
+      ...(this.conversationPresets.size > 0
+        ? { conversationPresets: Object.fromEntries(this.conversationPresets) }
+        : {}),
+      ...(this.conversationPresetsIncomplete
+        ? { conversationPresetsIncomplete: true as const }
         : {}),
     };
     const work = this.writeChain

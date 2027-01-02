@@ -6,6 +6,8 @@ export const HELP_ASSISTANT_METHOD_CHANNELS = {
   getLiveSessionStatus: "help-assistant:get-live-session-status",
   getIdentities: "help-assistant:get-identities",
   setIdentity: "help-assistant:set-identity",
+  getPresetChoices: "help-assistant:get-preset-choices",
+  setPresetChoice: "help-assistant:set-preset-choice",
 } as const satisfies Record<string, keyof IpcInvokeMap>;
 
 type Methods = typeof HELP_ASSISTANT_METHOD_CHANNELS;

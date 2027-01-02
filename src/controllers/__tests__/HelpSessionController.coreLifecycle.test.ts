@@ -104,6 +104,8 @@ const {
 
 // The launch executable comes from this view's CLI detection, which these tests
 // don't load: the registry command stands.
+const planner = vi.hoisted(() => ({ planRecordedResume: vi.fn(), viewHoldsPreset: vi.fn() }));
+vi.mock("../recordedResumePlan", () => planner);
 vi.mock("@/utils/agentLaunchCommand", () => ({
   resolveCurrentAgentLaunchBaseCommand: vi.fn(async () => undefined),
   getCurrentLaunchCliDetail: vi.fn(async () => undefined),
@@ -169,6 +171,7 @@ vi.mock("@/utils/safeFireAndForget", () => ({
 }));
 
 import { HelpSessionController } from "../HelpSessionController";
+import { actionService } from "@/services/ActionService";
 import { safeFireAndForget } from "@/utils/safeFireAndForget";
 import {
   _resetTerminalInputGateForTesting,
@@ -1338,6 +1341,80 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       expect(panelStoreState.addPanel).not.toHaveBeenCalled();
       ctrl.stop();
     }
+  });
+
+  describe("an ordinary resume with a preset to go back to (#18600)", () => {
+    const plan = {
+      presetSource: "custom",
+      preset: { id: "sub", name: "Sub" },
+      env: { ANTHROPIC_BASE_URL: "https://sub" },
+    };
+    const reopen = (ctrl: HelpSessionController) => {
+      Object.assign(window.electron.help, {
+        resolveLaunchPreset: vi.fn(async () => ({ status: "ok", presetId: "sub", recorded: true })),
+      });
+      syncWorkspaceInputs(
+        ctrl,
+        { id: "proj-1", path: "/repo" },
+        { terminalId: null, isOpen: true }
+      );
+      ctrl["_launchGen"] = 7;
+      return ctrl["_executeLaunch"](
+        7,
+        { agentId: "claude" },
+        { id: "proj-1", path: "/repo" },
+        undefined
+      );
+    };
+
+    it("gives the claim back and starts nothing else when the host refuses it", async () => {
+      namedPauseHarness({ agentSessionId: "kept-conv" }, "failed");
+      planner.planRecordedResume.mockResolvedValueOnce(plan);
+      const ctrl = new HelpSessionController();
+      await reopen(ctrl);
+
+      expect(panelStoreState.addPanel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentPresetId: "sub",
+          agentPresetSource: "custom",
+          env: plan.env,
+        })
+      );
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      expect(window.electron.help.restorePendingHibernation).toHaveBeenCalledWith(
+        "proj-1",
+        "claim-1",
+        0
+      );
+      ctrl.stop();
+    });
+
+    it("starts nothing else when there is no room for its panel", async () => {
+      namedPauseHarness({ agentSessionId: "kept-conv" });
+      panelStoreState.addPanel = vi.fn(async () => null) as never;
+      planner.planRecordedResume.mockResolvedValueOnce(plan);
+      const ctrl = new HelpSessionController();
+      await reopen(ctrl);
+
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      ctrl.stop();
+    });
+
+    it("sends nothing to the host once superseded while its plan is made", async () => {
+      namedPauseHarness({ agentSessionId: "kept-conv" });
+      const ctrl = new HelpSessionController();
+      planner.planRecordedResume.mockImplementationOnce(async () => {
+        ctrl["_launchGen"] = 8;
+        return plan;
+      });
+      await reopen(ctrl);
+
+      expect(planner.planRecordedResume).toHaveBeenCalledOnce();
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      ctrl.stop();
+    });
   });
 
   it("doesn't auto-start over a named Resume while its Retry is on screen", async () => {

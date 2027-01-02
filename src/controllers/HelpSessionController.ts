@@ -24,6 +24,12 @@ import {
 } from "@shared/types/agentSettings";
 import { getAgentSettingsEntrySnapshot } from "@/store/storeAccessors";
 import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
+import type {
+  AssistantPresetRefusal,
+  ConversationLaunchPreset,
+} from "@shared/types/assistantPreset";
+import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
+import { askLaunchPreset } from "./assistantLaunchPreset";
 import { resolveCurrentAgentLaunchBaseCommand } from "@/utils/agentLaunchCommand";
 import {
   type HelpSessionRef,
@@ -31,7 +37,6 @@ import {
   provisionFailureKind,
   buildHelpEnv,
   revokeHelpSession,
-  asStringRecord,
 } from "./HelpSessionProvisioner";
 import { HelpVersionGate, checkAssistantVersion } from "./HelpVersionGate";
 import {
@@ -209,7 +214,11 @@ export type LaunchErrorKind =
   | "skills-sync-failed"
   | "spawn-failed"
   | "mixed-agent-lanes"
-  | "folder-unavailable";
+  | "folder-unavailable"
+  /** The preset chosen for the assistant is gone (#18600). */
+  | "preset-missing"
+  /** The preset or account the conversation being reopened ran on is gone. */
+  | "conversation-preset-missing";
 
 export interface LaunchErrorState {
   agentId: string;
@@ -1259,13 +1268,10 @@ export class HelpSessionController {
     this._isLaunchingGen = gen;
     const replaceExisting = options.replaceExisting === true;
     const reservedId = options.requestedId ?? null;
-    let presetEnv: Record<string, string> | undefined;
 
     if (replaceExisting) {
       const { terminalId: existingTerminalId, sessionId: previousSessionId } = this._slotState();
       if (existingTerminalId) {
-        const panel = usePanelStore.getState().panelsById[existingTerminalId];
-        presetEnv = asStringRecord(panel?.extensionState?.presetEnv);
         this._teardownBoundSession(existingTerminalId, previousSessionId, {
           revokePending: reservedId != null,
         });
@@ -1293,7 +1299,7 @@ export class HelpSessionController {
       useHelpPanelStore.getState().setTerminal(this.slot, reservedId, launchAgentId, null);
     }
 
-    safeFireAndForget(this._executeLaunch(gen, options, launchProject, presetEnv, launchContext), {
+    safeFireAndForget(this._executeLaunch(gen, options, launchProject, launchContext), {
       context: reservedId
         ? options.force
           ? "Help: run-anyway re-launch"
@@ -1377,7 +1383,7 @@ export class HelpSessionController {
    * store-side session UI (terminal slot, figures #9828, MCP activity #9759,
    * grant state #10042, outcome pip #10018). Shared by `launch({
    * replaceExisting })` and the user-facing `endSession()`. Callers own
-   * presetEnv capture and hibernate cleanup.
+   * hibernate cleanup.
    */
   private _teardownBoundSession(
     existingTerminalId: string,
@@ -1606,6 +1612,26 @@ export class HelpSessionController {
     }
   }
 
+  /** End a launch whose preset can't be had, with nothing started in its place (#18600). */
+  private _refuseForPreset(
+    agentId: string,
+    reservedId: string | null,
+    session: HelpSessionRef | null,
+    refusal: { reason: AssistantPresetRefusal; recorded: boolean }
+  ): void {
+    this._abandonInFlightLaunch(reservedId, session, {
+      resetAutoLaunch: false,
+    });
+    this._surfaceLaunchError(
+      agentId,
+      refusal.reason === "unread"
+        ? "spawn-failed"
+        : refusal.recorded
+          ? "conversation-preset-missing"
+          : "preset-missing"
+    );
+  }
+
   private async _spawnResumed(
     launchAgentId: string,
     hibernated: { sessionId: string; cwd: string },
@@ -1613,19 +1639,39 @@ export class HelpSessionController {
     folderPath: string,
     launchProject: HelpProjectRef,
     gen: number,
-    exact = false
-  ): Promise<ResumeSpawnResult | null> {
-    const customLaunchFlags = withResumeDisplayChoices(
-      await loadCustomLaunchFlags(launchAgentId),
-      launchAgentId
-    );
-    const flags = customLaunchFlags.length > 0 ? customLaunchFlags : undefined;
+    exact = false,
+    /** What the conversation ran on (#18600); absent for one from before that was kept. */
+    ranOn?: Partial<ConversationLaunchPreset>
+  ): Promise<ResumeSpawnResult | "preset-unavailable" | null> {
     // Recovery is by exact id only (#13205). Every lane of a project shares
     // one session directory, so "the latest conversation in this cwd" can be a
     // sibling lane's — or one a lane before a restart left behind — and
     // resuming someone else's transcript into this tab is worse than starting
     // fresh. An entry without an id (a Codex lane never captured) starts fresh.
     if (hibernated.sessionId.length === 0) return null;
+
+    // Bind the resumed session's project identity to the project captured at
+    // launch, not live store state — otherwise a project switch mid-resume
+    // could make cwd (the captured project) and DAINTREE_PROJECT_ID disagree.
+    // Mirrors the fresh-launch path, which passes `launchProject.id`.
+    const helpEnv = buildHelpEnv(session, launchProject.id, launchAgentId);
+    const customLaunchFlags = await loadCustomLaunchFlags(launchAgentId);
+    const onBackend = Boolean(ranOn?.presetId || ranOn?.accountId);
+    // A conversation with a backend to go back to is never traded for a fresh one.
+    const notResumed = onBackend ? "preset-unavailable" : null;
+    // Loaded for a resume that has a preset to go back to, never with the panel.
+    const plan = ranOn
+      ? await (
+          await import("./recordedResumePlan")
+        ).planRecordedResume(launchAgentId, ranOn, helpEnv, customLaunchFlags, launchProject.id)
+      : undefined;
+    if (plan === null) return "preset-unavailable";
+    const launchFlags = withResumeDisplayChoices(
+      plan?.launchFlags ?? customLaunchFlags,
+      launchAgentId
+    );
+    const flags = launchFlags.length > 0 ? launchFlags : undefined;
+    const env = plan ? plan.env : helpEnv;
 
     // Resume in the session dir that owns the agent's config files.
     const cwd = session?.sessionPath ?? hibernated.cwd ?? folderPath;
@@ -1636,14 +1682,12 @@ export class HelpSessionController {
       flags,
       await resolveCurrentAgentLaunchBaseCommand(launchAgentId)
     );
-    if (!command) return null;
-    // Bind the resumed session's project identity to the project captured at
-    // launch, not live store state — otherwise a project switch mid-resume
-    // could make cwd (the captured project) and DAINTREE_PROJECT_ID disagree.
-    // Mirrors the fresh-launch path, which passes `launchProject.id`.
-    const env = buildHelpEnv(session, launchProject.id, launchAgentId);
-
-    const host = exact ? listenForHostSpawnAnswers() : null;
+    if (!command) return notResumed;
+    // Superseded while the plan was made: nothing may reach the host.
+    if (gen !== this._launchGen) return null;
+    // One with a backend to go back to isn't resumed until the host has it on
+    // that backend: the host refuses any other, with the conversation kept.
+    const host = exact || onBackend ? listenForHostSpawnAnswers() : null;
     try {
       const newId = await usePanelStore.getState().addPanel({
         kind: "terminal",
@@ -1660,9 +1704,16 @@ export class HelpSessionController {
         // rather than starting a blank one under its id.
         ...(exact && { exactResume: true as const }),
         ...(env && { env }),
-        ...(customLaunchFlags.length > 0 && { agentLaunchFlags: customLaunchFlags }),
+        ...(flags && { agentLaunchFlags: flags }),
+        ...(plan?.preset && {
+          agentPresetId: plan.preset.id,
+          agentPresetColor: plan.preset.color,
+          agentPresetSource: plan.presetSource,
+          agentLauncherPresetId: presetLauncherId(plan.preset),
+        }),
+        ...(plan?.account && { agentAccountId: plan.account.id }),
       });
-      if (!newId) return null;
+      if (!newId) return notResumed;
       // `addPanel` answers once the spawn is queued. A named pause isn't resumed
       // until main has taken it and the PTY host has started it: a refusal (its
       // transcript is gone, or the host couldn't start it) would otherwise read
@@ -1680,7 +1731,7 @@ export class HelpSessionController {
         if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
         if (refused) {
           usePanelStore.getState().removePanel(newId);
-          return null;
+          return notResumed;
         }
       }
       return { panelId: newId };
@@ -1743,6 +1794,7 @@ export class HelpSessionController {
         waitingReason:
           agentState === "waiting" ? coerceWaitingReason(lane.waitingReason) : undefined,
         lastStateChange: lane.lastStateChange ?? undefined,
+        ...(lane.agentPresetId ? { agentPresetId: lane.agentPresetId } : {}),
         ...(geometry ? { initialTerminalGeometry: geometry } : {}),
       });
     } finally {
@@ -1784,7 +1836,6 @@ export class HelpSessionController {
     gen: number,
     options: HelpLaunchOptions,
     launchProject: HelpProjectRef,
-    presetEnv: Record<string, string> | undefined,
     launchContext?: ActionContext
   ): Promise<void> {
     const launchAgentId = options.agentId;
@@ -2030,9 +2081,7 @@ export class HelpSessionController {
       this._patch({ phase: "launching" });
       // The session dir owns the agent's .mcp.json / settings.
       const cwd = session.sessionPath;
-      const helpEnv = buildHelpEnv(session, launchProject.id, launchAgentId);
-      const env: Record<string, string> | undefined =
-        helpEnv || presetEnv ? { ...(presetEnv ?? {}), ...(helpEnv ?? {}) } : undefined;
+      const env = buildHelpEnv(session, launchProject.id, launchAgentId);
 
       // Resume path applies only to the empty-state select-agent flow.
       // newSession/runAnyway explicitly discard prior sessions.
@@ -2094,6 +2143,22 @@ export class HelpSessionController {
             hibernated?.agentId === namedPause.agentId &&
             hibernated.sessionId === namedPause.agentSessionId);
         if (hibernated && hibernated.agentId === launchAgentId && folderPath && resumable) {
+          const ranOn =
+            hibernated.sessionId.length > 0
+              ? await askLaunchPreset(launchProject.id, session.token, hibernated.sessionId)
+              : null;
+          if (gen !== this._launchGen) {
+            this._abandonInFlightLaunch(reservedId, session, {
+              resetAutoLaunch,
+            });
+            return;
+          }
+          // Never a fresh start in its place, and never another backend: the
+          // conversation stays kept for when what it ran on is back (#18600).
+          if (ranOn?.status === "refused") {
+            this._refuseForPreset(launchAgentId, reservedId, session, ranOn);
+            return;
+          }
           const resumed = await this._spawnResumed(
             launchAgentId,
             hibernated,
@@ -2101,11 +2166,21 @@ export class HelpSessionController {
             folderPath,
             launchProject,
             gen,
-            namedPause !== undefined
+            namedPause !== undefined,
+            ranOn?.recorded ? ranOn : undefined
           );
           if (gen !== this._launchGen) {
-            if (resumed) usePanelStore.getState().removePanel(resumed.panelId);
+            if (resumed && resumed !== "preset-unavailable") {
+              usePanelStore.getState().removePanel(resumed.panelId);
+            }
             this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
+            return;
+          }
+          if (resumed === "preset-unavailable") {
+            this._refuseForPreset(launchAgentId, reservedId, session, {
+              reason: "unread",
+              recorded: true,
+            });
             return;
           }
           if (resumed) {
@@ -2188,6 +2263,34 @@ export class HelpSessionController {
         return;
       }
 
+      const runsOn = await askLaunchPreset(launchProject.id, session.token);
+      if (gen !== this._launchGen) {
+        this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
+        return;
+      }
+      if (runsOn.status === "refused") {
+        this._refuseForPreset(launchAgentId, reservedId, session, runsOn);
+        return;
+      }
+
+      // The launcher falls back for a preset it can't find, and clears it as the
+      // workers' default too, so a view trailing the host never gets that far.
+      if (runsOn.presetId) {
+        const { viewHoldsPreset } = await import("./recordedResumePlan");
+        const held = await viewHoldsPreset(launchAgentId, runsOn, launchProject.id);
+        if (gen !== this._launchGen) {
+          this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
+          return;
+        }
+        if (!held) {
+          this._refuseForPreset(launchAgentId, reservedId, session, {
+            reason: "unread",
+            recorded: false,
+          });
+          return;
+        }
+      }
+
       const dispatchArgs: Record<string, unknown> = {
         agentId: launchAgentId,
         location: "overlay",
@@ -2196,6 +2299,9 @@ export class HelpSessionController {
         removeOnExit: true,
       };
       if (env) dispatchArgs.env = env;
+      // `null` is no preset; absent, the launcher settles the agent's default.
+      if (runsOn.presetId !== undefined) dispatchArgs.presetId = runsOn.presetId;
+      if (runsOn.accountId !== undefined) dispatchArgs.accountId = runsOn.accountId;
       if (customLaunchFlags.length > 0) dispatchArgs.agentLaunchFlags = customLaunchFlags;
       if (options.seedPrompt) dispatchArgs.prompt = options.seedPrompt;
       if (reservedId) dispatchArgs.requestedId = reservedId;

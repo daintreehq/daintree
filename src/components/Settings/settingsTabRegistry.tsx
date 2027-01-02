@@ -1389,6 +1389,13 @@ export const SETTINGS_REGISTRY = [
     ],
     sections: [
       {
+        id: "assistant-presets",
+        section: "Preset",
+        title: "Preset",
+        description: "The agent preset the assistants start new sessions on",
+        keywords: ["assistant", "preset", "backend", "provider", "model", "project", "global"],
+      },
+      {
         id: "assistant-doc-search",
         section: "Behavior",
         title: "Search documentation",
