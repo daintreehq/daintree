@@ -284,9 +284,13 @@ describe("FindCodexSessionAction", () => {
   ])("reopens the session %s (#18598)", async (_name, launchAgentId, agentAccountId) => {
     findSessions.mockResolvedValue(ok([{ id: "sess-1", preview: "pick me", updatedAt: 1 }]));
     const env = { CODEX_HOME: "/home/me/.codex-personal" };
-    seed(
-      panel("t-1", { env, launchAgentId, detectedAgentId: "codex", agentAccountId: "personal" })
-    );
+    const runtimeIdentity = {
+      kind: "agent",
+      id: "codex",
+      iconId: "codex",
+      agentId: "codex",
+    } as const;
+    seed(panel("t-1", { env, launchAgentId, runtimeIdentity, agentAccountId: "personal" }));
 
     render(<FindCodexSessionAction panelId="t-1" />);
     fireEvent.click(screen.getByRole("button", { name: "Find session" }));

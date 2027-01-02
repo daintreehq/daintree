@@ -331,8 +331,8 @@ function reconnectedAccount(
 /**
  * The launch env a respawn replays: the saved one whole (#10922), else the one
  * resolved now. A saved env of nothing but the account's folder may be all a
- * pane adopted without a snapshot had (#18598), so it says nothing of the
- * preset's env and goes over the resolved one instead of replacing it.
+ * pane adopted without a snapshot had (#18598), so like an empty one it says
+ * nothing of the preset's env, and goes over the resolved one.
  */
 function respawnEnv(
   agentId: string | undefined,

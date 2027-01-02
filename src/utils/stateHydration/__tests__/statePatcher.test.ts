@@ -184,6 +184,10 @@ describe("the account a live process reports (#18598)", () => {
     env: { CODEX_HOME: "/home/me/.codex-personal" },
   };
 
+  afterEach(() => {
+    getMergedPresetMock.mockReset();
+  });
+
   it("goes onto a pane rebuilt with no snapshot", () => {
     expect(buildArgsForOrphanedTerminal(live, "/p")).toMatchObject(account);
   });
@@ -217,7 +221,14 @@ describe("the account a live process reports (#18598)", () => {
       agentAccountId: "personal",
     };
     const restoredEnv = (env: Record<string, string>) =>
-      buildArgsForRespawn({ id: "t1", ...saved, env }, "terminal", "/p").env;
+      buildArgsForRespawn(
+        { id: "t1", ...saved, env },
+        "terminal",
+        "/p",
+        { agents: { codex: {} } },
+        false,
+        undefined
+      ).env;
 
     expect(restoredEnv(account.env)).toEqual({ PROVIDER: "z", ...account.env });
     // Anything beside the folder was captured at launch, and is replayed whole (#10922).
