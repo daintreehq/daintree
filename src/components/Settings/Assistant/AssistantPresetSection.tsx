@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getAgentConfig } from "@/config/agents";
 import { useAgentPresetIdentities } from "@/hooks/useAgentPresetIdentities";
 import { useProjectStore } from "@/store/projectStore";
@@ -43,7 +43,8 @@ interface PresetRowProps {
   presets: AgentPresetIdentity[];
   settled: boolean;
   choices: AssistantPresetChoices;
-  onSaved: (choices: AssistantPresetChoices) => void;
+  /** Makes a call that answers with every choice, and shows that answer. */
+  request: (call: () => Promise<AssistantPresetChoices>) => Promise<void>;
 }
 
 function PresetRow({
@@ -55,7 +56,7 @@ function PresetRow({
   presets,
   settled,
   choices,
-  onSaved,
+  request,
 }: PresetRowProps) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -86,12 +87,8 @@ function PresetRow({
   const save = async (value: string): Promise<void> => {
     setSaving(true);
     try {
-      onSaved(
-        await window.electron.helpAssistant.setPresetChoice({
-          scope,
-          agentId,
-          choice: toChoice(value),
-        })
+      await request(() =>
+        window.electron.helpAssistant.setPresetChoice({ scope, agentId, choice: toChoice(value) })
       );
       setSaveError(null);
     } catch (error) {
@@ -135,28 +132,44 @@ export function AssistantPresetSection({ agentId }: { agentId: string }) {
   const [attempt, setAttempt] = useState(0);
   const here = useAgentPresetIdentities(agentId);
   const everywhere = useAgentPresetIdentities(agentId, { withProject: false });
+  const asked = useRef(0);
+  const shown = useRef(0);
+
+  // Answers can land out of order, and each holds every choice: one asked for
+  // earlier never replaces a later one's.
+  const request = useCallback(async (call: () => Promise<AssistantPresetChoices>) => {
+    const order = ++asked.current;
+    const answer = await call();
+    if (order < shown.current) return;
+    shown.current = order;
+    setChoices(answer);
+  }, []);
 
   useEffect(() => {
     let current = true;
     const load = async () => {
       try {
-        const loaded = await window.electron.helpAssistant.getPresetChoices();
-        if (!current) return;
-        setChoices(loaded);
-        setLoadError(null);
+        await request(() => window.electron.helpAssistant.getPresetChoices());
+        if (current) setLoadError(null);
       } catch (error) {
         const code = clientErrorCode(error);
         // A host from before assistant presets has none to choose.
         if (!current || code === "CHANNEL_NOT_REMOTABLE" || code === "HOST_BUILD_SKEW") return;
         logError("Failed to load the assistants' presets", error);
+        // What is shown stands; only a first read has nothing to fall back to.
+        if (shown.current > 0) return;
         setLoadError(formatErrorMessage(error, "Couldn't load the assistants' presets"));
       }
     };
     void load();
+    // Another window may have changed them since.
+    const reread = () => void load();
+    window.addEventListener("focus", reread);
     return () => {
       current = false;
+      window.removeEventListener("focus", reread);
     };
-  }, [attempt]);
+  }, [attempt, request]);
 
   if (loadError !== null) {
     return (
@@ -191,7 +204,7 @@ export function AssistantPresetSection({ agentId }: { agentId: string }) {
         : (list.presets.find((preset) => preset.id === appChoice)?.name ?? appChoice);
     return `Same as all assistants: ${name}`;
   };
-  const shared = { agentId, choices, onSaved: setChoices };
+  const shared = { agentId, choices, request };
 
   return (
     <SettingsSection

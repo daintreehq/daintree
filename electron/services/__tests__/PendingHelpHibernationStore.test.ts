@@ -87,6 +87,58 @@ describe("PendingHelpHibernationStore", () => {
     expect(fresh.conversationPreset("claude", "conv-1")).toEqual(sub);
     expect(fresh.conversationPreset("codex", "conv-1")).toBeUndefined();
     expect(fresh.conversationPreset("claude", "")).toBeUndefined();
+    expect(fresh.conversationPreset("claude", "conv-before")).toBeUndefined();
+  });
+
+  it("never takes a conversation whose record was lost for one that had none (#18600)", async () => {
+    const launchPreset = { presetId: "sub", accountId: null, source: "custom" as const };
+    const parked = {
+      agentId: "claude",
+      cwd: "/s",
+      capturedAt: Date.now(),
+      agentSessionId: "conv-parked",
+      launchPreset,
+    };
+    const seed = (conversationPresets: unknown) =>
+      fs.writeFile(
+        filePath,
+        JSON.stringify({
+          version: 2,
+          entries: { [slotKey("proj-1", 0)]: parked },
+          conversationPresets,
+        })
+      );
+
+    // Past the limit, the oldest goes; the lane still naming it answers for it.
+    await seed(
+      Object.fromEntries([
+        ["claude:conv-parked", launchPreset],
+        ...Array.from({ length: 1999 }, (_, i) => [`claude:c-${i}`, launchPreset]),
+      ])
+    );
+    const full = new PendingHelpHibernationStore(filePath);
+    await full.load();
+    expect(full.conversationPreset("claude", "unknown")).toBeUndefined();
+    for (const id of ["new-1", "new-2"]) {
+      await full.set(slotKey("proj-2", 0), { ...parked, agentSessionId: id });
+    }
+    expect(full.conversationPreset("claude", "conv-parked")).toEqual(launchPreset);
+    expect(full.conversationPreset("claude", "c-0")).toBe("forgotten");
+    const reloaded = new PendingHelpHibernationStore(filePath);
+    await reloaded.load();
+    expect(reloaded.conversationPreset("claude", "c-0")).toBe("forgotten");
+
+    // A record that can't be read is lost too, as is a whole file.
+    await seed({ "claude:conv-parked": { presetId: "sub" }, "claude:bad": 7 });
+    const damaged = new PendingHelpHibernationStore(filePath);
+    await damaged.load();
+    expect(damaged.conversationPreset("claude", "conv-parked")).toEqual(launchPreset);
+    expect(damaged.conversationPreset("claude", "bad")).toBe("forgotten");
+    await fs.writeFile(filePath, "{not json");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const corrupt = new PendingHelpHibernationStore(filePath);
+    await corrupt.load();
+    expect(corrupt.conversationPreset("claude", "conv-parked")).toBe("forgotten");
   });
 
   it("clear removes the entry from memory and persists the removal", async () => {

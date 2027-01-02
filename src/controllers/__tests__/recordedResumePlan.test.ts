@@ -5,7 +5,7 @@ vi.mock("@/utils/agentLaunchCommand", () => ({
   resolveAgentLaunchBaseCommand: (registryCommand: string) => registryCommand,
 }));
 
-import { planRecordedResume } from "../recordedResumePlan";
+import { planRecordedResume, viewHoldsPreset } from "../recordedResumePlan";
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
@@ -55,10 +55,13 @@ const assistantEnv = { DAINTREE_MCP_TOKEN: "session" };
 
 describe("planRecordedResume (#18600)", () => {
   it("builds the resume on the preset it ran on, under the assistant's own env and model", async () => {
-    const plan = await planRecordedResume("claude", { presetId: "sub" }, assistantEnv, [
-      "--model",
-      "assistant-model",
-    ]);
+    const plan = await planRecordedResume(
+      "claude",
+      { presetId: "sub" },
+      assistantEnv,
+      ["--model", "assistant-model"],
+      "p1"
+    );
 
     expect(plan?.preset?.id).toBe("sub");
     expect(plan?.env).toMatchObject({
@@ -66,19 +69,34 @@ describe("planRecordedResume (#18600)", () => {
       DAINTREE_MCP_TOKEN: "session",
     });
     const flags = plan?.launchFlags ?? [];
+    expect(flags).toContain("preset-model");
     expect(flags[flags.lastIndexOf("--model") + 1]).toBe("assistant-model");
   });
 
   it("keeps a conversation that ran on no preset off the agent's default", async () => {
-    const plan = await planRecordedResume("claude", { presetId: null }, assistantEnv, []);
+    const plan = await planRecordedResume("claude", { presetId: null }, assistantEnv, [], "p1");
 
+    expect(plan).not.toBeNull();
     expect(plan?.preset).toBeUndefined();
     expect(plan?.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
   });
 
   it("builds nothing when this view has no such preset", async () => {
     await expect(
-      planRecordedResume("claude", { presetId: "deleted" }, assistantEnv, [])
+      planRecordedResume("claude", { presetId: "deleted" }, assistantEnv, [], "p1")
     ).resolves.toBeNull();
+  });
+
+  it("matches the host's preset only from the same source, in the same workspace", async () => {
+    useProjectPresetsStore.setState({
+      hydratedProjectId: "p1",
+      presetsByAgent: { claude: [{ id: "team", name: "Team" }] },
+    });
+    const holds = (source: "custom" | "project", workspace = "p1") =>
+      viewHoldsPreset("claude", { presetId: "team", source }, workspace);
+
+    await expect(holds("project")).resolves.toBe(true);
+    await expect(holds("custom")).resolves.toBe(false);
+    await expect(holds("project", "p2")).resolves.toBe(false);
   });
 });

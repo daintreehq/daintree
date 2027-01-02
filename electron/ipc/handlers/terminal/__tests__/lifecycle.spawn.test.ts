@@ -5361,7 +5361,10 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
           // A view that fell back to another backend than it was told starts nothing.
           mockAllowsLaunchPreset.mockReturnValueOnce(false);
           await expect(reopen("assistant-elsewhere")).rejects.toThrow(/preset/);
-          expect(mockAllowsLaunchPreset).toHaveBeenLastCalledWith("help-token", "spare");
+          expect(mockAllowsLaunchPreset).toHaveBeenLastCalledWith(
+            "help-token",
+            expect.objectContaining({ presetId: "spare" })
+          );
           expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
 
           mockKeptLauncher.mockReturnValueOnce(null);

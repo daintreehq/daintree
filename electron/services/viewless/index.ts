@@ -32,6 +32,7 @@ async function loadLiveDeps(): Promise<ViewlessDeps> {
     { store },
     { CcrConfigService },
     { handleTerminalGetStatusViewless },
+    { helpSessionService },
     os,
   ] = await Promise.all([
     import("../ProjectStore.js"),
@@ -40,6 +41,7 @@ async function loadLiveDeps(): Promise<ViewlessDeps> {
     import("../../store.js"),
     import("../CcrConfigService.js"),
     import("../mcp-server/terminalStatus.js"),
+    import("../HelpSessionService.js"),
     import("node:os"),
   ]);
 
@@ -120,6 +122,7 @@ async function loadLiveDeps(): Promise<ViewlessDeps> {
       totalMemoryBytes: os.totalmem(),
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    holdAssistantLaunch: (token, settled) => helpSessionService.holdLaunchToPreset(token, settled),
     collectWorktreeDeleteNotes: async (projectId, worktreeId) => {
       const { pluginService } = await import("../PluginService.js");
       // One deadline for the whole wait, startup included, since the approval

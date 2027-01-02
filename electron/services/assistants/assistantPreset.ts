@@ -1,6 +1,7 @@
 import {
   getMergedPresetIdentities,
   settleLaunchPreset,
+  type AgentPresetSource,
 } from "../../../shared/utils/agentPresets.js";
 import { sanitizeAgentAccounts } from "../../../shared/utils/agentAccounts.js";
 import { findUnloadedLaunchPreset } from "../../../shared/utils/agentLaunchPlan.js";
@@ -9,7 +10,7 @@ import { isGlobalAssistantId } from "../../../shared/config/globalAssistant.js";
 import type {
   AssistantPresetChoices,
   AssistantPresetRefusal,
-  ConversationLaunchPreset,
+  KeptConversationPreset,
 } from "../../../shared/types/assistantPreset.js";
 import type { ViewlessDeps } from "../viewless/ViewlessActionExecutor.js";
 import { readPresetSources } from "../viewless/viewlessAgents.js";
@@ -29,6 +30,8 @@ export interface AssistantLaunchPreset {
   presetId?: string | null;
   /** Absent: the launch resolves the account as any other does. */
   accountId?: string | null;
+  /** Where the named preset is defined, for the spawn to find the same one. */
+  source?: AgentPresetSource;
 }
 
 export type AssistantPresetResolution =
@@ -38,6 +41,8 @@ export type AssistantPresetResolution =
       recorded: boolean;
       /** The preset's name, the followed default's included; null on none. */
       presetName: string | null;
+      /** Where each preset the launch could land on is defined, by id. */
+      sources: ReadonlyMap<string, AgentPresetSource>;
     }
   | { status: "refused"; reason: AssistantPresetRefusal; recorded: boolean };
 
@@ -48,7 +53,7 @@ export interface AssistantPresetDeps {
   conversationPreset(
     agentId: string,
     agentSessionId: string
-  ): Promise<ConversationLaunchPreset | undefined | "unread">;
+  ): Promise<KeptConversationPreset | "unread">;
 }
 
 /**
@@ -65,6 +70,8 @@ export async function resolveAssistantLaunchPreset(
   const { agentId, projectId, agentSessionId } = request;
   const kept = agentSessionId ? await deps.conversationPreset(agentId, agentSessionId) : undefined;
   if (kept === "unread") return { status: "refused", reason: "unread", recorded: true };
+  // It ran on something, and what can't be told: no backend is known to be its own.
+  if (kept === "forgotten") return { status: "refused", reason: "missing", recorded: true };
   const recorded = kept !== undefined;
   const presetId = kept
     ? kept.presetId
@@ -75,12 +82,6 @@ export async function resolveAssistantLaunchPreset(
           isGlobalAssistantId(projectId) ? { kind: "global" } : { kind: "project", projectId },
           agentId
         );
-  const accountId = kept?.accountId;
-  const launch: AssistantLaunchPreset = {
-    ...(presetId !== undefined && { presetId }),
-    ...(accountId !== undefined && { accountId }),
-  };
-
   // `readPresetSources` rejects nothing; what it couldn't read it says.
   const sources = await readPresetSources(
     agentId,
@@ -91,6 +92,13 @@ export async function resolveAssistantLaunchPreset(
   const { settings, ccrPresets, projectPresets } = sources;
   const entry =
     settings?.agents && Object.hasOwn(settings.agents, agentId) ? settings.agents[agentId] : {};
+  const identities = getMergedPresetIdentities(
+    agentId,
+    entry?.customPresets,
+    ccrPresets,
+    projectPresets
+  );
+  const definedIn = new Map(identities.map(({ id, source }) => [id, source]));
   if (presetId === undefined) {
     const preset = settleLaunchPreset(
       agentId,
@@ -100,7 +108,13 @@ export async function resolveAssistantLaunchPreset(
       ccrPresets,
       projectPresets
     ).preset;
-    return { status: "ok", launch, recorded, presetName: preset?.name ?? null };
+    return {
+      status: "ok",
+      launch: {},
+      recorded,
+      presetName: preset?.name ?? null,
+      sources: definedIn,
+    };
   }
 
   const refused = (reason: AssistantPresetRefusal): AssistantPresetResolution => ({
@@ -108,35 +122,46 @@ export async function resolveAssistantLaunchPreset(
     reason,
     recorded,
   });
-  const needsSettings = presetId !== null || typeof accountId === "string";
-  if (needsSettings && !sources.settingsRead) return refused("unread");
+  if ((presetId !== null || kept?.accountId) && !sources.settingsRead) return refused("unread");
+  const identity = identities.find((preset) => preset.id === presetId);
+  if (presetId !== null) {
+    const unread = findUnloadedLaunchPreset({
+      agentId,
+      isAgent: true,
+      worktreeId: null,
+      settings,
+      ccrPresets,
+      projectPresets,
+      presetInventory: sources.presetInventory,
+      options: { presetId },
+    });
+    if (unread !== undefined) return refused("unread");
+    if (!identity || (kept?.source && kept.source !== identity.source)) return refused("missing");
+  }
+  // The login a preset chosen for the assistant signs in with is part of the
+  // choice, so no worktree's own account takes its place.
+  const accountId = kept
+    ? kept.accountId
+    : identity?.source === "custom"
+      ? entry?.customPresets?.find((preset) => preset.id === presetId)?.accountId
+      : undefined;
   if (
     typeof accountId === "string" &&
     !sanitizeAgentAccounts(entry?.accounts).some((account) => account.id === accountId)
   ) {
     return refused("missing");
   }
-  if (presetId === null) return { status: "ok", launch, recorded, presetName: null };
-  const unread = findUnloadedLaunchPreset({
-    agentId,
-    isAgent: true,
-    worktreeId: null,
-    settings,
-    ccrPresets,
-    projectPresets,
-    presetInventory: sources.presetInventory,
-    options: { presetId },
-  });
-  if (unread !== undefined) return refused("unread");
-  const identity = getMergedPresetIdentities(
-    agentId,
-    entry?.customPresets,
-    ccrPresets,
-    projectPresets
-  ).find((preset) => preset.id === presetId);
-  return identity
-    ? { status: "ok", launch, recorded, presetName: identity.name }
-    : refused("missing");
+  return {
+    status: "ok",
+    launch: {
+      presetId,
+      ...(accountId !== undefined && { accountId }),
+      ...(identity && { source: identity.source }),
+    },
+    recorded,
+    presetName: identity?.name ?? null,
+    sources: definedIn,
+  };
 }
 
 /** A refusal in words for the person, shared by every start with a surface to say it on. */

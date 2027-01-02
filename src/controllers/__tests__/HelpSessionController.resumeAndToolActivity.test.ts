@@ -100,6 +100,11 @@ const {
 
 // The launch executable comes from this view's CLI detection, which these tests
 // don't load: the registry command stands.
+const planner = vi.hoisted(() => ({
+  planRecordedResume: vi.fn(),
+  viewHoldsPreset: vi.fn(async () => true),
+}));
+vi.mock("../recordedResumePlan", () => planner);
 vi.mock("@/utils/agentLaunchCommand", () => ({
   resolveCurrentAgentLaunchBaseCommand: vi.fn(async () => undefined),
   getCurrentLaunchCliDetail: vi.fn(async () => undefined),
@@ -454,9 +459,38 @@ describe("HelpSessionController — resume banner gating (#10057)", () => {
       expect(actionService.dispatch).not.toHaveBeenCalled();
     });
 
+    it("hands the launcher a preset only while this view holds the host's copy of it", async () => {
+      const sub = { status: "ok", presetId: "sub", accountId: "acct-1", recorded: false };
+      await launchKept([sub], false);
+      expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).toMatchObject({
+        presetId: "sub",
+        accountId: "acct-1",
+      });
+
+      vi.mocked(actionService.dispatch).mockClear();
+      planner.viewHoldsPreset.mockResolvedValueOnce(false);
+      const snapshot = await launchKept([sub], false);
+      expect(snapshot.launchError?.kind).toBe("spawn-failed");
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the conversation when this view can't build its preset, starting nothing", async () => {
+      planner.planRecordedResume.mockResolvedValueOnce(null);
+      const snapshot = await launchKept([{ status: "ok", presetId: "sub", recorded: true }]);
+
+      expect(snapshot.launchError?.kind).toBe("spawn-failed");
+      expect(panelStoreState.addPanel).not.toHaveBeenCalled();
+      expect(actionService.dispatch).not.toHaveBeenCalled();
+      expect(helpPanelState.clearHibernateSession).not.toHaveBeenCalled();
+    });
+
     it("launches as before on a host that knows no assistant presets, and only then", async () => {
-      await launchKept([new Error("[AppError|HOST_BUILD_SKEW] older host")], false);
-      expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).not.toHaveProperty("presetId");
+      for (const code of ["HOST_BUILD_SKEW", "CHANNEL_NOT_REMOTABLE"]) {
+        vi.mocked(actionService.dispatch).mockClear();
+        await launchKept([new Error(`[AppError|${code}] older host`)], false);
+        expect(actionService.dispatch).toHaveBeenCalledOnce();
+        expect(vi.mocked(actionService.dispatch).mock.calls[0]?.[1]).not.toHaveProperty("presetId");
+      }
 
       vi.mocked(actionService.dispatch).mockClear();
       await launchKept([new Error("host went away")], false);

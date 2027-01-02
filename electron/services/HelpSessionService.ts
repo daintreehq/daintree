@@ -52,7 +52,11 @@ import type {
   PendingHelpHibernation,
   PendingHelpHibernationStore,
 } from "./PendingHelpHibernationStore.js";
-import type { ConversationLaunchPreset } from "../../shared/types/assistantPreset.js";
+import type {
+  ConversationLaunchPreset,
+  KeptConversationPreset,
+} from "../../shared/types/assistantPreset.js";
+import type { AgentPresetSource } from "../../shared/utils/agentPresets.js";
 import { AssistantSessionFiles } from "./AssistantSessionFiles.js";
 import { HelpSessionError } from "./helpSessionError.js";
 import { publishHelpSessionService } from "./helpSessionRuntime.js";
@@ -420,6 +424,18 @@ export interface AssistantLaneSnapshot {
   revision: number;
 }
 
+/** What a session's launch was settled on (#18600), which its spawn is held to. */
+export interface SettledLaunchPreset {
+  /** Absent: the launch follows the agent's default. */
+  presetId?: string | null;
+  /** Absent: the launch resolves the account itself. */
+  accountId?: string | null;
+  /** A conversation being reopened whose own preset was never kept. */
+  unrecorded?: string;
+  /** Where each preset the launch could land on is defined, by id. */
+  sources: ReadonlyMap<string, AgentPresetSource>;
+}
+
 interface HelpSessionRecord {
   sessionId: string;
   token: string;
@@ -507,12 +523,8 @@ interface HelpSessionRecord {
   agentLauncherPresetId?: string;
   /** What its spawn ran on (#18600), kept with the conversation. */
   launchPreset?: ConversationLaunchPreset;
-  /**
-   * What its view was told to launch on (#18600): the spawn is refused on any
-   * other preset. Without a `presetId` the launch follows the agent's default;
-   * `unrecorded` names a conversation whose own preset was never kept.
-   */
-  toldPreset?: { presetId?: string | null; unrecorded?: string };
+  /** What its launch was settled on (#18600): the spawn is refused on anything else. */
+  settledPreset?: SettledLaunchPreset;
   /** The earlier conversation the global assistant was asked to switch to (#18169). */
   switchingTo?: LaneConversationSwitch;
   /**
@@ -2396,10 +2408,7 @@ export class HelpSessionService {
   }
 
   /** What a conversation ran on (#18600); undefined for one from before that was kept. */
-  conversationLaunchPreset(
-    agentId: string,
-    agentSessionId: string
-  ): ConversationLaunchPreset | undefined {
+  conversationLaunchPreset(agentId: string, agentSessionId: string): KeptConversationPreset {
     return this.pendingHibernationStore?.conversationPreset(agentId, agentSessionId);
   }
 
@@ -2410,16 +2419,36 @@ export class HelpSessionService {
     return { agentId: record.agentId };
   }
 
-  /** Hold the session's spawn to what its view was told to launch on (#18600). */
-  holdLaunchToPreset(token: string, told: { presetId?: string | null; unrecorded?: string }): void {
+  /** Hold the session's spawn to what its launch was settled on (#18600). */
+  holdLaunchToPreset(token: string, settled: SettledLaunchPreset): void {
     const record = this.sessionsByToken.get(token);
-    if (record) record.toldPreset = told;
+    if (record) record.settledPreset = settled;
   }
 
-  /** Whether a spawn on `presetId` is the one the session's view was told to make. */
-  allowsLaunchPreset(token: string, presetId: string | undefined): boolean {
-    const told = this.sessionsByToken.get(token)?.toldPreset?.presetId;
-    return told === undefined || told === (presetId ?? null);
+  /**
+   * Whether the session may spawn on this preset and account (#18600): a
+   * conversation only on what it ran on, whether or not its view asked (one
+   * from before presets were kept doesn't), and a settled launch only on that.
+   */
+  allowsLaunchPreset(
+    token: string,
+    launch: { presetId?: string; accountId?: string; agentSessionId?: string }
+  ): boolean {
+    const record = this.sessionsByToken.get(token);
+    if (!record) return true;
+    const presetId = launch.presetId ?? null;
+    const accountId = launch.accountId ?? null;
+    const kept = launch.agentSessionId
+      ? this.conversationLaunchPreset(record.agentId, launch.agentSessionId)
+      : undefined;
+    if (kept && kept !== "forgotten") {
+      return kept.presetId === presetId && kept.accountId === accountId;
+    }
+    const settled = record.settledPreset;
+    return (
+      (settled?.presetId === undefined || settled.presetId === presetId) &&
+      (settled?.accountId === undefined || settled.accountId === accountId)
+    );
   }
 
   /** The launcher preset a restart of a session's own terminal goes back through, which carries no token. */
@@ -2459,10 +2488,13 @@ export class HelpSessionService {
     record.agentLauncherPresetId = options?.agentLauncherPresetId;
     // A view reopens a conversation from before presets were kept without the
     // one it ran on, so what this spawn runs on isn't what it belongs to.
-    record.launchPreset =
-      agentSessionId !== undefined && record.toldPreset?.unrecorded === agentSessionId
+    const settled = record.settledPreset;
+    const ranOn =
+      agentSessionId !== undefined && settled?.unrecorded === agentSessionId
         ? undefined
         : options?.launchPreset;
+    const source = ranOn?.presetId ? settled?.sources.get(ranOn.presetId) : undefined;
+    record.launchPreset = ranOn && source ? { ...ranOn, source } : ranOn;
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     // The global assistant's switch to an earlier conversation (#18169) is

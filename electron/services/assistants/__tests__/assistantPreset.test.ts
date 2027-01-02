@@ -58,6 +58,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       launch: {},
       recorded: false,
       presetName: "Worker",
+      sources: expect.any(Map),
     });
   });
 
@@ -121,9 +122,10 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
     });
     await expect(resolve({ agentSessionId: "conv-1" })).resolves.toEqual({
       status: "ok",
-      launch: { presetId: "sub", accountId: "acct-1" },
+      launch: { presetId: "sub", accountId: "acct-1", source: "custom" },
       recorded: true,
       presetName: "Subscription",
+      sources: expect.any(Map),
     });
 
     deps.conversationPreset = async () => ({ presetId: null, accountId: null });
@@ -146,10 +148,50 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
 
   it("reopens a conversation from before presets were kept as it always has", async () => {
     chosen("sub");
-    await expect(resolve({ agentSessionId: "conv-old" })).resolves.toMatchObject({
-      status: "ok",
-      launch: {},
-      recorded: false,
+    const resolved = await resolve({ agentSessionId: "conv-old" });
+    expect(resolved).toMatchObject({ status: "ok", recorded: false });
+    expect(resolved).toHaveProperty("launch", {});
+  });
+
+  it("refuses a conversation whose record was lost, which could have run on anything", async () => {
+    deps.conversationPreset = async () => "forgotten";
+    await expect(resolve({ agentSessionId: "conv-1" })).resolves.toMatchObject({
+      reason: "missing",
+      recorded: true,
     });
+  });
+
+  it("refuses another source's preset standing under the recorded id", async () => {
+    deps.agents.getProjectPresets = async () => ({ claude: [{ id: "gateway", name: "Gateway" }] });
+    deps.conversationPreset = async (agentId, agentSessionId) => ({
+      presetId: "gateway",
+      accountId: null,
+      source: agentId === "claude" && agentSessionId === "conv-team" ? "project" : "custom",
+    });
+    await expect(resolve({ agentSessionId: "conv-1" })).resolves.toMatchObject({
+      reason: "missing",
+    });
+    await expect(resolve({ agentSessionId: "conv-team" })).resolves.toMatchObject({
+      status: "ok",
+      launch: { presetId: "gateway", source: "project" },
+    });
+  });
+
+  it("signs in with the account the chosen preset pins, and refuses one that is gone", async () => {
+    const pinned = (accountId: string) => async () => ({
+      agents: {
+        claude: {
+          ...settings.agents.claude,
+          customPresets: [{ id: "sub", name: "Sub", accountId }],
+        },
+      },
+    });
+    chosen("sub");
+    deps.agents.getSettings = pinned("acct-1") as never;
+    await expect(resolve()).resolves.toMatchObject({
+      launch: { presetId: "sub", accountId: "acct-1" },
+    });
+    deps.agents.getSettings = pinned("acct-gone") as never;
+    await expect(resolve()).resolves.toMatchObject({ reason: "missing", recorded: false });
   });
 });

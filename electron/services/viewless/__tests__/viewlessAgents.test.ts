@@ -881,8 +881,19 @@ describe("a schedule's Assistant spawned with no frontend (#16169)", () => {
     };
     const { deps, invoke } = launchDeps();
     deps.agents.getSettings = (async () => settings) as never;
+    const held = vi.fn();
+    deps.holdAssistantLaunch = held;
 
-    await spawnHostAssistant(PROJECT, { ...spec, preset: { presetId: "sub" } }, deps);
+    await spawnHostAssistant(
+      PROJECT,
+      { ...spec, preset: { presetId: "sub", source: "custom" } },
+      deps
+    );
+    expect(held).toHaveBeenCalledWith(spec.env.DAINTREE_MCP_TOKEN, {
+      presetId: "sub",
+      accountId: null,
+      sources: new Map([["sub", "custom"]]),
+    });
     expect(spawned(invoke)).toMatchObject({
       agentPresetId: "sub",
       env: {
@@ -894,11 +905,14 @@ describe("a schedule's Assistant spawned with no frontend (#16169)", () => {
     invoke.mockClear();
     await spawnHostAssistant(PROJECT, { ...spec, preset: { presetId: null } }, deps);
     expect(spawned(invoke).agentPresetId).toBeUndefined();
+    expect(spawned(invoke).env).not.toHaveProperty("ANTHROPIC_BASE_URL");
 
     invoke.mockClear();
-    await expect(
-      spawnHostAssistant(PROJECT, { ...spec, preset: { presetId: "deleted" } }, deps)
-    ).resolves.toBe(false);
+    for (const gone of [{ presetId: "deleted" }, { presetId: "sub", source: "project" as const }]) {
+      await expect(spawnHostAssistant(PROJECT, { ...spec, preset: gone }, deps)).resolves.toBe(
+        false
+      );
+    }
     expect(invoke).not.toHaveBeenCalled();
   });
 

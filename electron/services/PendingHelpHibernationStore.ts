@@ -10,7 +10,11 @@ import {
   slotFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 import { isRetiredAgentId } from "../../shared/config/agentIds.js";
-import type { ConversationLaunchPreset } from "../../shared/types/assistantPreset.js";
+import type { AgentPresetSource } from "../../shared/utils/agentPresets.js";
+import type {
+  ConversationLaunchPreset,
+  KeptConversationPreset,
+} from "../../shared/types/assistantPreset.js";
 
 const FILE_NAME = "help-pending-hibernation.json";
 // v2 keys entries by `assistantSlotKey(projectId, slot)` instead of bare
@@ -29,14 +33,25 @@ const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 /** Most conversations whose preset is kept; recording one past it forgets the one longest unused. */
 const CONVERSATION_PRESETS_MAX = 2000;
 
+const PRESET_SOURCES: readonly AgentPresetSource[] = [
+  "custom",
+  "project",
+  "ccr",
+  "registry",
+  "plugin",
+];
+
 const conversationKey = (agentId: string, agentSessionId: string) => `${agentId}:${agentSessionId}`;
 
 function readLaunchPreset(value: unknown): ConversationLaunchPreset | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { presetId, accountId } = value as Record<string, unknown>;
+  const { presetId, accountId, source } = value as Record<string, unknown>;
   const valid = (id: unknown): id is string | null =>
     id === null || (typeof id === "string" && id !== "");
-  return valid(presetId) && valid(accountId) ? { presetId, accountId } : undefined;
+  if (!valid(presetId) || !valid(accountId)) return undefined;
+  return PRESET_SOURCES.some((known) => known === source)
+    ? { presetId, accountId, source: source as AgentPresetSource }
+    : { presetId, accountId };
 }
 
 export interface PendingHelpHibernation {
@@ -119,6 +134,8 @@ interface FileShape {
    * conversation is reopened long after its lane has moved on.
    */
   conversationPresets?: Record<string, ConversationLaunchPreset>;
+  /** Some of those were lost, so a conversation not listed may have been one of them. */
+  conversationPresetsIncomplete?: true;
 }
 
 /**
@@ -151,6 +168,8 @@ export class PendingHelpHibernationStore {
   private readonly coordinators = new Map<string, number>();
   /** What each conversation ran on (#18600), the longest unused first. */
   private readonly conversationPresets = new Map<string, ConversationLaunchPreset>();
+  /** Whether any of those were lost: forgotten past the limit, or unreadable on disk. */
+  private conversationPresetsIncomplete = false;
   private filePath: string;
   // Serialize writes so a rapid capture-then-clear can't race on disk.
   private writeChain: Promise<void> = Promise.resolve();
@@ -169,12 +188,15 @@ export class PendingHelpHibernationStore {
   private async readFromDisk(): Promise<void> {
     try {
       const raw = await fs.readFile(this.filePath, "utf-8");
+      // Until what it holds has been read, a conversation it doesn't name may be lost.
+      this.conversationPresetsIncomplete = true;
       const parsed = JSON.parse(raw) as Partial<FileShape>;
       if (!parsed || typeof parsed !== "object") return;
       const legacyUnslotted = parsed.version === LEGACY_UNSLOTTED_FILE_VERSION;
       if (parsed.version !== FILE_VERSION && !legacyUnslotted) return;
       const entries = parsed.entries;
       if (!entries || typeof entries !== "object") return;
+      this.conversationPresetsIncomplete = parsed.conversationPresetsIncomplete === true;
       const standing = legacyUnslotted ? [] : this.readKeepRunning(parsed.keepRunning);
       const cutoff = Date.now() - STALE_AFTER_MS;
       for (const [rawKey, entry] of Object.entries(entries)) {
@@ -197,6 +219,9 @@ export class PendingHelpHibernationStore {
           ...rest
         } = entry as PendingHelpHibernation;
         const launchPreset = readLaunchPreset(rawLaunchPreset);
+        if (rawLaunchPreset !== undefined && !launchPreset) {
+          this.conversationPresetsIncomplete = true;
+        }
         const safeEntry = launchPreset ? { ...rest, launchPreset } : rest;
         // A malformed ownership id costs only the ownership, never the conversation.
         const ownershipId =
@@ -234,6 +259,7 @@ export class PendingHelpHibernationStore {
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      this.conversationPresetsIncomplete = true;
       console.warn("[PendingHelpHibernationStore] Failed to load:", err);
     }
   }
@@ -292,12 +318,21 @@ export class PendingHelpHibernationStore {
     return this.entries.get(slotKey) ?? null;
   }
 
-  /** What a conversation ran on (#18600); undefined for one from before that was kept. */
-  conversationPreset(
-    agentId: string,
-    agentSessionId: string
-  ): ConversationLaunchPreset | undefined {
-    return this.conversationPresets.get(conversationKey(agentId, agentSessionId));
+  /**
+   * What a conversation ran on (#18600); undefined for one from before that was
+   * kept, `forgotten` when it may have been kept and lost. A lane still naming
+   * the conversation answers for it, however long ago its record was let go.
+   */
+  conversationPreset(agentId: string, agentSessionId: string): KeptConversationPreset {
+    if (agentSessionId === "") return undefined;
+    const kept = this.conversationPresets.get(conversationKey(agentId, agentSessionId));
+    if (kept) return kept;
+    for (const entry of this.entries.values()) {
+      if (entry.agentId === agentId && entry.agentSessionId === agentSessionId) {
+        if (entry.launchPreset) return entry.launchPreset;
+      }
+    }
+    return this.conversationPresetsIncomplete ? "forgotten" : undefined;
   }
 
   /** In memory only: written with the entry that names it. */
@@ -309,14 +344,20 @@ export class PendingHelpHibernationStore {
     for (const oldest of this.conversationPresets.keys()) {
       if (this.conversationPresets.size <= CONVERSATION_PRESETS_MAX) break;
       this.conversationPresets.delete(oldest);
+      this.conversationPresetsIncomplete = true;
     }
   }
 
   private readConversationPresets(raw: unknown): void {
-    if (!raw || typeof raw !== "object") return;
+    if (raw === undefined) return;
+    if (!raw || typeof raw !== "object") {
+      this.conversationPresetsIncomplete = true;
+      return;
+    }
     for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
       const launchPreset = readLaunchPreset(value);
       if (launchPreset) this.conversationPresets.set(key, launchPreset);
+      else this.conversationPresetsIncomplete = true;
     }
   }
 
@@ -558,6 +599,9 @@ export class PendingHelpHibernationStore {
         : {}),
       ...(this.conversationPresets.size > 0
         ? { conversationPresets: Object.fromEntries(this.conversationPresets) }
+        : {}),
+      ...(this.conversationPresetsIncomplete
+        ? { conversationPresetsIncomplete: true as const }
         : {}),
     };
     const work = this.writeChain

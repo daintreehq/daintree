@@ -1,3 +1,5 @@
+import type { AgentPresetSource } from "../utils/agentPresets.js";
+
 /** Whose preset choice is read or written (#18600). */
 export type AssistantPresetScope =
   | { kind: "app" }
@@ -30,7 +32,12 @@ export interface ConversationLaunchPreset {
   presetId: string | null;
   /** `null` ran on the CLI's default login. */
   accountId: string | null;
+  /** Where that preset was defined: another source's under the same id is another backend. */
+  source?: AgentPresetSource;
 }
+
+/** What is kept of a conversation: `forgotten` ran on something, and what is lost. */
+export type KeptConversationPreset = ConversationLaunchPreset | "forgotten" | undefined;
 
 /**
  * - `missing`: the chosen or recorded preset no longer exists.
@@ -44,8 +51,10 @@ export type AssistantLaunchPresetAnswer =
       status: "ok";
       /** Absent: no choice applies, so the launch resolves the agent's default itself. */
       presetId?: string | null;
-      /** Set with `recorded`: the account the conversation ran on. */
+      /** The account the conversation ran on, or the one the chosen preset signs in with. */
       accountId?: string | null;
+      /** Where the named preset is defined, which the view's own copy must match. */
+      source?: AgentPresetSource;
       /** The conversation being reopened says what it ran on. */
       recorded: boolean;
     }

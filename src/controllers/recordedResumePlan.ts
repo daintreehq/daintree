@@ -1,3 +1,5 @@
+import type { AssistantLaunchPresetAnswer } from "@shared/types/assistantPreset";
+import { getMergedPresetIdentities } from "@shared/utils/agentPresets";
 import { getEffectiveAgentConfig } from "@shared/config/agentRegistry";
 import {
   buildAgentLaunchPlan,
@@ -16,6 +18,54 @@ import {
 } from "@/utils/agentLaunchCommand";
 import { readLaunchPresetSources, waitForLaunchPresets } from "@/utils/presetInventory";
 
+/** What the host settled a launch on, as far as this view must match it. */
+type SettledPreset = Pick<
+  Extract<AssistantLaunchPresetAnswer, { status: "ok" }>,
+  "presetId" | "accountId" | "source"
+>;
+
+const sourcesFor = (agentId: string) => {
+  const projectId = useProjectStore.getState().currentProject?.id;
+  const scratchId = useScratchStore.getState().currentScratch?.id;
+  return {
+    workspaceId: projectId ?? scratchId,
+    agentId,
+    isAgent: true,
+    worktreeId: null,
+    settings: useAgentSettingsStore.getState().settings,
+    ...readLaunchPresetSources(agentId, { projectId, scratchId }),
+  };
+};
+
+/**
+ * Whether this view holds the preset the host settled on, from the same source:
+ * its copy can trail the host's, and another preset under that id is another
+ * backend. False too once the view has left `workspaceId`.
+ */
+export async function viewHoldsPreset(
+  agentId: string,
+  settled: SettledPreset,
+  workspaceId: string
+): Promise<boolean> {
+  if (!useAgentSettingsStore.getState().isInitialized) {
+    await useAgentSettingsStore.getState().initialize();
+  }
+  const presetId = settled.presetId ?? null;
+  const loaded = await waitForLaunchPresets(
+    () => findUnloadedLaunchPreset({ ...sourcesFor(agentId), options: { presetId } }) === undefined
+  );
+  const sources = sourcesFor(agentId);
+  if (!loaded || sources.workspaceId !== workspaceId) return false;
+  if (presetId === null) return true;
+  const held = getMergedPresetIdentities(
+    agentId,
+    sources.settings?.agents?.[agentId]?.customPresets,
+    sources.ccrPresets,
+    sources.projectPresets
+  ).find((preset) => preset.id === presetId);
+  return held !== undefined && (settled.source === undefined || held.source === settled.source);
+}
+
 /**
  * The launch plan for reopening a conversation on the preset and account it
  * ran on, built as a new launch's is, with `env` (the assistant's own) over the
@@ -23,35 +73,24 @@ import { readLaunchPresetSources, waitForLaunchPresets } from "@/utils/presetInv
  */
 export async function planRecordedResume(
   agentId: string,
-  recorded: { presetId?: string | null; accountId?: string | null },
+  recorded: SettledPreset,
   env: Record<string, string> | undefined,
-  agentLaunchFlags: string[]
+  agentLaunchFlags: string[],
+  workspaceId: string
 ): Promise<AgentLaunchPlan | null> {
-  if (!useAgentSettingsStore.getState().isInitialized) {
-    await useAgentSettingsStore.getState().initialize();
-  }
+  if (!(await viewHoldsPreset(agentId, recorded, workspaceId))) return null;
   const presetId = recorded.presetId ?? null;
-  const input = () => ({
-    agentId,
-    isAgent: true,
-    worktreeId: null,
-    settings: useAgentSettingsStore.getState().settings,
+  const input = {
+    ...sourcesFor(agentId),
     options: {
       presetId,
       accountId: recorded.accountId ?? null,
       ...(env && { env }),
       ...(agentLaunchFlags.length > 0 && { agentLaunchFlags }),
     },
-    ...readLaunchPresetSources(agentId, {
-      projectId: useProjectStore.getState().currentProject?.id,
-      scratchId: useScratchStore.getState().currentScratch?.id,
-    }),
-  });
-  if (!(await waitForLaunchPresets(() => findUnloadedLaunchPreset(input()) === undefined))) {
-    return null;
-  }
+  };
   const plan = await buildAgentLaunchPlan({
-    ...input(),
+    ...input,
     agentConfig: getEffectiveAgentConfig(agentId),
     shellDialect: hostShellDialect(),
     resolveBaseCommand: (registryCommand, detail) =>

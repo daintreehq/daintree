@@ -873,10 +873,14 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
     };
     // The view builds the launch from its own copy of the presets, and falls back
     // to the plain CLI for one it can't find: never on another backend than the
-    // one it was told to launch on (#18600).
+    // one it was told to launch on, or its conversation ran on (#18600).
     if (
       isHelpLaunch &&
-      !helpSessions.allowsLaunchPreset(helpToken, validatedOptions.agentPresetId)
+      !helpSessions.allowsLaunchPreset(helpToken, {
+        presetId: validatedOptions.agentPresetId,
+        accountId: validatedOptions.agentAccountId,
+        agentSessionId: validatedOptions.agentSessionId,
+      })
     ) {
       throw new AppError({
         code: "VALIDATION",

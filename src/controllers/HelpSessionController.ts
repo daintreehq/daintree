@@ -24,7 +24,10 @@ import {
 } from "@shared/types/agentSettings";
 import { getAgentSettingsEntrySnapshot } from "@/store/storeAccessors";
 import { loadCustomLaunchFlags } from "@/lib/assistantLaunchFlags";
-import type { AssistantPresetRefusal } from "@shared/types/assistantPreset";
+import type {
+  AssistantPresetRefusal,
+  ConversationLaunchPreset,
+} from "@shared/types/assistantPreset";
 import { presetLauncherId } from "@shared/utils/agentPresetLauncher";
 import { askLaunchPreset } from "./assistantLaunchPreset";
 import { resolveCurrentAgentLaunchBaseCommand } from "@/utils/agentLaunchCommand";
@@ -1638,7 +1641,7 @@ export class HelpSessionController {
     gen: number,
     exact = false,
     /** What the conversation ran on (#18600); absent for one from before that was kept. */
-    ranOn?: { presetId?: string | null; accountId?: string | null }
+    ranOn?: Partial<ConversationLaunchPreset>
   ): Promise<ResumeSpawnResult | "preset-unavailable" | null> {
     // Recovery is by exact id only (#13205). Every lane of a project shares
     // one session directory, so "the latest conversation in this cwd" can be a
@@ -1657,7 +1660,7 @@ export class HelpSessionController {
     const plan = ranOn
       ? await (
           await import("./recordedResumePlan")
-        ).planRecordedResume(launchAgentId, ranOn, helpEnv, customLaunchFlags)
+        ).planRecordedResume(launchAgentId, ranOn, helpEnv, customLaunchFlags, launchProject.id)
       : undefined;
     if (plan === null) return "preset-unavailable";
     const launchFlags = withResumeDisplayChoices(
@@ -1677,7 +1680,12 @@ export class HelpSessionController {
       await resolveCurrentAgentLaunchBaseCommand(launchAgentId)
     );
     if (!command) return null;
-    const host = exact ? listenForHostSpawnAnswers() : null;
+    // Superseded while the plan was made: nothing may reach the host.
+    if (gen !== this._launchGen) return null;
+    // One with a backend to go back to isn't resumed until the host has it on
+    // that backend: the host refuses any other, with the conversation kept.
+    const onBackend = Boolean(ranOn?.presetId || ranOn?.accountId);
+    const host = exact || onBackend ? listenForHostSpawnAnswers() : null;
     try {
       const newId = await usePanelStore.getState().addPanel({
         kind: "terminal",
@@ -1720,7 +1728,7 @@ export class HelpSessionController {
         if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
         if (refused) {
           usePanelStore.getState().removePanel(newId);
-          return null;
+          return onBackend ? "preset-unavailable" : null;
         }
       }
       return { panelId: newId };
@@ -2262,6 +2270,24 @@ export class HelpSessionController {
         return;
       }
 
+      // The launcher falls back for a preset it can't find, and clears it as the
+      // workers' default too, so a view trailing the host never gets that far.
+      if (runsOn.presetId) {
+        const { viewHoldsPreset } = await import("./recordedResumePlan");
+        const held = await viewHoldsPreset(launchAgentId, runsOn, launchProject.id);
+        if (gen !== this._launchGen) {
+          this._abandonInFlightLaunch(reservedId, session, { resetAutoLaunch });
+          return;
+        }
+        if (!held) {
+          this._refuseForPreset(launchAgentId, reservedId, session, {
+            reason: "unread",
+            recorded: false,
+          });
+          return;
+        }
+      }
+
       const dispatchArgs: Record<string, unknown> = {
         agentId: launchAgentId,
         location: "overlay",
@@ -2272,6 +2298,7 @@ export class HelpSessionController {
       if (env) dispatchArgs.env = env;
       // `null` is no preset; absent, the launcher settles the agent's default.
       if (runsOn.presetId !== undefined) dispatchArgs.presetId = runsOn.presetId;
+      if (runsOn.accountId !== undefined) dispatchArgs.accountId = runsOn.accountId;
       if (customLaunchFlags.length > 0) dispatchArgs.agentLaunchFlags = customLaunchFlags;
       if (options.seedPrompt) dispatchArgs.prompt = options.seedPrompt;
       if (reservedId) dispatchArgs.requestedId = reservedId;

@@ -73,6 +73,7 @@ const snapshot = {
 // chain) out of this suite's module graph.
 // Passthrough tooltips: the footer's Radix provider is incidental to these
 // suites, and its unmount timers collide with their stubbed globals.
+vi.mock("@/hooks/useAgentPresetIdentities", () => ({ useAgentPresetName: () => null }));
 vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: unknown }) => children,
   Tooltip: ({ children }: { children: unknown }) => children,

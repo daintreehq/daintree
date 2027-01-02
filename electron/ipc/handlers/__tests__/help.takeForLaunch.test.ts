@@ -87,17 +87,21 @@ describe("whether a launch's view still drives its project (#14981)", () => {
 });
 
 describe("what a provisioned launch must run on (#18600)", () => {
+  const sources = new Map([["sub", "custom"]]);
+
   it("answers for the view's own launch and holds its spawn to the answer", async () => {
     resolvePreset.mockResolvedValueOnce({
       status: "ok",
-      launch: { presetId: null, accountId: null },
+      launch: { presetId: "sub", accountId: "acct-1", source: "custom" },
       recorded: true,
-      presetName: null,
+      presetName: "Sub",
+      sources,
     });
     await expect(handleResolveLaunchPreset(view, "p1", "tok-1", "conv-1")).resolves.toEqual({
       status: "ok",
-      presetId: null,
-      accountId: null,
+      presetId: "sub",
+      accountId: "acct-1",
+      source: "custom",
       recorded: true,
     });
     expect(resolvePreset).toHaveBeenCalledWith({
@@ -107,7 +111,9 @@ describe("what a provisioned launch must run on (#18600)", () => {
       agentSessionId: "conv-1",
     });
     expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
-      presetId: null,
+      presetId: "sub",
+      accountId: "acct-1",
+      sources,
     });
   });
 
@@ -116,11 +122,23 @@ describe("what a provisioned launch must run on (#18600)", () => {
       status: "ok",
       launch: {},
       recorded: false,
+      sources,
     });
     await handleResolveLaunchPreset(view, "p1", "tok-1", "conv-old");
     expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
       unrecorded: "conv-old",
+      sources,
     });
+  });
+
+  it("passes a refusal on, holding nothing", async () => {
+    service.holdLaunchToPreset.mockClear();
+    const refusal = { status: "refused", reason: "missing", recorded: true };
+    resolvePreset.mockResolvedValueOnce(refusal);
+    await expect(handleResolveLaunchPreset(view, "p1", "tok-1", "conv-1")).resolves.toEqual(
+      refusal
+    );
+    expect(service.holdLaunchToPreset).not.toHaveBeenCalled();
   });
 
   it("refuses another project's launch, or a token that isn't the view's project's", async () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CHANNELS } from "../../ipc/channels.js";
 import { CHANNEL_LEASE_POLICY } from "../../ipc/channelLeasePolicy.js";
 import { isAssistantTerminalRecord } from "../assistantTerminal.js";
+import type { SettledLaunchPreset } from "../HelpSessionService.js";
 import type {
   ActionContext,
   ActionDispatchResult,
@@ -245,6 +246,8 @@ export interface ViewlessDeps {
     projectId: string,
     worktreeId: string
   ): Promise<WorktreeDeleteNotesReport[]>;
+  /** Holds an assistant session's spawn to what its launch was settled on (#18600). */
+  holdAssistantLaunch?(token: string, settled: SettledLaunchPreset): void;
 }
 
 export interface ViewlessActionRequest {

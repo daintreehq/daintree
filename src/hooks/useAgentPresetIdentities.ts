@@ -7,6 +7,22 @@ import {
 import { useAgentSettingsStore } from "@/store/agentSettingsStore";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { useProjectPresetsStore } from "@/store/projectPresetsStore";
+import { useProjectStore } from "@/store/projectStore";
+import { useScratchStore } from "@/store/scratchStore";
+import { ownedProjectPresets, presetInventoryState } from "@/utils/presetInventory";
+
+/** This view's own project's presets for an agent, and whether they have been read. */
+function useOwnProjectPresets(agentId: string | null) {
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  const scratchId = useScratchStore((s) => s.currentScratch?.id);
+  const held = useProjectPresetsStore((s) => (agentId ? s.presetsByAgent[agentId] : undefined));
+  const hydratedProjectId = useProjectPresetsStore((s) => s.hydratedProjectId);
+  const scope = { projectId, scratchId };
+  return {
+    presets: ownedProjectPresets(held, hydratedProjectId, scope),
+    read: presetInventoryState(true, hydratedProjectId, scope).project,
+  };
+}
 
 export interface AgentPresetIdentities {
   presets: AgentPresetIdentity[];
@@ -27,10 +43,9 @@ export function useAgentPresetIdentities(
     agentId ? s.ccrPresetsByAgent[agentId] : undefined
   );
   const ccrRead = useCcrPresetsStore((s) => s.isInitialized);
-  const projectPresets = useProjectPresetsStore((s) =>
-    agentId && withProject ? s.presetsByAgent[agentId] : undefined
-  );
-  const projectRead = useProjectPresetsStore((s) => s.hydratedProjectId !== null);
+  const own = useOwnProjectPresets(agentId);
+  const projectPresets = withProject ? own.presets : undefined;
+  const projectRead = own.read;
   return useMemo(() => {
     if (!agentId) return { presets: [], defaultName: null, settled: false };
     const entry = settings?.agents?.[agentId] ?? {};
@@ -55,9 +70,7 @@ export function useAgentPresetName(
   const ccrPresets = useCcrPresetsStore((s) =>
     agentId ? s.ccrPresetsByAgent[agentId] : undefined
   );
-  const projectPresets = useProjectPresetsStore((s) =>
-    agentId ? s.presetsByAgent[agentId] : undefined
-  );
+  const { presets: projectPresets } = useOwnProjectPresets(agentId);
   return useMemo(() => {
     if (!agentId || !presetId) return null;
     return (

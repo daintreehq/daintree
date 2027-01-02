@@ -139,4 +139,41 @@ describe("AssistantPresetSection (#18600)", () => {
     await act(async () => {});
     expect(container.textContent).toBe("");
   });
+
+  it("rereads the choices when the window is back, and keeps them if that fails", async () => {
+    const { findByLabelText, container } = render(<AssistantPresetSection agentId="claude" />);
+    const app = (await findByLabelText("All assistants")) as HTMLSelectElement;
+    getPresetChoices.mockResolvedValue({ ...NONE, app: { claude: "zai" } });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(app.value).toBe("preset:zai");
+
+    getPresetChoices.mockRejectedValue(new Error("host went away"));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(app.value).toBe("preset:zai");
+    expect(container.textContent).not.toContain("Retry");
+  });
+
+  it("never lets an earlier read replace what a later save answered", async () => {
+    const { findByLabelText } = render(<AssistantPresetSection agentId="claude" />);
+    const app = (await findByLabelText("All assistants")) as HTMLSelectElement;
+    let finishRead: (choices: AssistantPresetChoices) => void = () => {};
+    getPresetChoices.mockReturnValue(new Promise((resolve) => (finishRead = resolve)));
+    setPresetChoice.mockResolvedValue({ ...NONE, app: { claude: "zai" } });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      fireEvent.change(app, { target: { value: "preset:zai" } });
+    });
+    await act(async () => finishRead(NONE));
+    expect(app.value).toBe("preset:zai");
+  });
+
+  it("lists no presets left over from the project shown before", async () => {
+    useProjectPresetsStore.setState({ hydratedProjectId: "p0" });
+    const { findByLabelText } = render(<AssistantPresetSection agentId="claude" />);
+    expect(optionsOf(await findByLabelText("This project's assistant"))).not.toContain("Team");
+  });
 });

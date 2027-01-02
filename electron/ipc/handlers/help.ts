@@ -769,17 +769,14 @@ export async function handleResolveLaunchPreset(
     ...(agentSessionId ? { agentSessionId } : {}),
   });
   if (resolved.status === "refused") return resolved;
-  const { presetId, accountId } = resolved.launch;
+  const { launch: settled, recorded, sources } = resolved;
   helpSessionService.holdLaunchToPreset(token, {
-    ...(presetId !== undefined && { presetId }),
-    ...(agentSessionId && !resolved.recorded && { unrecorded: agentSessionId }),
+    presetId: settled.presetId,
+    accountId: settled.accountId,
+    sources,
+    ...(agentSessionId && !recorded && { unrecorded: agentSessionId }),
   });
-  return {
-    status: "ok",
-    ...(presetId !== undefined && { presetId }),
-    ...(accountId !== undefined && { accountId }),
-    recorded: resolved.recorded,
-  };
+  return { status: "ok", ...settled, recorded };
 }
 
 async function handleRestorePendingHibernation(

@@ -655,7 +655,8 @@ export async function spawnHostAssistant(
     projectPresets,
     presetInventory,
     options: {
-      ...spec.preset,
+      ...(spec.preset?.presetId !== undefined && { presetId: spec.preset.presetId }),
+      ...(spec.preset?.accountId !== undefined && { accountId: spec.preset.accountId }),
       env: spec.env,
       prompt:
         handbackCode !== undefined
@@ -675,9 +676,19 @@ export async function spawnHostAssistant(
     getClipboardDirectory: async () => agentClipboardDirectory(deps.hostPlatform.tmpDir, false),
   });
   if (!plan.command) return false;
-  // Deleted since it was settled: the plan fell back to the plain CLI.
-  const requiredPresetId = spec.preset?.presetId;
-  if (typeof requiredPresetId === "string" && plan.preset?.id !== requiredPresetId) return false;
+  // Deleted since it was settled, so the plan fell back to the plain CLI, or
+  // another source's now stands under its id.
+  const required = spec.preset;
+  const source = getMergedPresetIdentities(
+    agentId,
+    settings?.agents?.[agentId]?.customPresets,
+    ccrPresets,
+    projectPresets
+  ).find((preset) => preset.id === plan.preset?.id)?.source;
+  if (typeof required?.presetId === "string") {
+    if (plan.preset?.id !== required.presetId) return false;
+    if (required.source !== undefined && source !== required.source) return false;
+  }
   if (plan.cliDetail && !isAgentLaunchable(plan.cliDetail.state)) return false;
   // The executable a fresh launch found, so a CLI outside the shell's PATH resumes too.
   const registryCommand = getEffectiveAgentConfig(agentId)?.command;
@@ -716,6 +727,14 @@ export async function spawnHostAssistant(
     !usesOwnCodexHome(env)
   ) {
     return false;
+  }
+  const token = spec.env.DAINTREE_MCP_TOKEN;
+  if (token) {
+    deps.holdAssistantLaunch?.(token, {
+      presetId: plan.preset?.id ?? null,
+      accountId: plan.account?.id ?? null,
+      sources: new Map(plan.preset && source ? [[plan.preset.id, source]] : []),
+    });
   }
   try {
     await deps.invoke<string>(project.id, CHANNELS.TERMINAL_SPAWN, [
