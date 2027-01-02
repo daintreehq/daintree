@@ -15,6 +15,11 @@ import {
   watchedTerminal,
   watchTerminal,
 } from "../../ipc/handlers/canopyTerminalWatch.js";
+import {
+  forgetAgentCliTerminal,
+  isAgentLaunchHeld,
+  noteAgentCliTerminal,
+} from "../../services/agentUpdateHold.js";
 import type { HostSignInDeps } from "./hostSignIn.js";
 
 /**
@@ -129,9 +134,28 @@ export function liveHostSignInDeps(): HostSignInDeps {
           message: "The sign-in was closed before it started",
         });
       }
+      // For as long as the terminal is open, which outlasts its dialog's interest.
+      const forget = (id: string) => {
+        if (id !== terminalId) return;
+        forgetAgentCliTerminal(terminalId);
+        client.off("exit", forget);
+        client.off("terminal-lost", forget);
+      };
       const started = await spawnAndConfirm(
         client,
         async () => {
+          // It runs the agent's CLI without being launched as the agent, so the
+          // spawn's own refusal during an update can't see it (#18599).
+          if (isAgentLaunchHeld(agentId)) {
+            throw new AppError({
+              code: "INTERNAL",
+              message: `${agentId}'s CLI is being updated`,
+              userMessage: `${config.name} is being updated on this host. Try again once that finishes.`,
+            });
+          }
+          noteAgentCliTerminal(terminalId, agentId);
+          client.on("exit", forget);
+          client.on("terminal-lost", forget);
           client.spawn(terminalId, {
             cwd,
             shell: launch.shell,
@@ -151,6 +175,7 @@ export function liveHostSignInDeps(): HostSignInDeps {
         { unreportedStarted: false }
       );
       if (!started) {
+        forget(terminalId);
         throw new AppError({
           code: "INTERNAL",
           message: "The sign-in terminal didn't start",

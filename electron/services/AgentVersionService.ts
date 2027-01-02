@@ -425,12 +425,16 @@ export class AgentVersionService {
       return null;
     }
 
-    // A chosen copy is asked by its path, and only while it can launch: the
-    // registry command would answer for whichever copy PATH reaches first.
+    // The copy that launches is asked by its path: the registry command answers
+    // for whichever copy PATH reaches first, and for none when detection found
+    // the CLI somewhere PATH doesn't go. A chosen copy that can't launch has no
+    // stand-in.
     let command = config.command;
     const detail = (await this.cliAvailabilityService.getSettledDetails())?.[agentId];
     if (detail?.chosenPath !== undefined) {
       if (!isAgentLaunchable(detail.state) || !detail.resolvedPath) return null;
+      command = detail.resolvedPath;
+    } else if (detail && isAgentLaunchable(detail.state) && detail.resolvedPath) {
       command = detail.resolvedPath;
     }
 

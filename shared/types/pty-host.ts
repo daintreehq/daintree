@@ -1703,6 +1703,7 @@ export type SpawnErrorCode =
   | "SPAWN_TIMEOUT" // No spawn result from the pty-host within the confirmation window (#12754)
   | "REQUIRED_PLUGIN_TOOLS" // Agent launch refused: plugin tools it requires weren't ready (#14096)
   | "PROJECT_NOT_READY" // Spawn refused: the project's repository is still being cloned (#16352)
+  | "AGENT_UPDATING" // Spawn refused: the agent's CLI is being updated (#18599)
   | "UNKNOWN"; // Unknown error
 
 /** Result of a spawn operation */

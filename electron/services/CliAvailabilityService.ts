@@ -1450,6 +1450,12 @@ export class CliAvailabilityService {
     });
   }
 
+  /** Where the vendor's own installer puts this agent's CLI on this machine. */
+  getNativePaths(config: AgentConfig): string[] {
+    const home = homedir();
+    return probedNativePaths(config).flatMap((entry) => this.expandPath(entry, home) ?? []);
+  }
+
   private expandPath(input: string, home: string): string | null {
     if (!input) return null;
     let expanded = input;

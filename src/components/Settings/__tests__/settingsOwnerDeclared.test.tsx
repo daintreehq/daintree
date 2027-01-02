@@ -166,6 +166,7 @@ describe("the declared settings behind each section", () => {
       projectViews: "device",
       agentInput: "device",
       promptTemplates: "device",
+      agentUpdates: "host",
       agentUsage: "device",
       twoPaneSplit: "device",
       gridLayout: "device",
