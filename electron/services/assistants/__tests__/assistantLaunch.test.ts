@@ -105,7 +105,6 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
       launch,
       recorded: false,
       presetName: "Subscription",
-      sources: new Map(),
     }));
     await expect(start()).resolves.toMatchObject({ status: "started" });
     expect(deps.spawn.mock.calls[0]![1]).toMatchObject({ preset: launch });

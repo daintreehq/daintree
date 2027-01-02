@@ -48,6 +48,7 @@ import {
 } from "../../../shared/utils/agentListing.js";
 import {
   getMergedPresetIdentities,
+  presetSourceOf,
   settleLaunchPreset,
   type PresetInventoryState,
 } from "../../../shared/utils/agentPresets.js";
@@ -679,12 +680,13 @@ export async function spawnHostAssistant(
   // Deleted since it was settled, so the plan fell back to the plain CLI, or
   // another source's now stands under its id.
   const required = spec.preset;
-  const source = getMergedPresetIdentities(
+  const source = presetSourceOf(
     agentId,
+    plan.preset?.id,
     settings?.agents?.[agentId]?.customPresets,
     ccrPresets,
     projectPresets
-  ).find((preset) => preset.id === plan.preset?.id)?.source;
+  );
   if (typeof required?.presetId === "string") {
     if (plan.preset?.id !== required.presetId) return false;
     if (required.source !== undefined && source !== required.source) return false;
@@ -728,14 +730,6 @@ export async function spawnHostAssistant(
   ) {
     return false;
   }
-  const token = spec.env.DAINTREE_MCP_TOKEN;
-  if (token) {
-    deps.holdAssistantLaunch?.(token, {
-      presetId: plan.preset?.id ?? null,
-      accountId: plan.account?.id ?? null,
-      sources: new Map(plan.preset && source ? [[plan.preset.id, source]] : []),
-    });
-  }
   try {
     await deps.invoke<string>(project.id, CHANNELS.TERMINAL_SPAWN, [
       {
@@ -755,6 +749,7 @@ export async function spawnHostAssistant(
         ...(spec.resumeAgentSessionId && spec.exactResume ? { exactResume: true } : {}),
         agentPresetId: plan.preset?.id,
         agentPresetColor: plan.preset?.color,
+        ...(source && { agentPresetSource: source }),
         originalAgentPresetId: plan.preset?.id,
         agentAccountId: plan.account?.id,
         agentLauncherPresetId: presetLauncherId(plan.preset),

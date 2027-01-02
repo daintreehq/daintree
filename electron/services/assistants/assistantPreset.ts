@@ -41,8 +41,6 @@ export type AssistantPresetResolution =
       recorded: boolean;
       /** The preset's name, the followed default's included; null on none. */
       presetName: string | null;
-      /** Where each preset the launch could land on is defined, by id. */
-      sources: ReadonlyMap<string, AgentPresetSource>;
     }
   | { status: "refused"; reason: AssistantPresetRefusal; recorded: boolean };
 
@@ -98,7 +96,6 @@ export async function resolveAssistantLaunchPreset(
     ccrPresets,
     projectPresets
   );
-  const definedIn = new Map(identities.map(({ id, source }) => [id, source]));
   if (presetId === undefined) {
     const preset = settleLaunchPreset(
       agentId,
@@ -113,7 +110,6 @@ export async function resolveAssistantLaunchPreset(
       launch: {},
       recorded,
       presetName: preset?.name ?? null,
-      sources: definedIn,
     };
   }
 
@@ -160,7 +156,6 @@ export async function resolveAssistantLaunchPreset(
     },
     recorded,
     presetName: identity?.name ?? null,
-    sources: definedIn,
   };
 }
 

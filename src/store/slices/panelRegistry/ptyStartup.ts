@@ -705,6 +705,7 @@ export function enqueuePtyStartup(
             worktreeId: spawnWorktreeId,
             agentPresetId: options.agentPresetId,
             agentPresetColor: options.agentPresetColor,
+            ...(options.agentPresetSource && { agentPresetSource: options.agentPresetSource }),
             originalAgentPresetId: options.originalPresetId ?? options.agentPresetId,
             // So a session the run captures names its account (#18191): only
             // with the folder in the launch env, which is what puts it there.

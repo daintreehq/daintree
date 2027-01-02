@@ -87,15 +87,12 @@ describe("whether a launch's view still drives its project (#14981)", () => {
 });
 
 describe("what a provisioned launch must run on (#18600)", () => {
-  const sources = new Map([["sub", "custom"]]);
-
   it("answers for the view's own launch and holds its spawn to the answer", async () => {
     resolvePreset.mockResolvedValueOnce({
       status: "ok",
       launch: { presetId: "sub", accountId: "acct-1", source: "custom" },
       recorded: true,
       presetName: "Sub",
-      sources,
     });
     await expect(handleResolveLaunchPreset(view, "p1", "tok-1", "conv-1")).resolves.toEqual({
       status: "ok",
@@ -113,7 +110,7 @@ describe("what a provisioned launch must run on (#18600)", () => {
     expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
       presetId: "sub",
       accountId: "acct-1",
-      sources,
+      source: "custom",
     });
   });
 
@@ -122,12 +119,10 @@ describe("what a provisioned launch must run on (#18600)", () => {
       status: "ok",
       launch: {},
       recorded: false,
-      sources,
     });
     await handleResolveLaunchPreset(view, "p1", "tok-1", "conv-old");
     expect(service.holdLaunchToPreset).toHaveBeenLastCalledWith("tok-1", {
       unrecorded: "conv-old",
-      sources,
     });
   });
 

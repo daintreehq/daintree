@@ -1,5 +1,5 @@
 import type { AssistantLaunchPresetAnswer } from "@shared/types/assistantPreset";
-import { getMergedPresetIdentities } from "@shared/utils/agentPresets";
+import { presetSourceOf, type AgentPresetSource } from "@shared/utils/agentPresets";
 import { getEffectiveAgentConfig } from "@shared/config/agentRegistry";
 import {
   buildAgentLaunchPlan,
@@ -37,6 +37,32 @@ const sourcesFor = (agentId: string) => {
   };
 };
 
+const sourceIn = (sources: ReturnType<typeof sourcesFor>, presetId: string) =>
+  presetSourceOf(
+    sources.agentId,
+    presetId,
+    sources.settings?.agents?.[sources.agentId]?.customPresets,
+    sources.ccrPresets,
+    sources.projectPresets
+  );
+
+/** The inventories this view would launch `settled` from, or null when they don't hold it. */
+async function sourcesHolding(agentId: string, settled: SettledPreset, workspaceId: string) {
+  if (!useAgentSettingsStore.getState().isInitialized) {
+    await useAgentSettingsStore.getState().initialize();
+  }
+  const presetId = settled.presetId ?? null;
+  const loaded = await waitForLaunchPresets(
+    () => findUnloadedLaunchPreset({ ...sourcesFor(agentId), options: { presetId } }) === undefined
+  );
+  const sources = sourcesFor(agentId);
+  if (!loaded || sources.workspaceId !== workspaceId) return null;
+  if (presetId === null) return sources;
+  const source = sourceIn(sources, presetId);
+  if (!source || (settled.source && source !== settled.source)) return null;
+  return sources;
+}
+
 /**
  * Whether this view holds the preset the host settled on, from the same source:
  * its copy can trail the host's, and another preset under that id is another
@@ -47,23 +73,7 @@ export async function viewHoldsPreset(
   settled: SettledPreset,
   workspaceId: string
 ): Promise<boolean> {
-  if (!useAgentSettingsStore.getState().isInitialized) {
-    await useAgentSettingsStore.getState().initialize();
-  }
-  const presetId = settled.presetId ?? null;
-  const loaded = await waitForLaunchPresets(
-    () => findUnloadedLaunchPreset({ ...sourcesFor(agentId), options: { presetId } }) === undefined
-  );
-  const sources = sourcesFor(agentId);
-  if (!loaded || sources.workspaceId !== workspaceId) return false;
-  if (presetId === null) return true;
-  const held = getMergedPresetIdentities(
-    agentId,
-    sources.settings?.agents?.[agentId]?.customPresets,
-    sources.ccrPresets,
-    sources.projectPresets
-  ).find((preset) => preset.id === presetId);
-  return held !== undefined && (settled.source === undefined || held.source === settled.source);
+  return (await sourcesHolding(agentId, settled, workspaceId)) !== null;
 }
 
 /**
@@ -77,11 +87,12 @@ export async function planRecordedResume(
   env: Record<string, string> | undefined,
   agentLaunchFlags: string[],
   workspaceId: string
-): Promise<AgentLaunchPlan | null> {
-  if (!(await viewHoldsPreset(agentId, recorded, workspaceId))) return null;
+): Promise<(AgentLaunchPlan & { presetSource?: AgentPresetSource }) | null> {
+  const sources = await sourcesHolding(agentId, recorded, workspaceId);
+  if (!sources) return null;
   const presetId = recorded.presetId ?? null;
   const input = {
-    ...sourcesFor(agentId),
+    ...sources,
     options: {
       presetId,
       accountId: recorded.accountId ?? null,
@@ -102,5 +113,6 @@ export async function planRecordedResume(
         isRemoteWindow()
       ),
   });
-  return plan.command && (plan.preset?.id ?? null) === presetId ? plan : null;
+  if (!plan.command || (plan.preset?.id ?? null) !== presetId) return null;
+  return presetId === null ? plan : { ...plan, presetSource: sourceIn(sources, presetId) };
 }

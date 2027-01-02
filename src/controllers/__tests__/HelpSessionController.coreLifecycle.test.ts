@@ -1344,7 +1344,11 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
   });
 
   describe("an ordinary resume with a preset to go back to (#18600)", () => {
-    const plan = { preset: { id: "sub", name: "Sub" }, env: { ANTHROPIC_BASE_URL: "https://sub" } };
+    const plan = {
+      presetSource: "custom",
+      preset: { id: "sub", name: "Sub" },
+      env: { ANTHROPIC_BASE_URL: "https://sub" },
+    };
     const reopen = (ctrl: HelpSessionController) => {
       Object.assign(window.electron.help, {
         resolveLaunchPreset: vi.fn(async () => ({ status: "ok", presetId: "sub", recorded: true })),
@@ -1370,7 +1374,11 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
       await reopen(ctrl);
 
       expect(panelStoreState.addPanel).toHaveBeenCalledWith(
-        expect.objectContaining({ agentPresetId: "sub", env: plan.env })
+        expect.objectContaining({
+          agentPresetId: "sub",
+          agentPresetSource: "custom",
+          env: plan.env,
+        })
       );
       expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
       expect(actionService.dispatch).not.toHaveBeenCalled();
@@ -1379,6 +1387,18 @@ describe("HelpSessionController — a fresh start over a kept conversation (#164
         "claim-1",
         0
       );
+      ctrl.stop();
+    });
+
+    it("starts nothing else when there is no room for its panel", async () => {
+      namedPauseHarness({ agentSessionId: "kept-conv" });
+      panelStoreState.addPanel = vi.fn(async () => null) as never;
+      planner.planRecordedResume.mockResolvedValueOnce(plan);
+      const ctrl = new HelpSessionController();
+      await reopen(ctrl);
+
+      expect(ctrl.getSnapshot().launchError).toMatchObject({ kind: "spawn-failed" });
+      expect(actionService.dispatch).not.toHaveBeenCalled();
       ctrl.stop();
     });
 

@@ -430,10 +430,10 @@ export interface SettledLaunchPreset {
   presetId?: string | null;
   /** Absent: the launch resolves the account itself. */
   accountId?: string | null;
+  /** Where the named preset is defined. */
+  source?: AgentPresetSource;
   /** A conversation being reopened whose own preset was never kept. */
   unrecorded?: string;
-  /** Where each preset the launch could land on is defined, by id. */
-  sources: ReadonlyMap<string, AgentPresetSource>;
 }
 
 interface HelpSessionRecord {
@@ -2429,25 +2429,30 @@ export class HelpSessionService {
    * Whether the session may spawn on this preset and account (#18600): a
    * conversation only on what it ran on, whether or not its view asked (one
    * from before presets were kept doesn't), and a settled launch only on that.
+   * Such a view can't say where its preset is defined, so only the id is held.
    */
   allowsLaunchPreset(
     token: string,
-    launch: { presetId?: string; accountId?: string; agentSessionId?: string }
+    launch: {
+      presetId?: string;
+      accountId?: string;
+      source?: AgentPresetSource;
+      /** The conversation the spawn reopens; absent for one that starts its own. */
+      reopens?: string;
+    }
   ): boolean {
     const record = this.sessionsByToken.get(token);
     if (!record) return true;
-    const presetId = launch.presetId ?? null;
-    const accountId = launch.accountId ?? null;
-    const kept = launch.agentSessionId
-      ? this.conversationLaunchPreset(record.agentId, launch.agentSessionId)
+    const kept = launch.reopens
+      ? this.conversationLaunchPreset(record.agentId, launch.reopens)
       : undefined;
-    if (kept && kept !== "forgotten") {
-      return kept.presetId === presetId && kept.accountId === accountId;
-    }
-    const settled = record.settledPreset;
+    if (kept === "forgotten") return false;
+    const held: Partial<ConversationLaunchPreset> | undefined = kept ?? record.settledPreset;
+    if (!held) return true;
     return (
-      (settled?.presetId === undefined || settled.presetId === presetId) &&
-      (settled?.accountId === undefined || settled.accountId === accountId)
+      (held.presetId === undefined || held.presetId === (launch.presetId ?? null)) &&
+      (held.accountId === undefined || held.accountId === (launch.accountId ?? null)) &&
+      (!held.source || !launch.source || held.source === launch.source)
     );
   }
 
@@ -2488,13 +2493,10 @@ export class HelpSessionService {
     record.agentLauncherPresetId = options?.agentLauncherPresetId;
     // A view reopens a conversation from before presets were kept without the
     // one it ran on, so what this spawn runs on isn't what it belongs to.
-    const settled = record.settledPreset;
-    const ranOn =
-      agentSessionId !== undefined && settled?.unrecorded === agentSessionId
+    record.launchPreset =
+      agentSessionId !== undefined && record.settledPreset?.unrecorded === agentSessionId
         ? undefined
         : options?.launchPreset;
-    const source = ranOn?.presetId ? settled?.sources.get(ranOn.presetId) : undefined;
-    record.launchPreset = ranOn && source ? { ...ranOn, source } : ranOn;
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     // The global assistant's switch to an earlier conversation (#18169) is

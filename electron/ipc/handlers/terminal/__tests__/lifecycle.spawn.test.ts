@@ -5336,6 +5336,8 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
             command: "codex resume conv-1",
             agentSessionId: "conv-1",
             agentPresetId: "spare",
+            agentPresetSource: "custom",
+            agentAccountId: "acct-1",
             agentLauncherPresetId: "spare",
             env: { DAINTREE_MCP_TOKEN: "help-token" },
           });
@@ -5355,16 +5357,18 @@ describe("terminal spawn handler - a preset arming the pane to continue (#17912)
 
           // What it ran on is kept with the conversation (#18600).
           expect(mockRecordLaneLaunchForToken.mock.lastCall?.[2]).toMatchObject({
-            launchPreset: { presetId: "spare", accountId: null },
+            launchPreset: { presetId: "spare", accountId: "acct-1", source: "custom" },
           });
 
           // A view that fell back to another backend than it was told starts nothing.
           mockAllowsLaunchPreset.mockReturnValueOnce(false);
           await expect(reopen("assistant-elsewhere")).rejects.toThrow(/preset/);
-          expect(mockAllowsLaunchPreset).toHaveBeenLastCalledWith(
-            "help-token",
-            expect.objectContaining({ presetId: "spare" })
-          );
+          expect(mockAllowsLaunchPreset).toHaveBeenLastCalledWith("help-token", {
+            presetId: "spare",
+            accountId: "acct-1",
+            source: "custom",
+            reopens: "conv-1",
+          });
           expect(ptyClient.spawn).toHaveBeenCalledTimes(1);
 
           mockKeptLauncher.mockReturnValueOnce(null);

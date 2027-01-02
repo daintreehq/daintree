@@ -68,6 +68,7 @@ import {
   DEFAULT_DANGEROUS_ARGS,
   stripPermissionAutoArgs,
   relaunchResumeAsAssignedSession,
+  stripAssignedSessionIdArgs,
   supportsExactSessionCapture,
   supportsSessionIdAssignment,
 } from "../../../../shared/types/agentSettings.js";
@@ -879,7 +880,12 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
       !helpSessions.allowsLaunchPreset(helpToken, {
         presetId: validatedOptions.agentPresetId,
         accountId: validatedOptions.agentAccountId,
-        agentSessionId: validatedOptions.agentSessionId,
+        source: validatedOptions.agentPresetSource,
+        // A command that assigns the id starts the conversation under it.
+        reopens:
+          safeCommand && stripAssignedSessionIdArgs(safeCommand, launchAgentId) !== safeCommand
+            ? undefined
+            : validatedOptions.agentSessionId,
       })
     ) {
       throw new AppError({
@@ -2030,6 +2036,9 @@ export function registerTerminalLifecycleHandlers(deps: HandlerDependencies): ()
           launchPreset: {
             presetId: validatedOptions.agentPresetId ?? null,
             accountId: validatedOptions.agentAccountId ?? null,
+            ...(validatedOptions.agentPresetSource && {
+              source: validatedOptions.agentPresetSource,
+            }),
           },
         };
         try {

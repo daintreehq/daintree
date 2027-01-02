@@ -5255,6 +5255,7 @@ export interface GeneratedIpcInvokeMap {
         worktreeId?: string | undefined;
         agentPresetId?: string | undefined;
         agentPresetColor?: string | undefined;
+        agentPresetSource?: "custom" | "project" | "ccr" | "registry" | "plugin" | undefined;
         originalAgentPresetId?: string | undefined;
         agentAccountId?: string | undefined;
         agentLauncherPresetId?: string | undefined;
@@ -5285,9 +5286,9 @@ export interface GeneratedIpcInvokeMap {
                 | "user"
                 | "menu"
                 | "agent"
+                | "plugin"
                 | "keybinding"
                 | "context-menu"
-                | "plugin"
                 | undefined;
             }
           | undefined;

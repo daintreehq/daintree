@@ -63,7 +63,7 @@ describe("planRecordedResume (#18600)", () => {
       "p1"
     );
 
-    expect(plan?.preset?.id).toBe("sub");
+    expect(plan).toMatchObject({ preset: { id: "sub" }, presetSource: "custom" });
     expect(plan?.env).toMatchObject({
       ANTHROPIC_BASE_URL: "https://sub",
       DAINTREE_MCP_TOKEN: "session",

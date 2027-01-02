@@ -316,7 +316,8 @@ export function getMergedPresets(
  * supplies CCR-discovered presets, which is why the label is decided per bucket
  * rather than per preset.
  */
-export type AgentPresetSource = "custom" | "project" | "ccr" | "registry" | "plugin";
+export const AGENT_PRESET_SOURCES = ["custom", "project", "ccr", "registry", "plugin"] as const;
+export type AgentPresetSource = (typeof AGENT_PRESET_SOURCES)[number];
 
 /** A merged preset reduced to what identifies it — never its launch payload. */
 export interface AgentPresetIdentity {
@@ -604,4 +605,18 @@ export function applyPresetBehaviorOverrides(
     dangerousEnabled: combinedMode === "on",
     ...(preset.customFlags !== undefined && { customFlags: preset.customFlags }),
   };
+}
+
+/** Where the preset a launch resolved is defined, from the inventories it was resolved against. */
+export function presetSourceOf(
+  agentId: string,
+  presetId: string | undefined,
+  customPresets?: AgentPreset[],
+  ccrPresets?: AgentPreset[],
+  projectPresets?: AgentPreset[]
+): AgentPresetSource | undefined {
+  if (presetId === undefined) return undefined;
+  return getMergedPresetIdentities(agentId, customPresets, ccrPresets, projectPresets).find(
+    (preset) => preset.id === presetId
+  )?.source;
 }

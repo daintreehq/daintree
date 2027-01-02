@@ -129,7 +129,10 @@ describe("PendingHelpHibernationStore", () => {
     expect(reloaded.conversationPreset("claude", "c-0")).toBe("forgotten");
 
     // A record that can't be read is lost too, as is a whole file.
-    await seed({ "claude:conv-parked": { presetId: "sub" }, "claude:bad": 7 });
+    await seed({
+      "claude:conv-parked": { presetId: "sub" },
+      "claude:bad": { ...launchPreset, source: "elsewhere" },
+    });
     const damaged = new PendingHelpHibernationStore(filePath);
     await damaged.load();
     expect(damaged.conversationPreset("claude", "conv-parked")).toEqual(launchPreset);

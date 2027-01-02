@@ -1656,6 +1656,9 @@ export class HelpSessionController {
     // Mirrors the fresh-launch path, which passes `launchProject.id`.
     const helpEnv = buildHelpEnv(session, launchProject.id, launchAgentId);
     const customLaunchFlags = await loadCustomLaunchFlags(launchAgentId);
+    const onBackend = Boolean(ranOn?.presetId || ranOn?.accountId);
+    // A conversation with a backend to go back to is never traded for a fresh one.
+    const notResumed = onBackend ? "preset-unavailable" : null;
     // Loaded for a resume that has a preset to go back to, never with the panel.
     const plan = ranOn
       ? await (
@@ -1679,12 +1682,11 @@ export class HelpSessionController {
       flags,
       await resolveCurrentAgentLaunchBaseCommand(launchAgentId)
     );
-    if (!command) return null;
+    if (!command) return notResumed;
     // Superseded while the plan was made: nothing may reach the host.
     if (gen !== this._launchGen) return null;
     // One with a backend to go back to isn't resumed until the host has it on
     // that backend: the host refuses any other, with the conversation kept.
-    const onBackend = Boolean(ranOn?.presetId || ranOn?.accountId);
     const host = exact || onBackend ? listenForHostSpawnAnswers() : null;
     try {
       const newId = await usePanelStore.getState().addPanel({
@@ -1706,11 +1708,12 @@ export class HelpSessionController {
         ...(plan?.preset && {
           agentPresetId: plan.preset.id,
           agentPresetColor: plan.preset.color,
+          agentPresetSource: plan.presetSource,
           agentLauncherPresetId: presetLauncherId(plan.preset),
         }),
         ...(plan?.account && { agentAccountId: plan.account.id }),
       });
-      if (!newId) return null;
+      if (!newId) return notResumed;
       // `addPanel` answers once the spawn is queued. A named pause isn't resumed
       // until main has taken it and the PTY host has started it: a refusal (its
       // transcript is gone, or the host couldn't start it) would otherwise read
@@ -1728,7 +1731,7 @@ export class HelpSessionController {
         if (this._cancelResumeSpawnWait === cancel) this._cancelResumeSpawnWait = null;
         if (refused) {
           usePanelStore.getState().removePanel(newId);
-          return onBackend ? "preset-unavailable" : null;
+          return notResumed;
         }
       }
       return { panelId: newId };

@@ -58,7 +58,6 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       launch: {},
       recorded: false,
       presetName: "Worker",
-      sources: expect.any(Map),
     });
   });
 
@@ -125,7 +124,6 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       launch: { presetId: "sub", accountId: "acct-1", source: "custom" },
       recorded: true,
       presetName: "Subscription",
-      sources: expect.any(Map),
     });
 
     deps.conversationPreset = async () => ({ presetId: null, accountId: null });

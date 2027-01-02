@@ -10,7 +10,7 @@ import {
   slotFromSlotKey,
 } from "../../shared/config/assistantSlots.js";
 import { isRetiredAgentId } from "../../shared/config/agentIds.js";
-import type { AgentPresetSource } from "../../shared/utils/agentPresets.js";
+import { AGENT_PRESET_SOURCES } from "../../shared/utils/agentPresets.js";
 import type {
   ConversationLaunchPreset,
   KeptConversationPreset,
@@ -33,14 +33,6 @@ const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 /** Most conversations whose preset is kept; recording one past it forgets the one longest unused. */
 const CONVERSATION_PRESETS_MAX = 2000;
 
-const PRESET_SOURCES: readonly AgentPresetSource[] = [
-  "custom",
-  "project",
-  "ccr",
-  "registry",
-  "plugin",
-];
-
 const conversationKey = (agentId: string, agentSessionId: string) => `${agentId}:${agentSessionId}`;
 
 function readLaunchPreset(value: unknown): ConversationLaunchPreset | undefined {
@@ -49,9 +41,10 @@ function readLaunchPreset(value: unknown): ConversationLaunchPreset | undefined 
   const valid = (id: unknown): id is string | null =>
     id === null || (typeof id === "string" && id !== "");
   if (!valid(presetId) || !valid(accountId)) return undefined;
-  return PRESET_SOURCES.some((known) => known === source)
-    ? { presetId, accountId, source: source as AgentPresetSource }
-    : { presetId, accountId };
+  if (source === undefined) return { presetId, accountId };
+  const known = AGENT_PRESET_SOURCES.find((candidate) => candidate === source);
+  // One naming a source that means nothing here can't say which preset it was.
+  return known && { presetId, accountId, source: known };
 }
 
 export interface PendingHelpHibernation {

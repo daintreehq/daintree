@@ -1,3 +1,4 @@
+import type { KeptConversationPreset } from "../../../shared/types/assistantPreset.js";
 import {
   GLOBAL_ASSISTANT_ID,
   GLOBAL_ASSISTANT_READINESS_TOOL,
@@ -4228,42 +4229,46 @@ describe("HelpSessionService", () => {
         const session = await service.provisionSession(provisionInput());
         if (!session) throw new Error("expected provision");
         const { token } = session;
-        const allows = (presetId?: string, accountId?: string, agentSessionId?: string) =>
-          service.allowsLaunchPreset(token, { presetId, accountId, agentSessionId });
-        const sources = new Map([["sub", "custom" as const]]);
-        expect(allows("anything")).toBe(true);
-        service.holdLaunchToPreset(token, { presetId: "sub", accountId: "acct-1", sources });
-        expect(allows("sub", "acct-1")).toBe(true);
-        expect(allows("sub")).toBe(false);
-        expect(allows(undefined, "acct-1")).toBe(false);
-        service.holdLaunchToPreset(token, { presetId: null, sources });
-        expect(allows()).toBe(true);
-        expect(allows("sub")).toBe(false);
+        type Launch = Parameters<typeof service.allowsLaunchPreset>[1];
+        const allows = (launch: Launch) => service.allowsLaunchPreset(token, launch);
+        expect(allows({ presetId: "anything" })).toBe(true);
+        const sub = { presetId: "sub", accountId: "acct-1", source: "custom" as const };
+        service.holdLaunchToPreset(token, sub);
+        expect(allows(sub)).toBe(true);
+        expect(allows({ ...sub, source: "project" })).toBe(false);
+        expect(allows({ ...sub, accountId: undefined })).toBe(false);
+        expect(allows({ ...sub, presetId: undefined })).toBe(false);
+        service.holdLaunchToPreset(token, { presetId: null });
+        expect(allows({})).toBe(true);
+        expect(allows({ presetId: "sub" })).toBe(false);
         expect(service.launchOfToken(token, "another-project")).toBeNull();
 
-        const launchPreset = { presetId: "sub", accountId: "acct-1" };
         const lane = slotKey("proj-1", 0);
         service.markTerminalForToken(token, "term-x");
-        await service.recordLaneLaunchForToken(token, "conv-new", { launchPreset });
-        expect(backing.get(lane)).toMatchObject({
-          launchPreset: { ...launchPreset, source: "custom" },
-        });
+        await service.recordLaneLaunchForToken(token, "conv-new", { launchPreset: sub });
+        expect(backing.get(lane)).toMatchObject({ launchPreset: sub });
 
-        service.holdLaunchToPreset(token, { unrecorded: "conv-old", sources });
-        await service.recordLaneLaunchForToken(token, "conv-old", { launchPreset });
+        service.holdLaunchToPreset(token, { unrecorded: "conv-old" });
+        await service.recordLaneLaunchForToken(token, "conv-old", { launchPreset: sub });
         expect(backing.get(lane)).not.toHaveProperty("launchPreset");
       });
 
       it("holds a conversation to what it ran on even for a view that never asked (#18600)", async () => {
         const session = await service.provisionSession(provisionInput());
         if (!session) throw new Error("expected provision");
+        const kept = new Map<string, KeptConversationPreset>([
+          ["conv-1", { presetId: "sub", accountId: null, source: "custom" }],
+          ["conv-lost", "forgotten"],
+        ]);
         vi.spyOn(service, "conversationLaunchPreset").mockImplementation((_agentId, id) =>
-          id === "conv-1" ? { presetId: "sub", accountId: null, source: "custom" } : undefined
+          kept.get(id)
         );
-        const allows = (agentSessionId: string, presetId?: string) =>
-          service.allowsLaunchPreset(session.token, { presetId, agentSessionId });
+        const allows = (reopens: string, presetId?: string, source?: "custom" | "project") =>
+          service.allowsLaunchPreset(session.token, { presetId, source, reopens });
         expect(allows("conv-1")).toBe(false);
         expect(allows("conv-1", "sub")).toBe(true);
+        expect(allows("conv-1", "sub", "project")).toBe(false);
+        expect(allows("conv-lost")).toBe(false);
         expect(allows("conv-2")).toBe(true);
       });
 

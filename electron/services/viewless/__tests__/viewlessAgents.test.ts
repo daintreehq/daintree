@@ -881,19 +881,12 @@ describe("a schedule's Assistant spawned with no frontend (#16169)", () => {
     };
     const { deps, invoke } = launchDeps();
     deps.agents.getSettings = (async () => settings) as never;
-    const held = vi.fn();
-    deps.holdAssistantLaunch = held;
 
     await spawnHostAssistant(
       PROJECT,
       { ...spec, preset: { presetId: "sub", source: "custom" } },
       deps
     );
-    expect(held).toHaveBeenCalledWith(spec.env.DAINTREE_MCP_TOKEN, {
-      presetId: "sub",
-      accountId: null,
-      sources: new Map([["sub", "custom"]]),
-    });
     expect(spawned(invoke)).toMatchObject({
       agentPresetId: "sub",
       env: {
