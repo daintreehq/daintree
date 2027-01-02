@@ -32,6 +32,7 @@ import {
   type LaunchAccountResolution,
 } from "./agentAccounts.js";
 import { isAbsolute, isPathInside, pathComparisonKey } from "./path.js";
+import { layerEnv } from "./terminalLaunchOptions.js";
 import { loadModelTitleCatalog, type AgentModelCatalogReader } from "./agentModelTitle.js";
 
 /**
@@ -66,7 +67,7 @@ export function composeAgentLaunchEnv(
   const sanitizedPreset = preset?.env;
   const env =
     sanitizedGlobal || sanitizedPreset || callerEnv
-      ? { ...sanitizedGlobal, ...sanitizedPreset, ...callerEnv }
+      ? layerEnv(sanitizedGlobal, sanitizedPreset, callerEnv)
       : undefined;
   return account?.kind === "account"
     ? withAccountEnv(env, account.envVar, account.account.configDir)

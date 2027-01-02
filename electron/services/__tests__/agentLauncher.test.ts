@@ -148,6 +148,19 @@ describe("requireRecordedLauncher on Windows (#18600)", () => {
   it("refuses a launcher that isn't on PATH", async () => {
     windows.resolveTarget.mockRejectedValue(new Error("ENOENT"));
     await expect(requireLauncher()).rejects.toThrow(/Couldn't find the launcher "flynn"/);
+    expect(windows.resolveTarget).toHaveBeenCalledWith(
+      "flynn",
+      expect.objectContaining({ cwd: dir })
+    );
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a link whose target was deleted", async () => {
+    const link = path.join(dir, "linked.exe");
+    fs.symlinkSync(installed, link);
+    windows.resolveTarget.mockResolvedValue({ kind: "direct", command: link, args: [] });
+    await expect(requireLauncher()).resolves.toBeUndefined();
+    fs.rmSync(installed);
+    await expect(requireLauncher()).rejects.toThrow(/Couldn't find/);
   });
 
   it("refuses one a PATH listing still names after its file was deleted", async () => {

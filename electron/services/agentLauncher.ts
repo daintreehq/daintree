@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import os from "node:os";
 
 import {
@@ -14,7 +15,6 @@ import { refreshWindowsPathForSpawn } from "../setup/windowsPath.js";
 import { AppError } from "../utils/errorTypes.js";
 import { findOnPath } from "../utils/findOnPath.js";
 import { resolveWindowsCliTarget } from "../utils/windowsCliSpawn.js";
-import { isWindowsLaunchFileAsync } from "../utils/windowsExecutable.js";
 import { filterEnvironment, hasEnvVar, mergeEnvVars } from "./pty/EnvironmentFilter.js";
 
 export function launcherRefusal(message: string): AppError {
@@ -121,8 +121,19 @@ export async function requireRecordedLauncher(options: {
   // The PATH search answers from a listing a few seconds old, so the file is
   // looked at again.
   const file = target?.kind === "batch" ? target.file : target?.command;
-  if (file === undefined || !(await isWindowsLaunchFileAsync(file))) {
+  if (file === undefined || (await isMissing(file))) {
     throw launcherNotFound(launcher.executable);
+  }
+}
+
+/** Gone, or a link to something gone. A Store alias can't be read, yet it starts. */
+async function isMissing(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
   }
 }
 

@@ -252,6 +252,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
         claude: {
           globalEnv: { PATHEXT: ".BAT", B: "2" },
           customPresets: [
+            { id: "worker", name: "Worker", env: { PATHEXT: ".PS1" } },
             {
               id: "sub",
               name: "Sub",
@@ -262,7 +263,10 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
         },
       },
     })) as never;
-    deps.launchEnvLayers = async () => ({ global: { PATHEXT: ".EXE", A: "1" }, project: {} });
+    deps.launchEnvLayers = async (projectId) => ({
+      global: { PATHEXT: ".EXE" },
+      project: projectId === "p1" ? { A: "1" } : {},
+    });
     deps.conversationPreset = async () => ({
       presetId: "sub",
       accountId: null,
