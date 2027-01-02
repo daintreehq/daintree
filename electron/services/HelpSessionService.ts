@@ -2402,7 +2402,9 @@ export class HelpSessionService {
     if (!record || record.revoked || !agentSessionId) return undefined;
     const kept = this.pendingHibernationStore?.get(assistantSlotKey(record.projectId, record.slot));
     if (kept?.agentId !== record.agentId || kept.agentSessionId !== agentSessionId) {
-      return undefined;
+      // Its lane has moved on, or it ran in another: its own record says (#18600).
+      const ranOn = this.conversationLaunchPreset(record.agentId, agentSessionId);
+      return ranOn && ranOn !== "forgotten" ? (ranOn.launcherPresetId ?? null) : undefined;
     }
     return kept.agentLauncherPresetId ?? null;
   }
@@ -2456,6 +2458,22 @@ export class HelpSessionService {
     );
   }
 
+  /** A spawn from a view that can't say where its preset is defined keeps what is known of it. */
+  private withKnownSource(
+    record: HelpSessionRecord,
+    agentSessionId: string | undefined,
+    launched: ConversationLaunchPreset
+  ): ConversationLaunchPreset {
+    if (launched.source || launched.presetId === null) return launched;
+    const kept = agentSessionId
+      ? this.conversationLaunchPreset(record.agentId, agentSessionId)
+      : undefined;
+    const known = [kept === "forgotten" ? undefined : kept, record.settledPreset].find(
+      (held) => held?.presetId === launched.presetId && held.source
+    );
+    return known?.source ? { ...launched, source: known.source } : launched;
+  }
+
   /** The launcher preset a restart of a session's own terminal goes back through, which carries no token. */
   launcherPresetOfTerminal(terminalId: string): string | undefined {
     return [...this.sessionsById.values()].find(
@@ -2496,7 +2514,12 @@ export class HelpSessionService {
     record.launchPreset =
       agentSessionId !== undefined && record.settledPreset?.unrecorded === agentSessionId
         ? undefined
-        : options?.launchPreset;
+        : options?.launchPreset && {
+            ...this.withKnownSource(record, agentSessionId, options.launchPreset),
+            ...(options.agentLauncherPresetId && {
+              launcherPresetId: options.agentLauncherPresetId,
+            }),
+          };
     if (!getEffectiveAgentConfig(record.agentId)?.resume) return Promise.resolve();
     const slotKey = assistantSlotKey(record.projectId, record.slot);
     // The global assistant's switch to an earlier conversation (#18169) is

@@ -194,7 +194,9 @@ describe("useAgentLauncher — a saved preset whose inventory hasn't loaded (#15
         });
       });
 
+    await launch("another-gone");
     await launch("gone");
+    expect(onDecline).toHaveBeenCalledTimes(2);
     expect(onDecline).toHaveBeenCalledWith(expect.objectContaining({ reason: "spawn-failed" }));
     expect(addPanel).not.toHaveBeenCalled();
     expect(updateAgent).not.toHaveBeenCalled();

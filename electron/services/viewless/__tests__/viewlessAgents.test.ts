@@ -889,6 +889,7 @@ describe("a schedule's Assistant spawned with no frontend (#16169)", () => {
     );
     expect(spawned(invoke)).toMatchObject({
       agentPresetId: "sub",
+      agentPresetSource: "custom",
       env: {
         ANTHROPIC_BASE_URL: "https://sub",
         DAINTREE_MCP_TOKEN: spec.env.DAINTREE_MCP_TOKEN,

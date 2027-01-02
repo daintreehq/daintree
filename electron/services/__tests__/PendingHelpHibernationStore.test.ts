@@ -68,7 +68,12 @@ describe("PendingHelpHibernationStore", () => {
     await store.load();
     const lane = slotKey("proj-1", 0);
     const entry = { agentId: "claude", cwd: "/s", capturedAt: Date.now() };
-    const sub = { presetId: "sub", accountId: "acct-1" };
+    const sub = {
+      presetId: "sub",
+      accountId: "acct-1",
+      source: "project" as const,
+      launcherPresetId: "wrap",
+    };
     await store.set(lane, {
       ...entry,
       agentSessionId: "conv-1",

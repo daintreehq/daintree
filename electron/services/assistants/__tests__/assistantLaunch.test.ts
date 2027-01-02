@@ -99,7 +99,7 @@ describe("startAssistantWithoutView (#13511, #13496)", () => {
     );
 
   it("spawns on the preset resolved for it, and takes no slot when that is gone (#18600)", async () => {
-    const launch = { presetId: "sub" };
+    const launch = { presetId: "sub", accountId: "acct-1", source: "custom" as const };
     deps.resolvePreset = vi.fn(async () => ({
       status: "ok" as const,
       launch,

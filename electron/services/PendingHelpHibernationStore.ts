@@ -37,14 +37,21 @@ const conversationKey = (agentId: string, agentSessionId: string) => `${agentId}
 
 function readLaunchPreset(value: unknown): ConversationLaunchPreset | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { presetId, accountId, source } = value as Record<string, unknown>;
+  const { presetId, accountId, source, launcherPresetId } = value as Record<string, unknown>;
   const valid = (id: unknown): id is string | null =>
     id === null || (typeof id === "string" && id !== "");
   if (!valid(presetId) || !valid(accountId)) return undefined;
-  if (source === undefined) return { presetId, accountId };
+  // One naming a source or a launcher that means nothing here can't say what it ran on.
   const known = AGENT_PRESET_SOURCES.find((candidate) => candidate === source);
-  // One naming a source that means nothing here can't say which preset it was.
-  return known && { presetId, accountId, source: known };
+  if (source !== undefined && !known) return undefined;
+  if (launcherPresetId !== undefined && !(typeof launcherPresetId === "string" && launcherPresetId))
+    return undefined;
+  return {
+    presetId,
+    accountId,
+    ...(known && { source: known }),
+    ...(launcherPresetId && { launcherPresetId }),
+  };
 }
 
 export interface PendingHelpHibernation {

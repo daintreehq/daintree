@@ -34,6 +34,8 @@ export interface ConversationLaunchPreset {
   accountId: string | null;
   /** Where that preset was defined: another source's under the same id is another backend. */
   source?: AgentPresetSource;
+  /** The preset whose launcher it ran through (#18595); absent ran the plain CLI. */
+  launcherPresetId?: string;
 }
 
 /** What is kept of a conversation: `forgotten` ran on something, and what is lost. */

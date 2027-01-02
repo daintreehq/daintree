@@ -3300,6 +3300,8 @@ describe("terminal spawn handler - help session detection (#6524)", () => {
       "11111111-2222-3333-4444-555555555555",
       ON_DEFAULTS
     );
+    // It starts the conversation its id names, so there is none to be held to (#18600).
+    expect(mockAllowsLaunchPreset.mock.lastCall?.[1]).toMatchObject({ reopens: undefined });
   });
 
   it("records the pointer of a spawn PtyClient refused without sending it as one that never ran (#18177)", async () => {
