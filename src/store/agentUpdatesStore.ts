@@ -12,6 +12,13 @@ import { logWarn } from "@/utils/logger";
 /** What came of an update, or `lost` when the answer never arrived. */
 export type AgentUpdateResult = AgentUpdateOutcome | { status: "lost"; message: string };
 
+interface AgentUpdateEntry {
+  result: AgentUpdateResult;
+  /** The copy it was about, and that copy's version once it was over. */
+  path: string;
+  version: string | null;
+}
+
 interface AgentUpdatesState {
   /** Null until the machine answers, and while it can't (an older remote host). */
   snapshot: AgentUpdatesSnapshot | null;
@@ -20,7 +27,7 @@ interface AgentUpdatesState {
   checkFailed: boolean;
   isUpdatingAll: boolean;
   /** By agent, until the next check or update of it. */
-  results: Record<string, { path: string; result: AgentUpdateResult }>;
+  results: Record<string, AgentUpdateEntry>;
 }
 
 interface AgentUpdatesActions {
@@ -53,7 +60,9 @@ export function resultFor(
   results: AgentUpdatesState["results"]
 ): AgentUpdateResult | undefined {
   const entry = results[row.agentId];
-  if (!entry || entry.path !== row.path) return undefined;
+  if (!entry || entry.path !== row.path || entry.version !== row.installedVersion) {
+    return undefined;
+  }
   const { result } = entry;
   switch (result.status) {
     // The row says what's running now, which is what matters once a pane closes.
@@ -62,22 +71,22 @@ export function resultFor(
       return undefined;
     case "updated":
     case "unverified":
-      return row.installedVersion === result.installedVersion ? result : undefined;
+      return result;
     default:
       return row.updateAvailable ? result : undefined;
   }
 }
 
-/** The read under way, and whether something changed since it began. */
+/** The read under way, and the one that follows it for whatever changed since. */
 let reading: Promise<void> | null = null;
-let readAgain = false;
+let following: Promise<void> | null = null;
 /** Moves on when the machine is reattached, so a read of before is dropped. */
 let readEpoch = 0;
 
 function abandonReads(): void {
   readEpoch++;
   reading = null;
-  readAgain = false;
+  following = null;
 }
 
 export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
@@ -87,31 +96,29 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
   isUpdatingAll: false,
   results: {},
 
-  // One read at a time and one more after it, however many changes arrive: each
-  // is shown, and the last one began after the last change.
+  // One read at a time and one more after it, however many changes arrive. Each
+  // is shown, and a caller waits only for the first to begin after it asked.
   refresh: () => {
-    if (reading) {
-      readAgain = true;
-      return reading;
-    }
     const epoch = readEpoch;
     const read = async () => {
-      do {
-        readAgain = false;
-        try {
-          const snapshot = await agentUpdatesClient.list();
-          if (epoch !== readEpoch) return;
-          set({ snapshot, unavailable: false });
-        } catch (error) {
-          if (epoch !== readEpoch) return;
-          logWarn("Couldn't read agent CLI updates", { error: String(error) });
-          set({ snapshot: null, unavailable: true });
-        }
-      } while (readAgain);
+      try {
+        const snapshot = await agentUpdatesClient.list();
+        if (epoch !== readEpoch) return;
+        set({ snapshot, unavailable: false });
+      } catch (error) {
+        if (epoch !== readEpoch) return;
+        logWarn("Couldn't read agent CLI updates", { error: String(error) });
+        set({ snapshot: null, unavailable: true });
+      }
       reading = null;
     };
-    reading = read();
-    return reading;
+    if (!reading) return (reading = read());
+    following ??= reading.then(() => {
+      if (epoch !== readEpoch) return;
+      following = null;
+      return (reading = read());
+    });
+    return following;
   },
 
   check: async () => {
@@ -138,8 +145,15 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
         message: formatErrorMessage(error, "No answer"),
       };
     }
-    set((state) => ({ results: { ...state.results, [row.agentId]: { path: row.path, result } } }));
     await get().refresh();
+    const now = get().snapshot?.rows.find((candidate) => candidate.agentId === row.agentId);
+    const entry = {
+      result,
+      // "Changed" is about what launches now; the rest about what was updated.
+      path: result.status === "changed" ? (now?.path ?? row.path) : row.path,
+      version: now?.installedVersion ?? null,
+    };
+    set((state) => ({ results: { ...state.results, [row.agentId]: entry } }));
     return result;
   },
 

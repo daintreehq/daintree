@@ -134,6 +134,13 @@ export function liveHostSignInDeps(): HostSignInDeps {
           message: "The sign-in was closed before it started",
         });
       }
+      // For as long as the terminal is open, which outlasts its dialog's interest.
+      const forget = (id: string) => {
+        if (id !== terminalId) return;
+        forgetAgentCliTerminal(terminalId);
+        client.off("exit", forget);
+        client.off("terminal-lost", forget);
+      };
       const started = await spawnAndConfirm(
         client,
         async () => {
@@ -147,6 +154,8 @@ export function liveHostSignInDeps(): HostSignInDeps {
             });
           }
           noteAgentCliTerminal(terminalId, agentId);
+          client.on("exit", forget);
+          client.on("terminal-lost", forget);
           client.spawn(terminalId, {
             cwd,
             shell: launch.shell,
@@ -166,7 +175,7 @@ export function liveHostSignInDeps(): HostSignInDeps {
         { unreportedStarted: false }
       );
       if (!started) {
-        forgetAgentCliTerminal(terminalId);
+        forget(terminalId);
         throw new AppError({
           code: "INTERNAL",
           message: "The sign-in terminal didn't start",
@@ -183,9 +192,7 @@ export function liveHostSignInDeps(): HostSignInDeps {
       const client = getPtyClient();
       if (!client) return () => {};
       const hear = (id: string) => {
-        if (id !== terminalId) return;
-        forgetAgentCliTerminal(terminalId);
-        gone();
+        if (id === terminalId) gone();
       };
       client.on("exit", hear);
       client.on("terminal-lost", hear);

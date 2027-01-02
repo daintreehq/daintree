@@ -65,9 +65,27 @@ describe("agentUpdatesStore", () => {
     await vi.waitFor(() => expect(answers).toHaveLength(2));
     expect(shown()).toBe("claude");
     answers[1]!(snapshot(row("codex")));
+    await vi.waitFor(() => expect(shown()).toBe("codex"));
     await done;
-    expect(shown()).toBe("codex");
     expect(answers).toHaveLength(2);
+  });
+
+  it("lets a caller go once a read begun after it asked is in, though changes keep coming", async () => {
+    const answers: Array<(value: AgentUpdatesSnapshot) => void> = [];
+    client.list.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const { refresh } = useAgentUpdatesStore.getState();
+    void refresh();
+    let released = false;
+    const caller = refresh().then(() => (released = true));
+    answers[0]!(snapshot());
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(released).toBe(false);
+    const last = refresh();
+    answers[1]!(snapshot());
+    await caller;
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    answers[2]!(snapshot());
+    await last;
   });
 
   it("drops a read from before the machine was reattached", async () => {
@@ -145,14 +163,18 @@ describe("agentUpdatesStore", () => {
   });
 
   it("drops an outcome once the row is about something else", () => {
-    const entry = (status: string, installedVersion: string | null = null) =>
-      ({ claude: { path: "/bin/claude", result: { status, installedVersion } } }) as never;
+    const entry = (status: string, version = "1.0.0") =>
+      ({
+        claude: { path: "/bin/claude", version, result: { status, installedVersion: version } },
+      }) as never;
     const shown = (over: Partial<AgentUpdateRow>, results: never) =>
       resultFor(row("claude", over), results)?.status;
     expect(shown({}, entry("failed"))).toBe("failed");
     expect(shown({ path: "/other/claude" }, entry("failed"))).toBeUndefined();
+    expect(shown({ installedVersion: "1.5.0" }, entry("failed"))).toBeUndefined();
     expect(shown({ updateAvailable: false }, entry("failed"))).toBeUndefined();
-    expect(shown({ installedVersion: "2.0.0" }, entry("updated", "2.0.0"))).toBe("updated");
+    const current = { installedVersion: "2.0.0", updateAvailable: false };
+    expect(shown(current, entry("updated", "2.0.0"))).toBe("updated");
     expect(shown({ installedVersion: "3.0.0" }, entry("updated", "2.0.0"))).toBeUndefined();
     expect(shown({}, entry("in-use"))).toBeUndefined();
   });

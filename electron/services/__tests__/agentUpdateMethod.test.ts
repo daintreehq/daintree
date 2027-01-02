@@ -93,14 +93,16 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
     );
     const result = await plan(gemini, launcher);
     expect(result?.method).toBe("homebrew");
-    expect(result?.command).toBe("brew upgrade --formula gemini-cli");
+    expect(result?.command).toBe(`${root}/bin/brew upgrade --formula gemini-cli`);
     expect(result?.run?.command).toBe(`${root}/bin/brew upgrade --formula gemini-cli`);
   });
 
   it("updates a cask as the cask it was installed as", async () => {
     homebrew("Caskroom/claude-code@latest/.metadata/INSTALL_RECEIPT.json", "homebrew/cask");
     const launcher = install("bin/claude", "Caskroom/claude-code@latest/2.0.0/claude");
-    expect((await plan(claude, launcher))?.command).toBe("brew upgrade --cask claude-code@latest");
+    expect((await plan(claude, launcher))?.command).toBe(
+      `${root}/bin/brew upgrade --cask claude-code@latest`
+    );
   });
 
   it("upgrades from the tap it came from, and not a namesake Daintree doesn't support", async () => {
@@ -108,7 +110,7 @@ describe.skipIf(process.platform === "win32")("resolveAgentUpdatePlan", () => {
     const receipt = "Cellar/opencode/1.0.0/INSTALL_RECEIPT.json";
     homebrew(receipt, "anomalyco/tap");
     expect((await plan(opencode, launcher))?.command).toBe(
-      "brew upgrade --formula anomalyco/tap/opencode"
+      `${root}/bin/brew upgrade --formula anomalyco/tap/opencode`
     );
     homebrew(receipt, "homebrew/core");
     expect(await plan(opencode, launcher)).toBeNull();

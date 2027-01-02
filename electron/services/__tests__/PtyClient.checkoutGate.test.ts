@@ -144,6 +144,7 @@ describe("PtyClient refuses a spawn into a project still awaiting its clone (#16
     const { holdAgentLaunches } = await import("../agentUpdateHold.js");
     client.spawn("kept", options());
     client.spawn("closed", options());
+    client.spawn("replaced", options());
     const stored = (client as unknown as { pendingSpawns: Map<string, never> }).pendingSpawns;
     const { recovery, defaultShard: shard } = client as unknown as {
       recovery: { sendSpawnWithPostInput(shard: unknown, id: string, options: never): void };
@@ -152,14 +153,17 @@ describe("PtyClient refuses a spawn into a project still awaiting its clone (#16
     mockChild.postMessage.mockClear();
 
     const release = holdAgentLaunches("claude");
-    for (const id of ["kept", "closed"])
+    for (const id of ["kept", "closed", "replaced"])
       recovery.sendSpawnWithPostInput(shard, id, stored.get(id)!);
     expect(spawnMessages(mockChild, "kept")).toHaveLength(0);
 
     stored.delete("closed");
+    const replaced = stored.get("replaced")! as { launchGeneration: number };
+    stored.set("replaced", { ...replaced, launchGeneration: 999_999 } as never);
     release();
     expect(spawnMessages(mockChild, "kept")).toHaveLength(1);
     expect(spawnMessages(mockChild, "closed")).toHaveLength(0);
+    expect(spawnMessages(mockChild, "replaced")).toHaveLength(0);
   });
 
   it("spawns into the project once its clone has landed", () => {

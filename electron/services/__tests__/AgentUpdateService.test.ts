@@ -260,6 +260,24 @@ describe("AgentUpdateService", () => {
     expect((await row("claude")).updateAvailable).toBe(false);
   });
 
+  it("reads a copy chosen while the first check is still running", async () => {
+    const { service, row, world, versions } = setup();
+    const stale = await versions.getVersions();
+    let answer!: (infos: typeof stale) => void;
+    versions.getVersions.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const check = service.check();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    world.details.claude = { state: "ready", resolvedPath: "/other/claude" };
+    world.installed.claude = "1.5.0";
+    await service.recheck("claude");
+    answer(stale);
+    await check;
+    expect(await row("claude")).toMatchObject({
+      path: "/other/claude",
+      installedVersion: "1.5.0",
+    });
+  });
+
   it("counts a terminal opened to sign in to the agent", async () => {
     const { service, row, world } = setup();
     await service.check();

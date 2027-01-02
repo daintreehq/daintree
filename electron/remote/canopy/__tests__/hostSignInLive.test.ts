@@ -197,7 +197,10 @@ describe("liveHostSignInDeps().spawn", () => {
       release();
     }
     await signIn();
+    client.emit("exit", "another");
     expect(agentOfCliTerminal("daintree-sign-in-8")).toBe("claude");
+    client.emit("exit", "daintree-sign-in-8");
+    expect(agentOfCliTerminal("daintree-sign-in-8")).toBeUndefined();
   });
 
   it("refuses an agent this host doesn't know, starting nothing", async () => {

@@ -90,7 +90,7 @@ async function homebrewPlan(config: AgentConfig, real: string): Promise<AgentUpd
   }
   return {
     method: "homebrew",
-    command: `brew ${args}`,
+    command: `${quoteForShell(brew)} ${args}`,
     // The Homebrew that owns the keg, not whichever PATH finds first.
     run: requiresShell(brew) || /\s/.test(brew) ? null : { command: `${brew} ${args}` },
   };

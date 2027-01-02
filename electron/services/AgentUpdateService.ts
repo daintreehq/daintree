@@ -159,9 +159,9 @@ export class AgentUpdateService {
     this.checkedAt = Date.now();
   }
 
-  /** Asks one agent again, once a check has run: its launching copy was changed. */
+  /** Asks one agent again, once a check has begun: its launching copy was changed. */
   async recheck(agentId: string): Promise<void> {
-    if (this.checkedAt === null) return;
+    if (this.checkedAt === null && !this.checkInFlight) return;
     await this.readAgain(agentId);
     this.deps.onChanged();
   }
