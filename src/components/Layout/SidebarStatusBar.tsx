@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ProjectResourceBadge } from "@/components/Project/ProjectResourceBadge";
 import { useKeepAwakeStore } from "@/store/keepAwakeStore";
 import { useAgentUsageTrackingStore } from "@/store/agentUsageTrackingStore";
+import { SidebarAgentUpdates } from "./SidebarAgentUpdates";
 import { SidebarAgentUsage } from "./SidebarAgentUsage";
 
 /**
@@ -27,6 +28,9 @@ import { SidebarAgentUsage } from "./SidebarAgentUsage";
  * Beside the readout in a 200px row it would cut both down to a few
  * characters. With tracking off (#17981) the section isn't mounted at all, so
  * its demand for readings goes with it.
+ *
+ * Above both, a row appears only while an installed agent CLI is behind its
+ * latest release (#18599).
  */
 export function SidebarStatusBar({ trailing }: { trailing?: ReactNode } = {}) {
   const holdingWakeLock = useKeepAwakeStore((state) => state.visible);
@@ -35,6 +39,7 @@ export function SidebarStatusBar({ trailing }: { trailing?: ReactNode } = {}) {
 
   return (
     <>
+      <SidebarAgentUpdates />
       {/* Keyed by revision: an off and on that land in one render still follow afresh. */}
       {tracking === true && <SidebarAgentUsage key={revision} />}
       <ProjectResourceBadge holdingWakeLock={holdingWakeLock} trailing={trailing} />

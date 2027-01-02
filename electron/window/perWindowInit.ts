@@ -1,7 +1,7 @@
 import { BrowserWindow, session, webContents } from "electron";
 import type { HandlerDependencies } from "../ipc/types.js";
 import { sendToRenderer } from "../ipc/handlers.js";
-import { broadcastToRemoteEndpoints } from "../ipc/utils.js";
+import { broadcastToRemoteEndpoints, broadcastToRenderer } from "../ipc/utils.js";
 import {
   clearPortHolderWebContentsIfCurrent,
   getAppWebContents,
@@ -18,10 +18,12 @@ import { startTerminalLifecycleObserver } from "../services/pty/TerminalLifecycl
 import { startScheduledRunFacts } from "../services/scheduledRuns/index.js";
 import type { MainProcessWatchdogClient } from "../services/MainProcessWatchdogClient.js";
 import { CliAvailabilityService } from "../services/CliAvailabilityService.js";
+import { AgentUpdateService } from "../services/AgentUpdateService.js";
 import { AgentVersionService } from "../services/AgentVersionService.js";
 import { AgentModelCatalogService } from "../services/AgentModelCatalogService.js";
 import { EventBuffer } from "../services/EventBuffer.js";
 import { CHANNELS } from "../ipc/channels.js";
+import { store } from "../store.js";
 import { createApplicationMenu, rebuildApplicationMenuIfStale } from "../menu.js";
 import { onPluginToursChanged } from "../services/plugin/PluginTourRegistry.js";
 import { onProjectPresenceChanged } from "./projectPresenceChanges.js";
@@ -43,7 +45,9 @@ import {
   setCliAvailabilityServiceRef,
   getPtyClient,
   setPtyClientRef,
+  getAgentUpdateService,
   getAgentVersionService,
+  setAgentUpdateService,
   setAgentVersionService,
   getAgentModelCatalogService,
   setAgentModelCatalogService,
@@ -284,6 +288,7 @@ export async function initPerWindowServices(
     eventBuffer: ctx.services.eventBuffer,
     cliAvailabilityService,
     agentVersionService: getAgentVersionService() ?? undefined,
+    agentUpdateService: getAgentUpdateService() ?? undefined,
     isDemoMode,
     windowRegistry,
   } as HandlerDependencies);
@@ -353,6 +358,7 @@ export async function initPerWindowServices(
     eventBuffer: ctx.services.eventBuffer,
     cliAvailabilityService,
     agentVersionService: getAgentVersionService() ?? undefined,
+    agentUpdateService: getAgentUpdateService() ?? undefined,
     isDemoMode,
     windowRegistry,
   };
@@ -453,6 +459,25 @@ export function ensureCriticalServices(windowRegistry: WindowRegistry | undefine
 
   const versionSvc = new AgentVersionService(cliAvailabilityService);
   setAgentVersionService(versionSvc);
+
+  // One for the process: its queue and its checks are shared by every window.
+  if (!getAgentUpdateService()) {
+    const updateSvc = new AgentUpdateService({
+      getCli: getCliAvailabilityServiceRef,
+      getVersions: getAgentVersionService,
+      getPty: getPtyClient,
+      readSettings: () => store.get("agentUpdateSettings"),
+      saveLastAutoCheck: (at) =>
+        store.set("agentUpdateSettings", {
+          ...store.get("agentUpdateSettings"),
+          lastAutoCheck: at,
+        }),
+      onChanged: () => broadcastToRenderer(CHANNELS.AGENT_UPDATES_CHANGED),
+    });
+    setAgentUpdateService(updateSvc);
+    // An E2E run must not ask real CLIs and registries behind its back.
+    if (!isE2EMode) updateSvc.start();
+  }
 
   if (!getAgentModelCatalogService()) {
     const modelCatalogSvc = new AgentModelCatalogService({

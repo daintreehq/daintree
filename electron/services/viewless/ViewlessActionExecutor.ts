@@ -110,6 +110,9 @@ export interface ViewlessTerminalRecord {
   worktreeId?: string;
   launchAgentId?: string;
   detectedAgentId?: string;
+  /** The account the launch runs on, and the folder its env named (#18598). */
+  agentAccountId?: string;
+  agentAccountDir?: string;
   /** The conversation the agent was launched or resumed with, as the spawn recorded it. */
   agentSessionId?: string;
   /** New agent sessions observed taking the PTY over after the launched one exited (#12535). */

@@ -80,6 +80,17 @@ export interface GeneratedElectronAPI {
       ...args: IpcInvokeMap["agent-toolbar-pins:set"]["args"]
     ): Promise<IpcInvokeMap["agent-toolbar-pins:set"]["result"]>;
   };
+  agentUpdates: {
+    check(
+      ...args: IpcInvokeMap["agent-updates:check"]["args"]
+    ): Promise<IpcInvokeMap["agent-updates:check"]["result"]>;
+    list(
+      ...args: IpcInvokeMap["agent-updates:list"]["args"]
+    ): Promise<IpcInvokeMap["agent-updates:list"]["result"]>;
+    run(
+      ...args: IpcInvokeMap["agent-updates:run"]["args"]
+    ): Promise<IpcInvokeMap["agent-updates:run"]["result"]>;
+  };
   agentUsage: {
     clearSidebarReading(
       ...args: IpcInvokeMap["agent-usage:clear-sidebar-reading"]["args"]

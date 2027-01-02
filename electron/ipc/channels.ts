@@ -1566,6 +1566,12 @@ export const CHANNELS = {
   AGENT_CLI_COPIES_RESET: "agent-cli-copies:reset",
   AGENT_CLI_COPIES_CHANGED: "agent-cli-copies:changed",
 
+  // Installed agent CLIs against their latest releases, and updating one (#18599)
+  AGENT_UPDATES_LIST: "agent-updates:list",
+  AGENT_UPDATES_CHECK: "agent-updates:check",
+  AGENT_UPDATES_RUN: "agent-updates:run",
+  AGENT_UPDATES_CHANGED: "agent-updates:changed",
+
   // The host's last published CLI check, versioned so every view keeps the newest (#18466)
   CLI_AVAILABILITY_SNAPSHOT: "cli-availability:snapshot",
   // A check published a different result, for every view of the host (#18466)

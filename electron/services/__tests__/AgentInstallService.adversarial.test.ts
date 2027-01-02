@@ -21,7 +21,9 @@ vi.mock("../../../shared/config/agentRegistry.js", async (importOriginal) => {
 
 import {
   isBlockExecutable,
+  reserveAgentInstall,
   runAgentInstall,
+  runUpdateCommand,
   resetInFlightInstalls,
 } from "../AgentInstallService.js";
 import { virtualWindowsFiles } from "../../utils/__tests__/helpers/virtualWindowsFs.js";
@@ -117,6 +119,83 @@ function isolateInstallEnvironment(): void {
 
 describe("AgentInstallService adversarial", () => {
   isolateInstallEnvironment();
+
+  describe("runUpdateCommand (#18599)", () => {
+    it("runs the command with its own environment on top of an install's", async () => {
+      const child = makeFakeChild();
+      spawnMock.mockReturnValue(child);
+      const output: string[] = [];
+      const done = runUpdateCommand(
+        {
+          command: "npm install -g x@latest",
+          env: { npm_config_prefix: "/opt/my node" },
+        },
+        (chunk) => output.push(chunk)
+      );
+      await spawned();
+      child.emitStderr("npm error nope");
+      child.emitClose(1);
+
+      await expect(done).resolves.toEqual({ exitCode: 1 });
+      expect(output).toEqual(["npm error nope"]);
+      const [bin, args, options] = spawnMock.mock.calls[0]!;
+      expect(bin).toBe("npm");
+      expect(args).toContain("x@latest");
+      expect(options).toMatchObject({
+        shell: false,
+        env: { npm_config_prefix: "/opt/my node", PATH: expect.any(String) },
+      });
+    });
+
+    it.each(["curl https://x | bash", "sudo npm install -g x"])("refuses %s", async (command) => {
+      await expect(runUpdateCommand({ command }, () => {})).rejects.toThrow();
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it("kills a command that takes too long with all it started, however fast it exits", async () => {
+      setPlatform("linux");
+      vi.useFakeTimers();
+      const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+      try {
+        const child = makeFakeChild();
+        Object.assign(child, { pid: 4321 });
+        spawnMock.mockReturnValue(child);
+        let result: unknown;
+        void runUpdateCommand({ command: "brew upgrade x" }, () => {}).then((r) => (result = r));
+        kill.mockImplementation((_pid, signal) => {
+          // The command goes at once; whatever it started is still there.
+          if (signal === "SIGTERM") {
+            child.emit("exit", 0, null);
+            child.emitClose(0);
+          }
+          return true;
+        });
+        await vi.advanceTimersByTimeAsync(15 * 60_000 + 4_000);
+        expect(kill.mock.calls).toEqual([[-4321, "SIGTERM"]]);
+        expect(result).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(kill.mock.calls.at(-1)).toEqual([-4321, "SIGKILL"]);
+        expect(result).toEqual({ exitCode: null });
+      } finally {
+        kill.mockRestore();
+        vi.useRealTimers();
+        setPlatform(originalPlatform);
+      }
+    });
+
+    it("shares one slot per agent with installs", () => {
+      const release = reserveAgentInstall("claude");
+      expect(release).not.toBeNull();
+      expect(reserveAgentInstall("claude")).toBeNull();
+      const other = reserveAgentInstall("codex");
+      expect(other).not.toBeNull();
+      other!();
+      release!();
+      const again = reserveAgentInstall("claude");
+      expect(again).not.toBeNull();
+      again!();
+    });
+  });
 
   describe("isBlockExecutable — manual-only detection", () => {
     it("rejects piped shell installs (curl | bash)", () => {

@@ -117,6 +117,8 @@ export async function buildTerminalInventory(
         agentPresetId: terminal.agentPresetId,
         agentPresetColor: terminal.agentPresetColor,
         originalAgentPresetId: terminal.originalAgentPresetId,
+        agentAccountId: terminal.agentAccountId,
+        agentAccountDir: terminal.agentAccountDir,
         agentLauncherPresetId: terminal.agentLauncherPresetId,
         everDetectedAgent: terminal.everDetectedAgent,
         agentIncarnation: terminal.agentIncarnation,

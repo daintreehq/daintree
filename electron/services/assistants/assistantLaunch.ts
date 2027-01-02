@@ -272,6 +272,7 @@ const refused = (reason: AssistantLaunchRefusal): AssistantLaunchResult => ({
 const NEVER_RAN_SPAWN_CODES: ReadonlySet<SpawnErrorCode> = new Set([
   "PENDING_SPAWNS_CAPPED",
   "PROJECT_NOT_READY",
+  "AGENT_UPDATING",
   "TERMINAL_ALREADY_LIVE",
 ]);
 

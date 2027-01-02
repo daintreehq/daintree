@@ -7,6 +7,7 @@ import { createTrustedHTML, setTrustedInnerHTML } from "@/lib/trustedTypesPolicy
 import { getAllAtContextReferences } from "../hybridInputParsing";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { chipCardText, chipHoverTooltip, chipTooltip } from "./chipCard";
+import { typingCaret } from "./mirroredDraft";
 
 /**
  * Chips for plugin context references (#13795): `@rec:142` drawn as the item
@@ -212,13 +213,13 @@ function drawnTokens(
 ): ContextChipToken[] {
   const value = state.field(field, false);
   if (!value || value.tokens.length === 0) return [];
-  const caret = state.selection.main;
+  const caret = typingCaret(state);
   return value.tokens.filter(
     (token) =>
       contextReferenceLabel(token.provider.pluginId, token) !== undefined ||
-      !caret.empty ||
-      caret.head <= token.start ||
-      caret.head > token.end
+      caret === null ||
+      caret <= token.start ||
+      caret > token.end
   );
 }
 

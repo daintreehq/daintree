@@ -4,6 +4,7 @@ import { buildResumeCommand, stripAssignedSessionIdArgs } from "@shared/types";
 import { reconcileResumeLaunchFlags } from "@/services/agentResume";
 import { readSpawnProvenance } from "@shared/utils/scheduledRunProvenance";
 import { carriedRecipeEnv, type CarriedRecipeEnv } from "@shared/utils/pluginSettingReference";
+import { carriedPaneAccount, type PaneAccount } from "@shared/utils/agentAccounts";
 import { logWarn } from "@/utils/logger";
 import {
   rebaseToCurrentAgentLaunch,
@@ -69,6 +70,8 @@ export interface WorktreeTerminalRestoreSnapshot {
   scheduledRun?: PtyPanelData["scheduledRun"];
   /** A plugin recipe's env that names its settings (#18546), or the relaunch loses its credential. */
   recipeEnv?: CarriedRecipeEnv;
+  /** The account it ran on, with its folder (#18598), or the resume looks in the default login's. */
+  account?: PaneAccount;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -136,6 +139,7 @@ function getLivePtyPanelsForWorktree(worktreeId: string): PtyPanelData[] {
 /** Capture a relaunch snapshot for a single live PTY panel. */
 function snapshotTerminal(panel: PtyPanelData): WorktreeTerminalRestoreSnapshot {
   const recipeEnv = carriedRecipeEnv(panel);
+  const account = carriedPaneAccount(panel.launchAgentId, panel, recipeEnv?.env);
   return {
     id: panel.id,
     title: panel.title,
@@ -162,6 +166,7 @@ function snapshotTerminal(panel: PtyPanelData): WorktreeTerminalRestoreSnapshot 
     ...(panel.firstPrompt && { firstPrompt: panel.firstPrompt }),
     ...readSpawnProvenance(panel.spawnedBy, panel.scheduledRun),
     ...(recipeEnv && { recipeEnv }),
+    ...(account && { account }),
   };
 }
 
@@ -304,6 +309,7 @@ export async function restoreClosedTerminals(
         spawnedBy: snap.spawnedBy,
         scheduledRun: snap.scheduledRun,
         ...snap.recipeEnv,
+        ...snap.account,
         bypassLimits: true,
         focusPolicy: "preserve",
       });

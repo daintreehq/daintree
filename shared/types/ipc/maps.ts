@@ -2415,6 +2415,8 @@ export interface IpcEventMap {
   "agent-usage:tracking-changed": AgentUsageTrackingSnapshot;
   /** Which copy of an agent's CLI launches changed on the machine the agents run on. */
   "agent-cli-copies:changed": { agentId: string };
+  /** Agent CLI versions, or the panes running them, changed: `agentUpdates.list` has the rows. */
+  "agent-updates:changed": void;
   /** A CLI check on the machine the agents run on published a different result (#18466). */
   "cli-availability:changed": import("./system.js").CliAvailabilitySnapshot;
   "help:global-assistant-changed": import("./help.js").GlobalAssistantView;

@@ -452,7 +452,7 @@ export function buildInputBarTheme(theme: ITheme): Extension {
   );
 }
 
-const CHIP_CLASSES = [
+export const CHIP_CLASSES = [
   ".cm-file-chip",
   ".cm-slash-command-chip",
   ".cm-image-chip",

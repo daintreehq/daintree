@@ -15,6 +15,7 @@ import { chipCardPath, chipHoverTooltip, chipTooltip } from "./chipCard";
 import { fileDropChipField } from "./fileDropChip";
 import { isOwnedByContextReferenceChip } from "./contextReferenceChip";
 import { imageChipField } from "./imageChip";
+import { typingCaret } from "./mirroredDraft";
 
 interface RangeOwner {
   from: number;
@@ -90,9 +91,9 @@ interface FileChipState {
 }
 
 function tokenAtCaret(state: EditorState, tokens: AtFileToken[]): AtFileToken | undefined {
-  const main = state.selection.main;
-  if (!main.empty) return undefined;
-  return tokens.find((t) => main.head > t.start && main.head <= t.end);
+  const caret = typingCaret(state);
+  if (caret === null) return undefined;
+  return tokens.find((t) => caret > t.start && caret <= t.end);
 }
 
 /**
@@ -119,10 +120,10 @@ function nextTyping(value: FileChipState, tokens: AtFileToken[], tr: Transaction
  */
 function insertsAtCaret(tr: Transaction): boolean {
   if (!tr.docChanged) return false;
-  const head = tr.state.selection.main.head;
+  const caret = typingCaret(tr.state);
   let inserted = false;
   tr.changes.iterChanges((_fromA, _toA, _fromB, toB, text) => {
-    if (text.length > 0 && toB === head) inserted = true;
+    if (text.length > 0 && toB === caret) inserted = true;
   });
   return inserted;
 }

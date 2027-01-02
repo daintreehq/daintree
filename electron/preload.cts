@@ -172,6 +172,7 @@ import { buildProjectClonePreloadBindings } from "./ipc/handlers/projectClone.pr
 import { buildAgentAccountsPreloadBindings } from "./ipc/handlers/agentAccounts.preload.js";
 import { buildInferenceEndpointsPreloadBindings } from "./ipc/handlers/inferenceEndpoints.preload.js";
 import { buildAgentCliCopiesPreloadBindings } from "./ipc/handlers/agentCliCopies.preload.js";
+import { buildAgentUpdatesPreloadBindings } from "./ipc/handlers/agentUpdates.preload.js";
 import { buildCliAvailabilityPreloadBindings } from "./ipc/handlers/cliAvailability.preload.js";
 import { buildEditorConfigPreloadBindings } from "./ipc/handlers/editorConfig.preload.js";
 import { buildWindowChromePreloadBindings } from "./ipc/handlers/windowChrome.preload.js";
@@ -2100,6 +2101,11 @@ function buildElectronApi(): ElectronAPI {
 
       onChanged: (callback: (change: { agentId: string }) => void) =>
         _typedOn(CHANNELS.AGENT_CLI_COPIES_CHANGED, callback),
+    },
+    agentUpdates: {
+      ...buildAgentUpdatesPreloadBindings(_unwrappingInvoke),
+
+      onChanged: (callback: () => void) => _typedOn(CHANNELS.AGENT_UPDATES_CHANGED, callback),
     },
     cliAvailability: {
       ...buildCliAvailabilityPreloadBindings(_unwrappingInvoke),

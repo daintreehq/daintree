@@ -1182,6 +1182,10 @@ export interface ElectronAPI extends GeneratedElectronAPI {
   agentCliCopies: GeneratedElectronAPI["agentCliCopies"] & {
     onChanged(callback: (change: { agentId: string }) => void): () => void;
   };
+  // list / check / run come from GeneratedElectronAPI; onChanged is a renderer-only subscription.
+  agentUpdates: GeneratedElectronAPI["agentUpdates"] & {
+    onChanged(callback: () => void): () => void;
+  };
   // snapshot comes from GeneratedElectronAPI; onChanged hears every changed check (#18466).
   cliAvailability: GeneratedElectronAPI["cliAvailability"] & {
     onChanged(callback: (snapshot: CliAvailabilitySnapshot) => void): () => void;

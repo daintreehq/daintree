@@ -20,6 +20,7 @@ vi.mock("../../../window/serviceRefs.js", () => ({
   getAgentVersionService: () => refs.versions,
 }));
 
+import { agentOfCliTerminal, holdAgentLaunches } from "../../../services/agentUpdateHold.js";
 import { agentSignInCommand, liveHostSignInDeps } from "../hostSignInLive.js";
 
 interface SpawnCall {
@@ -176,6 +177,30 @@ describe("liveHostSignInDeps().spawn", () => {
       })
     ).rejects.toMatchObject({ code: "CANCELLED" });
     expect(client.spawn).not.toHaveBeenCalled();
+  });
+
+  it("starts nothing while the agent's CLI is being updated, and is counted once open (#18599)", async () => {
+    const { client } = fakePtyClient();
+    refs.ptyClient = client;
+    const signIn = () =>
+      liveHostSignInDeps().spawn({
+        terminalId: "daintree-sign-in-8",
+        agentId: "claude",
+        cancelled: () => false,
+      });
+    const release = holdAgentLaunches("claude");
+    try {
+      await expect(signIn()).rejects.toThrow(/being updated/);
+      expect(client.spawn).not.toHaveBeenCalled();
+      expect(agentOfCliTerminal("daintree-sign-in-8")).toBeUndefined();
+    } finally {
+      release();
+    }
+    await signIn();
+    client.emit("exit", "another");
+    expect(agentOfCliTerminal("daintree-sign-in-8")).toBe("claude");
+    client.emit("exit", "daintree-sign-in-8");
+    expect(agentOfCliTerminal("daintree-sign-in-8")).toBeUndefined();
   });
 
   it("refuses an agent this host doesn't know, starting nothing", async () => {

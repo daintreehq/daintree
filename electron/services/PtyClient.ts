@@ -167,6 +167,7 @@ import type { TerminalHandback } from "../../shared/types/handback.js";
 import type { UpdateInstalledObservation } from "../../shared/types/ipc/agent.js";
 import { withoutHandbackInstruction } from "../../shared/utils/handback.js";
 import { buildFirstPrompt, sanitizeFirstPrompt } from "../../shared/utils/firstPrompt.js";
+import { isAgentLaunchHeld } from "./agentUpdateHold.js";
 import { isCheckoutPendingProject } from "./projectClone/checkoutGate.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -252,6 +253,8 @@ interface TerminalInfoResponse {
   agentPresetColor?: string;
   originalAgentPresetId?: string;
   agentAccountId?: string;
+  /** The folder that account's launch env named, set only beside `agentAccountId` (#18598). */
+  agentAccountDir?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
   agentLauncherPresetId?: string;
   fallbackChainIndex?: number;
@@ -1704,6 +1707,19 @@ export class PtyClient extends EventEmitter {
         error: {
           code: "PROJECT_NOT_READY",
           message: "This project is still being cloned. Wait for the clone to finish.",
+        },
+      };
+      this.emit("spawn-result", id, result);
+      return;
+    }
+    // Every launch path ends here too: this CLI's files are being replaced (#18599).
+    if (isAgentLaunchHeld(options.launchAgentId)) {
+      const result: SpawnResult = {
+        success: false,
+        id,
+        error: {
+          code: "AGENT_UPDATING",
+          message: "This agent's CLI is being updated. Try again once the update finishes.",
         },
       };
       this.emit("spawn-result", id, result);

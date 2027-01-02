@@ -12,6 +12,7 @@
  * changes.
  */
 
+import { deferWhileAgentHeld } from "../agentUpdateHold.js";
 import { app, type MessagePortMain } from "electron";
 import {
   describeWindowsTreeKillProblem,
@@ -256,6 +257,14 @@ export class ShardRecoveryCoordinator {
     // This makes the "double-spawn-safe" invariant explicit rather than relying
     // on the pre-fork transport drop.
     if (!shard.isRunning()) return;
+    // A replay can't be refused the way a launch is, so one of an agent whose
+    // CLI is being replaced waits, and goes only if it's still this incarnation (#18599).
+    const resume = () => {
+      const stored = this.deps.pendingSpawns.get(id);
+      if (!stored || stored.launchGeneration !== options.launchGeneration) return;
+      if (this.deps.ownerKey(id) === shard.key) this.sendSpawnWithPostInput(shard, id, stored);
+    };
+    if (deferWhileAgentHeld(options.launchAgentId, resume)) return;
     shard.send({
       type: "spawn",
       id,

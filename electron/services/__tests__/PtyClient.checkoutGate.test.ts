@@ -117,6 +117,55 @@ describe("PtyClient refuses a spawn into a project still awaiting its clone (#16
     expect(spawnMessages(mockChild, "t1")).toHaveLength(0);
   });
 
+  it("refuses to launch an agent whose CLI is being updated, and only that agent (#18599)", async () => {
+    const { client, results } = readyClient();
+    const { holdAgentLaunches } = await import("../agentUpdateHold.js");
+    const release = holdAgentLaunches("claude");
+
+    client.spawn("held", options());
+    client.spawn("other", { ...options(), launchAgentId: "codex" });
+    expect(results).toEqual([
+      expect.objectContaining({
+        success: false,
+        id: "held",
+        error: expect.objectContaining({ code: "AGENT_UPDATING" }),
+      }),
+    ]);
+    expect(spawnMessages(mockChild, "held")).toHaveLength(0);
+    expect(spawnMessages(mockChild, "other")).toHaveLength(1);
+
+    release();
+    client.spawn("held", options());
+    expect(spawnMessages(mockChild, "held")).toHaveLength(1);
+  });
+
+  it("replays a pane of an agent being updated only once the update ends (#18599)", async () => {
+    const { client } = readyClient();
+    const { holdAgentLaunches } = await import("../agentUpdateHold.js");
+    client.spawn("kept", options());
+    client.spawn("closed", options());
+    client.spawn("replaced", options());
+    const stored = (client as unknown as { pendingSpawns: Map<string, never> }).pendingSpawns;
+    const { recovery, defaultShard: shard } = client as unknown as {
+      recovery: { sendSpawnWithPostInput(shard: unknown, id: string, options: never): void };
+      defaultShard: unknown;
+    };
+    mockChild.postMessage.mockClear();
+
+    const release = holdAgentLaunches("claude");
+    for (const id of ["kept", "closed", "replaced"])
+      recovery.sendSpawnWithPostInput(shard, id, stored.get(id)!);
+    expect(spawnMessages(mockChild, "kept")).toHaveLength(0);
+
+    stored.delete("closed");
+    const replaced = stored.get("replaced")! as { launchGeneration: number };
+    stored.set("replaced", { ...replaced, launchGeneration: 999_999 } as never);
+    release();
+    expect(spawnMessages(mockChild, "kept")).toHaveLength(1);
+    expect(spawnMessages(mockChild, "closed")).toHaveLength(0);
+    expect(spawnMessages(mockChild, "replaced")).toHaveLength(0);
+  });
+
   it("spawns into the project once its clone has landed", () => {
     const { client, results } = readyClient();
     gate.markCheckoutPending("p-clone", "/work/widgets");

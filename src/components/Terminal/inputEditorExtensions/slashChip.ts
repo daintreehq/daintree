@@ -4,6 +4,7 @@ import type { SlashCommand } from "@shared/types";
 import { getAllSlashCommandTokens, type SlashCommandToken } from "../hybridInputParsing";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { chipCardText, chipHoverTooltip, chipTooltip } from "./chipCard";
+import { typingCaret } from "./mirroredDraft";
 
 interface SlashChipFieldConfig {
   commandMap: Map<string, SlashCommand>;
@@ -79,7 +80,7 @@ export function createSlashChipField(config: SlashChipFieldConfig) {
         const fieldValue = view.state.field(f, false);
         if (!fieldValue || fieldValue.tokens.length === 0) return Decoration.none;
         const pending = view.state.field(chipPendingDeleteField, false) ?? null;
-        const { main } = view.state.selection;
+        const caret = typingCaret(view.state);
         const ranges = fieldValue.tokens.flatMap((token) => {
           // Only a recognized command solidifies into an atomic chip. A token
           // that's still being typed or mistyped stays plain editable text
@@ -89,7 +90,7 @@ export function createSlashChipField(config: SlashChipFieldConfig) {
             // Still being typed, with commands that start with it: plain
             // text, as the menu beside it is offering those commands. The
             // hint lands once the caret leaves an unmatched token.
-            const typing = main.empty && main.head >= token.start && main.head <= token.end;
+            const typing = caret !== null && caret >= token.start && caret <= token.end;
             if (typing && commandPrefixMatches(config.commandMap, token.command)) return [];
             return [
               Decoration.mark({ class: "cm-slash-command-chip-invalid" }).range(

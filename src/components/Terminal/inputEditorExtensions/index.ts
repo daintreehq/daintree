@@ -21,6 +21,7 @@ export { minimalDocChange } from "@/lib/textRangeMapping";
 export { pendingLock } from "./pendingLock";
 export { userEdit } from "./userEdit";
 export { createCaretTracker } from "./caretTracker";
+export { mirroredEditField } from "./mirroredDraft";
 export { completionBoundary, completionBoundaryAt } from "./completionBoundary";
 export {
   dictationFollow,

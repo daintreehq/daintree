@@ -146,6 +146,18 @@ export interface GeneratedIpcInvokeMap {
     args: [agentId: string, pinned: boolean];
     result: import("./agentToolbarPins.js").AgentToolbarPinsSnapshot;
   };
+  "agent-updates:check": {
+    args: [];
+    result: import("./agentUpdates.js").AgentUpdatesSnapshot;
+  };
+  "agent-updates:list": {
+    args: [];
+    result: import("./agentUpdates.js").AgentUpdatesSnapshot;
+  };
+  "agent-updates:run": {
+    args: [agentId: string, target: string];
+    result: import("./agentUpdates.js").AgentUpdateOutcome;
+  };
   "agent-usage:clear-sidebar-reading": {
     args: [payload: import("./agentUsage.js").ClearAgentUsageSidebarReadingPayload];
     result: void;

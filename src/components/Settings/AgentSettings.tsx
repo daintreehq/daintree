@@ -40,6 +40,7 @@ import { InstallCommandHandoffContext } from "@/hooks/terminal/installCommandHan
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { AgentInputSettings } from "./AgentInputSettings";
 import { UserPromptTemplatesSection } from "./UserPromptTemplatesSection";
+import { AgentUpdatesSection } from "./AgentUpdatesSection";
 import { AgentInventorySection } from "./AgentInventorySection";
 import { AgentQuotaSection } from "./AgentQuotaSection";
 import { AgentAccountsSection } from "./AgentAccountsSection";
@@ -484,6 +485,8 @@ export function AgentSettings({
           }}
         />
       )}
+
+      {isGeneralActive && <AgentUpdatesSection agents={agentOptions} />}
 
       {isGeneralActive && <InferenceEndpointsSection />}
 

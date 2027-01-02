@@ -21,6 +21,7 @@ import {
   signalFirstInteractive,
 } from "../window/deferredInitQueue.js";
 import {
+  getAgentUpdateService,
   getAgentVersionService,
   getCliAvailabilityServiceRef,
   getPtyClient,
@@ -61,6 +62,7 @@ function createDefaultHostRuntime(windowRegistry: WindowRegistry): HostRuntime {
         ptyClient,
         cliAvailabilityService: getCliAvailabilityServiceRef() ?? undefined,
         agentVersionService: getAgentVersionService() ?? undefined,
+        agentUpdateService: getAgentUpdateService() ?? undefined,
         isDemoMode,
         windowRegistry,
       });
