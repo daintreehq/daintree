@@ -41,6 +41,7 @@ import {
   createAutoSize,
   createCustomKeymap,
   chipPendingDeleteField,
+  mirroredEditField,
   createChipBackspaceKeymap,
   createCursorBlink,
   createComposerHistory,
@@ -178,6 +179,7 @@ export function useEditorFactory({
 
     const extensions: Extension[] = [
       chipPendingDeleteField,
+      mirroredEditField,
       createChipBackspaceKeymap(),
       createComposerHistory(),
       themeCompartmentRef.current.of(buildInputBarTheme(effectiveTheme)),

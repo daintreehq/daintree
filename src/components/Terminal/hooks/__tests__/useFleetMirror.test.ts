@@ -6,6 +6,10 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { isolateHistory, undo, undoDepth } from "@codemirror/commands";
 import { createComposerHistory } from "../../inputEditorExtensions/composerHistory";
+import { createSlashChipField } from "../../inputEditorExtensions/slashChip";
+import { createFileChipField } from "../../inputEditorExtensions/fileChip";
+import { addImageChip, imageChipField } from "../../inputEditorExtensions/imageChip";
+import { mirroredEditField } from "../../inputEditorExtensions/mirroredDraft";
 import { useFleetMirror } from "../useFleetMirror";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
 import { useFleetArmingStore } from "@/store/fleetArmingStore";
@@ -324,6 +328,176 @@ describe("useFleetMirror", () => {
     expect(setValue).not.toHaveBeenCalled();
     expect(view.state.doc.toString()).toBe("shared");
     expect(undoDepth(view.state)).toBe(1);
+  });
+
+  describe("chips in a mirrored draft (#18601)", () => {
+    const commands = ["/commit", "/codex"].map((label) => ({
+      id: label,
+      label,
+      description: label,
+      scope: "user" as const,
+      agentId: "claude" as const,
+    }));
+
+    /** A follower already showing `shown`, and how it takes the next mirrored draft. */
+    function followerShowing(shown: string) {
+      const view = new EditorView({
+        parent: document.createElement("div"),
+        state: EditorState.create({
+          doc: shown,
+          extensions: [
+            createComposerHistory(),
+            mirroredEditField,
+            createSlashChipField({
+              commandMap: new Map(commands.map((c) => [c.label, c])),
+            }),
+            createFileChipField(),
+            imageChipField,
+          ],
+        }),
+      });
+      views.push(view);
+      editorViewRef.current = view;
+      const store = useTerminalInputStore.getState();
+      store.setDraftInput("term-1", shown, "proj-1");
+      const hook = render({ isFleetFollower: true, value: shown });
+      const mirror = (draft: string) => {
+        act(() => useTerminalInputStore.getState().setDraftInput("term-1", draft, "proj-1"));
+        hook.rerender(params({ isFleetFollower: true, value: draft }));
+        expect(view.state.doc.toString()).toBe(draft);
+      };
+      return { view, mirror };
+    }
+
+    const chipsIn = (view: EditorView) => [
+      ...view.contentDOM.querySelectorAll(".cm-slash-command-chip, .cm-file-chip, .cm-image-chip"),
+    ];
+
+    const SHOWN = "first /commit then some longer text /codex and @src/app.ts last";
+
+    it.each([
+      ["before", "now first /commit then some longer text /codex and @src/app.ts last"],
+      ["between", "first /commit then some much longer text /codex and @src/app.ts last"],
+      ["after", "first /commit then some longer text /codex and @src/app.ts last one"],
+      ["deleted between", "first /commit then text /codex and @src/app.ts last"],
+    ])("leaves the chips' elements in place for an edit %s them", (_, next) => {
+      const { view, mirror } = followerShowing(SHOWN);
+      const before = chipsIn(view);
+      expect(before).toHaveLength(3);
+
+      mirror(next);
+
+      const after = chipsIn(view);
+      expect(after).toHaveLength(3);
+      after.forEach((chip, index) => expect(chip).toBe(before[index]));
+    });
+
+    it.each([
+      ["a chip starting the same way goes in before it", "a /commit", "a /codex /commit"],
+      ["a word starting with it goes in before it", "a /commit", "a /commitment /commit"],
+      ["a chip starting the same way is taken out before it", "a /codex /commit", "a /commit"],
+      ["text replaces what is on both sides of it", "a /commit b", "x /commit y"],
+    ])("keeps a chip when %s", (_, shown, next) => {
+      const { view, mirror } = followerShowing(shown);
+      const kept = chipsIn(view).at(-1);
+
+      mirror(next);
+
+      expect(chipsIn(view).at(-1)).toBe(kept);
+    });
+
+    // CodeMirror draws a chip again when text is put right in front of it.
+    it("doesn't animate a chip that opened the draft when text goes in before it", () => {
+      const { view, mirror } = followerShowing("/commit");
+
+      mirror("/codex /commit");
+
+      const [added, shown] = chipsIn(view) as HTMLElement[];
+      expect(added?.style.animation).toBe("");
+      expect(shown?.style.animation).toBe("none");
+    });
+
+    it("animates a second copy of a chip already shown", () => {
+      const { view, mirror } = followerShowing("run /commit");
+      const [shown] = chipsIn(view);
+
+      mirror("run /commit then /commit");
+
+      const [first, second] = chipsIn(view) as HTMLElement[];
+      expect(first).toBe(shown);
+      expect(second?.style.animation).toBe("");
+    });
+
+    it("keeps a chip that text is moved across", () => {
+      const { view, mirror } = followerShowing("please check then /commit the whole thing");
+      const [chip] = chipsIn(view);
+
+      mirror("check then /commit the whole thing please");
+
+      expect(chipsIn(view)).toEqual([chip]);
+      expect(chipsIn(view)[0]).toBe(chip);
+    });
+
+    it("keeps an image chip between two edits made at once", () => {
+      const { view, mirror } = followerShowing("look at /tmp/shot.png and then fix it");
+      act(() =>
+        view.dispatch({
+          effects: addImageChip.of({
+            from: 8,
+            to: 21,
+            filePath: "/tmp/shot.png",
+            thumbnailUrl: "",
+          }),
+        })
+      );
+      const [chip] = chipsIn(view);
+      expect(chip).toBeDefined();
+
+      mirror("now look closely at /tmp/shot.png and fix it");
+
+      expect(chipsIn(view)).toHaveLength(1);
+      expect(chipsIn(view)[0]).toBe(chip);
+      expect(view.state.field(imageChipField)).toMatchObject([{ from: 20, to: 33 }]);
+    });
+
+    it.each([
+      ["at the end", "see ", ""],
+      ["mid-draft", "see ", " and /commit it"],
+    ])("adds an @file typed %s as one chip, once it is finished", (_, head, tail) => {
+      const { view, mirror } = followerShowing(head + tail);
+      const files = () => view.contentDOM.querySelectorAll(".cm-file-chip");
+
+      for (let length = 1; length <= "@src/app".length; length++) {
+        mirror(head + "@src/app".slice(0, length) + tail);
+        expect([...files()].map((chip) => chip.textContent)).toEqual([]);
+      }
+      mirror(`${head}@src/app ${tail}`);
+      const [chip] = files();
+      expect(chip).toBeDefined();
+      mirror(`${head}@src/app n${tail}`);
+
+      expect(files()).toHaveLength(1);
+      expect(files()[0]).toBe(chip);
+    });
+
+    it("shows the chips of a whole draft that arrives at once", () => {
+      const { view, mirror } = followerShowing("");
+
+      mirror("look at @src/app.ts");
+
+      expect(chipsIn(view)).toHaveLength(1);
+    });
+
+    it("leaves the caret where replacing the whole draft would", () => {
+      const { view, mirror } = followerShowing("fix the");
+      view.dispatch({ selection: { anchor: 7 } });
+      mirror("fix the test");
+      expect(view.state.selection.main.head).toBe(12);
+
+      view.dispatch({ selection: { anchor: 3 } });
+      mirror("fix the tests");
+      expect(view.state.selection.main.head).toBe(0);
+    });
   });
 
   it("clears resolution preview when primary but disabled", () => {
