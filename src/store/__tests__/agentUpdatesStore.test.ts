@@ -162,6 +162,18 @@ describe("agentUpdatesStore", () => {
     expect(during).toBe(true);
   });
 
+  it("doesn't credit an update with the version another window installed right after it", async () => {
+    client.run.mockResolvedValue({ status: "updated", installedVersion: "2.0.0" });
+    const shownWith = async (installedVersion: string) => {
+      const now = row("claude", { installedVersion });
+      client.list.mockResolvedValue(snapshot(now));
+      await useAgentUpdatesStore.getState().update(row("claude"));
+      return resultFor(now, useAgentUpdatesStore.getState().results)?.status;
+    };
+    expect(await shownWith("2.0.0")).toBe("updated");
+    expect(await shownWith("3.0.0")).toBeUndefined();
+  });
+
   it("drops an outcome once the row is about something else", () => {
     const entry = (status: string, version = "1.0.0") =>
       ({

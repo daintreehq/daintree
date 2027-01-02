@@ -77,6 +77,11 @@ export function resultFor(
   }
 }
 
+/** Whether main ran the update, and so read the copy's version after it. */
+function reportsVersion(result: AgentUpdateResult): result is AgentUpdateOutcome {
+  return ["updated", "unchanged", "unverified", "failed"].includes(result.status);
+}
+
 /** The read under way, and the one that follows it for whatever changed since. */
 let reading: Promise<void> | null = null;
 let following: Promise<void> | null = null;
@@ -151,7 +156,8 @@ export const useAgentUpdatesStore = create<AgentUpdatesStore>()((set, get) => ({
       result,
       // "Changed" is about what launches now; the rest about what was updated.
       path: result.status === "changed" ? (now?.path ?? row.path) : row.path,
-      version: now?.installedVersion ?? null,
+      // As main read it straight after: another window may have moved it on since.
+      version: reportsVersion(result) ? result.installedVersion : (now?.installedVersion ?? null),
     };
     set((state) => ({ results: { ...state.results, [row.agentId]: entry } }));
     return result;
