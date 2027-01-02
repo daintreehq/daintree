@@ -170,6 +170,21 @@ describe("TerminalProcess — Claude store on the record (#16269)", () => {
     }
   });
 
+  it("records the folder of the account the launch names, and none for a launch naming no account (#18598)", () => {
+    const home = path.resolve(os.tmpdir(), "accounts", "personal");
+    const launch = { launchAgentId: "codex" as const };
+    const named = spawnedWith({ CODEX_HOME: home }, { ...launch, agentAccountId: "personal" });
+    const unnamed = spawnedWith({ CODEX_HOME: home }, launch);
+    try {
+      expect(named.getInfo().agentAccountDir).toBe(home);
+      expect(named.getPublicState().agentAccountDir).toBe(home);
+      expect(unnamed.getInfo().agentAccountDir).toBeUndefined();
+    } finally {
+      named.dispose();
+      unnamed.dispose();
+    }
+  });
+
   it("records the home store when the env names none", () => {
     const terminal = spawnedWith({ PATH: "/usr/bin" });
     try {

@@ -6,7 +6,12 @@ const buildResumeLatestCommandMock = vi.hoisted(() => vi.fn());
 const reconcileBypassFlagsMock = vi.hoisted(() => vi.fn());
 const resolveEffectiveBypassMock = vi.hoisted(() => vi.fn());
 const resolveAgentRuntimeSettingsMock = vi.hoisted(() =>
-  vi.fn((): { preset?: { id: string; name: string; dangerousMode?: string } } => ({}))
+  vi.fn(
+    (): {
+      preset?: { id: string; name: string; dangerousMode?: string };
+      env?: Record<string, string>;
+    } => ({})
+  )
 );
 const reconcileInlineModeFlagMock = vi.hoisted(() => vi.fn());
 // Outermost reconcile in the chain; a pass-through keeps every assertion on
@@ -56,6 +61,7 @@ vi.mock("@shared/types/agentSettings", () => ({
   resolveKeepDecorations: resolveKeepDecorationsMock,
 }));
 vi.mock("@shared/utils/agentPresets", () => ({
+  sanitizeAgentEnv: (env: unknown) => env,
   applyPresetBehaviorOverrides: (
     entry: Record<string, unknown>,
     preset?: { dangerousMode?: string }
@@ -74,6 +80,11 @@ vi.mock("@/store/projectPresetsStore", () => ({
 }));
 vi.mock("@shared/config/agentRegistry", () => ({
   getEffectiveAgentConfig: getEffectiveAgentConfigMock,
+  getAgentConfigFolderAccount: () => ({
+    kind: "config-folder",
+    envVar: "CLAUDE_CONFIG_DIR",
+    defaultDir: ".claude",
+  }),
 }));
 vi.mock("@/store/agentSettingsStore", () => ({ useAgentSettingsStore: agentSettingsStoreMock }));
 vi.mock("@/store/panelStore", () => ({ usePanelStore: { getState: () => panelState } }));
@@ -293,6 +304,79 @@ describe("buildResumePanelOptions", () => {
     expect(
       buildResumePanelOptions({ ...baseSession, agentPresetId: "gone" }, { cwd: "/active" })
     ).not.toHaveProperty("agentPresetId");
+  });
+
+  describe("the account the session ran on (#18598)", () => {
+    const account = {
+      id: "personal",
+      name: "Personal",
+      configDir: "/home/me/.claude-personal",
+    };
+    const recorded = { ...baseSession, agentAccountId: "personal" };
+
+    it("resumes in that account's folder, over the preset's env, whatever is the default now", () => {
+      agentSettingsStoreMock.getState.mockReturnValue({
+        settings: {
+          agents: {
+            claude: {
+              accountId: "company",
+              accounts: [
+                account,
+                {
+                  id: "company",
+                  name: "Company",
+                  configDir: "/home/me/.claude-company",
+                },
+              ],
+            },
+          },
+        },
+      });
+      resolveAgentRuntimeSettingsMock.mockReturnValue({
+        env: { KEEP: "1", CLAUDE_CONFIG_DIR: "/home/me/.claude-preset" },
+      });
+
+      expect(buildResumePanelOptions(recorded, { cwd: "/active" })).toMatchObject({
+        agentAccountId: "personal",
+        env: { KEEP: "1", CLAUDE_CONFIG_DIR: account.configDir },
+      });
+      // A record naming none ran on the default login, not on today's default account.
+      const unnamed = buildResumePanelOptions(baseSession, { cwd: "/active" });
+      expect(unnamed).not.toHaveProperty("agentAccountId");
+      expect(unnamed?.env).toEqual({
+        KEEP: "1",
+        CLAUDE_CONFIG_DIR: "/home/me/.claude-preset",
+      });
+    });
+
+    it("opens nothing when the account is gone, and says which", async () => {
+      await expect(resumeSessionIntoPanel(recorded, { cwd: "/active" })).rejects.toThrow(
+        /"personal".*saved accounts/
+      );
+      expect(addPanelMock).not.toHaveBeenCalled();
+    });
+
+    it("reads the settings first when the view hasn't yet", async () => {
+      let settings: unknown = null;
+      const initialize = vi.fn(async () => {
+        settings = { agents: { claude: { accounts: [account] } } };
+      });
+      agentSettingsStoreMock.getState.mockImplementation(() => ({
+        settings,
+        isInitialized: false,
+        initialize,
+      }));
+      addPanelMock.mockResolvedValue("term-1");
+
+      await resumeSessionIntoPanel(recorded, { cwd: "/active" });
+
+      expect(addPanelMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentAccountId: "personal",
+          env: { CLAUDE_CONFIG_DIR: account.configDir },
+        })
+      );
+    });
   });
 
   it("reopens a conversation from the account folder its record names (#17087)", () => {

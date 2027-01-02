@@ -13,7 +13,11 @@ import { isPtyPanel } from "@shared/types/panel";
 import { reconcileResumeLaunchFlagsWith } from "@shared/utils/agentResumeFlags";
 import { conversationStoreFor } from "@shared/utils/conversationStore";
 import { resolveCurrentAgentLaunchBaseCommand } from "@/utils/agentLaunchCommand";
-import { resolveAgentRuntimeSettings } from "@/utils/agentRuntimeSettings";
+import {
+  resolveAgentRuntimeSettings,
+  type AgentRuntimeSettingsResolution,
+} from "@/utils/agentRuntimeSettings";
+import { resolveLaunchAccount, withAccountEnv } from "@shared/utils/agentAccounts";
 import { useCcrPresetsStore } from "@/store/ccrPresetsStore";
 import { getWorktreeSelectionSnapshot } from "@/store/storeAccessors";
 import { getPendingBatchIds } from "@/store/slices/panelRegistry/hydrationBatch";
@@ -48,19 +52,68 @@ function resumePreset(
   session: { agentId: string; agentPresetId?: string; projectId?: string | null },
   settings: AgentSettings | null | undefined
 ): AgentPreset | null | undefined {
+  if (!session.agentPresetId) return undefined;
+  return resumeRuntimeSettings(session, settings).preset ?? null;
+}
+
+function resumeRuntimeSettings(
+  session: {
+    agentId: string;
+    agentPresetId?: string;
+    projectId?: string | null;
+  },
+  settings: AgentSettings | null | undefined
+): AgentRuntimeSettingsResolution {
   const { agentId, agentPresetId: presetId, projectId } = session;
-  if (!presetId) return undefined;
   const projectPresets = useProjectPresetsStore.getState();
   const ownProject = !projectId || projectPresets.hydratedProjectId === projectId;
-  return (
-    resolveAgentRuntimeSettings({
-      agentId,
-      presetId,
-      entry: settings?.agents?.[agentId],
-      ccrPresets: useCcrPresetsStore.getState().ccrPresetsByAgent[agentId],
-      projectPresets: ownProject ? projectPresets.presetsByAgent[agentId] : undefined,
-    }).preset ?? null
+  return resolveAgentRuntimeSettings({
+    agentId,
+    presetId,
+    entry: settings?.agents?.[agentId],
+    ccrPresets: useCcrPresetsStore.getState().ccrPresetsByAgent[agentId],
+    projectPresets: ownProject ? projectPresets.presetsByAgent[agentId] : undefined,
+  });
+}
+
+/**
+ * The launch env and account a resume runs on (#18598): the env a launch on the
+ * record's preset gets, with its account's folder over it, since the CLI finds
+ * the conversation only there. A record naming no account ran on the default
+ * login, whatever is the default now.
+ *
+ * @throws when the account it names can't be found, rather than opening a pane
+ *   on a login that doesn't hold the conversation.
+ */
+function resumeLaunchEnv(
+  session: AgentSessionRecord,
+  agentName: string,
+  worktreeId: string | undefined,
+  settings: AgentSettings | null | undefined
+): Pick<AddPanelOptions, "env" | "agentAccountId"> {
+  const { agentId, agentAccountId } = session;
+  const { env } = resumeRuntimeSettings(session, settings);
+  if (agentAccountId === undefined) return env ? { env } : {};
+  if (!settings) {
+    throw new Error(
+      "The agent settings couldn't be read, so the account that session ran on can't be found. Try again."
+    );
+  }
+  const account = resolveLaunchAccount(
+    agentId,
+    settings.agents?.[agentId],
+    worktreeId,
+    agentAccountId
   );
+  if (account.kind !== "account") {
+    throw new Error(
+      `That session ran on the account "${agentAccountId}", which isn't one of ${agentName}'s saved accounts any more.`
+    );
+  }
+  return {
+    env: withAccountEnv(env, account.envVar, account.account.configDir),
+    agentAccountId,
+  };
 }
 
 /**
@@ -79,6 +132,7 @@ function resumePreset(
  *
  * @returns `addPanel` options, or `null` when the record is malformed or the
  *   agent has no resume config / no buildable command.
+ * @throws when the record names an account that can't be found.
  */
 export function buildResumePanelOptions(
   session: AgentSessionRecord,
@@ -90,7 +144,8 @@ export function buildResumePanelOptions(
   const agentConfig = getEffectiveAgentConfig(session.agentId);
   if (!agentConfig) return null;
   const resumeFlags = reconcileResumeLaunchFlags(session);
-  const preset = resumePreset(session, useAgentSettingsStore.getState().settings);
+  const settings = useAgentSettingsStore.getState().settings;
+  const preset = resumePreset(session, settings);
   const command =
     buildResumeCommand(session.agentId, session.sessionId, resumeFlags, baseCommand) ??
     buildResumeLatestCommand(session.agentId, resumeFlags, baseCommand);
@@ -113,6 +168,7 @@ export function buildResumePanelOptions(
     agentSessionId: session.sessionId,
     // So a restart of the resumed pane reconciles against the same preset.
     ...(preset ? { agentPresetId: preset.id } : {}),
+    ...resumeLaunchEnv(session, agentConfig.name, target.worktreeId, settings),
     // What it ran through (#18595), even with that preset gone: the host refuses
     // the resume instead of reopening it on the plain CLI.
     agentLauncherPresetId: session.agentLauncherPresetId ?? presetLauncherId(preset ?? undefined),
@@ -292,8 +348,9 @@ export function bringResumedPaneForward(
  * rather than relying on these callbacks alone.
  *
  * @throws when `validateSpawn` refuses, when the record has no buildable resume
- *   command ({@link RESUME_UNAVAILABLE_MESSAGE}), or when the panel is gone by
- *   the time `addPanel` settles. Never resolves with a fabricated id.
+ *   command ({@link RESUME_UNAVAILABLE_MESSAGE}) or names an account that is
+ *   gone, or when the panel is gone by the time `addPanel` settles. Never
+ *   resolves with a fabricated id.
  */
 export function resumeSessionIntoPanel(
   session: AgentSessionRecord,
@@ -301,6 +358,13 @@ export function resumeSessionIntoPanel(
   options: ResumeSessionOptions = {}
 ): Promise<ResumeSessionOutcome> {
   return resumeSession(session, target, options, false);
+}
+
+/** A resume early in a view's life can precede its settings, which hold the account's folder. */
+async function ensureAgentSettings(): Promise<void> {
+  const store = useAgentSettingsStore.getState();
+  if (store.settings) return;
+  await (store.isInitialized ? store.refresh() : store.initialize()).catch(() => {});
 }
 
 interface ResumeSessionOptions {
@@ -362,6 +426,7 @@ async function resumeSession(
       throw error;
     }
     options.onBeforeSpawn?.();
+    await ensureAgentSettings();
     const panelOptions = buildResumePanelOptions(
       session,
       target,

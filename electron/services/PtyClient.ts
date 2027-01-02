@@ -252,6 +252,8 @@ interface TerminalInfoResponse {
   agentPresetColor?: string;
   originalAgentPresetId?: string;
   agentAccountId?: string;
+  /** The folder that account's launch env named, set only beside `agentAccountId` (#18598). */
+  agentAccountDir?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
   agentLauncherPresetId?: string;
   fallbackChainIndex?: number;

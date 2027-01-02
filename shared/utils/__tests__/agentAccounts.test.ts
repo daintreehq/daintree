@@ -10,9 +10,12 @@ import {
   listAccountChoicesAway,
   listAgentAccountIdentities,
   keepPaneAccount,
+  launchAccountDir,
+  liveProcessAccount,
   paneAccountEnv,
   resolveEffectiveAccountId,
   resolveLaunchAccount,
+  resolvePaneAccount,
   sanitizeAgentAccounts,
   sanitizeLoginName,
   withAccountEnv,
@@ -422,5 +425,53 @@ describe("listAccountChoicesAway (#17893)", () => {
     expect(resolveEffectiveAccountId(after, "/work/project-b/feature", undefined, "spent")).toBe(
       "spent"
     );
+  });
+});
+
+describe("the account a relaunch keeps (#18598)", () => {
+  const entry: AgentSettingsEntry = {
+    accounts: [{ id: "work", name: "Work", configDir: "/home/me/.codex-moved" }],
+  };
+
+  it("prefers the folder the pane launched in over where the settings have it now", () => {
+    const pane = {
+      agentAccountId: "work",
+      env: { codex_home: "/home/me/.codex-work", KEEP: "1" },
+    };
+    expect(resolvePaneAccount("codex", pane, entry)).toEqual({
+      kind: "account",
+      pane: {
+        agentAccountId: "work",
+        env: { KEEP: "1", CODEX_HOME: "/home/me/.codex-work" },
+      },
+    });
+  });
+
+  it("recovers a lost folder by id, and never falls back to the default login", () => {
+    expect(resolvePaneAccount("codex", { agentAccountId: "work" }, entry)).toEqual({
+      kind: "account",
+      pane: {
+        agentAccountId: "work",
+        env: { CODEX_HOME: "/home/me/.codex-moved" },
+      },
+    });
+    expect(resolvePaneAccount("codex", { agentAccountId: "gone" }, entry)).toEqual({
+      kind: "missing",
+      accountId: "gone",
+    });
+  });
+
+  it("leaves a pane that names no account alone, even with the folder variable set", () => {
+    const env = { CODEX_HOME: "/home/me/.codex-preset" };
+    expect(resolvePaneAccount("codex", { env }, entry)).toEqual({
+      kind: "default",
+    });
+    expect(launchAccountDir("codex", { env })).toBeUndefined();
+  });
+
+  it("takes a live process's account only with a folder a launch could use", () => {
+    const live = { agentAccountId: "work", agentAccountDir: ".codex-work" };
+    expect(liveProcessAccount("codex", live)).toBeUndefined();
+    expect(liveProcessAccount("codex", { agentAccountId: "work" })).toBeUndefined();
   });
 });

@@ -22,7 +22,7 @@ import { useProjectPresetsStore } from "@/store/projectPresetsStore";
 import { getWorktreePathIndex } from "@/store/storeAccessors";
 import { classifyLaunchRootAlignment } from "@/utils/worktreeAlignment";
 import { extractSystemPromptArgs } from "@shared/utils/agentSystemPrompt";
-import { keepPaneAccount, paneAccountEnv } from "@shared/utils/agentAccounts";
+import { carriedPaneAccount, keepPaneAccount, paneAccountEnv } from "@shared/utils/agentAccounts";
 import { carriedRecipeEnv } from "@shared/utils/pluginSettingReference";
 import {
   appendCallerLaunchFlagsToCommand,
@@ -353,6 +353,8 @@ export function buildPanelSnapshotOptions(panel: PanelInstance): AddPanelOptions
       agentLaunchFlags: panel.agentLaunchFlags ? [...panel.agentLaunchFlags] : undefined,
       callerLaunchFlags: panel.callerLaunchFlags ? [...panel.callerLaunchFlags] : undefined,
       ...carriedRecipeEnv(panel),
+      // Reopened on the account it ran on, not whichever is the default then (#18598).
+      ...carriedPaneAccount(panel.launchAgentId, panel, carriedRecipeEnv(panel)?.env),
       // A reopened recipe agent is still held to its plugin's tools (#14096).
       requiredPluginTools: panel.requiredPluginTools ? [...panel.requiredPluginTools] : undefined,
       ...(firstPrompt && { launchPrompt: firstPrompt }),

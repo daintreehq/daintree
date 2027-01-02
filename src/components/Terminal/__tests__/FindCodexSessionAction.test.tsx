@@ -254,6 +254,8 @@ describe("FindCodexSessionAction", () => {
       panel("t-1", {
         worktreeId: "wt-1",
         env: { CODEX_HOME: "/pane/.codex" },
+        launchAgentId: "codex",
+        agentAccountId: "personal",
         agentPresetId: "preset-1",
         agentPresetColor: "#123456",
         agentModelId: "o3",
@@ -272,6 +274,8 @@ describe("FindCodexSessionAction", () => {
     expect(addPanel.mock.calls[0]?.[0]).toMatchObject({
       worktreeId: "wt-1",
       env: { CODEX_HOME: "/pane/.codex" },
+      // Or its first restart puts it back on the default login (#18598).
+      agentAccountId: "personal",
       agentPresetId: "preset-1",
       agentPresetColor: "#123456",
       agentModelId: "o3",

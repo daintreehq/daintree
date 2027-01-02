@@ -3497,6 +3497,65 @@ describe("accounts on restart and switch (#16040)", () => {
     expect(pane().agentAccountId).toBe("company");
   });
 
+  describe("when the pane's env lost its account's folder (#18598)", () => {
+    const withoutFolder = { env: { ANTHROPIC_BASE_URL: "https://api.z.ai" } };
+
+    async function saveCompanyAccount(): Promise<void> {
+      const { agentSettingsClient } = await import("@/clients");
+      vi.mocked(agentSettingsClient.get).mockResolvedValue({
+        agents: {
+          claude: {
+            accounts: [{ id: "company", name: "Company", configDir: COMPANY }],
+          },
+        },
+      });
+    }
+
+    it("restarts in the folder the account has in the settings, and keeps it on the pane", async () => {
+      await saveCompanyAccount();
+      seed(withoutFolder);
+
+      await usePanelStore.getState().restartTerminal("test-1");
+
+      expect(mockSpawn.mock.calls[0]![0].env.CLAUDE_CONFIG_DIR).toBe(COMPANY);
+      expect(mockSpawn.mock.calls[0]![0].agentAccountId).toBe("company");
+      expect(pane().env).toEqual({
+        ...withoutFolder.env,
+        CLAUDE_CONFIG_DIR: COMPANY,
+      });
+    });
+
+    it("refuses a restart before the kill when the account is gone, naming it", async () => {
+      seed(withoutFolder);
+
+      await usePanelStore.getState().restartTerminal("test-1");
+
+      const { terminalClient } = await import("@/clients");
+      expect(terminalClient.gracefulKill).not.toHaveBeenCalled();
+      expect(terminalClient.kill).not.toHaveBeenCalled();
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(pane().restartError?.message).toContain('"company"');
+      expect(pane().isRestarting).toBe(false);
+      expect(pane().agentSessionId).toBe("sess-1");
+    });
+
+    it("refuses a preset switch the same way, but still moves to a chosen account", async () => {
+      seed(withoutFolder);
+
+      const switched = await usePanelStore.getState().restartTerminalOnPreset("test-1", "legacy");
+      expect(switched.success).toBe(false);
+      expect(mockSpawn).not.toHaveBeenCalled();
+
+      const moved = await usePanelStore.getState().restartTerminalOnAccount("test-1", {
+        id: "personal",
+        envVar: "CLAUDE_CONFIG_DIR",
+        configDir: PERSONAL,
+      });
+      expect(moved).toEqual({ success: true });
+      expect(mockSpawn.mock.calls[0]![0].env.CLAUDE_CONFIG_DIR).toBe(PERSONAL);
+    });
+  });
+
   it("keeps the pane's account across a preset switch", async () => {
     seed();
 

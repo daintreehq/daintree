@@ -1603,6 +1603,8 @@ export interface PtyHostTerminalInfo {
   originalAgentPresetId?: string;
   /** The account the launch runs on (#16040), named by a session the run captures (#18191). */
   agentAccountId?: string;
+  /** The folder that account's launch env named, set only beside `agentAccountId` (#18598). */
+  agentAccountDir?: string;
   /** The user's own preset whose launcher the agent runs through (#18595); the launch is refused once that is gone. */
   agentLauncherPresetId?: string;
   /** Fallback hops taken from the original preset, as the launch said (#17909). */

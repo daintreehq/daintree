@@ -23,7 +23,11 @@ import { mergeTerminalLaunchEnv } from "../../../shared/utils/terminalLaunchOpti
 import { readSpawnProvenance } from "../../../shared/utils/scheduledRunProvenance.js";
 import { readSettingsRecipe } from "../../../shared/utils/pluginSettingReference.js";
 import { conversationStoreFor } from "../../../shared/utils/conversationStore.js";
-import { paneAccountEnv } from "../../../shared/utils/agentAccounts.js";
+import {
+  liveProcessAccount,
+  resolvePaneAccount,
+  type PaneAccount,
+} from "../../../shared/utils/agentAccounts.js";
 import type { TerminalFirstPrompt } from "../../../shared/types/panel.js";
 import type { ViewlessDeps } from "./ViewlessActionExecutor.js";
 
@@ -104,17 +108,38 @@ export async function restartTerminalWithoutView(
   }
 
   let launcherPresetId = snapshot.agentLauncherPresetId;
+  let paneAccount: PaneAccount | undefined;
   // A launcher the spawn would refuse (#18595) mustn't cost the working agent
   // its process first.
   if (agentId !== undefined) {
     try {
       const launchLayers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
+      const agentSettings = await deps.agents.getSettings();
+      // The running process's own account outranks a snapshot saved before it.
+      // One with no folder left would relaunch on another login, where the
+      // conversation isn't (#18598): a view's restart says so on the pane.
+      const account = resolvePaneAccount(
+        agentId,
+        liveProcessAccount(agentId, info, snapshot.env) ?? snapshot,
+        agentSettings?.agents?.[agentId]
+      );
+      if (account.kind === "missing") {
+        console.warn(
+          `[MemoryLeak] Left terminal ${terminalId.slice(0, 8)} running: its account's folder couldn't be found`
+        );
+        return "unsupported";
+      }
+      if (account.kind === "account") paneAccount = account.pane;
       const env = {
         ...process.env,
-        ...mergeTerminalLaunchEnv(launchLayers?.global, launchLayers?.project, snapshot.env),
+        ...mergeTerminalLaunchEnv(
+          launchLayers?.global,
+          launchLayers?.project,
+          paneAccount?.env ?? snapshot.env
+        ),
       };
       const launcher = await resolveAgentLauncher({
-        agentSettings: await deps.agents.getSettings(),
+        agentSettings,
         agentId,
         presetId: snapshot.agentPresetId,
         launcherPresetId: snapshot.agentLauncherPresetId,
@@ -220,7 +245,11 @@ export async function restartTerminalWithoutView(
   const { scheduledRun } = readSpawnProvenance(snapshot.spawnedBy, snapshot.scheduledRun);
 
   const layers = await deps.getLaunchEnvLayers(projectId).catch(() => null);
-  const env = mergeTerminalLaunchEnv(layers?.global, layers?.project, snapshot.env);
+  const env = mergeTerminalLaunchEnv(
+    layers?.global,
+    layers?.project,
+    paneAccount?.env ?? snapshot.env
+  );
   const settingsRecipe = readSettingsRecipe(snapshot.settingsRecipe);
   const size = state?.terminalSizes?.[terminalId];
   // The launch-time context an agent pane's MCP session replays (#12486),
@@ -272,10 +301,8 @@ export async function restartTerminalWithoutView(
               agentPresetId: snapshot.agentPresetId,
               agentPresetColor: snapshot.agentPresetColor,
               originalAgentPresetId: snapshot.originalPresetId,
-              // Only the account whose folder `snapshot.env` carries (#18191).
-              agentAccountId: paneAccountEnv(agentId, snapshot)
-                ? snapshot.agentAccountId
-                : undefined,
+              // Only the account whose folder the env above carries (#18191).
+              agentAccountId: paneAccount?.agentAccountId,
               agentLauncherPresetId: launcherPresetId,
               fallbackChainIndex: snapshot.fallbackChainIndex,
               ...(keepsFirstPrompt ? { hasFirstPrompt: true } : {}),
@@ -314,7 +341,8 @@ export async function restartTerminalWithoutView(
       terminalId,
       nextSessionId,
       startsOver,
-      launcherPresetId
+      launcherPresetId,
+      paneAccount
     );
   }
   return "restarted";
@@ -347,13 +375,18 @@ async function recordAgentSession(
   terminalId: string,
   agentSessionId: string | undefined,
   startedOver = false,
-  launcherPresetId?: string
+  launcherPresetId?: string,
+  paneAccount?: PaneAccount
 ): Promise<void> {
   // A preset may have gained its launcher since the pane was saved (#18595), and
   // a later restore has to know what the conversation ran through.
   const session = {
     agentSessionId,
-    ...(launcherPresetId !== undefined && { agentLauncherPresetId: launcherPresetId }),
+    ...(launcherPresetId !== undefined && {
+      agentLauncherPresetId: launcherPresetId,
+    }),
+    // Likewise an account recovered for this launch, folder and all (#18598).
+    ...paneAccount,
   };
   await deps.stateWriter
     .enqueueProjectStateUpdate(projectId, (existing) =>

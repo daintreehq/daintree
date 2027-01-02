@@ -351,6 +351,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
     agentPresetId,
     agentPresetColor,
     originalPresetId,
+    agentAccountId,
     agentLauncherPresetId,
     isUsingFallback,
     fallbackChainIndex,
@@ -389,6 +390,9 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         // would present the fallback as though it were the original choice,
         // losing the "was X → now Y" state the fallback chain tracks.
         originalPresetId: pty?.originalPresetId,
+        // Named beside the env that holds its folder, or the reopened pane loses
+        // the account on its first restart (#18598).
+        agentAccountId: pty?.launchAgentId === "codex" ? pty.agentAccountId : undefined,
         agentLauncherPresetId: pty?.agentLauncherPresetId,
         isUsingFallback: pty?.isUsingFallback,
         fallbackChainIndex: pty?.fallbackChainIndex,
@@ -490,6 +494,7 @@ export function FindCodexSessionAction({ panelId, onOpenSession }: FindCodexSess
         agentPresetId,
         agentPresetColor,
         originalPresetId,
+        agentAccountId,
         agentLauncherPresetId,
         isUsingFallback,
         fallbackChainIndex,

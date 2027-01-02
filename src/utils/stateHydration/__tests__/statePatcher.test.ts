@@ -171,6 +171,49 @@ describe("resolveAgentId", () => {
   });
 });
 
+describe("the account a live process reports (#18598)", () => {
+  const live = {
+    id: "t1",
+    cwd: "/p",
+    launchAgentId: "codex",
+    agentAccountId: "personal",
+    agentAccountDir: "/home/me/.codex-personal",
+  };
+  const account = {
+    agentAccountId: "personal",
+    env: { CODEX_HOME: "/home/me/.codex-personal" },
+  };
+
+  it("goes onto a pane rebuilt with no snapshot", () => {
+    expect(buildArgsForOrphanedTerminal(live, "/p")).toMatchObject(account);
+  });
+
+  it("outranks a snapshot that lost it or names an earlier one, keeping its other env", () => {
+    expect(buildArgsForBackendTerminal(live, { id: "t1" }, "/p")).toMatchObject(account);
+    expect(
+      buildArgsForReconnectedFallback(
+        live,
+        {
+          id: "t1",
+          agentAccountId: "company",
+          env: { codex_home: "/home/me/.codex-company", KEEP: "1" },
+        },
+        "/p"
+      )
+    ).toMatchObject({
+      agentAccountId: "personal",
+      env: { KEEP: "1", CODEX_HOME: "/home/me/.codex-personal" },
+    });
+  });
+
+  it("leaves the snapshot's account when the host names none", () => {
+    const saved = { id: "t1", ...account };
+    expect(
+      buildArgsForBackendTerminal({ id: "t1", cwd: "/p", launchAgentId: "codex" }, saved, "/p")
+    ).toMatchObject(account);
+  });
+});
+
 describe("buildArgsForBackendTerminal", () => {
   it("takes the launcher from the same side as the preset (#18595)", () => {
     const live = {

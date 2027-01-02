@@ -69,7 +69,9 @@ import { agentPresetTitle } from "@shared/utils/agentLaunchPlan";
 import {
   defaultLoginPhrase,
   keepPaneAccount,
+  missingPaneAccountMessage,
   paneAccountEnv,
+  resolvePaneAccount,
   sanitizeAgentAccounts,
   withAccountEnv,
 } from "@shared/utils/agentAccounts";
@@ -760,6 +762,38 @@ export const createRestartActions = (
     };
 
     const runtimeForEnv = effectiveAgentId ? await loadAgentRuntimeSettings() : undefined;
+    const account = isAgent
+      ? resolvePaneAccount(effectiveAgentId, currentTerminal, runtimeForEnv?.entry)
+      : ({ kind: "default" } as const);
+    // Before the kill: on another login the resume finds no conversation, and
+    // the running one would be gone for it (#18598).
+    if (account.kind === "missing") {
+      const restartError = {
+        message: missingPaneAccountMessage(
+          getEffectiveAgentConfig(effectiveAgentId ?? "")?.name ?? "this agent",
+          account.accountId
+        ),
+        timestamp: Date.now(),
+        recoverable: false,
+        context: { phase: "account", agentId: effectiveAgentId },
+      };
+      unmarkTerminalRestarting(id);
+      set((state) =>
+        updateTerminal(state, id, (t) => ({
+          ...t,
+          isRestarting: false,
+          restartError,
+          ...(wasFailed ? { spawnStatus: "failed" as const } : {}),
+        }))
+      );
+      logWarn("[TerminalStore] Restart refused: the pane's account has no folder", { id });
+      return;
+    }
+    const accountPane = account.kind === "account" ? account.pane : undefined;
+    const recoveredAccountEnv =
+      accountPane && !paneAccountEnv(effectiveAgentId, currentTerminal)
+        ? accountPane.env
+        : undefined;
     // A preset that went with its unloaded plugin keeps the pane's identity and
     // flags, so the environment it launched with is replayed too (#18545).
     const presetUnavailable =
@@ -1023,7 +1057,7 @@ export const createRestartActions = (
         // The pane's own account rides on top, never one resolved again (#16040).
         buildRestartEnv(
           capturedProjectId,
-          isAgent ? keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal) : runtimeEnv,
+          accountPane ? keepPaneAccount(runtimeEnv, effectiveAgentId, accountPane) : runtimeEnv,
           "restart"
         ),
       ]);
@@ -1236,9 +1270,12 @@ export const createRestartActions = (
           // Clear the stored agent command on demotion so a subsequent
           // restart falls through to the default shell.
           command: isDemotedAgent ? undefined : durableCommand,
+          ...(recoveredAccountEnv && { env: recoveredAccountEnv }),
           ...(isAgent &&
             refreshesCapturedEnv && {
-              env: keepPaneAccount(runtimeEnv, effectiveAgentId, currentTerminal),
+              env: accountPane
+                ? keepPaneAccount(runtimeEnv, effectiveAgentId, accountPane)
+                : runtimeEnv,
             }),
           agentLaunchFlags: isAgent ? nextAgentLaunchFlags : t.agentLaunchFlags,
           agentModelId: isAgent ? currentTerminal.agentModelId : t.agentModelId,
@@ -1381,10 +1418,7 @@ export const createRestartActions = (
         originalAgentPresetId: nextOriginalPresetId ?? nextAgentPresetId,
         // The account whose folder `keepPaneAccount` put back, so a session
         // the run captures names it (#18191).
-        agentAccountId:
-          isAgent && paneAccountEnv(effectiveAgentId, currentTerminal)
-            ? currentTerminal.agentAccountId
-            : undefined,
+        agentAccountId: accountPane?.agentAccountId,
         agentLauncherPresetId: isAgent ? nextLauncherPresetId : undefined,
         // The hops already taken, so the host can tell whether one is left (#17909).
         fallbackChainIndex:
@@ -2268,18 +2302,26 @@ async function respawnAgentOnPreset(
           : nextPreset?.id;
     // The account is chosen separately from the preset (#16040): a preset
     // switch or hop keeps the pane's own, and an account switch replaces it.
+    const paneAccount = resolvePaneAccount(effectiveAgentId, terminal, entry);
+    if (mode.kind !== "account" && paneAccount.kind === "missing") {
+      throw new Error(
+        missingPaneAccountMessage(
+          getEffectiveAgentConfig(effectiveAgentId)?.name ?? "this agent",
+          paneAccount.accountId
+        )
+      );
+    }
+    const accountPane = paneAccount.kind === "account" ? paneAccount.pane : undefined;
     const launchEnv =
       mode.kind === "account"
         ? mode.account
           ? withAccountEnv(runtimeSettings.env, mode.account.envVar, mode.account.configDir)
           : runtimeSettings.env
-        : keepPaneAccount(runtimeSettings.env, effectiveAgentId, terminal);
+        : accountPane
+          ? keepPaneAccount(runtimeSettings.env, effectiveAgentId, accountPane)
+          : runtimeSettings.env;
     const nextAccountId =
-      mode.kind === "account"
-        ? (mode.account?.id ?? undefined)
-        : paneAccountEnv(effectiveAgentId, terminal)
-          ? terminal.agentAccountId
-          : undefined;
+      mode.kind === "account" ? (mode.account?.id ?? undefined) : accountPane?.agentAccountId;
 
     // A preset chosen for the pane brings its own launcher or none; an account
     // switch keeps the pane on what it ran through (#18595).

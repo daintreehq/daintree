@@ -568,6 +568,28 @@ describe("terminal:get-for-project handler", () => {
     expect(result).toEqual([expect.objectContaining({ id: "t1", lastObservedTitle: "Fix auth" })]);
   });
 
+  it("lists the account each terminal runs on, with its folder (#18598)", async () => {
+    const account = {
+      agentAccountId: "personal",
+      agentAccountDir: "/home/me/.codex-personal",
+    };
+    const ptyClient = {
+      getProjectTerminalsAsync: vi.fn(async () => [
+        { id: "t1", kind: "terminal", cwd: "/tmp", spawnedAt: 1, ...account },
+      ]),
+    };
+    registerTerminalSnapshotHandlers({
+      ptyClient,
+    } as unknown as HandlerDependencies);
+
+    const result = await getForProjectHandler()(
+      { senderFrame: { url: "http://localhost:5173" } },
+      "project-1"
+    );
+
+    expect(result).toEqual([expect.objectContaining({ id: "t1", ...account })]);
+  });
+
   it("excludes dev-preview PTYs from getForProject results", async () => {
     const ptyClient = {
       getProjectTerminalsAsync: vi.fn(async () => [

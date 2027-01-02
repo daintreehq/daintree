@@ -329,6 +329,27 @@ describe("restoreClosedTerminals", () => {
     );
   });
 
+  it("brings an agent back on the account it ran on (#18598)", async () => {
+    const account = {
+      agentAccountId: "personal",
+      env: { CODEX_HOME: "/home/me/.codex-personal" },
+    };
+    seed([
+      ptyPanel({
+        id: "agent",
+        launchAgentId: "codex",
+        command: "codex",
+        ...account,
+      }),
+    ]);
+
+    await restoreClosedTerminals(captureWorktreeTerminalSnapshot("wt-1"));
+
+    expect(addPanelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ requestedId: "agent", ...account })
+    );
+  });
+
   it("brings a plugin recipe's agent back on the env that names its settings (#18546)", async () => {
     const env = { ACME_KEY: "${settings:apiKey}" };
     const settingsRecipe = { recipeId: "acme.provider", envNames: ["ACME_KEY"] };
