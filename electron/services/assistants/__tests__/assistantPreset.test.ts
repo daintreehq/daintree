@@ -264,8 +264,8 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       },
     })) as never;
     deps.launchEnvLayers = async (projectId) => ({
-      global: { PATHEXT: ".EXE" },
-      project: projectId === "p1" ? { A: "1" } : {},
+      global: { PATHEXT: ".EXE", C: "3" },
+      project: projectId === "p1" ? { A: "1" } : ({} as Record<string, string>),
     });
     deps.conversationPreset = async () => ({
       presetId: "sub",
@@ -277,6 +277,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       PATHEXT: ".CMD",
       A: "1",
       B: "2",
+      C: "3",
     });
   });
 

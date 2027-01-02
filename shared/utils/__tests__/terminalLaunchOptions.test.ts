@@ -9,6 +9,13 @@ describe("mergeTerminalLaunchEnv", () => {
     ).toEqual({ A: "g", B: "p", C: "l" });
   });
 
+  it("leaves names that differ only in case as the separate variables they are elsewhere", () => {
+    expect(mergeTerminalLaunchEnv({ http_proxy: "g" }, { HTTP_PROXY: "p" }, undefined)).toEqual({
+      http_proxy: "g",
+      HTTP_PROXY: "p",
+    });
+  });
+
   it("keeps the caller's value where names differing in case are one variable (#18600)", () => {
     // As the Windows spawn folds them: the last spelling read wins.
     const asWindows = (env: Record<string, string> | undefined) => {

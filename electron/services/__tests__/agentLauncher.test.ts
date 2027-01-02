@@ -173,6 +173,12 @@ describe("requireRecordedLauncher on Windows (#18600)", () => {
     await expect(requireLauncher()).rejects.toThrow(/Couldn't find/);
   });
 
+  it("refuses one a folder now stands in for", async () => {
+    fs.rmSync(installed);
+    fs.mkdirSync(installed);
+    await expect(requireLauncher()).rejects.toThrow(/Couldn't find/);
+  });
+
   it("looks on the launch's own PATH, or the freshly read one when it sets none", async () => {
     windows.refreshPath.mockImplementation(async () => {
       process.env.PATH = "C:\\fresh";

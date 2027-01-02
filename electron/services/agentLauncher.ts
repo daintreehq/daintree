@@ -126,11 +126,10 @@ export async function requireRecordedLauncher(options: {
   }
 }
 
-/** Gone, or a link to something gone. A Store alias can't be read, yet it starts. */
+/** Gone, no longer a file, or a link to either. A Store alias can't be read, yet it starts. */
 async function isMissing(file: string): Promise<boolean> {
   try {
-    await stat(file);
-    return false;
+    return !(await stat(file)).isFile();
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === "ENOENT" || code === "ENOTDIR";
