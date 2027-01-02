@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import os from "node:os";
 
 import {
@@ -10,8 +11,11 @@ import {
   type ResolvedAgentLauncher,
 } from "../../shared/utils/agentPresetLauncher.js";
 import { sanitizePreset } from "../../shared/utils/agentPresets.js";
+import { refreshWindowsPathForSpawn } from "../setup/windowsPath.js";
 import { AppError } from "../utils/errorTypes.js";
 import { findOnPath } from "../utils/findOnPath.js";
+import { resolveWindowsCliTarget } from "../utils/windowsCliSpawn.js";
+import { filterEnvironment, hasEnvVar, mergeEnvVars } from "./pty/EnvironmentFilter.js";
 
 export function launcherRefusal(message: string): AppError {
   return new AppError({ code: "VALIDATION", message, userMessage: message });
@@ -81,6 +85,55 @@ export async function resolveAgentLauncher(options: {
     args: launcher.args ?? [],
     agentCommand,
   };
+}
+
+/**
+ * Refuses, as the spawn would, a launch whose recorded launcher is gone or not
+ * installed. For a caller that stops something first: on Windows the spawn
+ * finds a missing executable only after {@link resolveAgentLauncher}.
+ * `launchEnv` is what the launch puts over the app's environment.
+ */
+export async function requireRecordedLauncher(options: {
+  agentSettings: unknown;
+  agentId: string;
+  launcherPresetId: string;
+  launchEnv: Record<string, string> | undefined;
+  /** A folder on the drive the launch starts on. */
+  cwd: string;
+}): Promise<void> {
+  const { agentSettings, agentId, launcherPresetId, launchEnv = {}, cwd } = options;
+  const windows = process.platform === "win32";
+  if (windows && !hasEnvVar(launchEnv, "PATH")) {
+    await refreshWindowsPathForSpawn().catch((error: unknown) => {
+      console.warn("[AgentLauncher] Windows PATH refresh failed; using the current PATH:", error);
+    });
+  }
+  const env = mergeEnvVars(filterEnvironment(process.env), launchEnv);
+  const launcher = await resolveAgentLauncher({
+    agentSettings,
+    agentId,
+    presetId: undefined,
+    launcherPresetId,
+    env,
+  });
+  if (!launcher || !windows) return;
+  const target = await resolveWindowsCliTarget(launcher.executable, { env, cwd }).catch(() => null);
+  // The PATH search answers from a listing a few seconds old, so the file is
+  // looked at again.
+  const file = target?.kind === "batch" ? target.file : target?.command;
+  if (file === undefined || (await isMissing(file))) {
+    throw launcherNotFound(launcher.executable);
+  }
+}
+
+/** Gone, no longer a file, or a link to either. A Store alias can't be read, yet it starts. */
+async function isMissing(file: string): Promise<boolean> {
+  try {
+    return !(await stat(file)).isFile();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  }
 }
 
 async function findLauncher(
