@@ -53,6 +53,8 @@ export interface AssistantPresetDeps {
   agents: ViewlessDeps["agents"];
   /** The global and project variables a launch runs under. */
   launchEnvLayers: ViewlessDeps["getLaunchEnvLayers"];
+  /** The folder assistant sessions live under. */
+  sessionsFolder: string;
   choices(): AssistantPresetChoices;
   /** What a conversation ran on; `undefined` for one from before it was kept, `"unread"` when that can't be told. */
   conversationPreset(
@@ -175,6 +177,7 @@ export async function resolveAssistantLaunchPreset(
         agentSettings: settings,
         agentId,
         launcherPresetId: kept.launcherPresetId,
+        cwd: deps.sessionsFolder,
         launchEnv: mergeTerminalLaunchEnv(
           layers?.global,
           layers?.project,
@@ -214,14 +217,16 @@ export function assistantPresetRefusalMessage(refusal: {
 export async function resolveAssistantLaunchPresetLive(
   request: AssistantPresetRequest
 ): Promise<AssistantPresetResolution> {
-  const [{ liveLaunchSources }, { readAssistantPresetChoices }, { helpSessionService }] =
+  const [{ app }, { liveLaunchSources }, { readAssistantPresetChoices }, { helpSessionService }] =
     await Promise.all([
+      import("electron"),
       import("../viewless/index.js"),
       import("../assistantPresetChoices.js"),
       import("../HelpSessionService.js"),
     ]);
   return resolveAssistantLaunchPreset(request, {
     ...(await liveLaunchSources()),
+    sessionsFolder: app.getPath("userData"),
     choices: readAssistantPresetChoices,
     conversationPreset: async (agentId, agentSessionId) =>
       (await helpSessionService.whenPendingHibernationStoreWired())

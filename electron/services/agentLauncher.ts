@@ -14,6 +14,7 @@ import { refreshWindowsPathForSpawn } from "../setup/windowsPath.js";
 import { AppError } from "../utils/errorTypes.js";
 import { findOnPath } from "../utils/findOnPath.js";
 import { resolveWindowsCliTarget } from "../utils/windowsCliSpawn.js";
+import { isWindowsLaunchFileAsync } from "../utils/windowsExecutable.js";
 import { filterEnvironment, hasEnvVar, mergeEnvVars } from "./pty/EnvironmentFilter.js";
 
 export function launcherRefusal(message: string): AppError {
@@ -97,8 +98,10 @@ export async function requireRecordedLauncher(options: {
   agentId: string;
   launcherPresetId: string;
   launchEnv: Record<string, string> | undefined;
+  /** A folder on the drive the launch starts on. */
+  cwd: string;
 }): Promise<void> {
-  const { agentSettings, agentId, launcherPresetId, launchEnv = {} } = options;
+  const { agentSettings, agentId, launcherPresetId, launchEnv = {}, cwd } = options;
   const windows = process.platform === "win32";
   if (windows && !hasEnvVar(launchEnv, "PATH")) {
     await refreshWindowsPathForSpawn().catch((error: unknown) => {
@@ -114,11 +117,11 @@ export async function requireRecordedLauncher(options: {
     env,
   });
   if (!launcher || !windows) return;
-  try {
-    // A launcher is a bare name or a full path, so the folder settles only the
-    // drive of one written without its own.
-    await resolveWindowsCliTarget(launcher.executable, { env, cwd: os.homedir() });
-  } catch {
+  const target = await resolveWindowsCliTarget(launcher.executable, { env, cwd }).catch(() => null);
+  // The PATH search answers from a listing a few seconds old, so the file is
+  // looked at again.
+  const file = target?.kind === "batch" ? target.file : target?.command;
+  if (file === undefined || !(await isWindowsLaunchFileAsync(file))) {
     throw launcherNotFound(launcher.executable);
   }
 }

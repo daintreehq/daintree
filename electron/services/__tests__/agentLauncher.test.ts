@@ -8,7 +8,7 @@ import { applyAgentLauncher } from "../../../shared/utils/agentPresetLauncher.js
 import { requireRecordedLauncher, resolveAgentLauncher } from "../agentLauncher.js";
 
 const windows = vi.hoisted(() => ({
-  refreshPath: vi.fn(async () => undefined),
+  refreshPath: vi.fn(async (): Promise<void> => undefined),
   resolveTarget: vi.fn(),
 }));
 vi.mock("../../setup/windowsPath.js", () => ({
@@ -115,35 +115,60 @@ describe.skipIf(process.platform === "win32")("resolveAgentLauncher (#18595)", (
 });
 
 describe("requireRecordedLauncher on Windows (#18600)", () => {
+  let dir: string;
+  let installed: string;
+  const savedPath = process.env.PATH;
   beforeEach(() => {
     vi.clearAllMocks();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "launcher-win-"));
+    installed = path.join(dir, "flynn.exe");
+    fs.writeFileSync(installed, "");
+    windows.resolveTarget.mockResolvedValue({ kind: "direct", command: installed, args: [] });
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.env.PATH = savedPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-  const require = (launchEnv?: Record<string, string>) =>
+  const requireLauncher = (launchEnv?: Record<string, string>) =>
     requireRecordedLauncher({
       agentSettings: { agents: { claude: { customPresets: [PRESET] } } },
       agentId: "claude",
       launcherPresetId: "local",
       launchEnv,
+      cwd: dir,
     });
+  const searchedPaths = () =>
+    Object.entries(windows.resolveTarget.mock.lastCall![1].env as Record<string, string>)
+      .filter(([key]) => key.toUpperCase() === "PATH")
+      .map(([, value]) => value);
 
-  it("refuses a launcher whose executable was uninstalled", async () => {
+  it("refuses a launcher that isn't on PATH", async () => {
     windows.resolveTarget.mockRejectedValue(new Error("ENOENT"));
-    await expect(require()).rejects.toThrow(/Couldn't find the launcher "flynn"/);
+    await expect(requireLauncher()).rejects.toThrow(/Couldn't find the launcher "flynn"/);
   });
 
-  it("looks on the launch's own PATH, or a freshly read one when it sets none", async () => {
-    windows.resolveTarget.mockResolvedValue({ kind: "direct", command: "flynn.exe", args: [] });
-    await require({ Path: "C:\\tools" });
-    expect(windows.refreshPath).not.toHaveBeenCalled();
-    const [command, { env }] = windows.resolveTarget.mock.calls[0]!;
-    expect(command).toBe("flynn");
-    const paths = Object.entries(env).filter(([key]) => key.toUpperCase() === "PATH");
-    expect(paths.map(([, value]) => value)).toEqual(["C:\\tools"]);
+  it("refuses one a PATH listing still names after its file was deleted", async () => {
+    await expect(requireLauncher()).resolves.toBeUndefined();
+    windows.resolveTarget.mockResolvedValue({ kind: "batch", file: installed });
+    await expect(requireLauncher()).resolves.toBeUndefined();
+    fs.rmSync(installed);
+    await expect(requireLauncher()).rejects.toThrow(/Couldn't find/);
+    windows.resolveTarget.mockResolvedValue({ kind: "direct", command: installed, args: [] });
+    await expect(requireLauncher()).rejects.toThrow(/Couldn't find/);
+  });
 
-    await require();
-    expect(windows.refreshPath).toHaveBeenCalledTimes(1);
+  it("looks on the launch's own PATH, or the freshly read one when it sets none", async () => {
+    windows.refreshPath.mockImplementation(async () => {
+      process.env.PATH = "C:\\fresh";
+    });
+    await requireLauncher({ Path: "C:\\tools" });
+    expect(windows.refreshPath).not.toHaveBeenCalled();
+    expect(searchedPaths()).toEqual(["C:\\tools"]);
+
+    await requireLauncher();
+    expect(searchedPaths()).toEqual(["C:\\fresh"]);
   });
 });

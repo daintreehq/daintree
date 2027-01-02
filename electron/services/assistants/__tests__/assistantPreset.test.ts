@@ -49,6 +49,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
         })),
       },
       launchEnvLayers: async () => ({ global: {}, project: {} }),
+      sessionsFolder: os.tmpdir(),
       choices: () => EMPTY_ASSISTANT_PRESET_CHOICES,
       conversationPreset: async () => undefined,
     };
@@ -234,6 +235,11 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
         await expect(reopened()).resolves.toMatchObject({ status: "ok" });
         deps.launchEnvLayers = async () => ({ global: { PATH: dir }, project: {} });
         await expect(reopened()).resolves.toMatchObject({ status: "ok" });
+        deps.launchEnvLayers = async () => ({
+          global: { PATH: dir },
+          project: { PATH: "/nowhere" },
+        });
+        await expect(reopened()).resolves.toMatchObject({ reason: "missing" });
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -244,6 +250,7 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
     deps.agents.getSettings = (async () => ({
       agents: {
         claude: {
+          globalEnv: { PATHEXT: ".BAT", B: "2" },
           customPresets: [
             {
               id: "sub",
@@ -262,7 +269,11 @@ describe("resolveAssistantLaunchPreset (#18600)", () => {
       launcherPresetId: "sub",
     });
     await resolve({ agentSessionId: "conv-1" });
-    expect(launcherCheck.spy.mock.lastCall?.[0].launchEnv).toEqual({ PATHEXT: ".CMD", A: "1" });
+    expect(launcherCheck.spy.mock.lastCall?.[0].launchEnv).toEqual({
+      PATHEXT: ".CMD",
+      A: "1",
+      B: "2",
+    });
   });
 
   it("signs in with the account the chosen preset pins, and refuses one that is gone", async () => {
