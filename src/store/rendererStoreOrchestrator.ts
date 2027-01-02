@@ -80,6 +80,7 @@ import { initPanelGridConfigSync } from "@/services/panelGridConfigSync";
 import { initKeybindingOverridesSync } from "@/services/keybindingOverridesSync";
 import { initAgentToolbarPinsSync } from "@/services/agentToolbarPinsSync";
 import { initAgentUsageTrackingSync } from "@/store/agentUsageTrackingStore";
+import { initAgentUpdatesSync } from "@/store/agentUpdatesStore";
 import { initAgentCliChoiceSync } from "@/services/agentCliChoiceSync";
 import { initAssistantIdentitySync } from "@/services/assistantIdentitySync";
 import {
@@ -742,6 +743,8 @@ export function initStoreOrchestrator(): () => void {
   disposables.add(toDisposable(initAssistantIdentitySync()));
   // Which copy of each agent's CLI launches (#16399), kept current across views.
   disposables.add(toDisposable(initAgentCliChoiceSync()));
+  // Which agent CLIs are behind their latest release (#18599).
+  disposables.add(toDisposable(initAgentUpdatesSync()));
 
   // 7. Flush the MRU debounce once nobody can see this view, or its latest
   //    write is stranded when the user switches projects, closes the window,

@@ -4,6 +4,7 @@ import type { WorkspaceClient } from "../services/WorkspaceClient.js";
 import type { EventBuffer } from "../services/EventBuffer.js";
 import type { CliAvailabilityService } from "../services/CliAvailabilityService.js";
 import type { TypedEventBus } from "../services/events.js";
+import type { AgentUpdateService } from "../services/AgentUpdateService.js";
 import type { AgentVersionService } from "../services/AgentVersionService.js";
 import type { ProjectSwitchService } from "../services/ProjectSwitchService.js";
 import type { WindowRegistry } from "../window/WindowRegistry.js";
@@ -35,6 +36,7 @@ export interface HandlerDependencies {
   cliAvailabilityService?: CliAvailabilityService;
   events?: TypedEventBus;
   agentVersionService?: AgentVersionService;
+  agentUpdateService?: AgentUpdateService;
   projectSwitchService?: ProjectSwitchService;
   isDemoMode?: boolean;
   windowRegistry?: WindowRegistry;

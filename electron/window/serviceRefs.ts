@@ -8,6 +8,7 @@ import type { PtyClient } from "../services/PtyClient.js";
 import type { MainProcessWatchdogClient } from "../services/MainProcessWatchdogClient.js";
 import type { WorkspaceClient } from "../services/WorkspaceClient.js";
 import type { CliAvailabilityService } from "../services/CliAvailabilityService.js";
+import type { AgentUpdateService } from "../services/AgentUpdateService.js";
 import type { AgentVersionService } from "../services/AgentVersionService.js";
 import type { AgentModelCatalogService } from "../services/AgentModelCatalogService.js";
 import type { ResourceProfileService } from "../services/ResourceProfileService.js";
@@ -44,6 +45,7 @@ let mainProcessWatchdogClient: MainProcessWatchdogClient | null = null;
 let workspaceClient: WorkspaceClient | null = null;
 let cliAvailabilityService: CliAvailabilityService | null = null;
 let agentVersionService: AgentVersionService | null = null;
+let agentUpdateService: AgentUpdateService | null = null;
 let agentModelCatalogService: AgentModelCatalogService | null = null;
 let cleanupIpcHandlers: (() => void) | null = null;
 let cleanupErrorHandlers: (() => void) | null = null;
@@ -205,6 +207,12 @@ export function getAgentVersionService(): AgentVersionService | null {
 }
 export function setAgentVersionService(v: AgentVersionService | null): void {
   agentVersionService = v;
+}
+export function getAgentUpdateService(): AgentUpdateService | null {
+  return agentUpdateService;
+}
+export function setAgentUpdateService(v: AgentUpdateService | null): void {
+  agentUpdateService = v;
 }
 export function getAgentModelCatalogService(): AgentModelCatalogService | null {
   return agentModelCatalogService;

@@ -53,6 +53,7 @@ vi.mock("../../window/deferredInitQueue.js", () => ({
 
 vi.mock("../../window/serviceRefs.js", () => ({
   getAgentVersionService: () => null,
+  getAgentUpdateService: () => null,
   getCliAvailabilityServiceRef: () => null,
   getPtyClient: () => mocks.ptyClient,
   getWorktreePortBrokerRef: () => ({ id: "broker" }),

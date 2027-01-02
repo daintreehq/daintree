@@ -1442,11 +1442,23 @@ describe("AgentVersionService resilience", () => {
       // Whoever asked before the change still gets an answer.
       await expect(before).resolves.toMatchObject({ installedVersion: "1.0.0" });
 
-      setVersions({ claude: "2.0.0\n" });
+      setVersions({ "/a/claude": "2.0.0\n" });
       await expect(service.getVersion("claude" as AgentId)).resolves.toMatchObject({
         installedVersion: "2.0.0",
       });
       expect(spawnMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks the copy that launches with no choice made, which PATH may not reach (#18599)", async () => {
+      setVersions({ "/home/me/.local/bin/claude": "2.0.0\n", claude: "1.0.0\n" });
+      const service = createChosenService({
+        state: "ready",
+        resolvedPath: "/home/me/.local/bin/claude",
+        via: "native",
+      });
+      await expect(service.getVersion("claude" as AgentId)).resolves.toMatchObject({
+        installedVersion: "2.0.0",
+      });
     });
 
     it("marks no copy as launching while the chosen one can't launch", async () => {

@@ -7,6 +7,10 @@ import type {
   AgentInstallProgressEvent,
 } from "../../shared/types/ipc/system.js";
 import { buildInstallEnv } from "../utils/spawnEnv.js";
+import {
+  killWindowsProcessTreeInBackground,
+  liveChildTreeTarget,
+} from "../utils/windowsTreeKill.js";
 import { scrubSecrets } from "../../shared/utils/secretScrubber.js";
 import { requiresShell } from "../../shared/utils/installCommand.js";
 import { isWindowsShellShim, unwrapWindowsShim } from "../utils/windowsCliSpawn.js";
@@ -57,6 +61,11 @@ function parseCommand(command: string): { bin: string; args: string[] } {
 
   return { bin, args };
 }
+
+/** Long enough for Homebrew to refresh itself and download on a slow link. */
+const UPDATE_TIMEOUT_MS = 15 * 60_000;
+const KILL_GRACE_MS = 5_000;
+const EXIT_DRAIN_MS = 2_000;
 
 interface InstallSpawn {
   command: string;
@@ -124,20 +133,22 @@ async function windowsInstallSpawn(
 function runSingleCommand(
   command: string,
   jobId: string,
-  onProgress: (event: AgentInstallProgressEvent) => void
+  onProgress: (event: AgentInstallProgressEvent) => void,
+  options: { env?: Record<string, string>; timeoutMs?: number } = {}
 ): Promise<{ exitCode: number | null }> {
   const { bin, args } = parseCommand(command);
   const env = {
     ...buildInstallEnv(),
+    ...options.env,
     CI: "1",
     NO_UPDATE_NOTIFIER: "1",
   };
 
   if (process.platform !== "win32") {
-    return runInstallTarget({ command: bin, args }, env, jobId, onProgress);
+    return runInstallTarget({ command: bin, args }, env, jobId, onProgress, options.timeoutMs);
   }
   return windowsInstallSpawn(bin, args, env).then(
-    (target) => runInstallTarget(target, env, jobId, onProgress),
+    (target) => runInstallTarget(target, env, jobId, onProgress, options.timeoutMs),
     (err: unknown) => {
       // Reported the way a failed spawn is: the message on stderr, exit 1.
       onProgress({ jobId, chunk: scrubSecrets((err as Error).message) + "\n", stream: "stderr" });
@@ -150,15 +161,19 @@ function runInstallTarget(
   target: InstallSpawn,
   env: NodeJS.ProcessEnv,
   jobId: string,
-  onProgress: (event: AgentInstallProgressEvent) => void
+  onProgress: (event: AgentInstallProgressEvent) => void,
+  timeoutMs?: number
 ): Promise<{ exitCode: number | null }> {
   return new Promise((resolve) => {
     let finalized = false;
+    const timers: NodeJS.Timeout[] = [];
+    const ownGroup = timeoutMs !== undefined && process.platform !== "win32";
     const child = spawn(target.command, target.args, {
       stdio: ["ignore", "pipe", "pipe"],
       env: target.env ? { ...env, ...target.env } : env,
       shell: false,
       windowsHide: true,
+      ...(ownGroup ? { detached: true } : {}),
       ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
 
@@ -173,8 +188,45 @@ function runInstallTarget(
     const finalize = (exitCode: number | null) => {
       if (finalized) return;
       finalized = true;
+      for (const timer of timers) clearTimeout(timer);
       resolve({ exitCode });
     };
+
+    if (timeoutMs !== undefined) {
+      const kill = (signal: NodeJS.Signals) => {
+        if (!ownGroup) {
+          const tree = liveChildTreeTarget(child);
+          if (tree) void killWindowsProcessTreeInBackground(tree, "[AgentInstallService]");
+          return;
+        }
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, signal);
+        } catch {
+          // Already gone.
+        }
+      };
+      timers.push(
+        setTimeout(() => {
+          onProgress({
+            jobId,
+            chunk: "Stopped: it took too long\n",
+            stream: "stderr",
+          });
+          kill("SIGTERM");
+          timers.push(
+            setTimeout(() => {
+              kill("SIGKILL");
+              finalize(null);
+            }, KILL_GRACE_MS)
+          );
+        }, timeoutMs)
+      );
+      // `close` waits for the pipes, which something the command left running
+      // can hold open long after the command itself is done.
+      child.on("exit", (code) => {
+        timers.push(setTimeout(() => finalize(code), EXIT_DRAIN_MS));
+      });
+    }
 
     child.on("close", (code) => finalize(code));
     child.on("error", (err) => {
@@ -228,6 +280,33 @@ function resolveInstallBlocks(
 // WebContentsView with its own store, so that guard is blind to the other
 // views. Main is the only place that can see them all.
 const inFlightTargets = new Set<string>();
+
+/** Takes the slot an install of this agent would, or null while one is running. */
+export function reserveAgentInstall(agentId: string): (() => void) | null {
+  const target = `agent:${agentId}`;
+  if (inFlightTargets.has(target)) return null;
+  inFlightTargets.add(target);
+  return () => {
+    inFlightTargets.delete(target);
+  };
+}
+
+/**
+ * Runs one update command main resolved (#18599) the way installs run, with a
+ * limit: launches of the agent are refused until it settles.
+ */
+export async function runUpdateCommand(
+  update: { command: string; env?: Record<string, string> },
+  onOutput: (chunk: string) => void
+): Promise<{ exitCode: number | null }> {
+  if (isManualOnlyCommand(update.command)) {
+    throw new Error("This update has to be run in a terminal");
+  }
+  return runSingleCommand(update.command, "update", (event) => onOutput(event.chunk), {
+    env: update.env,
+    timeoutMs: UPDATE_TIMEOUT_MS,
+  });
+}
 
 /** Test seam — clears the in-flight install registry. */
 export function resetInFlightInstalls(): void {

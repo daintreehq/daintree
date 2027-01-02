@@ -163,6 +163,30 @@ describe("agentCli IPC adversarial", () => {
     });
   });
 
+  describe("agent-updates:run (#18599)", () => {
+    it.each([
+      ["", "t"],
+      [42, "t"],
+      ["claude", ""],
+      ["claude", undefined],
+      ["claude", { cmd: "x" }],
+    ])("refuses %j with target %j", async (agentId, target) => {
+      const run = vi.fn();
+      register({ agentUpdateService: { run } });
+      await expect(
+        getHandler(CHANNELS.AGENT_UPDATES_RUN)(fakeEvent(), agentId, target)
+      ).rejects.toThrow(/Invalid/);
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("takes nothing from the caller beyond the agent and its target", async () => {
+      const run = vi.fn().mockResolvedValue({ status: "updated", installedVersion: "2.0.0" });
+      register({ agentUpdateService: { run } });
+      await getHandler(CHANNELS.AGENT_UPDATES_RUN)(fakeEvent(), "claude", "t", "rm", ["-rf"]);
+      expect(run).toHaveBeenCalledWith("claude", "t");
+    });
+  });
+
   // One published check, versioned against the pushes a view also hears (#18466).
   describe("cli-availability:snapshot", () => {
     const snapshot: CliAvailabilitySnapshot = {

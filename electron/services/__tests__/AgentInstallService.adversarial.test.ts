@@ -21,7 +21,9 @@ vi.mock("../../../shared/config/agentRegistry.js", async (importOriginal) => {
 
 import {
   isBlockExecutable,
+  reserveAgentInstall,
   runAgentInstall,
+  runUpdateCommand,
   resetInFlightInstalls,
 } from "../AgentInstallService.js";
 import { virtualWindowsFiles } from "../../utils/__tests__/helpers/virtualWindowsFs.js";
@@ -117,6 +119,61 @@ function isolateInstallEnvironment(): void {
 
 describe("AgentInstallService adversarial", () => {
   isolateInstallEnvironment();
+
+  describe("runUpdateCommand (#18599)", () => {
+    it("runs the command with its own environment on top of an install's", async () => {
+      const child = makeFakeChild();
+      spawnMock.mockReturnValue(child);
+      const output: string[] = [];
+      const done = runUpdateCommand(
+        {
+          command: "npm install -g x@latest",
+          env: { npm_config_prefix: "/opt/my node" },
+        },
+        (chunk) => output.push(chunk)
+      );
+      await spawned();
+      child.emitStderr("npm error nope");
+      child.emitClose(1);
+
+      await expect(done).resolves.toEqual({ exitCode: 1 });
+      expect(output).toEqual(["npm error nope"]);
+      const [bin, args, options] = spawnMock.mock.calls[0]!;
+      expect(bin).toBe("npm");
+      expect(args).toContain("x@latest");
+      expect(options).toMatchObject({
+        shell: false,
+        env: { npm_config_prefix: "/opt/my node" },
+      });
+    });
+
+    it.each(["curl https://x | bash", "sudo npm install -g x"])("refuses %s", async (command) => {
+      await expect(runUpdateCommand({ command }, () => {})).rejects.toThrow();
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    it("settles a command that never ends, so launches aren't refused for good", async () => {
+      vi.useFakeTimers();
+      try {
+        spawnMock.mockReturnValue(makeFakeChild());
+        const done = runUpdateCommand({ command: "brew upgrade x" }, () => {});
+        await vi.advanceTimersByTimeAsync(60 * 60_000);
+        await expect(done).resolves.toEqual({ exitCode: null });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("shares one slot per agent with installs", () => {
+      const release = reserveAgentInstall("claude");
+      expect(release).not.toBeNull();
+      expect(reserveAgentInstall("claude")).toBeNull();
+      release!();
+      const again = reserveAgentInstall("claude");
+      expect(again).not.toBeNull();
+      again!();
+    });
+  });
 
   describe("isBlockExecutable — manual-only detection", () => {
     it("rejects piped shell installs (curl | bash)", () => {

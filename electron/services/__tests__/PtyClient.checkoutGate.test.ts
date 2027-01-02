@@ -117,6 +117,28 @@ describe("PtyClient refuses a spawn into a project still awaiting its clone (#16
     expect(spawnMessages(mockChild, "t1")).toHaveLength(0);
   });
 
+  it("refuses to launch an agent whose CLI is being updated, and only that agent (#18599)", async () => {
+    const { client, results } = readyClient();
+    const { holdAgentLaunches } = await import("../agentUpdateHold.js");
+    const release = holdAgentLaunches("claude");
+
+    client.spawn("held", options());
+    client.spawn("other", { ...options(), launchAgentId: "codex" });
+    expect(results).toEqual([
+      expect.objectContaining({
+        success: false,
+        id: "held",
+        error: expect.objectContaining({ code: "AGENT_UPDATING" }),
+      }),
+    ]);
+    expect(spawnMessages(mockChild, "held")).toHaveLength(0);
+    expect(spawnMessages(mockChild, "other")).toHaveLength(1);
+
+    release();
+    client.spawn("held", options());
+    expect(spawnMessages(mockChild, "held")).toHaveLength(1);
+  });
+
   it("spawns into the project once its clone has landed", () => {
     const { client, results } = readyClient();
     gate.markCheckoutPending("p-clone", "/work/widgets");

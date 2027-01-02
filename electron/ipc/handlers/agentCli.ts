@@ -2,6 +2,7 @@
 import { CHANNELS } from "../channels.js";
 import { defineIpcNamespace, op } from "../define.js";
 import { AGENT_CLI_COPIES_METHOD_CHANNELS } from "./agentCliCopies.preload.js";
+import { AGENT_UPDATES_METHOD_CHANNELS } from "./agentUpdates.preload.js";
 import { CLI_AVAILABILITY_METHOD_CHANNELS } from "./cliAvailability.preload.js";
 import { getAgentIds, getEffectiveAgentConfig } from "../../../shared/config/agentRegistry.js";
 import type {
@@ -19,10 +20,14 @@ import {
   typedHandleWithContext,
 } from "../utils.js";
 import { runAgentInstall } from "../../services/AgentInstallService.js";
+import type {
+  AgentUpdateOutcome,
+  AgentUpdatesSnapshot,
+} from "../../../shared/types/ipc/agentUpdates.js";
 import type { HandlerDependencies } from "../types.js";
 
 export function registerAgentCliHandlers(deps: HandlerDependencies): () => void {
-  const { cliAvailabilityService, agentVersionService } = deps;
+  const { cliAvailabilityService, agentVersionService, agentUpdateService } = deps;
   const handlers: Array<() => void> = [];
 
   const handleSystemGetCliAvailability = async () => {
@@ -131,6 +136,8 @@ export function registerAgentCliHandlers(deps: HandlerDependencies): () => void 
       await cliAvailabilityService.getSettledDetails();
     } finally {
       broadcastToRenderer(CHANNELS.AGENT_CLI_COPIES_CHANGED, { agentId });
+      // Not waited for: it asks the network, and the choice has already landed.
+      void agentUpdateService?.recheck(agentId).catch(() => {});
     }
   };
 
@@ -179,6 +186,35 @@ export function registerAgentCliHandlers(deps: HandlerDependencies): () => void 
     },
   });
   handlers.push(agentCliCopiesNamespace.register());
+
+  const requireUpdates = () => {
+    if (!agentUpdateService) throw new Error("Agent updates aren't available");
+    return agentUpdateService;
+  };
+  const agentUpdatesNamespace = defineIpcNamespace({
+    name: "agentUpdates",
+    ops: {
+      list: op(AGENT_UPDATES_METHOD_CHANNELS.list, (): Promise<AgentUpdatesSnapshot> =>
+        requireUpdates().list()
+      ),
+      check: op(AGENT_UPDATES_METHOD_CHANNELS.check, async (): Promise<AgentUpdatesSnapshot> => {
+        const updates = requireUpdates();
+        await updates.check();
+        return updates.list();
+      }),
+      // `target` is only compared with what main resolves itself: the caller
+      // never supplies a path, a package or a command.
+      run: op(
+        AGENT_UPDATES_METHOD_CHANNELS.run,
+        async (agentId: string, target: string): Promise<AgentUpdateOutcome> => {
+          if (typeof agentId !== "string" || !agentId) throw new Error("Invalid agentId");
+          if (typeof target !== "string" || !target) throw new Error("Invalid target");
+          return requireUpdates().run(agentId, target);
+        }
+      ),
+    },
+  });
+  handlers.push(agentUpdatesNamespace.register());
 
   // Availability and details from one published check, with the revision that
   // lets a view keep the newest of this and the pushes it hears (#18466).
@@ -233,6 +269,7 @@ export function registerAgentCliHandlers(deps: HandlerDependencies): () => void 
 
     const { store } = await import("../../store.js");
     store.set("agentUpdateSettings", settings);
+    agentUpdateService?.checkIfDue();
   };
   handlers.push(
     typedHandle(CHANNELS.SYSTEM_SET_AGENT_UPDATE_SETTINGS, handleSystemSetAgentUpdateSettings)
