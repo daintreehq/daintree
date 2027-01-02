@@ -10,6 +10,7 @@ import {
 import { getAllAtNotesTokens, type AtNotesToken } from "../hybridInputParsing";
 import { chipAriaLabel, chipPendingDeleteField, isChipSelected } from "./chipBackspace";
 import { chipCardPath, chipCardText, chipHoverTooltip, chipTooltip } from "./chipCard";
+import { typingCaret } from "./mirroredDraft";
 
 /**
  * Chips for `@notes`: how many notes the token will send and that sending
@@ -199,14 +200,14 @@ function drawnTokens(
 ): NotesChipToken[] {
   const value = state.field(field, false);
   if (!value || value.tokens.length === 0) return [];
-  const caret = state.selection.main;
+  const caret = typingCaret(state);
   return value.tokens.filter(
     (token) =>
       token.filePath === null ||
       token.notes.length > 0 ||
-      !caret.empty ||
-      caret.head <= token.start ||
-      caret.head > token.end
+      caret === null ||
+      caret <= token.start ||
+      caret > token.end
   );
 }
 

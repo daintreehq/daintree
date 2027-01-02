@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { EditorView } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import { clearComposerHistory } from "../inputEditorExtensions/composerHistory";
+import { applyMirroredDraft, endMirroredEdit } from "../inputEditorExtensions/mirroredDraft";
 import { useTerminalInputStore } from "@/store/terminalInputStore";
 import { selectFleetMemberCount, useFleetArmingStore } from "@/store/fleetArmingStore";
 import { useFleetResolutionPreviewStore } from "@/store/fleetResolutionPreviewStore";
@@ -77,13 +78,18 @@ export function useFleetMirror({
       // The primary's keystrokes, not this pane's: its undo stays with it,
       // and this pane's older steps would replay deleted text into the
       // mirror (an undone deletion survives a whole-text replace).
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: externalDraft },
-        annotations: Transaction.addToHistory.of(false),
-      });
+      applyMirroredDraft(view, externalDraft);
       clearComposerHistory(view);
     }
   }, [externalDraft, isFleetFollower, value, isolated]);
+
+  const wasFollowerRef = useRef(isFleetFollower);
+  useEffect(() => {
+    const wasFollower = wasFollowerRef.current;
+    wasFollowerRef.current = isFleetFollower;
+    const view = editorViewRef.current;
+    if (view && wasFollower && !isFleetFollower) endMirroredEdit(view);
+  }, [isFleetFollower, editorViewRef]);
 
   // Leaving the fleet: the draft store has this pane's own draft back.
   const holdsOwnDraft = useTerminalInputStore(
